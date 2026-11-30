@@ -9,7 +9,10 @@
 
 use std::io::{Read, Write};
 
-use serde_json::{json, Map, Value};
+use std::borrow::Cow;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::model::*;
 
@@ -62,31 +65,74 @@ pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
     } else {
         String::from_utf8_lossy(bytes).into_owned()
     };
-    let v: Value = serde_json::from_str(&text).map_err(|e| NativeError::Json(e.to_string()))?;
-    if v.get("format").and_then(Value::as_str) != Some(FORMAT_ID) {
+    let env: InEnvelope = serde_json::from_str(&text).map_err(|e| NativeError::Json(e.to_string()))?;
+    if env.format.as_deref() != Some(FORMAT_ID) {
         return Err(NativeError::NotCardMirror);
     }
-    let ver = v.get("formatVersion").and_then(Value::as_u64).unwrap_or(1);
+    let ver = env.format_version.unwrap_or(1);
     if ver > FORMAT_VERSION {
         return Err(NativeError::TooNew(ver));
     }
     let mut report = NativeReport::default();
     let mut paras = Vec::new();
-    if let Some(content) = v.pointer("/doc/content").and_then(Value::as_array) {
-        for n in content {
+    if let Some(doc) = &env.doc {
+        for n in &doc.content {
             read_block(n, &mut paras, &mut report);
         }
     }
-    let threads = v.get("threads").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())).cloned();
+    let threads = env.threads.filter(|t| t.as_array().is_some_and(|a| !a.is_empty()));
     report.threads = threads.as_ref().and_then(Value::as_array).map_or(0, Vec::len);
     let mut doc = Doc::new(paras);
-    doc.doc_id = v.get("docId").and_then(Value::as_str).map(str::to_string);
+    doc.doc_id = env.doc_id;
     Ok(NativeFile { doc, threads, report })
 }
 
-fn read_block(n: &Value, out: &mut Vec<Para>, report: &mut NativeReport) {
-    let ty = n.get("type").and_then(Value::as_str).unwrap_or("");
-    let kind = match ty {
+#[derive(Deserialize)]
+struct InEnvelope<'a> {
+    #[serde(borrow, default)]
+    format: Option<Cow<'a, str>>,
+    #[serde(rename = "formatVersion", default)]
+    format_version: Option<u64>,
+    #[serde(borrow, default)]
+    doc: Option<InNode<'a>>,
+    #[serde(default)]
+    threads: Option<Value>,
+    #[serde(rename = "docId", default)]
+    doc_id: Option<String>,
+}
+
+/// A ProseMirror node as stored. Covers every field a PM node's JSON has,
+/// so re-serializing one (for tables kept as-is) is lossless.
+#[derive(Deserialize, Serialize)]
+struct InNode<'a> {
+    #[serde(rename = "type", borrow)]
+    ty: Cow<'a, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attrs: Option<Value>,
+    #[serde(borrow, default, skip_serializing_if = "Vec::is_empty")]
+    content: Vec<InNode<'a>>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    text: Option<Cow<'a, str>>,
+    #[serde(borrow, default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<InMark<'a>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct InMark<'a> {
+    #[serde(rename = "type", borrow)]
+    ty: Cow<'a, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attrs: Option<Value>,
+}
+
+fn note_skipped(report: &mut NativeReport, ty: &str) {
+    if !report.skipped.iter().any(|s| s == ty) {
+        report.skipped.push(ty.to_string());
+    }
+}
+
+fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
+    let kind = match n.ty.as_ref() {
         "pocket" => Some(Kind::Pocket),
         "hat" => Some(Kind::Hat),
         "block" => Some(Kind::Block),
@@ -100,66 +146,47 @@ fn read_block(n: &Value, out: &mut Vec<Para>, report: &mut NativeReport) {
         out.push(read_para(n, kind, report));
         return;
     }
-    match ty {
+    match n.ty.as_ref() {
         "card" | "analytic_unit" => {
-            for c in n.get("content").and_then(Value::as_array).into_iter().flatten() {
+            for c in &n.content {
                 read_block(c, out, report);
             }
         }
         "table" => {
-            let cells = table_cells_from_json(n);
-            out.push(Para::table(None, Some(n.to_string()), cells));
+            let cells = n
+                .content
+                .iter()
+                .map(|row| {
+                    row.content
+                        .iter()
+                        .map(|cell| {
+                            cell.content
+                                .iter()
+                                .map(|p| p.content.iter().filter_map(|t| t.text.as_deref()).collect::<String>())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .collect()
+                })
+                .collect();
+            let raw = serde_json::to_string(n).ok();
+            out.push(Para::table(None, raw, cells));
         }
-        other => {
-            if !report.skipped.iter().any(|s| s == other) {
-                report.skipped.push(other.to_string());
-            }
-        }
+        other => note_skipped(report, other),
     }
 }
 
-fn table_cells_from_json(n: &Value) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    for row in n.get("content").and_then(Value::as_array).into_iter().flatten() {
-        let mut cells = Vec::new();
-        for cell in row.get("content").and_then(Value::as_array).into_iter().flatten() {
-            let mut t = Vec::new();
-            for p in cell.get("content").and_then(Value::as_array).into_iter().flatten() {
-                let s: String = p
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|x| x.get("text").and_then(Value::as_str))
-                    .collect();
-                t.push(s);
-            }
-            cells.push(t.join(" "));
-        }
-        rows.push(cells);
-    }
-    rows
-}
-
-fn read_para(n: &Value, kind: Kind, report: &mut NativeReport) -> Para {
-    let attrs = n.get("attrs");
-    let mut runs = Vec::new();
-    for c in n.get("content").and_then(Value::as_array).into_iter().flatten() {
-        match c.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                let text = c.get("text").and_then(Value::as_str).unwrap_or("");
-                runs.push(Run::new(text, read_marks(c.get("marks"))));
-            }
-            Some(other) => {
-                if !report.skipped.iter().any(|s| s == other) {
-                    report.skipped.push(other.to_string());
-                }
-            }
-            None => {}
+fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
+    let mut runs = Vec::with_capacity(n.content.len());
+    for c in &n.content {
+        if c.ty == "text" {
+            runs.push(Run::new(c.text.as_deref().unwrap_or(""), read_marks(&c.marks)));
+        } else {
+            note_skipped(report, &c.ty);
         }
     }
     let mut p = Para::new(kind, runs);
-    if let Some(a) = attrs {
+    if let Some(a) = &n.attrs {
         if kind.is_heading() {
             if let Some(id) = a.get("id").and_then(Value::as_str) {
                 p.id = Some(id.to_string());
@@ -174,12 +201,12 @@ fn read_para(n: &Value, kind: Kind, report: &mut NativeReport) -> Para {
     p
 }
 
-fn read_marks(v: Option<&Value>) -> Marks {
+fn read_marks(v: &[InMark]) -> Marks {
     let mut m = Marks::default();
-    for mk in v.and_then(Value::as_array).into_iter().flatten() {
-        let a = mk.get("attrs");
+    for mk in v {
+        let a = mk.attrs.as_ref();
         let s = |k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::to_string);
-        match mk.get("type").and_then(Value::as_str).unwrap_or("") {
+        match mk.ty.as_ref() {
             "cite_mark" => m.evidence = Some(Evidence::Cite),
             "underline_mark" => m.evidence = Some(Evidence::Underline),
             "emphasis_mark" => m.evidence = Some(Evidence::Emphasis),
@@ -208,26 +235,103 @@ fn read_marks(v: Option<&Value>) -> Marks {
 
 /// Serialize to gzip-compressed `.cmir` bytes.
 pub fn serialize_native(doc: &Doc, threads: Option<&Value>, app_version: &str) -> Vec<u8> {
-    let mut env = Map::new();
-    env.insert("format".into(), json!(FORMAT_ID));
-    env.insert("formatVersion".into(), json!(FORMAT_VERSION));
-    env.insert("appVersion".into(), json!(app_version));
-    env.insert("doc".into(), doc_json(doc));
-    if let Some(t) = threads {
-        env.insert("threads".into(), t.clone());
+    #[derive(Serialize)]
+    struct Envelope<'a> {
+        format: &'static str,
+        #[serde(rename = "formatVersion")]
+        format_version: u64,
+        #[serde(rename = "appVersion")]
+        app_version: &'a str,
+        doc: OutNode<'a>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        threads: Option<&'a Value>,
+        #[serde(rename = "docId", skip_serializing_if = "Option::is_none")]
+        doc_id: Option<&'a str>,
     }
-    if let Some(id) = &doc.doc_id {
-        env.insert("docId".into(), json!(id));
-    }
-    let text = serde_json::to_string(&Value::Object(env)).expect("json");
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(text.as_bytes()).expect("gzip");
-    gz.finish().expect("gzip")
+    let env = Envelope {
+        format: FORMAT_ID,
+        format_version: FORMAT_VERSION,
+        app_version,
+        doc: doc_nodes(doc),
+        threads,
+        doc_id: doc.doc_id.as_deref(),
+    };
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut w = std::io::BufWriter::with_capacity(1 << 16, gz);
+    serde_json::to_writer(&mut w, &env).expect("json");
+    w.flush().expect("gzip");
+    w.into_inner().ok().expect("gzip").finish().expect("gzip")
 }
 
-/// The ProseMirror doc JSON, with cards regrouped.
+/// The ProseMirror doc JSON, with cards regrouped (as a [`Value`], for
+/// tests and tools; saving streams [`OutNode`]s directly).
 pub fn doc_json(doc: &Doc) -> Value {
-    let mut content: Vec<Value> = Vec::new();
+    serde_json::to_value(doc_nodes(doc)).expect("json")
+}
+
+/// A ProseMirror node, borrowed from the [`Doc`] for serialization.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum OutNode<'a> {
+    Node {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attrs: Option<OutAttrs<'a>>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        content: Vec<OutNode<'a>>,
+    },
+    Text {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        marks: Vec<OutMark<'a>>,
+        text: &'a str,
+    },
+    /// A table carried as its original JSON.
+    Raw(&'a serde_json::value::RawValue),
+    Owned(Value),
+}
+
+#[derive(Serialize, Default)]
+pub struct OutAttrs<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<std::borrow::Cow<'a, str>>,
+    #[serde(skip_serializing_if = "is_zero")]
+    indent: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spacing: Option<std::collections::BTreeMap<&'a str, &'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alignment: Option<&'a str>,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+#[derive(Serialize)]
+pub struct OutMark<'a> {
+    #[serde(rename = "type")]
+    ty: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attrs: Option<MarkAttrs<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum MarkAttrs<'a> {
+    Color { color: &'a str },
+    Size {
+        #[serde(rename = "halfPoints")]
+        half_points: u32,
+        origin: Option<()>,
+    },
+    Name { name: &'a str },
+    Href { href: &'a str },
+}
+
+fn doc_nodes(doc: &Doc) -> OutNode<'_> {
+    let mut content = Vec::with_capacity(doc.paras.len());
     let mut i = 0;
     let ps = &doc.paras;
     while i < ps.len() {
@@ -235,45 +339,45 @@ pub fn doc_json(doc: &Doc) -> Value {
         match p.kind {
             Kind::Tag | Kind::Analytic => {
                 let r = doc.card_range(i);
-                let mut kids = vec![para_json(p, if p.kind == Kind::Tag { "tag" } else { "analytic" })];
+                let mut kids = vec![para_node(p, if p.kind == Kind::Tag { "tag" } else { "analytic" })];
                 for q in &ps[r.start + 1..r.end] {
-                    kids.push(body_json(q));
+                    kids.push(body_node(q));
                 }
-                let wrapper = if p.kind == Kind::Tag { "card" } else { "analytic_unit" };
                 // Card attrs (numbering skeleton) take their schema defaults.
-                content.push(json!({ "type": wrapper, "content": kids }));
+                let ty = if p.kind == Kind::Tag { "card" } else { "analytic_unit" };
+                content.push(OutNode::Node { ty, attrs: None, content: kids });
                 i = r.end;
             }
             _ => {
                 content.push(match p.kind {
-                    Kind::Pocket => para_json(p, "pocket"),
-                    Kind::Hat => para_json(p, "hat"),
-                    Kind::Block => para_json(p, "block"),
-                    Kind::Undertag => para_json(p, "undertag"),
-                    Kind::Raw => table_json(p),
-                    _ => para_json(p, if p.has_cite() { "cite_paragraph" } else { "paragraph" }),
+                    Kind::Pocket => para_node(p, "pocket"),
+                    Kind::Hat => para_node(p, "hat"),
+                    Kind::Block => para_node(p, "block"),
+                    Kind::Undertag => para_node(p, "undertag"),
+                    Kind::Raw => table_node(p),
+                    _ => para_node(p, if p.has_cite() { "cite_paragraph" } else { "paragraph" }),
                 });
                 i += 1;
             }
         }
     }
     if content.is_empty() {
-        content.push(json!({ "type": "paragraph" }));
+        content.push(OutNode::Node { ty: "paragraph", attrs: None, content: vec![] });
     }
-    json!({ "type": "doc", "content": content })
+    OutNode::Node { ty: "doc", attrs: None, content }
 }
 
-fn body_json(p: &Para) -> Value {
+fn body_node(p: &Para) -> OutNode<'_> {
     match p.kind {
-        Kind::Undertag => para_json(p, "undertag"),
-        Kind::Raw => table_json(p),
-        _ => para_json(p, if p.has_cite() { "cite_paragraph" } else { "card_body" }),
+        Kind::Undertag => para_node(p, "undertag"),
+        Kind::Raw => table_node(p),
+        _ => para_node(p, if p.has_cite() { "cite_paragraph" } else { "card_body" }),
     }
 }
 
-fn table_json(p: &Para) -> Value {
-    if let Some(j) = p.raw_json.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
-        return j;
+fn table_node(p: &Para) -> OutNode<'_> {
+    if let Some(raw) = p.raw_json.as_deref().and_then(|s| serde_json::from_str::<&serde_json::value::RawValue>(s).ok()) {
+        return OutNode::Raw(raw);
     }
     let rows: Vec<Value> = p
         .table
@@ -293,107 +397,89 @@ fn table_json(p: &Para) -> Value {
             json!({ "type": "table_row", "content": cells })
         })
         .collect();
-    json!({ "type": "table", "content": rows })
+    OutNode::Owned(json!({ "type": "table", "content": rows }))
 }
 
-fn para_json(p: &Para, ty: &str) -> Value {
-    let mut attrs = Map::new();
+fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
+    let mut a = OutAttrs::default();
     if p.kind.is_heading() {
-        attrs.insert("id".into(), json!(p.id.clone().unwrap_or_else(new_heading_id)));
+        a.id = Some(match &p.id {
+            Some(id) => std::borrow::Cow::Borrowed(id.as_str()),
+            None => std::borrow::Cow::Owned(new_heading_id()),
+        });
     }
-    if p.indent > 0 {
-        attrs.insert("indent".into(), json!(p.indent));
-    }
+    a.indent = p.indent;
     if !p.spacing.is_empty() {
-        let sp: Map<String, Value> = p.spacing.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        attrs.insert("spacing".into(), Value::Object(sp));
+        a.spacing = Some(p.spacing.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect());
     }
     if ty == "paragraph" {
-        if let Some(a) = &p.align {
-            attrs.insert("alignment".into(), json!(a));
-        }
+        a.alignment = p.align.as_deref();
     }
-    let mut node = Map::new();
-    node.insert("type".into(), json!(ty));
-    if !attrs.is_empty() {
-        node.insert("attrs".into(), Value::Object(attrs));
-    }
-    let content: Vec<Value> = p
+    let has_attrs = a.id.is_some() || a.indent > 0 || a.spacing.is_some() || a.alignment.is_some();
+    let content = p
         .runs
         .iter()
         .filter(|r| !r.text.is_empty())
-        .map(|r| {
-            let mut t = Map::new();
-            t.insert("type".into(), json!("text"));
-            let marks = marks_json(&r.marks, p.kind);
-            if !marks.is_empty() {
-                t.insert("marks".into(), Value::Array(marks));
-            }
-            t.insert("text".into(), json!(r.text));
-            Value::Object(t)
-        })
+        .map(|r| OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text })
         .collect();
-    if !content.is_empty() {
-        node.insert("content".into(), Value::Array(content));
-    }
-    Value::Object(node)
+    OutNode::Node { ty, attrs: has_attrs.then_some(a), content }
 }
 
-/// Marks in schema rank order (the order ProseMirror sorts them in).
-fn marks_json(m: &Marks, _kind: Kind) -> Vec<Value> {
-    let mut v = Vec::new();
+fn out_marks<'a>(m: &'a Marks) -> Vec<OutMark<'a>> {
+    let mut v: Vec<OutMark<'a>> = Vec::new();
+    let mut push = |ty: &'static str, attrs: Option<MarkAttrs<'a>>| v.push(OutMark { ty, attrs });
     if let Some(hp) = m.size {
-        v.push(json!({ "type": "font_size", "attrs": { "halfPoints": hp, "origin": null } }));
+        push("font_size", Some(MarkAttrs::Size { half_points: hp, origin: None }));
     }
     match m.evidence {
-        Some(Evidence::Cite) => v.push(json!({ "type": "cite_mark" })),
-        Some(Evidence::Underline) => v.push(json!({ "type": "underline_mark" })),
+        Some(Evidence::Cite) => push("cite_mark", None),
+        Some(Evidence::Underline) => push("underline_mark", None),
         _ => {}
     }
     if m.underline_direct {
-        v.push(json!({ "type": "underline_direct" }));
+        push("underline_direct", None);
     }
     if m.evidence == Some(Evidence::Emphasis) {
-        v.push(json!({ "type": "emphasis_mark" }));
+        push("emphasis_mark", None);
     }
     if m.undertag {
-        v.push(json!({ "type": "undertag_mark" }));
+        push("undertag_mark", None);
     }
     if m.analytic {
-        v.push(json!({ "type": "analytic_mark" }));
+        push("analytic_mark", None);
     }
     if m.bold {
-        v.push(json!({ "type": "bold" }));
+        push("bold", None);
     }
     if m.bold_off {
-        v.push(json!({ "type": "bold_off" }));
+        push("bold_off", None);
     }
     if m.italic {
-        v.push(json!({ "type": "italic" }));
+        push("italic", None);
     }
     if m.strike {
-        v.push(json!({ "type": "strikethrough" }));
+        push("strikethrough", None);
     }
     if m.superscript {
-        v.push(json!({ "type": "superscript" }));
+        push("superscript", None);
     }
     if m.subscript {
-        v.push(json!({ "type": "subscript" }));
+        push("subscript", None);
     }
     if let Some(h) = &m.link {
-        v.push(json!({ "type": "link", "attrs": { "href": h } }));
+        push("link", Some(MarkAttrs::Href { href: h }));
     }
     if let Some(c) = &m.shading {
-        v.push(json!({ "type": "shading", "attrs": { "color": c } }));
+        push("shading", Some(MarkAttrs::Color { color: c }));
     }
     if let Some(c) = &m.highlight {
-        v.push(json!({ "type": "highlight", "attrs": { "color": c } }));
+        push("highlight", Some(MarkAttrs::Color { color: c }));
     }
     if let Some(c) = &m.color {
-        v.push(json!({ "type": "font_color", "attrs": { "color": c } }));
+        push("font_color", Some(MarkAttrs::Color { color: c }));
     }
     if let Some(f) = &m.font {
-        v.push(json!({ "type": "font_family", "attrs": { "name": f } }));
+        push("font_family", Some(MarkAttrs::Name { name: f }));
     }
     v
 }

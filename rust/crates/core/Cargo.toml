@@ -9,8 +9,8 @@ publish.workspace = true
 roxmltree = "0.20"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-flate2 = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

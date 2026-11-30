@@ -1,0 +1,1088 @@
+//! The editor widget: renders a [`Doc`] paragraph by paragraph, and turns
+//! keyboard and mouse input into edits.
+//!
+//! Layout is cached per paragraph (keyed by the paragraph's revision,
+//! the wrap width and the display config), and only paragraphs inside the
+//! viewport are painted, so large files stay responsive.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use cardmirror_core::edit::clear_marks;
+use cardmirror_core::{Doc, Evidence, Kind, Marks, Para, Pos, Selection};
+use eframe::egui::{
+    self, text::CCursor, Event, EventFilter, Galley, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+};
+
+use crate::display::Display;
+
+#[derive(Clone)]
+struct Snapshot {
+    paras: Vec<Para>,
+    sel: Selection,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EditKind {
+    Typing,
+    Deleting,
+    Other,
+}
+
+struct Layout {
+    rev: u64,
+    key: u64,
+    galley: Arc<Galley>,
+    /// Space above the text.
+    above: f32,
+    /// Total height including `above` and decoration padding.
+    height: f32,
+}
+
+/// Rich clipboard shared between tabs: the plain text we put on the system
+/// clipboard, and the paragraphs it came from. Pasting text that still
+/// matches restores the formatting.
+#[derive(Default, Clone)]
+pub struct RichClipboard {
+    pub text: String,
+    pub paras: Vec<Para>,
+}
+
+pub struct Editor {
+    pub doc: Doc,
+    pub sel: Selection,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    last_edit: Option<(EditKind, Instant)>,
+    layouts: Vec<Option<Layout>>,
+    /// Paragraph tops (prefix sums of heights), rebuilt each frame.
+    tops: Vec<f32>,
+    goal_x: Option<f32>,
+    /// Marks the next typed text gets (after Ctrl+B with no selection etc.).
+    typing_marks: Option<Marks>,
+    pub scroll_to_cursor: bool,
+    /// Scroll so this paragraph sits at the top.
+    pub scroll_to_para: Option<usize>,
+    pub find_matches: Vec<(Pos, Pos)>,
+    pub find_current: Option<usize>,
+    pub read_mode: bool,
+    pub dirty: bool,
+    pub id: Id,
+    /// Paragraph index at the top of the viewport (for the outline).
+    pub top_para: usize,
+    last_click: Option<(Instant, Pos, u8)>,
+    text_left: f32,
+    wrap: f32,
+    viewport_h: f32,
+    pub request_focus: bool,
+}
+
+const MERGE_WINDOW: Duration = Duration::from_millis(1200);
+const MAX_UNDO: usize = 500;
+
+impl Editor {
+    pub fn new(doc: Doc, id: Id) -> Self {
+        Editor {
+            doc,
+            sel: Selection::default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            layouts: Vec::new(),
+            tops: Vec::new(),
+            goal_x: None,
+            typing_marks: None,
+            scroll_to_cursor: false,
+            scroll_to_para: None,
+            find_matches: Vec::new(),
+            find_current: None,
+            read_mode: false,
+            dirty: false,
+            id,
+            top_para: 0,
+            last_click: None,
+            text_left: 0.0,
+            wrap: 600.0,
+            viewport_h: 600.0,
+            request_focus: true,
+        }
+    }
+
+    // ---------- history ----------
+
+    fn checkpoint(&mut self, kind: EditKind) {
+        let now = Instant::now();
+        let merge = matches!(self.last_edit, Some((k, t)) if k == kind && kind != EditKind::Other && now - t < MERGE_WINDOW);
+        if !merge {
+            self.undo.push(Snapshot { paras: self.doc.paras.clone(), sel: self.sel });
+            if self.undo.len() > MAX_UNDO {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.last_edit = Some((kind, now));
+        self.dirty = true;
+        self.find_matches.clear();
+        self.find_current = None;
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(s) = self.undo.pop() {
+            self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), sel: self.sel });
+            self.sel = s.sel;
+            self.after_history();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(s) = self.redo.pop() {
+            self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), sel: self.sel });
+            self.sel = s.sel;
+            self.after_history();
+        }
+    }
+
+    fn after_history(&mut self) {
+        for p in &mut self.doc.paras {
+            p.touch();
+        }
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        self.last_edit = None;
+        self.dirty = true;
+        self.scroll_to_cursor = true;
+    }
+
+    // ---------- edit commands (also used by the ribbon) ----------
+
+    fn delete_selection(&mut self) -> Pos {
+        let p = self.doc.delete(self.sel.from(), self.sel.to());
+        self.sel = Selection::caret(p);
+        p
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        if self.read_mode || text.is_empty() {
+            return;
+        }
+        self.checkpoint(if text.contains('\n') { EditKind::Other } else { EditKind::Typing });
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let marks = self.typing_marks.take().unwrap_or_else(|| self.doc.paras[at.para].marks_at(at.offset));
+        let end = self.doc.insert_text(at, text, &marks);
+        self.sel = Selection::caret(end);
+        self.typing_marks = None;
+        self.moved();
+    }
+
+    pub fn enter(&mut self, soft: bool) {
+        if self.read_mode {
+            return;
+        }
+        if soft {
+            self.insert_text("\u{2028}");
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let p = self.doc.split_para(at);
+        self.sel = Selection::caret(p);
+        self.moved();
+    }
+
+    pub fn backspace(&mut self, word: bool) {
+        if self.read_mode {
+            return;
+        }
+        self.checkpoint(EditKind::Deleting);
+        if !self.sel.is_empty() {
+            self.delete_selection();
+        } else {
+            let h = self.sel.head;
+            let from = if word { self.doc.word_left(h) } else { self.prev_pos(h) };
+            // Backspace at the start of an indented or styled paragraph first
+            // drops the indent / style, like Word.
+            if h.offset == 0 && from == h {
+                // start of document
+            } else if h.offset == 0 && self.doc.paras[h.para].indent > 0 {
+                self.doc.paras[h.para].indent = 0;
+                self.doc.paras[h.para].touch();
+            } else {
+                let p = self.doc.delete(from, h);
+                self.sel = Selection::caret(p);
+            }
+        }
+        self.moved();
+    }
+
+    pub fn delete_forward(&mut self, word: bool) {
+        if self.read_mode {
+            return;
+        }
+        self.checkpoint(EditKind::Deleting);
+        if !self.sel.is_empty() {
+            self.delete_selection();
+        } else {
+            let h = self.sel.head;
+            let to = if word { self.doc.word_right(h) } else { self.next_pos(h) };
+            let p = self.doc.delete(h, to);
+            self.sel = Selection::caret(p);
+        }
+        self.moved();
+    }
+
+    pub fn select_all(&mut self) {
+        self.sel = Selection { anchor: self.doc.start(), head: self.doc.end() };
+    }
+
+    pub fn selected_text(&self) -> String {
+        self.doc.text_in(self.sel.from(), self.sel.to())
+    }
+
+    pub fn copy(&self) -> Option<RichClipboard> {
+        if self.sel.is_empty() {
+            return None;
+        }
+        Some(RichClipboard { text: self.selected_text(), paras: self.doc.slice(self.sel.from(), self.sel.to()) })
+    }
+
+    pub fn cut(&mut self) -> Option<RichClipboard> {
+        let c = self.copy()?;
+        if self.read_mode {
+            return Some(c);
+        }
+        self.checkpoint(EditKind::Other);
+        self.delete_selection();
+        self.moved();
+        Some(c)
+    }
+
+    /// Paste. Uses the rich copy when the system clipboard still holds the
+    /// text we put there.
+    pub fn paste(&mut self, text: &str, rich: Option<&RichClipboard>) {
+        if self.read_mode {
+            return;
+        }
+        let norm = |s: &str| s.replace("\r\n", "\n");
+        match rich.filter(|r| !r.paras.is_empty() && norm(&r.text) == norm(text)) {
+            Some(r) => {
+                self.checkpoint(EditKind::Other);
+                let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+                let end = self.doc.insert_slice(at, &r.paras);
+                self.sel = Selection::caret(end);
+                self.moved();
+            }
+            None => self.paste_plain(text),
+        }
+    }
+
+    /// Paste as plain text in the surrounding formatting (F2).
+    pub fn paste_plain(&mut self, text: &str) {
+        if self.read_mode || text.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let marks = self.doc.paras[at.para].marks_at(at.offset);
+        let end = self.doc.insert_text(at, text, &marks);
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
+    /// The range a mark command acts on: the selection, or the word at the
+    /// cursor when nothing is selected.
+    fn target_range(&self) -> (Pos, Pos) {
+        if self.sel.is_empty() {
+            self.doc.word_at(self.sel.head)
+        } else {
+            (self.sel.from(), self.sel.to())
+        }
+    }
+
+    /// Toggle a mark over the selection (or word). `has` tests for it, `set`
+    /// turns it on or off.
+    pub fn toggle_mark(&mut self, has: impl Fn(&Marks) -> bool, set: impl Fn(&mut Marks, bool)) {
+        if self.read_mode {
+            return;
+        }
+        if self.sel.is_empty() {
+            // No selection: affects what's typed next.
+            let mut m = self.typing_marks.clone().unwrap_or_else(|| {
+                let h = self.sel.head;
+                self.doc.paras[h.para].marks_at(h.offset)
+            });
+            let on = !has(&m);
+            set(&mut m, on);
+            self.typing_marks = Some(m);
+            return;
+        }
+        let (a, b) = self.target_range();
+        let on = !self.doc.all_marks(a, b, &has);
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(a, b, |m| set(m, on));
+    }
+
+    /// Apply a named evidence style (F8 cite / F9 underline / F10 emphasis)
+    /// to the selection or the word at the cursor.
+    pub fn toggle_evidence(&mut self, e: Evidence) {
+        if self.read_mode {
+            return;
+        }
+        let (a, b) = self.target_range();
+        if a == b {
+            return;
+        }
+        let on = !self.doc.all_marks(a, b, |m| {
+            m.evidence == Some(e) || (e == Evidence::Underline && m.underline_direct)
+        });
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(a, b, |m| {
+            if e == Evidence::Underline {
+                m.underline_direct = false;
+            }
+            m.evidence = if on { Some(e) } else { None };
+        });
+    }
+
+    pub fn toggle_highlight(&mut self, color: &str) {
+        if self.read_mode {
+            return;
+        }
+        let (a, b) = self.target_range();
+        if a == b {
+            return;
+        }
+        let on = !self.doc.all_marks(a, b, |m| m.highlight.as_deref() == Some(color));
+        self.checkpoint(EditKind::Other);
+        let c = color.to_string();
+        self.doc.apply_marks(a, b, |m| m.highlight = if on { Some(c.clone()) } else { None });
+    }
+
+    /// F12: clear formatting (keeps highlighting unless `strip_highlight`).
+    pub fn clear_formatting(&mut self, strip_highlight: bool) {
+        if self.read_mode {
+            return;
+        }
+        let (a, b) = if self.sel.is_empty() {
+            let p = self.sel.head.para;
+            (Pos::new(p, 0), Pos::new(p, self.doc.paras[p].len()))
+        } else {
+            (self.sel.from(), self.sel.to())
+        };
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(a, b, |m| clear_marks(m, !strip_highlight));
+        if self.sel.is_empty() {
+            self.doc.set_kind(a, b, Kind::Normal);
+        }
+    }
+
+    /// F4–F7 and friends: set paragraph kind; pressing it again on a
+    /// paragraph that already has that kind turns it back into Normal.
+    pub fn set_kind(&mut self, kind: Kind) {
+        if self.read_mode {
+            return;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let all = (a.para..=b.para).all(|i| self.doc.paras[i].kind == kind);
+        self.checkpoint(EditKind::Other);
+        self.doc.set_kind(a, b, if all { Kind::Normal } else { kind });
+    }
+
+    /// F3 condense: join the selected paragraphs (or the current card's
+    /// body) into one paragraph.
+    pub fn condense(&mut self) {
+        if self.read_mode {
+            return;
+        }
+        let (a, b) = if self.sel.from().para != self.sel.to().para {
+            (self.sel.from().para, self.sel.to().para)
+        } else {
+            // Whole card body around the cursor.
+            let h = self.sel.head.para;
+            let mut start = h;
+            while start > 0 && self.doc.paras[start].kind == Kind::Normal {
+                start -= 1;
+            }
+            if self.doc.paras[start].kind != Kind::Normal {
+                start += 1;
+            }
+            // Skip the cite paragraph.
+            while start < self.doc.paras.len() && self.doc.paras[start].has_cite() {
+                start += 1;
+            }
+            let mut end = start;
+            while end + 1 < self.doc.paras.len() && self.doc.paras[end + 1].kind == Kind::Normal {
+                end += 1;
+            }
+            if start >= self.doc.paras.len() || start > end {
+                return;
+            }
+            (start, end)
+        };
+        if a >= b {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let mut i = a;
+        let mut last = b;
+        while i < last {
+            if self.doc.paras[i].kind == Kind::Raw || self.doc.paras[i + 1].kind == Kind::Raw {
+                i += 1;
+                continue;
+            }
+            let len = self.doc.paras[i].len();
+            let marks = self.doc.paras[i].marks_at(len);
+            let needs_space = !self.doc.paras[i].text().ends_with(' ') && !self.doc.paras[i + 1].is_empty();
+            self.doc.delete(Pos::new(i, len), Pos::new(i + 1, 0));
+            if needs_space {
+                self.doc.insert_text(Pos::new(i, len), " ", &Marks { highlight: None, ..marks });
+            }
+            last -= 1;
+        }
+        self.sel = Selection::caret(Pos::new(a, 0));
+        self.moved();
+    }
+
+    pub fn indent(&mut self, out: bool) {
+        if self.read_mode {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        for i in self.sel.from().para..=self.sel.to().para {
+            let p = &mut self.doc.paras[i];
+            p.indent = if out { p.indent.saturating_sub(720) } else { (p.indent + 720).min(720 * 8) };
+            p.touch();
+        }
+    }
+
+    /// Move the cursor to a paragraph and scroll it into view.
+    pub fn jump_to(&mut self, para: usize) {
+        let para = para.min(self.doc.paras.len() - 1);
+        self.sel = Selection::caret(Pos::new(para, 0));
+        self.scroll_to_para = Some(para);
+        self.request_focus = true;
+    }
+
+    /// The heading the cursor is under, for "send to speech" and the outline.
+    pub fn current_heading(&self) -> Option<usize> {
+        let mut i = self.sel.head.para;
+        loop {
+            if self.doc.paras[i].kind.outline_level().is_some() {
+                return Some(i);
+            }
+            if i == 0 {
+                return None;
+            }
+            i -= 1;
+        }
+    }
+
+    /// Paragraphs of the card or section at the cursor (or the selection).
+    pub fn current_unit(&self) -> Vec<Para> {
+        if !self.sel.is_empty() {
+            return self.doc.slice(self.sel.from(), self.sel.to());
+        }
+        match self.current_heading() {
+            Some(h) => self.doc.section_range(h).map(|i| self.doc.paras[i].clone()).collect(),
+            None => vec![],
+        }
+    }
+
+    /// Insert whole paragraphs after the cursor's paragraph (send to speech).
+    pub fn append_paras(&mut self, paras: &[Para]) {
+        if paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = self.sel.head.para;
+        // An empty trailing paragraph is replaced instead of left behind.
+        let replace = self.doc.paras[at].is_empty() && self.doc.paras[at].kind == Kind::Normal;
+        let mut items: Vec<Para> = paras.to_vec();
+        for p in &mut items {
+            if p.kind.is_heading() {
+                p.id = Some(cardmirror_core::new_heading_id());
+            }
+            p.touch();
+        }
+        let n = items.len();
+        let insert_at = if replace { at } else { at + 1 };
+        if replace {
+            self.doc.paras.remove(at);
+        }
+        for (k, p) in items.into_iter().enumerate() {
+            self.doc.paras.insert(insert_at + k, p);
+        }
+        let last = insert_at + n - 1;
+        self.sel = Selection::caret(Pos::new(last, self.doc.paras[last].len()));
+        self.scroll_to_cursor = true;
+    }
+
+    /// Move a heading's whole section before paragraph `to` (outline drag).
+    pub fn move_section(&mut self, from: usize, to: usize) {
+        let r = self.doc.section_range(from);
+        if to >= r.start && to <= r.end {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let block: Vec<Para> = self.doc.paras.drain(r.clone()).collect();
+        let dest = if to > r.start { to - block.len() } else { to };
+        let n = block.len();
+        for (k, p) in block.into_iter().enumerate() {
+            self.doc.paras.insert(dest + k, p);
+        }
+        let _ = n;
+        self.doc.ensure_nonempty();
+        self.jump_to(dest);
+    }
+
+    pub fn set_find(&mut self, needle: &str) {
+        self.find_matches = self.doc.find_all(needle);
+        self.find_current = if self.find_matches.is_empty() {
+            None
+        } else {
+            let h = self.sel.head;
+            Some(self.find_matches.iter().position(|(a, _)| *a >= h).unwrap_or(0))
+        };
+        self.select_current_match();
+    }
+
+    pub fn find_step(&mut self, back: bool) {
+        if self.find_matches.is_empty() {
+            return;
+        }
+        let n = self.find_matches.len();
+        let i = self.find_current.unwrap_or(0);
+        self.find_current = Some(if back { (i + n - 1) % n } else { (i + 1) % n });
+        self.select_current_match();
+    }
+
+    fn select_current_match(&mut self) {
+        if let Some(i) = self.find_current {
+            let (a, b) = self.find_matches[i];
+            self.sel = Selection { anchor: a, head: b };
+            self.scroll_to_cursor = true;
+        }
+    }
+
+    pub fn replace_current(&mut self, with: &str, needle: &str) {
+        if self.find_current.is_some() && !self.sel.is_empty() {
+            self.insert_text(with);
+            self.set_find(needle);
+        }
+    }
+
+    pub fn replace_all(&mut self, needle: &str, with: &str) -> usize {
+        let matches = self.doc.find_all(needle);
+        if matches.is_empty() || self.read_mode {
+            return 0;
+        }
+        self.checkpoint(EditKind::Other);
+        for (a, b) in matches.iter().rev() {
+            let marks = self.doc.paras[a.para].marks_at(a.offset + 1);
+            self.doc.delete(*a, *b);
+            self.doc.insert_text(*a, with, &marks);
+        }
+        self.sel = Selection::caret(self.doc.clamp(self.sel.head));
+        matches.len()
+    }
+
+    fn moved(&mut self) {
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+    }
+
+    fn prev_pos(&self, p: Pos) -> Pos {
+        if p.offset > 0 {
+            Pos::new(p.para, p.offset - 1)
+        } else if p.para > 0 {
+            Pos::new(p.para - 1, self.doc.paras[p.para - 1].len())
+        } else {
+            p
+        }
+    }
+
+    fn next_pos(&self, p: Pos) -> Pos {
+        if p.offset < self.doc.paras[p.para].len() {
+            Pos::new(p.para, p.offset + 1)
+        } else if p.para + 1 < self.doc.paras.len() {
+            Pos::new(p.para + 1, 0)
+        } else {
+            p
+        }
+    }
+
+    // ---------- layout ----------
+
+    fn ensure_layouts(&mut self, ui: &Ui, display: &Display, wrap: f32) {
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            wrap.to_bits().hash(&mut h);
+            format!("{display:?}").hash(&mut h);
+            self.read_mode.hash(&mut h);
+            h.finish()
+        };
+        self.layouts.resize_with(self.doc.paras.len(), || None);
+        self.layouts.truncate(self.doc.paras.len());
+        self.tops.clear();
+        let mut y = 0.0;
+        for (i, p) in self.doc.paras.iter().enumerate() {
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key);
+            if !fresh {
+                let w = (wrap - indent_px(p, display)).max(80.0);
+                let job = display.layout_job(p, w, self.read_mode);
+                let galley = ui.fonts(|f| f.layout_job(job));
+                let above = if i == 0 { 0.0 } else { display.space_above(p.kind) };
+                let pad = match p.kind {
+                    Kind::Pocket => 12.0 * display.zoom,
+                    Kind::Raw => 12.0 * display.zoom,
+                    Kind::Hat => 4.0 * display.zoom,
+                    _ => 0.0,
+                };
+                let height = above + galley.size().y + pad;
+                self.layouts[i] = Some(Layout { rev: p.rev, key, galley, above, height });
+            }
+            self.tops.push(y);
+            y += self.layouts[i].as_ref().unwrap().height;
+        }
+        self.tops.push(y);
+    }
+
+    fn para_at_y(&self, y: f32) -> usize {
+        let n = self.doc.paras.len();
+        match self.tops[..n].binary_search_by(|t| t.partial_cmp(&y).unwrap()) {
+            Ok(i) => i,
+            Err(i) => i.saturating_sub(1),
+        }
+        .min(n - 1)
+    }
+
+    /// Text origin of paragraph `i`, in content coordinates.
+    fn text_origin(&self, i: usize, display: &Display) -> Pos2 {
+        let l = self.layouts[i].as_ref().unwrap();
+        let pad_top = match self.doc.paras[i].kind {
+            Kind::Pocket | Kind::Raw => 6.0 * display.zoom,
+            _ => 0.0,
+        };
+        // Centered / right-aligned galleys are laid out around x = 0 / x = wrap.
+        let ind = indent_px(&self.doc.paras[i], display);
+        let shift = match l.galley.job.halign {
+            egui::Align::Center => (self.wrap - ind) / 2.0,
+            egui::Align::Max => self.wrap - ind,
+            _ => 0.0,
+        };
+        Pos2::new(self.text_left + ind + shift, self.tops[i] + l.above + pad_top)
+    }
+
+    fn pos_from_point(&self, pt: Pos2, display: &Display) -> Pos {
+        let i = self.para_at_y(pt.y);
+        let o = self.text_origin(i, display);
+        if self.doc.paras[i].kind == Kind::Raw {
+            return Pos::new(i, 0);
+        }
+        let g = &self.layouts[i].as_ref().unwrap().galley;
+        let c = g.cursor_from_pos(pt - o);
+        Pos::new(i, c.index.min(self.doc.paras[i].len()))
+    }
+
+    /// Cursor rectangle in content coordinates.
+    fn cursor_rect(&self, p: Pos, display: &Display) -> Rect {
+        let o = self.text_origin(p.para, display);
+        let l = self.layouts[p.para].as_ref().unwrap();
+        if self.doc.paras[p.para].kind == Kind::Raw {
+            return Rect::from_min_size(o, Vec2::new(1.0, l.galley.size().y));
+        }
+        l.galley.pos_from_cursor(CCursor::new(p.offset)).translate(o.to_vec2())
+    }
+
+    // ---------- the widget ----------
+
+    pub fn ui(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
+        let pal = display.palette();
+        let avail = ui.available_width();
+        let page_w = (display.page_width * display.zoom).min(avail - 32.0).max(200.0);
+        let wrap = page_w;
+        self.wrap = wrap;
+        self.ensure_layouts(ui, display, wrap);
+        let total_h = *self.tops.last().unwrap_or(&0.0) + 200.0;
+
+        let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]);
+        if let Some(p) = self.scroll_to_para.take() {
+            if p < self.tops.len() {
+                scroll = scroll.vertical_scroll_offset((self.tops[p] - 8.0).max(0.0));
+            }
+        }
+
+        scroll.show_viewport(ui, |ui, viewport| {
+            self.viewport_h = viewport.height();
+            let (_, rect) = ui.allocate_space(Vec2::new(avail, total_h));
+            // One widget id for clicks and keyboard focus, so a click focuses it.
+            let resp = ui.interact(rect, self.id, Sense::click_and_drag());
+            let origin = rect.min;
+            self.text_left = ((avail - page_w) / 2.0).max(16.0);
+            let painter = ui.painter_at(ui.clip_rect());
+
+            let has_focus = ui.memory(|m| m.has_focus(self.id));
+            if resp.clicked() || resp.drag_started() || self.request_focus {
+                ui.memory_mut(|m| m.request_focus(self.id));
+                self.request_focus = false;
+            }
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    self.id,
+                    EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false },
+                )
+            });
+
+            // ---- mouse ----
+            if let Some(pointer) = resp.interact_pointer_pos() {
+                let local = (pointer - origin).to_pos2();
+                let p = self.pos_from_point(local, display);
+                let shift = ui.input(|i| i.modifiers.shift);
+                if resp.drag_started() || resp.clicked() {
+                    let now = Instant::now();
+                    let count = match self.last_click {
+                        Some((t, lp, c)) if now - t < Duration::from_millis(450) && lp.para == p.para => c % 3 + 1,
+                        _ => 1,
+                    };
+                    if resp.drag_started() || count == 1 {
+                        if shift {
+                            self.sel.head = p;
+                        } else {
+                            self.sel = Selection::caret(p);
+                        }
+                    }
+                    if resp.clicked() || resp.drag_started() {
+                        self.last_click = Some((now, p, if resp.drag_started() { 1 } else { count }));
+                    }
+                    if resp.clicked() && count == 2 {
+                        let (a, b) = self.doc.word_at(p);
+                        self.sel = Selection { anchor: a, head: b };
+                    } else if resp.clicked() && count == 3 {
+                        self.sel = Selection { anchor: Pos::new(p.para, 0), head: Pos::new(p.para, self.doc.paras[p.para].len()) };
+                    }
+                    self.typing_marks = None;
+                    self.goal_x = None;
+                } else if resp.dragged() {
+                    self.sel.head = p;
+                    // Auto-scroll while dragging near the edges.
+                    if pointer.y < viewport.min.y + origin.y + 20.0 || pointer.y > ui.clip_rect().max.y - 20.0 {
+                        ui.scroll_to_rect(Rect::from_center_size(pointer, Vec2::splat(40.0)), None);
+                    }
+                }
+                // Ctrl/Cmd-click follows links.
+                if resp.clicked() && ui.input(|i| i.modifiers.command) {
+                    if let Some(href) = self.link_at(p) {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(href));
+                    }
+                }
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+            }
+
+            // ---- keyboard ----
+            if has_focus {
+                self.handle_keys(ui, display, clipboard);
+            }
+
+            // Layout may be stale after edits; refresh before painting.
+            self.ensure_layouts(ui, display, wrap);
+
+            // ---- paint ----
+            let vis_top = viewport.min.y;
+            let vis_bot = viewport.max.y;
+            let first = self.para_at_y(vis_top);
+            self.top_para = first;
+            let (sf, st) = (self.sel.from(), self.sel.to());
+            let mut i = first;
+            while i < self.doc.paras.len() && self.tops[i] <= vis_bot {
+                let p = &self.doc.paras[i];
+                let l = self.layouts[i].as_ref().unwrap();
+                let o = origin + self.text_origin(i, display).to_vec2();
+                let g = l.galley.clone();
+                // Decorations.
+                match p.kind {
+                    Kind::Pocket => {
+                        let r = Rect::from_min_size(
+                            Pos2::new(origin.x + self.text_left - 6.0, o.y - 6.0 * display.zoom),
+                            Vec2::new(page_w + 12.0, g.size().y + 12.0 * display.zoom),
+                        );
+                        painter.rect_stroke(r, 0.0, Stroke::new(2.5 * display.zoom, pal.border), egui::StrokeKind::Inside);
+                    }
+                    Kind::Hat => {
+                        let y = o.y + g.size().y + 1.0;
+                        let x0 = origin.x + self.text_left + page_w * 0.2;
+                        let x1 = origin.x + self.text_left + page_w * 0.8;
+                        painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, pal.border));
+                        painter.line_segment([Pos2::new(x0, y + 3.0), Pos2::new(x1, y + 3.0)], Stroke::new(1.0_f32, pal.border));
+                    }
+                    Kind::Raw => {
+                        let r = Rect::from_min_size(
+                            Pos2::new(origin.x + self.text_left - 6.0, o.y - 6.0 * display.zoom),
+                            Vec2::new(page_w + 12.0, g.size().y + 12.0 * display.zoom),
+                        );
+                        painter.rect_filled(r, 4.0, pal.raw_bg);
+                    }
+                    Kind::Analytic => {
+                        let r = Rect::from_min_size(Pos2::new(o.x - 8.0, o.y), Vec2::new(3.0, g.size().y));
+                        painter.rect_filled(r, 1.0, pal.muted);
+                    }
+                    _ => {}
+                }
+                // Find matches.
+                for (k, (a, b)) in self.find_matches.iter().enumerate() {
+                    if a.para == i {
+                        let c = if Some(k) == self.find_current { pal.find_current } else { pal.find };
+                        for r in range_rects(&g, a.offset, b.offset) {
+                            painter.rect_filled(r.translate(o.to_vec2()), 2.0, c);
+                        }
+                    }
+                }
+                painter.galley(o, g.clone(), pal.text);
+                // Selection.
+                if !self.sel.is_empty() && i >= sf.para && i <= st.para {
+                    let a = if i == sf.para { sf.offset } else { 0 };
+                    let b = if i == st.para { st.offset } else { p.len() };
+                    let mut rects = range_rects(&g, a, b);
+                    if p.kind == Kind::Raw || (rects.is_empty() && i != st.para) {
+                        rects = vec![Rect::from_min_size(Pos2::ZERO, Vec2::new(g.size().x.max(6.0), g.size().y))];
+                    } else if i != st.para {
+                        // Show the paragraph break as selected.
+                        if let Some(last) = g.rows.last() {
+                            rects.push(Rect::from_min_size(
+                                Pos2::new(last.pos.x + last.size.x, last.pos.y),
+                                Vec2::new(6.0 * display.zoom, last.size.y),
+                            ));
+                        }
+                    }
+                    for r in rects {
+                        painter.rect_filled(r.translate(o.to_vec2()), 0.0, pal.selection);
+                    }
+                }
+                i += 1;
+            }
+            // Cursor.
+            if has_focus && !self.read_mode {
+                let blink = (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
+                let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2());
+                if blink {
+                    painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.5_f32, pal.cursor));
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+                // IME candidate window placement.
+                ui.ctx().output_mut(|o| {
+                    o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: r });
+                });
+            }
+
+            if self.scroll_to_cursor {
+                self.scroll_to_cursor = false;
+                let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2()).expand(24.0);
+                ui.scroll_to_rect(r, None);
+            }
+        });
+    }
+
+    fn link_at(&self, p: Pos) -> Option<String> {
+        let mut pos = 0;
+        for r in &self.doc.paras[p.para].runs {
+            let n = r.text.chars().count();
+            if p.offset >= pos && p.offset < pos + n {
+                return r.marks.link.clone();
+            }
+            pos += n;
+        }
+        None
+    }
+
+    fn handle_keys(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
+        let events = ui.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                Event::Text(t) => {
+                    if !t.chars().all(|c| c.is_control()) {
+                        self.insert_text(&t);
+                    }
+                }
+                Event::Ime(egui::ImeEvent::Commit(t)) => self.insert_text(&t),
+                Event::Copy => {
+                    if let Some(c) = self.copy() {
+                        ui.ctx().copy_text(c.text.clone());
+                        *clipboard = c;
+                    }
+                }
+                Event::Cut => {
+                    if let Some(c) = self.cut() {
+                        ui.ctx().copy_text(c.text.clone());
+                        *clipboard = c;
+                    }
+                }
+                Event::Paste(t) => {
+                    let rich = clipboard.clone();
+                    self.paste(&t, Some(&rich));
+                }
+                Event::Key { key, pressed: true, modifiers, .. } => self.key(key, modifiers, ui, display),
+                _ => {}
+            }
+        }
+    }
+
+    fn key(&mut self, key: Key, m: Modifiers, ui: &Ui, display: &Display) {
+        let extend = m.shift;
+        let word = m.command || m.alt;
+        let set_head = |s: &mut Self, p: Pos| {
+            if extend {
+                s.sel.head = p;
+            } else {
+                s.sel = Selection::caret(p);
+            }
+            s.typing_marks = None;
+            s.scroll_to_cursor = true;
+        };
+        match key {
+            Key::ArrowLeft => {
+                let p = if !extend && !self.sel.is_empty() {
+                    self.sel.from()
+                } else if word {
+                    self.doc.word_left(self.sel.head)
+                } else {
+                    self.prev_pos(self.sel.head)
+                };
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::ArrowRight => {
+                let p = if !extend && !self.sel.is_empty() {
+                    self.sel.to()
+                } else if word {
+                    self.doc.word_right(self.sel.head)
+                } else {
+                    self.next_pos(self.sel.head)
+                };
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::ArrowUp | Key::ArrowDown => {
+                if m.command && m.shift {
+                    return;
+                }
+                let p = self.vertical(self.sel.head, key == Key::ArrowDown, display);
+                set_head(self, p);
+            }
+            Key::PageUp | Key::PageDown => {
+                let rows = (self.viewport_h / display.px(display.body_pt * 1.3)).max(3.0) as usize;
+                let mut p = self.sel.head;
+                for _ in 0..rows {
+                    p = self.vertical(p, key == Key::PageDown, display);
+                }
+                set_head(self, p);
+            }
+            Key::Home => {
+                let p = if m.command { self.doc.start() } else { self.row_edge(self.sel.head, false) };
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::End => {
+                let p = if m.command { self.doc.end() } else { self.row_edge(self.sel.head, true) };
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::Backspace => self.backspace(word),
+            Key::Delete => self.delete_forward(word),
+            Key::Enter => self.enter(m.shift),
+            Key::Tab => self.indent(m.shift),
+            Key::Escape => {
+                self.find_matches.clear();
+                self.find_current = None;
+            }
+            Key::A if m.command => self.select_all(),
+            Key::Z if m.command && m.shift => self.redo(),
+            Key::Z if m.command => self.undo(),
+            Key::Y if m.command => self.redo(),
+            Key::B if m.command => {
+                let structural = self.doc.paras[self.sel.head.para].kind.bold_by_default();
+                if structural {
+                    self.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
+                } else {
+                    self.toggle_mark(|m| m.bold, |m, on| m.bold = on);
+                }
+            }
+            Key::I if m.command => self.toggle_mark(|m| m.italic, |m, on| m.italic = on),
+            Key::U if m.command => self.toggle_evidence(Evidence::Underline),
+            Key::F3 => self.condense(),
+            Key::F4 => self.set_kind(Kind::Pocket),
+            Key::F5 => self.set_kind(Kind::Hat),
+            Key::F6 => self.set_kind(Kind::Block),
+            Key::F7 if m.command => self.set_kind(Kind::Analytic),
+            Key::F7 => self.set_kind(Kind::Tag),
+            Key::F8 => self.toggle_evidence(Evidence::Cite),
+            Key::F9 => self.toggle_evidence(Evidence::Underline),
+            Key::F10 => self.toggle_evidence(Evidence::Emphasis),
+            Key::F11 => {
+                let c = display.highlight.clone();
+                self.toggle_highlight(&c);
+            }
+            Key::F12 => self.clear_formatting(m.shift),
+            _ => {}
+        }
+        let _ = ui;
+    }
+
+    fn vertical(&mut self, p: Pos, down: bool, display: &Display) -> Pos {
+        let g = self.layouts[p.para].as_ref().unwrap().galley.clone();
+        let o = self.text_origin(p.para, display);
+        let cur = CCursor::new(p.offset);
+        let gx = self.goal_x.map(|x| x - o.x);
+        let (c, hx) = if down { g.cursor_down_one_row(&cur, gx) } else { g.cursor_up_one_row(&cur, gx) };
+        let x_abs = hx.map(|x| x + o.x).unwrap_or_else(|| g.pos_from_cursor(cur).min.x + o.x);
+        self.goal_x = Some(x_abs);
+        let rowi = g.layout_from_cursor(cur).row;
+        let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
+        if !at_edge || self.doc.paras[p.para].kind == Kind::Raw && false {
+            return Pos::new(p.para, c.index);
+        }
+        let np = if down { p.para + 1 } else { p.para.wrapping_sub(1) };
+        if np >= self.doc.paras.len() {
+            return if down { self.doc.end() } else { self.doc.start() };
+        }
+        let ng = self.layouts[np].as_ref().unwrap().galley.clone();
+        let no = self.text_origin(np, display);
+        let row = if down { 0 } else { ng.rows.len().saturating_sub(1) };
+        let y = ng.rows.get(row).map(|r| r.rect().center().y).unwrap_or(0.0);
+        let c = ng.cursor_from_pos(Vec2::new(x_abs - no.x, y));
+        Pos::new(np, c.index.min(self.doc.paras[np].len()))
+    }
+
+    fn row_edge(&self, p: Pos, end: bool) -> Pos {
+        let g = &self.layouts[p.para].as_ref().unwrap().galley;
+        let c = CCursor::new(p.offset);
+        let e = if end { g.cursor_end_of_row(&c) } else { g.cursor_begin_of_row(&c) };
+        Pos::new(p.para, e.index.min(self.doc.paras[p.para].len()))
+    }
+}
+
+fn indent_px(p: &Para, display: &Display) -> f32 {
+    p.indent as f32 / 15.0 * display.zoom
+}
+
+/// Rectangles covering chars `[a, b)` of a galley, one per row.
+fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
+    let mut out = Vec::new();
+    if a >= b {
+        return out;
+    }
+    let mut start = 0;
+    for row in &g.rows {
+        let n = row.char_count_excluding_newline();
+        let end = start + n;
+        let lo = a.max(start);
+        let hi = b.min(end);
+        if lo < hi || (lo == hi && a <= start && b > end) {
+            let x0 = row.pos.x + row.x_offset(lo - start);
+            let x1 = row.pos.x + row.x_offset(hi - start);
+            out.push(Rect::from_min_max(Pos2::new(x0, row.pos.y), Pos2::new(x1.max(x0 + 1.0), row.pos.y + row.size.y)));
+        }
+        start = end + row.char_count_including_newline() - n;
+    }
+    out
+}

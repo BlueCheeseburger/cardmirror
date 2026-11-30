@@ -1,0 +1,848 @@
+//! Application shell: tabs, ribbon, outline, find bar, status bar, file
+//! dialogs, settings.
+
+use std::path::{Path, PathBuf};
+
+use cardmirror_core::{export_docx, import_docx, parse_native, serialize_native, Doc, Evidence, ExportOptions, Kind};
+use eframe::egui::{self, Color32, Id, Key, KeyboardShortcut, Modifiers, RichText};
+use serde::{Deserialize, Serialize};
+
+use crate::display::{Display, HIGHLIGHTS};
+use crate::editor::{Editor, RichClipboard};
+use crate::fonts;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Docx,
+    Cmir,
+}
+
+impl Format {
+    fn of(path: &Path) -> Format {
+        match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("cmir") => Format::Cmir,
+            _ => Format::Docx,
+        }
+    }
+}
+
+pub struct Tab {
+    pub editor: Editor,
+    pub path: Option<PathBuf>,
+    pub format: Format,
+    /// `.cmir` comment threads, written back untouched.
+    pub threads: Option<serde_json::Value>,
+    pub title: String,
+}
+
+impl Tab {
+    fn label(&self) -> String {
+        format!("{}{}", self.title, if self.editor.dirty { " •" } else { "" })
+    }
+}
+
+/// Settings persisted between runs.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub display: Display,
+    pub recent: Vec<PathBuf>,
+    pub outline_max_level: u8,
+    pub show_outline: bool,
+    pub strip_highlight_on_clear: bool,
+    pub export_font: String,
+}
+
+pub struct App {
+    tabs: Vec<Tab>,
+    active: usize,
+    speech: Option<usize>,
+    settings: Settings,
+    clipboard: RichClipboard,
+    find_open: bool,
+    find_text: String,
+    replace_text: String,
+    focus_find: bool,
+    status: Option<(String, f64)>,
+    show_settings: bool,
+    font_family: Option<String>,
+    next_id: u64,
+    confirm_close: Option<CloseRequest>,
+    allow_close: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CloseRequest {
+    Tab(usize),
+    Window,
+}
+
+const SETTINGS_KEY: &str = "cardmirror-settings";
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> Self {
+        let mut settings: Settings =
+            cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_else(|| Settings {
+                outline_max_level: 4,
+                show_outline: true,
+                export_font: "Calibri".into(),
+                ..Default::default()
+            });
+        if settings.outline_max_level == 0 {
+            settings.outline_max_level = 4;
+        }
+        if settings.export_font.is_empty() {
+            settings.export_font = "Calibri".into();
+        }
+        let loaded = fonts::load(settings.display.font.as_deref());
+        cc.egui_ctx.set_fonts(loaded.defs);
+        apply_theme(&cc.egui_ctx, settings.display.dark);
+
+        let mut app = App {
+            tabs: Vec::new(),
+            active: 0,
+            speech: None,
+            settings,
+            clipboard: RichClipboard::default(),
+            find_open: false,
+            find_text: String::new(),
+            replace_text: String::new(),
+            focus_find: false,
+            status: None,
+            show_settings: false,
+            font_family: loaded.family,
+            next_id: 0,
+            confirm_close: None,
+            allow_close: false,
+        };
+        for f in files {
+            app.open_path(&f);
+        }
+        if app.tabs.is_empty() {
+            app.new_tab();
+        }
+        app
+    }
+
+    fn fresh_id(&mut self) -> Id {
+        self.next_id += 1;
+        Id::new(("editor", self.next_id))
+    }
+
+    fn new_tab(&mut self) {
+        let id = self.fresh_id();
+        let n = self.tabs.len() + 1;
+        self.tabs.push(Tab {
+            editor: Editor::new(Doc::default(), id),
+            path: None,
+            format: Format::Docx,
+            threads: None,
+            title: format!("Untitled {n}"),
+        });
+        self.active = self.tabs.len() - 1;
+    }
+
+    fn say(&mut self, msg: impl Into<String>, ctx: &egui::Context) {
+        self.status = Some((msg.into(), ctx.input(|i| i.time) + 6.0));
+    }
+
+    fn open_path(&mut self, path: &Path) {
+        if let Some(i) = self.tabs.iter().position(|t| t.path.as_deref() == Some(path)) {
+            self.active = i;
+            return;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                return;
+            }
+        };
+        let format = Format::of(path);
+        let (doc, threads, notice) = match format {
+            Format::Cmir => match parse_native(&bytes) {
+                Ok(f) => {
+                    let mut notes = Vec::new();
+                    if !f.report.skipped.is_empty() {
+                        notes.push(format!("not shown yet: {}", f.report.skipped.join(", ")));
+                    }
+                    if f.report.threads > 0 {
+                        notes.push(format!("{} comment thread(s) kept but not shown", f.report.threads));
+                    }
+                    (f.doc, f.threads, notes.join("; "))
+                }
+                Err(e) => {
+                    self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                    return;
+                }
+            },
+            Format::Docx => match import_docx(&bytes) {
+                Ok((doc, r)) => {
+                    let mut notes = Vec::new();
+                    if r.images_dropped > 0 {
+                        notes.push(format!("{} image(s) not imported", r.images_dropped));
+                    }
+                    if r.comments_dropped > 0 {
+                        notes.push(format!("{} comment(s) not imported", r.comments_dropped));
+                    }
+                    if r.tables_flattened > 0 {
+                        notes.push(format!("{} table(s) with links turned into paragraphs", r.tables_flattened));
+                    }
+                    (doc, None, notes.join("; "))
+                }
+                Err(e) => {
+                    self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                    return;
+                }
+            },
+        };
+        // Replace a pristine untitled tab instead of stacking a new one.
+        let reuse = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && !self.tabs[0].editor.dirty
+            && self.tabs[0].editor.doc.plain_text().is_empty();
+        let id = self.fresh_id();
+        let tab = Tab {
+            editor: Editor::new(doc, id),
+            path: Some(path.to_path_buf()),
+            format,
+            threads,
+            title: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        };
+        if reuse {
+            self.tabs[0] = tab;
+            self.active = 0;
+        } else {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        }
+        self.settings.recent.retain(|p| p != path);
+        self.settings.recent.insert(0, path.to_path_buf());
+        self.settings.recent.truncate(12);
+        self.status = if notice.is_empty() {
+            None
+        } else {
+            Some((format!("Opened with notes: {notice}"), f64::MAX))
+        };
+    }
+
+    fn open_dialog(&mut self) {
+        let mut d = rfd::FileDialog::new().add_filter("Documents", &["docx", "cmir"]).add_filter("Word", &["docx"]).add_filter("CardMirror", &["cmir"]);
+        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.as_ref()).and_then(|p| p.parent()) {
+            d = d.set_directory(dir);
+        }
+        if let Some(files) = d.pick_files() {
+            for f in files {
+                self.open_path(&f);
+            }
+        }
+    }
+
+    fn save(&mut self, idx: usize, save_as: bool, ctx: &egui::Context) -> bool {
+        let tab = &self.tabs[idx];
+        let path = match (&tab.path, save_as) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let stem = tab.title.trim_end_matches(".docx").trim_end_matches(".cmir").to_string();
+                let mut d = rfd::FileDialog::new()
+                    .add_filter("Word document", &["docx"])
+                    .add_filter("CardMirror document", &["cmir"])
+                    .set_file_name(format!("{stem}.docx"));
+                if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()) {
+                    d = d.set_directory(dir);
+                }
+                match d.save_file() {
+                    Some(p) => {
+                        if p.extension().is_none() {
+                            p.with_extension("docx")
+                        } else {
+                            p
+                        }
+                    }
+                    None => return false,
+                }
+            }
+        };
+        let format = Format::of(&path);
+        let tab = &mut self.tabs[idx];
+        let bytes = match format {
+            Format::Docx => export_docx(&tab.editor.doc, &ExportOptions { default_font: self.settings.export_font.clone() }),
+            Format::Cmir => {
+                if tab.editor.doc.doc_id.is_none() {
+                    tab.editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
+                }
+                serialize_native(&tab.editor.doc, tab.threads.as_ref(), APP_VERSION)
+            }
+        };
+        // Write to a temp file and rename, so a crash mid-save can't
+        // truncate the original.
+        let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("save")));
+        let res = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path));
+        match res {
+            Ok(()) => {
+                tab.path = Some(path.clone());
+                tab.format = format;
+                tab.title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                tab.editor.dirty = false;
+                let title = tab.title.clone();
+                self.settings.recent.retain(|p| p != &path);
+                self.settings.recent.insert(0, path);
+                self.say(format!("Saved {title}"), ctx);
+                true
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                self.status = Some((format!("Couldn't save: {e}"), f64::MAX));
+                false
+            }
+        }
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        self.tabs.remove(i);
+        self.speech = match self.speech {
+            Some(s) if s == i => None,
+            Some(s) if s > i => Some(s - 1),
+            s => s,
+        };
+        if self.tabs.is_empty() {
+            self.new_tab();
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+    }
+
+    fn request_close_tab(&mut self, i: usize) {
+        if self.tabs[i].editor.dirty {
+            self.confirm_close = Some(CloseRequest::Tab(i));
+        } else {
+            self.close_tab(i);
+        }
+    }
+
+    fn send_to_speech(&mut self, ctx: &egui::Context) {
+        let Some(s) = self.speech else {
+            self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
+            return;
+        };
+        if s == self.active {
+            self.say("This tab is the speech document.", ctx);
+            return;
+        }
+        let unit = self.tabs[self.active].editor.current_unit();
+        if unit.is_empty() {
+            self.say("Put the cursor in a card or section to send it.", ctx);
+            return;
+        }
+        let n = unit.len();
+        self.tabs[s].editor.append_paras(&unit);
+        let name = self.tabs[s].title.clone();
+        self.say(format!("Sent {n} paragraph(s) to {name}"), ctx);
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
+        let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
+            self.save(self.active, true, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::S))) {
+            self.save(self.active, false, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
+            self.open_dialog();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::N))) {
+            self.new_tab();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::W))) {
+            self.request_close_tab(self.active);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::F))) {
+            self.find_open = true;
+            self.focus_find = true;
+            let sel = self.tabs[self.active].editor.selected_text();
+            if !sel.is_empty() && !sel.contains('\n') {
+                self.find_text = sel;
+            }
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Plus)) || i.consume_shortcut(&cmd(Key::Equals))) {
+            self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Minus))) {
+            self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num0))) {
+            self.settings.display.zoom = 1.0;
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::Backtick))) {
+            self.send_to_speech(ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::R))) {
+            let e = &mut self.tabs[self.active].editor;
+            e.read_mode = !e.read_mode;
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab))) {
+            self.active = (self.active + 1) % self.tabs.len();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::F2))) {
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                if let Ok(t) = cb.get_text() {
+                    self.tabs[self.active].editor.paste_plain(&t);
+                }
+            }
+        }
+    }
+
+    fn ribbon(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.menu_button("File", |ui| {
+                if ui.button("New  (Ctrl+N)").clicked() {
+                    self.new_tab();
+                    ui.close();
+                }
+                if ui.button("Open…  (Ctrl+O)").clicked() {
+                    ui.close();
+                    self.open_dialog();
+                }
+                ui.menu_button("Open recent", |ui| {
+                    let recent = self.settings.recent.clone();
+                    if recent.is_empty() {
+                        ui.label("No recent files");
+                    }
+                    for p in recent {
+                        if ui.button(p.display().to_string()).clicked() {
+                            ui.close();
+                            self.open_path(&p);
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button("Save  (Ctrl+S)").clicked() {
+                    ui.close();
+                    self.save(self.active, false, ctx);
+                }
+                if ui.button("Save As…  (Ctrl+Shift+S)").clicked() {
+                    ui.close();
+                    self.save(self.active, true, ctx);
+                }
+                ui.separator();
+                if ui.button("Settings…").clicked() {
+                    self.show_settings = true;
+                    ui.close();
+                }
+                if ui.button("Close tab  (Ctrl+W)").clicked() {
+                    ui.close();
+                    self.request_close_tab(self.active);
+                }
+            });
+            ui.separator();
+            let e = &mut self.tabs[self.active].editor;
+            let b = |ui: &mut egui::Ui, label: &str, tip: &str| ui.button(label).on_hover_text(tip).clicked();
+            if b(ui, "Pocket", "F4") {
+                e.set_kind(Kind::Pocket);
+            }
+            if b(ui, "Hat", "F5") {
+                e.set_kind(Kind::Hat);
+            }
+            if b(ui, "Block", "F6") {
+                e.set_kind(Kind::Block);
+            }
+            if b(ui, "Tag", "F7") {
+                e.set_kind(Kind::Tag);
+            }
+            if b(ui, "Analytic", "Ctrl+F7") {
+                e.set_kind(Kind::Analytic);
+            }
+            ui.separator();
+            if b(ui, "Cite", "F8") {
+                e.toggle_evidence(Evidence::Cite);
+            }
+            if b(ui, "Underline", "F9") {
+                e.toggle_evidence(Evidence::Underline);
+            }
+            if b(ui, "Emphasis", "F10") {
+                e.toggle_evidence(Evidence::Emphasis);
+            }
+            let hl = self.settings.display.highlight.clone();
+            let swatch = crate::display::hex(cardmirror_core::docx_import::highlight_hex(&hl).unwrap_or("FFFF00")).unwrap_or(Color32::YELLOW);
+            if ui.button(RichText::new(" Highlight ").background_color(swatch).color(Color32::BLACK)).on_hover_text("F11").clicked() {
+                e.toggle_highlight(&hl);
+            }
+            egui::ComboBox::from_id_salt("hl-color").width(24.0).selected_text("").show_ui(ui, |ui| {
+                for c in HIGHLIGHTS {
+                    let col = crate::display::hex(cardmirror_core::docx_import::highlight_hex(c).unwrap()).unwrap();
+                    ui.selectable_value(&mut self.settings.display.highlight, c.to_string(), RichText::new(*c).background_color(col).color(if matches!(*c, "yellow" | "cyan" | "green" | "lightGray" | "magenta") { Color32::BLACK } else { Color32::WHITE }));
+                }
+            });
+            let e = &mut self.tabs[self.active].editor;
+            if b(ui, "Clear", "F12 (Shift+F12 also strips highlighting)") {
+                e.clear_formatting(self.settings.strip_highlight_on_clear);
+            }
+            if b(ui, "Condense", "F3: join paragraphs") {
+                e.condense();
+            }
+            ui.separator();
+            if b(ui, "Undo", "Ctrl+Z") {
+                e.undo();
+            }
+            if b(ui, "Redo", "Ctrl+Y") {
+                e.redo();
+            }
+            ui.separator();
+            if b(ui, "Send to speech", "` (backtick): copy the card or section at the cursor into the speech doc") {
+                self.send_to_speech(ctx);
+            }
+            let e = &mut self.tabs[self.active].editor;
+            let read = e.read_mode;
+            if ui.selectable_label(read, "Read mode").on_hover_text("Ctrl+Shift+R: lock editing and dim text that isn't highlighted").clicked() {
+                e.read_mode = !read;
+            }
+            if ui.selectable_label(self.settings.show_outline, "Outline").clicked() {
+                self.settings.show_outline = !self.settings.show_outline;
+            }
+            let dark = self.settings.display.dark;
+            if ui.selectable_label(dark, if dark { "Dark" } else { "Light" }).clicked() {
+                self.settings.display.dark = !dark;
+                apply_theme(ctx, !dark);
+            }
+        });
+    }
+
+    fn tab_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let mut close = None;
+            let mut make_speech = None;
+            for i in 0..self.tabs.len() {
+                let speech = self.speech == Some(i);
+                let mut label = self.tabs[i].label();
+                if speech {
+                    label = format!("Speech · {label}");
+                }
+                let r = ui.selectable_label(i == self.active, label);
+                if r.clicked() {
+                    self.active = i;
+                    self.tabs[i].editor.request_focus = true;
+                }
+                if r.middle_clicked() {
+                    close = Some(i);
+                }
+                r.context_menu(|ui| {
+                    if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
+                        make_speech = Some(i);
+                        ui.close();
+                    }
+                    if ui.button("Close").clicked() {
+                        close = Some(i);
+                        ui.close();
+                    }
+                });
+                if ui.small_button("×").on_hover_text("Close (Ctrl+W)").clicked() {
+                    close = Some(i);
+                }
+                ui.add_space(6.0);
+            }
+            if ui.button("+").on_hover_text("New document (Ctrl+N)").clicked() {
+                self.new_tab();
+            }
+            if let Some(i) = make_speech {
+                self.speech = if self.speech == Some(i) { None } else { Some(i) };
+            }
+            if let Some(i) = close {
+                self.request_close_tab(i);
+            }
+        });
+    }
+
+    fn outline(&mut self, ui: &mut egui::Ui) {
+        let max = self.settings.outline_max_level;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Outline").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (lvl, name) in [(4u8, "Tag"), (3, "Block"), (2, "Hat"), (1, "Pocket")] {
+                    if ui.selectable_label(max == lvl, name).on_hover_text("Show headings down to this level").clicked() {
+                        self.settings.outline_max_level = lvl;
+                    }
+                }
+            });
+        });
+        ui.separator();
+        let ed = &mut self.tabs[self.active].editor;
+        let items = ed.doc.outline();
+        let current = ed.current_heading();
+        let mut jump = None;
+        let mut moved: Option<(usize, usize)> = None;
+        egui::ScrollArea::vertical().id_salt("outline").auto_shrink([false, false]).show(ui, |ui| {
+            for it in items.iter().filter(|it| it.level <= max) {
+                let indent = (it.level as f32 - 1.0) * 14.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    let mut title = it.title.trim().to_string();
+                    if title.is_empty() {
+                        title = format!("({})", it.kind.label());
+                    }
+                    if title.chars().count() > 80 {
+                        title = title.chars().take(80).collect::<String>() + "…";
+                    }
+                    let text = match it.kind {
+                        Kind::Pocket => RichText::new(title).strong().size(14.0),
+                        Kind::Hat => RichText::new(title).strong(),
+                        Kind::Block => RichText::new(title),
+                        Kind::Analytic => RichText::new(title).italics(),
+                        _ => RichText::new(title).small(),
+                    };
+                    let r = ui
+                        .add(egui::Button::selectable(current == Some(it.para), text).sense(egui::Sense::click_and_drag()))
+                        .on_hover_text("Click to jump; drag onto another heading to move this section before it");
+                    if r.clicked() {
+                        jump = Some(it.para);
+                    }
+                    if r.dragged() {
+                        r.dnd_set_drag_payload(it.para);
+                    }
+                    if let Some(src) = r.dnd_release_payload::<usize>() {
+                        moved = Some((*src, it.para));
+                    }
+                });
+            }
+        });
+        if let Some(p) = jump {
+            ed.jump_to(p);
+        }
+        if let Some((from, to)) = moved {
+            ed.move_section(from, to);
+        }
+    }
+
+    fn find_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Find");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.find_text).desired_width(220.0));
+            if self.focus_find {
+                r.request_focus();
+                self.focus_find = false;
+                let t = self.find_text.clone();
+                self.tabs[self.active].editor.set_find(&t);
+            }
+            let e = &mut self.tabs[self.active].editor;
+            if r.changed() {
+                e.set_find(&self.find_text);
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                let back = ui.input(|i| i.modifiers.shift);
+                e.find_step(back);
+                r.request_focus();
+            }
+            if ui.button("Prev").on_hover_text("Previous (Shift+Enter)").clicked() {
+                e.find_step(true);
+            }
+            if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
+                e.find_step(false);
+            }
+            let count = e.find_matches.len();
+            let cur = e.find_current.map(|c| c + 1).unwrap_or(0);
+            ui.label(if self.find_text.is_empty() { String::new() } else { format!("{cur} of {count}") });
+            ui.separator();
+            ui.label("Replace");
+            ui.add(egui::TextEdit::singleline(&mut self.replace_text).desired_width(160.0));
+            if ui.button("Replace").clicked() {
+                let (w, n) = (self.replace_text.clone(), self.find_text.clone());
+                e.replace_current(&w, &n);
+            }
+            if ui.button("All").clicked() {
+                let n = e.replace_all(&self.find_text.clone(), &self.replace_text.clone());
+                self.status = Some((format!("Replaced {n}"), ui.input(|i| i.time) + 4.0));
+            }
+            if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.find_open = false;
+                let e = &mut self.tabs[self.active].editor;
+                e.find_matches.clear();
+                e.find_current = None;
+                e.request_focus = true;
+            }
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let now = ui.input(|i| i.time);
+        ui.horizontal(|ui| {
+            let e = &self.tabs[self.active].editor;
+            let words = e.doc.word_count();
+            let read = e.doc.highlighted_word_count();
+            // Read time at a typical 250–300 wpm spreading pace; 280 here.
+            let secs = (read as f64 / 280.0 * 60.0).round() as u64;
+            ui.label(format!("{words} words · {read} highlighted · ~{}:{:02} to read", secs / 60, secs % 60));
+            let h = e.sel.head;
+            ui.separator();
+            ui.label(format!("{} · ¶ {}", e.doc.paras[h.para].kind.label(), h.para + 1));
+            if e.read_mode {
+                ui.separator();
+                ui.label(RichText::new("Read mode").strong());
+            }
+            if let Some((msg, until)) = &self.status {
+                if now < *until {
+                    ui.separator();
+                    ui.label(msg);
+                    if *until == f64::MAX && ui.small_button("×").clicked() {
+                        self.status = None;
+                    }
+                } else {
+                    self.status = None;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(format!("{:.0}%", self.settings.display.zoom * 100.0));
+            });
+        });
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_settings;
+        let mut refont = false;
+        egui::Window::new("Settings").open(&mut open).resizable(false).show(ctx, |ui| {
+            let d = &mut self.settings.display;
+            ui.heading("Appearance");
+            ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
+            ui.add(egui::Slider::new(&mut d.page_width, 500.0..=1400.0).text("Text width (px)"));
+            ui.add(egui::Slider::new(&mut d.pocket_pt, 12.0..=40.0).text("Pocket size (pt)"));
+            ui.add(egui::Slider::new(&mut d.hat_pt, 10.0..=36.0).text("Hat size (pt)"));
+            ui.add(egui::Slider::new(&mut d.block_pt, 10.0..=30.0).text("Block size (pt)"));
+            ui.add(egui::Slider::new(&mut d.tag_pt, 8.0..=24.0).text("Tag size (pt)"));
+            ui.add(egui::Slider::new(&mut d.cite_pt, 8.0..=24.0).text("Cite size (pt)"));
+            ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
+            ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
+            ui.checkbox(&mut d.dim_unread, "Read mode dims text that isn't highlighted");
+            ui.horizontal(|ui| {
+                ui.label("Display font");
+                let mut f = d.font.clone().unwrap_or_default();
+                if ui.add(egui::TextEdit::singleline(&mut f).hint_text(self.font_family.clone().unwrap_or_default()).desired_width(160.0)).lost_focus() {
+                    d.font = if f.trim().is_empty() { None } else { Some(f.trim().to_string()) };
+                    refont = true;
+                }
+            });
+            ui.label(RichText::new(format!("Using: {}", self.font_family.as_deref().unwrap_or("built-in font"))).small());
+            ui.separator();
+            ui.heading("Editing");
+            ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
+            ui.separator();
+            ui.heading("Saving");
+            ui.horizontal(|ui| {
+                ui.label("Default font written into .docx");
+                ui.text_edit_singleline(&mut self.settings.export_font);
+            });
+            if ui.button("Reset appearance").clicked() {
+                let dark = self.settings.display.dark;
+                self.settings.display = Display { dark, ..Display::default() };
+                refont = true;
+            }
+        });
+        self.show_settings = open;
+        if refont {
+            let loaded = fonts::load(self.settings.display.font.as_deref());
+            ctx.set_fonts(loaded.defs);
+            self.font_family = loaded.family;
+        }
+    }
+
+    fn close_dialog(&mut self, ctx: &egui::Context) {
+        let Some(req) = self.confirm_close else { return };
+        let names: Vec<String> = match req {
+            CloseRequest::Tab(i) => vec![self.tabs[i].title.clone()],
+            CloseRequest::Window => self.tabs.iter().filter(|t| t.editor.dirty).map(|t| t.title.clone()).collect(),
+        };
+        egui::Modal::new(Id::new("confirm-close")).show(ctx, |ui| {
+            ui.heading("Save changes?");
+            ui.label(format!("Unsaved changes in: {}", names.join(", ")));
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    let ok = match req {
+                        CloseRequest::Tab(i) => {
+                            let ok = self.save(i, false, ctx);
+                            if ok {
+                                self.close_tab(i);
+                            }
+                            ok
+                        }
+                        CloseRequest::Window => {
+                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty).collect();
+                            let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
+                            if all {
+                                self.allow_close = true;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            all
+                        }
+                    };
+                    if ok {
+                        self.confirm_close = None;
+                    }
+                }
+                if ui.button("Don't save").clicked() {
+                    match req {
+                        CloseRequest::Tab(i) => self.close_tab(i),
+                        CloseRequest::Window => {
+                            self.allow_close = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
+                    self.confirm_close = None;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.confirm_close = None;
+                }
+            });
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Files dropped onto the window.
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        for p in dropped {
+            self.open_path(&p);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = Some(CloseRequest::Window);
+        }
+
+        self.shortcuts(ctx);
+        let title = format!("{} — CardMirror", self.tabs[self.active].label());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+
+        egui::TopBottomPanel::top("ribbon").show(ctx, |ui| {
+            ui.add_space(2.0);
+            self.ribbon(ui, ctx);
+            ui.add_space(2.0);
+            self.tab_bar(ui);
+        });
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
+        if self.find_open {
+            egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
+        }
+        if self.settings.show_outline {
+            egui::SidePanel::left("outline").default_width(260.0).resizable(true).show(ctx, |ui| self.outline(ui));
+        }
+        let page = self.settings.display.palette().page;
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
+            let display = self.settings.display.clone();
+            let tab = &mut self.tabs[self.active];
+            tab.editor.ui(ui, &display, &mut self.clipboard);
+        });
+        if self.show_settings {
+            self.settings_window(ctx);
+        }
+        self.close_dialog(ctx);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+}
+
+fn apply_theme(ctx: &egui::Context, dark: bool) {
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+}

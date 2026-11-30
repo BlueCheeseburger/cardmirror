@@ -1,0 +1,255 @@
+//! Display config: how each paragraph kind and mark looks on screen. This
+//! is the per-user "layer 2" of ARCHITECTURE.md §5 and never reaches a
+//! file. Direct formatting on runs (size, color, highlight) wins over it.
+
+use cardmirror_core::docx_import::highlight_hex;
+use cardmirror_core::{Evidence, Kind, Marks, Para};
+use eframe::egui::{text::LayoutJob, Align, Color32, FontId, Stroke, TextFormat};
+use serde::{Deserialize, Serialize};
+
+use crate::fonts;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Display {
+    pub zoom: f32,
+    pub dark: bool,
+    /// Point sizes per kind.
+    pub pocket_pt: f32,
+    pub hat_pt: f32,
+    pub block_pt: f32,
+    pub tag_pt: f32,
+    pub body_pt: f32,
+    pub cite_pt: f32,
+    /// Size of body text that is not underlined, emphasized or cited, as
+    /// a fraction of `body_pt` (Verbatim users "shrink" it). 1.0 = off.
+    pub small_body_ratio: f32,
+    /// Max width of the text column, in px at zoom 1.
+    pub page_width: f32,
+    /// Default highlight color for F11.
+    pub highlight: String,
+    /// Read mode: dim text that isn't read aloud.
+    pub dim_unread: bool,
+    /// Preferred display font family.
+    pub font: Option<String>,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            zoom: 1.0,
+            dark: false,
+            pocket_pt: 26.0,
+            hat_pt: 22.0,
+            block_pt: 16.0,
+            tag_pt: 13.0,
+            body_pt: 11.0,
+            cite_pt: 13.0,
+            small_body_ratio: 1.0,
+            page_width: 780.0,
+            highlight: "cyan".into(),
+            dim_unread: true,
+            font: None,
+        }
+    }
+}
+
+pub struct Palette {
+    pub text: Color32,
+    pub page: Color32,
+    pub muted: Color32,
+    pub link: Color32,
+    pub selection: Color32,
+    pub find: Color32,
+    pub find_current: Color32,
+    pub border: Color32,
+    pub raw_bg: Color32,
+    pub cursor: Color32,
+}
+
+impl Display {
+    pub fn palette(&self) -> Palette {
+        if self.dark {
+            Palette {
+                text: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+                page: Color32::from_rgb(0x1E, 0x1F, 0x22),
+                muted: Color32::from_rgb(0x80, 0x84, 0x8A),
+                link: Color32::from_rgb(0x6C, 0xB4, 0xFF),
+                selection: Color32::from_rgba_unmultiplied(0x4A, 0x90, 0xE2, 0x70),
+                find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x60),
+                find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xA0),
+                border: Color32::from_rgb(0xC8, 0xC8, 0xC8),
+                raw_bg: Color32::from_rgb(0x2A, 0x2C, 0x30),
+                cursor: Color32::WHITE,
+            }
+        } else {
+            Palette {
+                text: Color32::from_rgb(0x11, 0x11, 0x11),
+                page: Color32::WHITE,
+                muted: Color32::from_rgb(0x88, 0x88, 0x88),
+                link: Color32::from_rgb(0x05, 0x63, 0xC1),
+                selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
+                find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70),
+                find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0),
+                border: Color32::from_rgb(0x22, 0x22, 0x22),
+                raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
+                cursor: Color32::BLACK,
+            }
+        }
+    }
+
+    pub fn px(&self, pt: f32) -> f32 {
+        pt * 4.0 / 3.0 * self.zoom
+    }
+
+    pub fn kind_pt(&self, kind: Kind) -> f32 {
+        match kind {
+            Kind::Pocket => self.pocket_pt,
+            Kind::Hat => self.hat_pt,
+            Kind::Block => self.block_pt,
+            Kind::Tag => self.tag_pt,
+            _ => self.body_pt,
+        }
+    }
+
+    /// Space above a paragraph, px.
+    pub fn space_above(&self, kind: Kind) -> f32 {
+        self.zoom
+            * match kind {
+                Kind::Pocket => 28.0,
+                Kind::Hat => 22.0,
+                Kind::Block => 16.0,
+                Kind::Tag => 14.0,
+                Kind::Analytic => 10.0,
+                Kind::Raw => 8.0,
+                _ => 4.0,
+            }
+    }
+
+    /// Lay out one paragraph. `dim` greys out text not read aloud.
+    pub fn layout_job(&self, p: &Para, wrap: f32, read_mode: bool) -> LayoutJob {
+        let pal = self.palette();
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = wrap;
+        job.halign = match p.kind {
+            Kind::Pocket | Kind::Hat => Align::Center,
+            _ => match p.align.as_deref() {
+                Some("center") => Align::Center,
+                Some("right") | Some("end") => Align::RIGHT,
+                _ => Align::LEFT,
+            },
+        };
+        if p.kind == Kind::Raw {
+            let f = TextFormat {
+                font_id: FontId::monospace(self.px(self.body_pt * 0.9)),
+                color: pal.muted,
+                ..Default::default()
+            };
+            let label = if p.raw_label.trim().is_empty() { "(table)".to_string() } else { p.raw_label.clone() };
+            job.append(&label, 0.0, f);
+            return job;
+        }
+        let base_pt = self.kind_pt(p.kind);
+        if p.runs.is_empty() {
+            // An empty paragraph still needs a row of the right height.
+            job.append("", 0.0, self.format(p.kind, &Marks::default(), base_pt, read_mode));
+            return job;
+        }
+        for r in &p.runs {
+            let text: String = r.text.chars().map(|c| if c == '\u{2028}' { '\n' } else { c }).collect();
+            job.append(&text, 0.0, self.format(p.kind, &r.marks, base_pt, read_mode));
+        }
+        job
+    }
+
+    fn format(&self, kind: Kind, m: &Marks, base_pt: f32, read_mode: bool) -> TextFormat {
+        let pal = self.palette();
+        let structural = kind.bold_by_default();
+        let mut bold = (structural || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
+        if kind == Kind::Analytic && !m.bold && !m.bold_off {
+            bold = true;
+        }
+        let italic = m.italic || m.undertag || kind == Kind::Undertag;
+        let mut pt = match m.evidence {
+            Some(Evidence::Cite) if kind == Kind::Normal => self.cite_pt,
+            _ => base_pt,
+        };
+        let is_plain_body = kind == Kind::Normal
+            && m.evidence.is_none()
+            && !m.underline_direct
+            && !m.bold
+            && m.highlight.is_none();
+        if is_plain_body && m.size.is_none() {
+            pt *= self.small_body_ratio;
+        }
+        if let Some(hp) = m.size {
+            pt = hp as f32 / 2.0;
+        }
+        let mut valign = Align::BOTTOM;
+        if m.superscript || m.subscript {
+            pt *= 0.65;
+            valign = if m.superscript { Align::TOP } else { Align::BOTTOM };
+        }
+        let size = self.px(pt);
+        let mut color = pal.text;
+        if let Some(c) = m.color.as_deref().and_then(hex) {
+            // 000000 means "automatic" in practice; keep it legible in dark mode.
+            if !(self.dark && c == Color32::BLACK) {
+                color = c;
+            }
+        }
+        if m.link.is_some() {
+            color = pal.link;
+        }
+        let mut background = Color32::TRANSPARENT;
+        if let Some(c) = m.shading.as_deref().and_then(hex) {
+            background = c;
+        }
+        if let Some(h) = m.highlight.as_deref() {
+            if let Some(c) = highlight_hex(h).and_then(hex) {
+                if !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none") {
+                    background = c;
+                }
+            }
+        }
+        if background != Color32::TRANSPARENT {
+            // Text on a highlight follows the highlight's brightness, not the theme.
+            color = if luma(background) < 0.4 { Color32::WHITE } else { Color32::BLACK };
+        }
+        let underlined = m.evidence == Some(Evidence::Underline)
+            || m.evidence == Some(Evidence::Emphasis)
+            || m.underline_direct
+            || m.link.is_some();
+        let stroke_w = if m.evidence == Some(Evidence::Emphasis) { 2.0 } else { 1.0 } * self.zoom;
+        if read_mode && self.dim_unread && kind == Kind::Normal && !m.is_highlighted() {
+            color = pal.muted.gamma_multiply(0.7);
+        }
+        TextFormat {
+            font_id: FontId::new(size, fonts::family(bold, italic)),
+            color,
+            background,
+            italics: false,
+            underline: if underlined { Stroke::new(stroke_w, color) } else { Stroke::NONE },
+            strikethrough: if m.strike { Stroke::new(1.0 * self.zoom, color) } else { Stroke::NONE },
+            valign,
+            ..Default::default()
+        }
+    }
+}
+
+pub fn hex(s: &str) -> Option<Color32> {
+    if s.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(s, 16).ok()?;
+    Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+fn luma(c: Color32) -> f32 {
+    (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
+}
+
+/// Named highlight colors offered in the UI.
+pub const HIGHLIGHTS: &[&str] = &[
+    "yellow", "cyan", "green", "magenta", "blue", "red", "darkBlue", "darkCyan", "darkGreen", "darkMagenta",
+    "darkRed", "darkYellow", "darkGray", "lightGray", "black",
+];
