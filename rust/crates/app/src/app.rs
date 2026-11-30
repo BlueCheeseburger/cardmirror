@@ -33,6 +33,19 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     pub format: Format,
     pub title: String,
+    /// Stable id (indices shift when tabs close).
+    pub uid: u64,
+    pub autosave: bool,
+    seen_changes: u64,
+    last_change: f64,
+    saving: bool,
+    recovery_changes: u64,
+}
+
+impl Tab {
+    fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0 }
+    }
 }
 
 impl Tab {
@@ -55,6 +68,8 @@ pub struct Settings {
     pub user_name: String,
     pub user_initials: String,
     pub hide_comments: bool,
+    /// Autosave starts on for newly opened documents.
+    pub autosave_default: bool,
 }
 
 pub struct App {
@@ -77,6 +92,9 @@ pub struct App {
     reply_drafts: std::collections::HashMap<String, String>,
     /// Comment being written or edited: (thread, comment, text, focus).
     editing_comment: Option<(String, String, String, bool)>,
+    jobs: crate::persist::Jobs,
+    recoverable: Vec<crate::persist::Recovered>,
+    last_recovery_tick: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +142,9 @@ impl App {
             allow_close: false,
             reply_drafts: Default::default(),
             editing_comment: None,
+            jobs: Default::default(),
+            recoverable: crate::persist::find_recoverable(),
+            last_recovery_tick: 0.0,
         };
         for f in files {
             app.open_path(&f);
@@ -142,12 +163,9 @@ impl App {
     fn new_tab(&mut self) {
         let id = self.fresh_id();
         let n = self.tabs.len() + 1;
-        self.tabs.push(Tab {
-            editor: Editor::new(Doc::default(), id),
-            path: None,
-            format: Format::Docx,
-            title: format!("Untitled {n}"),
-        });
+        let uid = self.next_id;
+        let autosave = self.settings.autosave_default;
+        self.tabs.push(Tab::new(Editor::new(Doc::default(), id), None, Format::Docx, format!("Untitled {n}"), uid, autosave));
         self.active = self.tabs.len() - 1;
     }
 
@@ -208,12 +226,9 @@ impl App {
             && !self.tabs[0].editor.dirty
             && self.tabs[0].editor.doc.plain_text().is_empty();
         let id = self.fresh_id();
-        let tab = Tab {
-            editor: Editor::new(doc, id),
-            path: Some(path.to_path_buf()),
-            format,
-            title: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        };
+        let uid = self.next_id;
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let tab = Tab::new(Editor::new(doc, id), Some(path.to_path_buf()), format, title, uid, self.settings.autosave_default);
         if reuse {
             self.tabs[0] = tab;
             self.active = 0;
@@ -281,14 +296,14 @@ impl App {
         };
         // Write to a temp file and rename, so a crash mid-save can't
         // truncate the original.
-        let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("save")));
-        let res = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path));
+        let res = crate::persist::write_atomic(&path, &bytes);
         match res {
             Ok(()) => {
                 tab.path = Some(path.clone());
                 tab.format = format;
                 tab.title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 tab.editor.dirty = false;
+                crate::persist::clear_recovery(tab.uid);
                 let title = tab.title.clone();
                 self.settings.recent.retain(|p| p != &path);
                 self.settings.recent.insert(0, path);
@@ -296,7 +311,6 @@ impl App {
                 true
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
                 self.status = Some((format!("Couldn't save: {e}"), f64::MAX));
                 false
             }
@@ -304,6 +318,7 @@ impl App {
     }
 
     fn close_tab(&mut self, i: usize) {
+        crate::persist::clear_recovery(self.tabs[i].uid);
         self.tabs.remove(i);
         self.speech = match self.speech {
             Some(s) if s == i => None,
@@ -341,6 +356,99 @@ impl App {
                 self.tabs[self.active].editor.insert_image(img);
             }
             Err(e) => self.say(format!("Couldn't read {}: {e}", path.display()), ctx),
+        }
+    }
+
+    /// Autosave (5 s after the last edit, like the TS app) and recovery
+    /// copies (every 20 s while unsaved), both off the UI thread.
+    fn background_saves(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        while let Ok(r) = self.jobs.rx.try_recv() {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.uid == r.tab_uid) else { continue };
+            match (r.kind, r.result) {
+                (crate::persist::JobKind::Autosave, Ok(())) => {
+                    tab.saving = false;
+                    if tab.editor.changes == r.changes {
+                        tab.editor.dirty = false;
+                        crate::persist::clear_recovery(tab.uid);
+                    }
+                }
+                (crate::persist::JobKind::Autosave, Err(e)) => {
+                    tab.saving = false;
+                    tab.autosave = false;
+                    let msg = format!("Autosave failed for {}, so it's off for this document: {e}", tab.title);
+                    self.status = Some((msg, f64::MAX));
+                }
+                (crate::persist::JobKind::Recovery, _) => {}
+            }
+        }
+        let recovery_due = now - self.last_recovery_tick > 20.0;
+        if recovery_due {
+            self.last_recovery_tick = now;
+        }
+        for tab in &mut self.tabs {
+            if tab.editor.changes != tab.seen_changes {
+                tab.seen_changes = tab.editor.changes;
+                tab.last_change = now;
+            }
+            if tab.autosave && tab.editor.dirty && !tab.saving && now - tab.last_change > 5.0 {
+                if let Some(path) = tab.path.clone() {
+                    tab.saving = true;
+                    let font = self.settings.export_font.clone();
+                    self.jobs.autosave(tab.uid, tab.editor.changes, tab.editor.doc.clone(), path, tab.format, font, ctx.clone());
+                }
+            }
+            if recovery_due && tab.editor.dirty && tab.recovery_changes != tab.editor.changes {
+                tab.recovery_changes = tab.editor.changes;
+                self.jobs.recovery(tab.uid, tab.editor.changes, tab.editor.doc.clone(), tab.path.clone(), tab.title.clone());
+            }
+        }
+        if self.tabs.iter().any(|t| t.editor.dirty) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+
+    fn recovery_dialog(&mut self, ctx: &egui::Context) {
+        if self.recoverable.is_empty() {
+            return;
+        }
+        let mut recover = false;
+        let mut discard = false;
+        egui::Modal::new(Id::new("recover")).show(ctx, |ui| {
+            ui.heading("Recover unsaved documents?");
+            ui.label("CardMirror didn't close normally last time. These documents had unsaved changes:");
+            for r in &self.recoverable {
+                let from = r.original.as_ref().map(|p| format!(" ({})", p.display())).unwrap_or_default();
+                ui.label(format!("• {}{from}", r.title));
+            }
+            ui.horizontal(|ui| {
+                recover = ui.button("Recover").clicked();
+                discard = ui.button("Discard").clicked();
+            });
+        });
+        if recover {
+            for r in std::mem::take(&mut self.recoverable) {
+                if let Ok(f) = std::fs::read(&r.cmir).map_err(|e| e.to_string()).and_then(|b| parse_native(&b).map_err(|e| e.to_string())) {
+                    let id = self.fresh_id();
+                    let uid = self.next_id;
+                    let mut ed = Editor::new(f.doc, id);
+                    ed.dirty = true;
+                    let format = r.original.as_deref().map(Format::of).unwrap_or(Format::Docx);
+                    self.tabs.push(Tab::new(ed, r.original.clone(), format, format!("{} (recovered)", r.title), uid, false));
+                    self.active = self.tabs.len() - 1;
+                }
+                crate::persist::discard_recovered(&r);
+            }
+            // Drop the blank untitled tab the app started with.
+            if self.tabs.len() > 1 {
+                let blank = |t: &Tab| t.path.is_none() && !t.editor.dirty && t.editor.doc.plain_text().is_empty();
+                self.tabs.retain(|t| !blank(t));
+                self.active = self.tabs.len() - 1;
+            }
+        } else if discard {
+            for r in std::mem::take(&mut self.recoverable) {
+                crate::persist::discard_recovered(&r);
+            }
         }
     }
 
@@ -890,6 +998,16 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("Read mode").strong());
             }
+            ui.separator();
+            let tab = &mut self.tabs[self.active];
+            let tip = if tab.path.is_some() {
+                "Save this document automatically 5 seconds after you stop typing"
+            } else {
+                "Save the document once to turn on autosave"
+            };
+            ui.add_enabled_ui(tab.path.is_some(), |ui| {
+                ui.checkbox(&mut tab.autosave, "Autosave").on_hover_text(tip);
+            });
             if let Some((msg, until)) = &self.status {
                 if now < *until {
                     ui.separator();
@@ -945,6 +1063,7 @@ impl App {
             ui.separator();
             ui.heading("Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
+            ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
             ui.heading("Saving");
             ui.horizontal(|ui| {
@@ -1028,6 +1147,13 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
+        for t in &self.tabs {
+            crate::persist::clear_recovery(t.uid);
+        }
+    }
 }
 
 impl App {
@@ -1048,6 +1174,8 @@ impl App {
         }
 
         self.shortcuts(ctx);
+        self.background_saves(ctx);
+        self.recovery_dialog(ctx);
         let title = format!("{} — CardMirror", self.tabs[self.active].label());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 

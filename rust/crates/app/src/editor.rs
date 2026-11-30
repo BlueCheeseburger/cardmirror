@@ -77,6 +77,8 @@ pub struct Editor {
     viewport_h: f32,
     pub request_focus: bool,
     pub show_comments: bool,
+    /// Bumped on every edit (and undo/redo): autosave and recovery compare it.
+    pub changes: u64,
     counts_cache: std::cell::Cell<(u64, usize, usize)>,
     /// Decoded pictures, keyed by the image's allocation (the Arc is kept
     /// alive in the value so the key stays unique). `None` = can't decode.
@@ -112,6 +114,7 @@ impl Editor {
             viewport_h: 600.0,
             request_focus: true,
             show_comments: true,
+            changes: 0,
             counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
             textures: std::collections::HashMap::new(),
         }
@@ -143,6 +146,7 @@ impl Editor {
         self.redo.clear();
         self.last_edit = Some((kind, now));
         self.dirty = true;
+        self.changes += 1;
         self.find_matches.clear();
         self.find_current = None;
     }
@@ -173,6 +177,7 @@ impl Editor {
         self.sel.head = self.doc.clamp(self.sel.head);
         self.last_edit = None;
         self.dirty = true;
+        self.changes += 1;
         self.scroll_to_cursor = true;
     }
 
