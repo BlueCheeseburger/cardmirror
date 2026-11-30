@@ -37,6 +37,6 @@ fn main() {
     paras.push(Para::text_para(Kind::Analytic, "Extend this — they dropped the tipping point warrant"));
     let doc = Doc::new(paras);
     std::fs::write(&out, export_docx(&doc, &ExportOptions::default())).unwrap();
-    std::fs::write(std::path::Path::new(&out).with_extension("cmir"), serialize_native(&doc, None, "sample")).unwrap();
+    std::fs::write(std::path::Path::new(&out).with_extension("cmir"), serialize_native(&doc, "sample")).unwrap();
     eprintln!("wrote {out}");
 }

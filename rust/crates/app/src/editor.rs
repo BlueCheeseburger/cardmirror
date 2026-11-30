@@ -19,6 +19,7 @@ use crate::display::Display;
 #[derive(Clone)]
 struct Snapshot {
     paras: Vec<Para>,
+    threads: Vec<cardmirror_core::Thread>,
     sel: Selection,
 }
 
@@ -75,6 +76,7 @@ pub struct Editor {
     wrap: f32,
     viewport_h: f32,
     pub request_focus: bool,
+    pub show_comments: bool,
     counts_cache: std::cell::Cell<(u64, usize, usize)>,
     /// Decoded pictures, keyed by the image's allocation (the Arc is kept
     /// alive in the value so the key stays unique). `None` = can't decode.
@@ -109,6 +111,7 @@ impl Editor {
             wrap: 600.0,
             viewport_h: 600.0,
             request_focus: true,
+            show_comments: true,
             counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
             textures: std::collections::HashMap::new(),
         }
@@ -132,7 +135,7 @@ impl Editor {
         let now = Instant::now();
         let merge = matches!(self.last_edit, Some((k, t)) if k == kind && kind != EditKind::Other && now - t < MERGE_WINDOW);
         if !merge {
-            self.undo.push(Snapshot { paras: self.doc.paras.clone(), sel: self.sel });
+            self.undo.push(Snapshot { paras: self.doc.paras.clone(), threads: self.doc.threads.clone(), sel: self.sel });
             if self.undo.len() > MAX_UNDO {
                 self.undo.remove(0);
             }
@@ -146,7 +149,8 @@ impl Editor {
 
     pub fn undo(&mut self) {
         if let Some(s) = self.undo.pop() {
-            self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), sel: self.sel });
+            let threads = std::mem::replace(&mut self.doc.threads, s.threads);
+            self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, sel: self.sel });
             self.sel = s.sel;
             self.after_history();
         }
@@ -154,7 +158,8 @@ impl Editor {
 
     pub fn redo(&mut self) {
         if let Some(s) = self.redo.pop() {
-            self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), sel: self.sel });
+            let threads = std::mem::replace(&mut self.doc.threads, s.threads);
+            self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, sel: self.sel });
             self.sel = s.sel;
             self.after_history();
         }
@@ -845,6 +850,21 @@ impl Editor {
                     }
                     _ => {}
                 }
+                // Commented text.
+                if self.show_comments {
+                    let mut at = 0usize;
+                    for r in &p.runs {
+                        let n = r.text.chars().count();
+                        if !r.marks.comments.is_empty() {
+                            let resolved = r.marks.comments.iter().all(|id| self.doc.threads.iter().any(|t| &t.id == id && t.resolved()));
+                            let c = if resolved { pal.comment.gamma_multiply(0.4) } else { pal.comment };
+                            for rr in range_rects(&g, at, at + n) {
+                                painter.rect_filled(rr.translate(o.to_vec2()).expand2(Vec2::new(0.0, 1.0)), 0.0, c);
+                            }
+                        }
+                        at += n;
+                    }
+                }
                 // Find matches.
                 for (k, (a, b)) in self.find_matches.iter().enumerate() {
                     if a.para == i {
@@ -927,6 +947,109 @@ impl Editor {
                 ui.scroll_to_rect(r, None);
             }
         });
+    }
+
+    // ---------- comments ----------
+
+    /// Start a thread on the selection (or the word at the cursor).
+    /// Returns the new thread id.
+    pub fn add_comment(&mut self, author: &str, initials: &str, text: &str) -> Option<String> {
+        let (a, b) = self.target_range();
+        if a == b {
+            return None;
+        }
+        self.checkpoint(EditKind::Other);
+        let id = self.doc.next_comment_id();
+        let tid = id.clone();
+        self.doc.apply_marks(a, b, |m| {
+            if !m.comments.contains(&tid) {
+                m.comments.push(tid.clone());
+                m.comments.sort();
+            }
+        });
+        self.doc.threads.push(cardmirror_core::Thread {
+            id: id.clone(),
+            comments: vec![cardmirror_core::Comment {
+                id: id.clone(),
+                author: author.into(),
+                initials: initials.into(),
+                date: iso_now(),
+                text: text.into(),
+                kind: "human".into(),
+                parent_id: None,
+                resolved: false,
+            }],
+        });
+        Some(id)
+    }
+
+    pub fn reply(&mut self, thread: &str, author: &str, initials: &str, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let id = self.doc.next_comment_id();
+        if let Some(t) = self.doc.threads.iter_mut().find(|t| t.id == thread) {
+            let parent = t.comments.last().map(|c| c.id.clone());
+            t.comments.push(cardmirror_core::Comment {
+                id,
+                author: author.into(),
+                initials: initials.into(),
+                date: iso_now(),
+                text: text.into(),
+                kind: "human".into(),
+                parent_id: parent,
+                resolved: false,
+            });
+        }
+    }
+
+    pub fn edit_comment(&mut self, thread: &str, comment: &str, text: &str) {
+        self.checkpoint(EditKind::Typing);
+        if let Some(c) = self.doc.threads.iter_mut().find(|t| t.id == thread).and_then(|t| t.comments.iter_mut().find(|c| c.id == comment)) {
+            c.text = text.into();
+        }
+    }
+
+    pub fn set_resolved(&mut self, thread: &str, resolved: bool) {
+        self.checkpoint(EditKind::Other);
+        if let Some(c) = self.doc.threads.iter_mut().find(|t| t.id == thread).and_then(|t| t.comments.first_mut()) {
+            c.resolved = resolved;
+        }
+    }
+
+    /// Delete a whole thread, or one reply.
+    pub fn delete_comment(&mut self, thread: &str, comment: &str) {
+        self.checkpoint(EditKind::Other);
+        if thread == comment {
+            let (s, e) = (self.doc.start(), self.doc.end());
+            let t = thread.to_string();
+            self.doc.apply_marks(s, e, |m| m.comments.retain(|c| *c != t));
+            self.doc.threads.retain(|x| x.id != thread);
+        } else if let Some(t) = self.doc.threads.iter_mut().find(|t| t.id == thread) {
+            t.comments.retain(|c| c.id != comment);
+        }
+    }
+
+    pub fn select_thread(&mut self, thread: &str) {
+        if let Some((a, b)) = self.doc.thread_range(thread) {
+            self.sel = Selection { anchor: a, head: b };
+            self.scroll_to_cursor = true;
+        }
+    }
+
+    /// Thread under the cursor, if any (to highlight its card in the panel).
+    pub fn thread_at_cursor(&self) -> Option<String> {
+        let h = self.sel.head;
+        let mut at = 0;
+        for r in &self.doc.paras[h.para].runs {
+            let n = r.text.chars().count();
+            if h.offset >= at && h.offset <= at + n && !r.marks.comments.is_empty() {
+                return r.marks.comments.first().cloned();
+            }
+            at += n;
+        }
+        None
     }
 
     fn texture(&mut self, ctx: &egui::Context, im: &Arc<cardmirror_core::Image>) -> Option<egui::TextureHandle> {
@@ -1159,4 +1282,22 @@ fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
         start = end + row.char_count_including_newline() - n;
     }
     out
+}
+
+/// Current UTC time as ISO 8601 (no external date crate needed).
+pub fn iso_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }

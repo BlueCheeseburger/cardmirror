@@ -25,7 +25,7 @@ fn main() {
     let (back, _) = import_docx(&bytes).unwrap();
     let ti = t.elapsed();
     let t = Instant::now();
-    let c = serialize_native(&back, None, "bench");
+    let c = serialize_native(&back, "bench");
     let tc = t.elapsed();
     let t = Instant::now();
     let _ = parse_native(&c).unwrap();

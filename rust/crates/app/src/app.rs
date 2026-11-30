@@ -32,8 +32,6 @@ pub struct Tab {
     pub editor: Editor,
     pub path: Option<PathBuf>,
     pub format: Format,
-    /// `.cmir` comment threads, written back untouched.
-    pub threads: Option<serde_json::Value>,
     pub title: String,
 }
 
@@ -53,6 +51,10 @@ pub struct Settings {
     pub show_outline: bool,
     pub strip_highlight_on_clear: bool,
     pub export_font: String,
+    /// Name and initials written on new comments.
+    pub user_name: String,
+    pub user_initials: String,
+    pub hide_comments: bool,
 }
 
 pub struct App {
@@ -71,6 +73,10 @@ pub struct App {
     next_id: u64,
     confirm_close: Option<CloseRequest>,
     allow_close: bool,
+    /// Reply boxes, by thread id.
+    reply_drafts: std::collections::HashMap<String, String>,
+    /// Comment being written or edited: (thread, comment, text, focus).
+    editing_comment: Option<(String, String, String, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -116,6 +122,8 @@ impl App {
             next_id: 0,
             confirm_close: None,
             allow_close: false,
+            reply_drafts: Default::default(),
+            editing_comment: None,
         };
         for f in files {
             app.open_path(&f);
@@ -138,7 +146,6 @@ impl App {
             editor: Editor::new(Doc::default(), id),
             path: None,
             format: Format::Docx,
-            threads: None,
             title: format!("Untitled {n}"),
         });
         self.active = self.tabs.len() - 1;
@@ -161,17 +168,14 @@ impl App {
             }
         };
         let format = Format::of(path);
-        let (doc, threads, notice) = match format {
+        let (doc, notice) = match format {
             Format::Cmir => match parse_native(&bytes) {
                 Ok(f) => {
                     let mut notes = Vec::new();
                     if !f.report.skipped.is_empty() {
                         notes.push(format!("not shown yet: {}", f.report.skipped.join(", ")));
                     }
-                    if f.report.threads > 0 {
-                        notes.push(format!("{} comment thread(s) kept but not shown", f.report.threads));
-                    }
-                    (f.doc, f.threads, notes.join("; "))
+                    (f.doc, notes.join("; "))
                 }
                 Err(e) => {
                     self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
@@ -190,7 +194,7 @@ impl App {
                     if r.tables_flattened > 0 {
                         notes.push(format!("{} table(s) with links turned into paragraphs", r.tables_flattened));
                     }
-                    (doc, None, notes.join("; "))
+                    (doc, notes.join("; "))
                 }
                 Err(e) => {
                     self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
@@ -208,7 +212,6 @@ impl App {
             editor: Editor::new(doc, id),
             path: Some(path.to_path_buf()),
             format,
-            threads,
             title: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         };
         if reuse {
@@ -273,7 +276,7 @@ impl App {
                 if tab.editor.doc.doc_id.is_none() {
                     tab.editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
                 }
-                serialize_native(&tab.editor.doc, tab.threads.as_ref(), APP_VERSION)
+                serialize_native(&tab.editor.doc, APP_VERSION)
             }
         };
         // Write to a temp file and rename, so a crash mid-save can't
@@ -341,6 +344,168 @@ impl App {
         }
     }
 
+    fn author(&self) -> (String, String) {
+        let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
+        let initials = if self.settings.user_initials.trim().is_empty() {
+            name.split_whitespace().filter_map(|w| w.chars().next()).collect::<String>().to_uppercase()
+        } else {
+            self.settings.user_initials.trim().to_string()
+        };
+        (name, initials)
+    }
+
+    fn new_comment(&mut self, ctx: &egui::Context) {
+        let (name, initials) = self.author();
+        match self.tabs[self.active].editor.add_comment(&name, &initials, "") {
+            Some(id) => {
+                self.settings.hide_comments = false;
+                self.editing_comment = Some((id.clone(), id, String::new(), true));
+            }
+            None => self.say("Select some text to comment on.", ctx),
+        }
+    }
+
+    fn commit_comment_edit(&mut self) {
+        if let Some((t, c, text, _)) = self.editing_comment.take() {
+            let e = &mut self.tabs[self.active].editor;
+            if text.trim().is_empty() && t == c {
+                // An empty new comment is discarded.
+                let still_empty = e.doc.threads.iter().find(|x| x.id == t).is_some_and(|x| x.comments.len() == 1 && x.comments[0].text.is_empty());
+                if still_empty {
+                    e.delete_comment(&t, &c);
+                    return;
+                }
+            }
+            e.edit_comment(&t, &c, &text);
+        }
+    }
+
+    fn comments_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Comments").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Hide").clicked() {
+                    self.settings.hide_comments = true;
+                }
+            });
+        });
+        ui.separator();
+        let (name, initials) = self.author();
+        let current = self.tabs[self.active].editor.thread_at_cursor();
+        let threads: Vec<cardmirror_core::Thread> = self.tabs[self.active].editor.doc.live_threads().into_iter().cloned().collect();
+        if threads.is_empty() {
+            ui.label(RichText::new("No comments. Select text and press Comment (Ctrl+Alt+M).").weak());
+        }
+        enum Act {
+            Select(String),
+            Resolve(String, bool),
+            Delete(String, String),
+            Reply(String),
+            Edit(String, String, String),
+        }
+        let mut acts: Vec<Act> = Vec::new();
+        let mut commit = false;
+        egui::ScrollArea::vertical().id_salt("comments").auto_shrink([false, false]).show(ui, |ui| {
+            for t in &threads {
+                let active = current.as_deref() == Some(t.id.as_str());
+                let frame = egui::Frame::group(ui.style())
+                    .fill(if active { ui.visuals().selection.bg_fill.gamma_multiply(0.25) } else { ui.visuals().faint_bg_color })
+                    .inner_margin(8.0);
+                let r = frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (k, c) in t.comments.iter().enumerate() {
+                        if k > 0 {
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal(|ui| {
+                            if k > 0 {
+                                ui.add_space(12.0);
+                            }
+                            ui.label(RichText::new(&c.author).strong());
+                            ui.label(RichText::new(c.date.get(..10).unwrap_or(&c.date)).small().weak());
+                            if c.kind == "ai" {
+                                ui.label(RichText::new("AI").small());
+                            }
+                        });
+                        let editing_this = matches!(&self.editing_comment, Some((et, ec, _, _)) if *et == t.id && *ec == c.id);
+                        if editing_this {
+                            let (_, _, buf, focus) = self.editing_comment.as_mut().unwrap();
+                            let resp = ui.add(egui::TextEdit::multiline(buf).desired_rows(2).desired_width(f32::INFINITY).hint_text("Write a comment…"));
+                            if *focus {
+                                resp.request_focus();
+                                *focus = false;
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button("Done").clicked() || (resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.command)) {
+                                    commit = true;
+                                }
+                            });
+                            if resp.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) {
+                                commit = true;
+                            }
+                        } else {
+                            let lbl = ui.add(egui::Label::new(if c.text.is_empty() { "(empty)" } else { c.text.as_str() }).sense(egui::Sense::click()));
+                            if lbl.double_clicked() {
+                                acts.push(Act::Edit(t.id.clone(), c.id.clone(), c.text.clone()));
+                            }
+                            lbl.context_menu(|ui| {
+                                if ui.button("Edit").clicked() {
+                                    acts.push(Act::Edit(t.id.clone(), c.id.clone(), c.text.clone()));
+                                    ui.close();
+                                }
+                                if k > 0 && ui.button("Delete reply").clicked() {
+                                    acts.push(Act::Delete(t.id.clone(), c.id.clone()));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    }
+                    ui.add_space(4.0);
+                    let draft = self.reply_drafts.entry(t.id.clone()).or_default();
+                    let rr = ui.add(egui::TextEdit::singleline(draft).hint_text("Reply…").desired_width(f32::INFINITY));
+                    if rr.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !draft.trim().is_empty() {
+                        acts.push(Act::Reply(t.id.clone()));
+                    }
+                    ui.horizontal(|ui| {
+                        let resolved = t.resolved();
+                        if ui.small_button(if resolved { "Reopen" } else { "Resolve" }).clicked() {
+                            acts.push(Act::Resolve(t.id.clone(), !resolved));
+                        }
+                        if ui.small_button("Delete").clicked() {
+                            acts.push(Act::Delete(t.id.clone(), t.id.clone()));
+                        }
+                        if resolved {
+                            ui.label(RichText::new("Resolved").small().weak());
+                        }
+                    });
+                });
+                if r.response.interact(egui::Sense::click()).clicked() {
+                    acts.push(Act::Select(t.id.clone()));
+                }
+                ui.add_space(6.0);
+            }
+        });
+        if commit {
+            self.commit_comment_edit();
+        }
+        for a in acts {
+            let e = &mut self.tabs[self.active].editor;
+            match a {
+                Act::Select(id) => e.select_thread(&id),
+                Act::Resolve(id, on) => e.set_resolved(&id, on),
+                Act::Delete(t, c) => e.delete_comment(&t, &c),
+                Act::Reply(id) => {
+                    let text = self.reply_drafts.remove(&id).unwrap_or_default();
+                    e.reply(&id, &name, &initials, &text);
+                }
+                Act::Edit(t, c, text) => {
+                    self.commit_comment_edit();
+                    self.editing_comment = Some((t, c, text, true));
+                }
+            }
+        }
+    }
+
     fn send_to_speech(&mut self, ctx: &egui::Context) {
         let Some(s) = self.speech else {
             self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
@@ -398,6 +563,9 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::Backtick))) {
             self.send_to_speech(ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::M))) {
+            self.new_comment(ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::R))) {
             let e = &mut self.tabs[self.active].editor;
@@ -521,6 +689,12 @@ impl App {
             ui.separator();
             if b(ui, "Send to speech", "` (backtick): copy the card or section at the cursor into the speech doc") {
                 self.send_to_speech(ctx);
+            }
+            if b(ui, "Comment", "Ctrl+Alt+M: comment on the selection") {
+                self.new_comment(ctx);
+            }
+            if ui.selectable_label(!self.settings.hide_comments, "Comments").on_hover_text("Show the comments sidebar").clicked() {
+                self.settings.hide_comments = !self.settings.hide_comments;
             }
             let e = &mut self.tabs[self.active].editor;
             let read = e.read_mode;
@@ -759,6 +933,16 @@ impl App {
             });
             ui.label(RichText::new(format!("Using: {}", self.font_family.as_deref().unwrap_or("built-in font"))).small());
             ui.separator();
+            ui.heading("You");
+            ui.horizontal(|ui| {
+                ui.label("Name on comments");
+                ui.text_edit_singleline(&mut self.settings.user_name);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Initials");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.user_initials).desired_width(60.0));
+            });
+            ui.separator();
             ui.heading("Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
             ui.separator();
@@ -876,6 +1060,11 @@ impl App {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
         if self.find_open {
             egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
+        }
+        let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some();
+        self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
+        if !self.settings.hide_comments && has_comments {
+            egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
         }
         if self.settings.show_outline {
             egui::SidePanel::left("outline").default_width(260.0).resizable(true).show(ctx, |ui| self.outline(ui));

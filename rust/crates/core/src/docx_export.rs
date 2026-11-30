@@ -43,6 +43,11 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             if external { " TargetMode=\"External\"" } else { "" }
         ));
     }
+    let live = doc.live_threads();
+    if !live.is_empty() {
+        rels.push_str("<Relationship Id=\"rIdComments\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>");
+        rels.push_str("<Relationship Id=\"rIdCommentsEx\" Type=\"http://schemas.microsoft.com/office/2011/relationships/commentsExtended\" Target=\"commentsExtended.xml\"/>");
+    }
     for (id, target, _) in &images {
         rels.push_str(&format!(
             "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{target}\"/>"
@@ -58,7 +63,18 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             zip.start_file(name, o).expect("zip entry");
             zip.write_all(body.as_bytes()).expect("zip write");
         };
-        put("[Content_Types].xml", CONTENT_TYPES_XML);
+        if live.is_empty() {
+            put("[Content_Types].xml", CONTENT_TYPES_XML);
+        } else {
+            let ct = CONTENT_TYPES_XML.replace(
+                "</Types>",
+                "  <Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>\n  <Override PartName=\"/word/commentsExtended.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml\"/>\n</Types>",
+            );
+            put("[Content_Types].xml", &ct);
+            let (c, x) = comments_parts(&live);
+            put("word/comments.xml", &c);
+            put("word/commentsExtended.xml", &x);
+        }
         put("_rels/.rels", TOP_LEVEL_RELS_XML);
         put("word/document.xml", &document_xml);
         put("word/styles.xml", &canonical_styles_xml(&opts.default_font));
@@ -114,6 +130,11 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
 
     let mut links: Vec<(String, String)> = Vec::new();
     let mut images: Vec<ImagePart> = Vec::new();
+    let live = doc.live_threads();
+    let live_ids: Vec<&str> = live.iter().map(|t| t.id.as_str()).collect();
+    // Every comment of a thread brackets the thread's text, as Word does.
+    let comment_ids: std::collections::HashMap<&str, Vec<&str>> =
+        live.iter().map(|t| (t.id.as_str(), t.comments.iter().map(|c| c.id.as_str()).collect())).collect();
     let mut doc_pr = 1u32;
     let mut bookmark = 0u32;
     for p in &doc.paras {
@@ -156,7 +177,28 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
             ));
         }
         let mut open_link: Option<&str> = None;
+        let mut open_comments: Vec<&str> = Vec::new();
         for r in &p.runs {
+            // Comment ranges close before the hyperlink logic so brackets
+            // never straddle a <w:hyperlink> boundary.
+            let wanted: Vec<&str> = r.marks.comments.iter().map(String::as_str).filter(|id| live_ids.contains(id)).collect();
+            if open_comments.iter().any(|id| !wanted.contains(id)) && open_link.is_some() {
+                out.push_str("</w:hyperlink>");
+                open_link = None;
+            }
+            close_comments(&mut out, &mut open_comments, &wanted, &comment_ids);
+            for id in &wanted {
+                if !open_comments.contains(id) {
+                    if open_link.is_some() {
+                        out.push_str("</w:hyperlink>");
+                        open_link = None;
+                    }
+                    for cid in comment_ids.get(id).into_iter().flatten() {
+                        out.push_str(&format!("<w:commentRangeStart w:id=\"{}\"/>", esc_attr(cid)));
+                    }
+                    open_comments.push(id);
+                }
+            }
             let link = r.marks.link.as_deref();
             if link != open_link {
                 if open_link.is_some() {
@@ -203,6 +245,9 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
         if open_link.is_some() {
             out.push_str("</w:hyperlink>");
         }
+        // Ranges close at the paragraph end (Word handles per-paragraph
+        // ranges most predictably); the next paragraph reopens them.
+        close_comments(&mut out, &mut open_comments, &[], &comment_ids);
         if id.is_some() {
             out.push_str(&format!("<w:bookmarkEnd w:id=\"{bookmark}\"/>"));
             bookmark += 1;
@@ -214,6 +259,66 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
     );
     out.push_str("</w:body></w:document>");
     (out, links, images)
+}
+
+fn close_comments<'a>(
+    out: &mut String,
+    open: &mut Vec<&'a str>,
+    wanted: &[&'a str],
+    ids: &std::collections::HashMap<&str, Vec<&str>>,
+) {
+    open.retain(|id| {
+        if wanted.contains(id) {
+            return true;
+        }
+        for cid in ids.get(id).into_iter().flatten() {
+            out.push_str(&format!("<w:commentRangeEnd w:id=\"{}\"/>", esc_attr(cid)));
+            out.push_str(&format!(
+                "<w:r><w:rPr><w:rStyle w:val=\"CommentReference\"/></w:rPr><w:commentReference w:id=\"{}\"/></w:r>",
+                esc_attr(cid)
+            ));
+        }
+        false
+    });
+}
+
+/// `word/comments.xml` and `word/commentsExtended.xml`
+/// (`buildCommentsXml` / `buildCommentsExtendedXml`).
+pub fn comments_parts(threads: &[&Thread]) -> (String, String) {
+    let mut c = String::from(PROLOG);
+    c.push_str("<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\">");
+    let mut x = String::from(PROLOG);
+    x.push_str("<w15:commentsEx xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\">");
+    let mut next = 1u32;
+    let mut para_of: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    for t in threads {
+        for cm in &t.comments {
+            let pid = format!("{next:08X}");
+            next += 1;
+            para_of.insert(cm.id.as_str(), pid.clone());
+            c.push_str(&format!(
+                "<w:comment w:id=\"{}\" w:author=\"{}\" w:date=\"{}\" w:initials=\"{}\">",
+                esc_attr(&cm.id),
+                esc_attr(&cm.author),
+                esc_attr(&cm.date),
+                esc_attr(&cm.initials)
+            ));
+            for (k, line) in cm.text.split('\n').enumerate() {
+                let id_attr = if k == 0 { format!(" w14:paraId=\"{pid}\"") } else { String::new() };
+                c.push_str(&format!("<w:p{id_attr}><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", esc_text(line)));
+            }
+            c.push_str("</w:comment>");
+        }
+        let done = if t.resolved() { "1" } else { "0" };
+        for cm in &t.comments {
+            let pid = &para_of[cm.id.as_str()];
+            let parent = cm.parent_id.as_deref().and_then(|p| para_of.get(p)).map(|pp| format!(" w15:paraIdParent=\"{pp}\"")).unwrap_or_default();
+            x.push_str(&format!("<w15:commentEx w15:paraId=\"{pid}\" w15:done=\"{done}\"{parent}/>"));
+        }
+    }
+    c.push_str("</w:comments>");
+    x.push_str("</w15:commentsEx>");
+    (c, x)
 }
 
 /// Inline picture drawing (`buildDrawingXml`): namespaces declared inline

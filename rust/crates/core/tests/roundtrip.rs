@@ -171,7 +171,7 @@ fn raw_table_round_trips_verbatim() {
     let (back, _) = import_docx(&bytes).unwrap();
     assert_eq!(back.paras[1].table, d.paras[1].table);
     // And through .cmir and back to docx.
-    let cmir = serialize_native(&back, None, "test");
+    let cmir = serialize_native(&back, "test");
     let n = parse_native(&cmir).unwrap();
     assert_eq!(n.doc.paras[1].kind, Kind::Raw);
     assert_eq!(n.doc.paras[1].table, d.paras[1].table);
@@ -181,12 +181,10 @@ fn raw_table_round_trips_verbatim() {
 fn cmir_round_trip() {
     let mut doc = sample();
     doc.doc_id = Some("doc-123".into());
-    let threads = serde_json::json!([{ "id": "t1", "comments": [] }]);
-    let bytes = serialize_native(&doc, Some(&threads), "0.1.0");
+    let bytes = serialize_native(&doc, "0.1.0");
     assert_eq!(&bytes[..2], &[0x1F, 0x8B]);
     let f = parse_native(&bytes).unwrap();
     assert_eq!(f.doc.doc_id.as_deref(), Some("doc-123"));
-    assert_eq!(f.threads, Some(threads));
     assert_eq!(f.doc.paras, doc.paras);
     // Cards are nested on disk.
     let j = cardmirror_core::native::doc_json(&doc);
@@ -355,7 +353,7 @@ fn image_docx_round_trip() {
 #[test]
 fn image_cmir_round_trip_and_editing() {
     let doc = image_doc();
-    let f = parse_native(&serialize_native(&doc, None, "t")).unwrap();
+    let f = parse_native(&serialize_native(&doc, "t")).unwrap();
     assert_eq!(f.doc.paras, doc.paras);
     // Copying a range with the image and deleting around it.
     let mut d = doc.clone();
@@ -379,4 +377,69 @@ fn vml_picture_imports() {
     let img = d.paras[0].runs[0].image.clone().unwrap();
     assert_eq!(img.content_type, "image/gif");
     assert_eq!((img.width_emu, img.height_emu), (914400, 457200));
+}
+
+// ---- comments ----
+
+fn commented_doc() -> Doc {
+    let mut d = Doc::new(vec![
+        Para::text_para(Kind::Normal, "alpha beta gamma"),
+        Para::text_para(Kind::Normal, "delta"),
+    ]);
+    d.apply_marks(Pos::new(0, 6), Pos::new(1, 2), |m| m.comments = vec!["7".into()]);
+    let c = |id: &str, parent: Option<&str>, text: &str| Comment {
+        id: id.into(),
+        author: "Ann \"A\" Lee".into(),
+        initials: "AL".into(),
+        date: "2026-11-30T12:00:00Z".into(),
+        text: text.into(),
+        kind: "human".into(),
+        parent_id: parent.map(Into::into),
+        resolved: false,
+    };
+    let mut root = c("7", None, "Is this right?\nSecond line & <more>");
+    root.resolved = true;
+    d.threads = vec![
+        Thread { id: "7".into(), comments: vec![root, c("8", Some("7"), "Yes")] },
+        // Orphan: no text carries it, so it is not saved.
+        Thread { id: "99".into(), comments: vec![c("99", None, "gone")] },
+    ];
+    d
+}
+
+#[test]
+fn comments_docx_round_trip() {
+    let doc = commented_doc();
+    let bytes = export_docx(&doc, &ExportOptions::default());
+    for part in ["word/comments.xml", "word/commentsExtended.xml", "word/document.xml"] {
+        roxmltree::Document::parse(&read_docx_part(&bytes, part).unwrap()).unwrap();
+    }
+    let (back, _) = import_docx(&bytes).unwrap();
+    assert_eq!(back.threads.len(), 1);
+    let t = &back.threads[0];
+    assert_eq!(t.id, "7");
+    assert!(t.resolved());
+    assert_eq!(t.comments.len(), 2);
+    assert_eq!(t.comments[0].text, "Is this right?\nSecond line & <more>");
+    assert_eq!(t.comments[0].author, "Ann \"A\" Lee");
+    assert_eq!(t.comments[1].parent_id.as_deref(), Some("7"));
+    assert_eq!(back.thread_range("7"), Some((Pos::new(0, 6), Pos::new(1, 2))));
+}
+
+#[test]
+fn comments_cmir_round_trip() {
+    let doc = commented_doc();
+    let f = parse_native(&serialize_native(&doc, "t")).unwrap();
+    assert_eq!(f.doc.threads.len(), 1);
+    assert_eq!(f.doc.threads[0], doc.threads[0]);
+    assert_eq!(f.doc.paras, doc.paras);
+}
+
+#[test]
+fn typing_inside_a_comment_does_not_extend_it() {
+    let mut d = commented_doc();
+    let m = d.paras[0].marks_at(10);
+    assert!(m.comments.is_empty());
+    d.insert_text(Pos::new(0, 10), "X", &m);
+    assert_eq!(d.thread_order(), vec!["7".to_string()]);
 }

@@ -43,8 +43,7 @@ impl std::error::Error for NativeError {}
 /// What reading couldn't carry over.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NativeReport {
-    /// Comment threads present in the file (kept out of the editor for now
-    /// and written back unchanged).
+    /// Comment threads in the file.
     pub threads: usize,
     /// Node types skipped (images, footnotes, linked copies, …).
     pub skipped: Vec<String>,
@@ -53,7 +52,6 @@ pub struct NativeReport {
 /// Parsed file: the doc plus envelope fields we carry through untouched.
 pub struct NativeFile {
     pub doc: Doc,
-    pub threads: Option<Value>,
     pub report: NativeReport,
 }
 
@@ -80,11 +78,18 @@ pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
             read_block(n, &mut paras, &mut report);
         }
     }
-    let threads = env.threads.filter(|t| t.as_array().is_some_and(|a| !a.is_empty()));
-    report.threads = threads.as_ref().and_then(Value::as_array).map_or(0, Vec::len);
+    let threads: Vec<Thread> = env
+        .threads
+        .and_then(|t| match t {
+            Value::Array(items) => Some(items.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    report.threads = threads.len();
     let mut doc = Doc::new(paras);
     doc.doc_id = env.doc_id;
-    Ok(NativeFile { doc, threads, report })
+    doc.threads = threads;
+    Ok(NativeFile { doc, report })
 }
 
 #[derive(Deserialize)]
@@ -137,6 +142,8 @@ struct InMarkAttrs<'a> {
     name: Option<Cow<'a, str>>,
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     href: Option<Cow<'a, str>>,
+    #[serde(rename = "threadId", borrow, default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<Cow<'a, str>>,
 }
 
 fn note_skipped(report: &mut NativeReport, ty: &str) {
@@ -259,6 +266,14 @@ fn read_marks(v: &[InMark]) -> Marks {
             "font_size" => m.size = a.and_then(|a| a.half_points).filter(|v| *v > 0.0).map(|v| v as u32),
             "font_family" => m.font = a.and_then(|a| a.name.as_deref()).filter(|n| !n.is_empty()).map(str::to_string),
             "link" => m.link = a.and_then(|a| a.href.as_deref()).map(str::to_string),
+            "comment_range" => {
+                if let Some(id) = a.and_then(|a| a.thread_id.as_deref()) {
+                    if !m.comments.iter().any(|c| c == id) {
+                        m.comments.push(id.to_string());
+                        m.comments.sort();
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -266,7 +281,7 @@ fn read_marks(v: &[InMark]) -> Marks {
 }
 
 /// Serialize to gzip-compressed `.cmir` bytes.
-pub fn serialize_native(doc: &Doc, threads: Option<&Value>, app_version: &str) -> Vec<u8> {
+pub fn serialize_native(doc: &Doc, app_version: &str) -> Vec<u8> {
     #[derive(Serialize)]
     struct Envelope<'a> {
         format: &'static str,
@@ -275,8 +290,8 @@ pub fn serialize_native(doc: &Doc, threads: Option<&Value>, app_version: &str) -
         #[serde(rename = "appVersion")]
         app_version: &'a str,
         doc: OutNode<'a>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        threads: Option<&'a Value>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<&'a Thread>,
         #[serde(rename = "docId", skip_serializing_if = "Option::is_none")]
         doc_id: Option<&'a str>,
     }
@@ -285,7 +300,8 @@ pub fn serialize_native(doc: &Doc, threads: Option<&Value>, app_version: &str) -
         format_version: FORMAT_VERSION,
         app_version,
         doc: doc_nodes(doc),
-        threads,
+        // Threads whose text was deleted are dropped, like the TS GC.
+        threads: doc.live_threads(),
         doc_id: doc.doc_id.as_deref(),
     };
     let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -379,6 +395,10 @@ enum MarkAttrs<'a> {
     },
     Name { name: &'a str },
     Href { href: &'a str },
+    Thread {
+        #[serde(rename = "threadId")]
+        thread_id: &'a str,
+    },
 }
 
 fn doc_nodes(doc: &Doc) -> OutNode<'_> {
@@ -547,6 +567,9 @@ fn out_marks<'a>(m: &'a Marks) -> Vec<OutMark<'a>> {
     }
     if let Some(f) = &m.font {
         push("font_family", Some(MarkAttrs::Name { name: f }));
+    }
+    for id in &m.comments {
+        push("comment_range", Some(MarkAttrs::Thread { thread_id: id }));
     }
     v
 }

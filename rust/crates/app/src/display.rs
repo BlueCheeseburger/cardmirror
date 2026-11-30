@@ -64,6 +64,7 @@ pub struct Palette {
     pub border: Color32,
     pub raw_bg: Color32,
     pub cursor: Color32,
+    pub comment: Color32,
 }
 
 impl Display {
@@ -80,6 +81,7 @@ impl Display {
                 border: Color32::from_rgb(0xC8, 0xC8, 0xC8),
                 raw_bg: Color32::from_rgb(0x2A, 0x2C, 0x30),
                 cursor: Color32::WHITE,
+                comment: Color32::from_rgba_unmultiplied(0xE0, 0xA8, 0x30, 0x40),
             }
         } else {
             Palette {
@@ -93,6 +95,7 @@ impl Display {
                 border: Color32::from_rgb(0x22, 0x22, 0x22),
                 raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
                 cursor: Color32::BLACK,
+                comment: Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55),
             }
         }
     }

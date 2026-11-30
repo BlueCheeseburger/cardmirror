@@ -129,6 +129,8 @@ pub struct Marks {
     pub size: Option<u32>,
     pub font: Option<String>,
     pub link: Option<String>,
+    /// Comment threads covering this text (thread ids, sorted).
+    pub comments: Vec<String>,
 }
 
 impl Marks {
@@ -141,6 +143,7 @@ impl Marks {
     pub fn for_typing(&self) -> Marks {
         let mut m = self.clone();
         m.link = None;
+        m.comments.clear();
         m
     }
 
@@ -421,6 +424,48 @@ pub fn new_heading_id() -> String {
 /// Docx bookmark prefix carrying a heading id (`src/schema/ids.ts`).
 pub const HEADING_BOOKMARK_PREFIX: &str = "pmd-heading-";
 
+/// One comment (`Comment` in `src/editor/comments-plugin.ts`); field
+/// names match the TS JSON so `.cmir` threads map straight across.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Comment {
+    pub id: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub initials: String,
+    /// ISO 8601.
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub text: String,
+    /// "human" or "ai".
+    #[serde(default = "human")]
+    pub kind: String,
+    #[serde(rename = "parentId", default)]
+    pub parent_id: Option<String>,
+    /// Meaningful on a thread's root comment only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
+}
+
+fn human() -> String {
+    "human".into()
+}
+
+/// A comment thread: root first, then replies in order. `id` is the root
+/// comment's id, and what [`Marks::comments`] holds.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Thread {
+    pub id: String,
+    pub comments: Vec<Comment>,
+}
+
+impl Thread {
+    pub fn resolved(&self) -> bool {
+        self.comments.first().is_some_and(|c| c.resolved)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
     pub paras: Vec<Para>,
@@ -429,11 +474,12 @@ pub struct Doc {
     /// Namespace prefixes declared on the source `<w:document>`, so tables
     /// kept as raw OOXML stay valid when re-emitted.
     pub raw_namespaces: Vec<(String, String)>,
+    pub threads: Vec<Thread>,
 }
 
 impl Default for Doc {
     fn default() -> Self {
-        Doc { paras: vec![Para::new(Kind::Normal, Vec::new())], doc_id: None, raw_namespaces: Vec::new() }
+        Doc { paras: vec![Para::new(Kind::Normal, Vec::new())], doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() }
     }
 }
 
@@ -448,7 +494,7 @@ pub struct OutlineItem {
 
 impl Doc {
     pub fn new(paras: Vec<Para>) -> Self {
-        let mut d = Doc { paras, doc_id: None, raw_namespaces: Vec::new() };
+        let mut d = Doc { paras, doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() };
         d.ensure_nonempty();
         d
     }
@@ -526,6 +572,58 @@ impl Doc {
             text.push(' ');
         }
         text.split_whitespace().count()
+    }
+
+    /// Thread ids in order of first appearance in the text.
+    pub fn thread_order(&self) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for p in &self.paras {
+            for r in &p.runs {
+                for id in &r.marks.comments {
+                    if !seen.contains(id) {
+                        seen.push(id.clone());
+                    }
+                }
+            }
+        }
+        seen
+    }
+
+    /// Threads still anchored to text, in text order (what gets saved).
+    pub fn live_threads(&self) -> Vec<&Thread> {
+        self.thread_order().iter().filter_map(|id| self.threads.iter().find(|t| &t.id == id)).collect()
+    }
+
+    /// The range a thread covers: first and last position carrying it.
+    pub fn thread_range(&self, id: &str) -> Option<(crate::edit::Pos, crate::edit::Pos)> {
+        let mut first = None;
+        let mut last = None;
+        for (i, p) in self.paras.iter().enumerate() {
+            let mut at = 0;
+            for r in &p.runs {
+                let n = r.text.chars().count();
+                if r.marks.comments.iter().any(|c| c == id) {
+                    if first.is_none() {
+                        first = Some(crate::edit::Pos::new(i, at));
+                    }
+                    last = Some(crate::edit::Pos::new(i, at + n));
+                }
+                at += n;
+            }
+        }
+        Some((first?, last?))
+    }
+
+    /// Next free numeric comment id (Word wants integers).
+    pub fn next_comment_id(&self) -> String {
+        let max = self
+            .threads
+            .iter()
+            .flat_map(|t| t.comments.iter())
+            .filter_map(|c| c.id.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        (max + 1).to_string()
     }
 
     pub fn plain_text(&self) -> String {

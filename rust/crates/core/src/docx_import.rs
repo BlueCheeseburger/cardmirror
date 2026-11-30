@@ -63,6 +63,10 @@ struct Ctx<'a> {
     /// Zip path (`word/media/image1.png`) → bytes.
     media: &'a HashMap<String, Vec<u8>>,
     report: &'a mut ImportReport,
+    /// Comment id → thread (root comment) id.
+    comment_thread: HashMap<String, String>,
+    /// Thread ids whose range is open at the current point.
+    open_comments: Vec<String>,
 }
 
 pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
@@ -80,6 +84,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let document = read("word/document.xml").ok_or(ImportError::MissingPart("word/document.xml"))?;
     let styles = read("word/styles.xml");
     let rels = read("word/_rels/document.xml.rels");
+    let comments = read("word/comments.xml");
+    let comments_ex = read("word/commentsExtended.xml");
     let mut media = HashMap::new();
     let names: Vec<String> = zip.file_names().filter(|n| n.starts_with("word/media/")).map(str::to_string).collect();
     for n in names {
@@ -91,7 +97,11 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
         }
     }
     let mut report = ImportReport::default();
-    let doc = import_parts(&document, styles.as_deref(), rels.as_deref(), &media, &mut report)?;
+    let threads = comments.as_deref().map(|c| parse_comments(c, comments_ex.as_deref())).unwrap_or_default();
+    let mut doc = import_with(&document, styles.as_deref(), rels.as_deref(), &media, threads, &mut report)?;
+    // Threads with no text left anchoring them are dropped.
+    let live: Vec<String> = doc.thread_order();
+    doc.threads.retain(|t| live.contains(&t.id));
     Ok((doc, report))
 }
 
@@ -112,11 +122,28 @@ pub fn import_parts(
     media: &HashMap<String, Vec<u8>>,
     report: &mut ImportReport,
 ) -> Result<Doc, ImportError> {
+    import_with(document_xml, styles_xml, rels_xml, media, Vec::new(), report)
+}
+
+fn import_with(
+    document_xml: &str,
+    styles_xml: Option<&str>,
+    rels_xml: Option<&str>,
+    media: &HashMap<String, Vec<u8>>,
+    threads: Vec<Thread>,
+    report: &mut ImportReport,
+) -> Result<Doc, ImportError> {
+    let mut comment_thread = HashMap::new();
+    for t in &threads {
+        for c in &t.comments {
+            comment_thread.insert(c.id.clone(), t.id.clone());
+        }
+    }
     let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, media, report };
+    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new() };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -132,6 +159,7 @@ pub fn import_parts(
 
     let mut doc = Doc::new(paras);
     doc.raw_namespaces = raw_ns;
+    doc.threads = threads;
     dedupe_ids(&mut doc);
     Ok(doc)
 }
@@ -331,7 +359,21 @@ fn collect_inlines(n: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>
                     }
                 }
             }
-            "commentRangeStart" => ctx.report.comments_dropped += 1,
+            "commentRangeStart" => {
+                if let Some(t) = wattr(&c, "id").and_then(|id| ctx.comment_thread.get(id)).cloned() {
+                    if !ctx.open_comments.contains(&t) {
+                        ctx.open_comments.push(t);
+                        ctx.open_comments.sort();
+                    }
+                }
+            }
+            "commentRangeEnd" => {
+                if let Some(t) = wattr(&c, "id").and_then(|id| ctx.comment_thread.get(id)).cloned() {
+                    // Word brackets the same text once per comment in a
+                    // thread; the first end closes the thread's range.
+                    ctx.open_comments.retain(|x| *x != t);
+                }
+            }
             // del / moveFrom: rejected text. pPr, proofErr, etc.: nothing.
             _ => {}
         }
@@ -343,6 +385,7 @@ fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
     if let Some(rpr) = r.children().find(|c| is_w(c, "rPr")) {
         parse_rpr(rpr, &mut marks);
     }
+    marks.comments = ctx.open_comments.clone();
     let mut text = String::new();
     let flush = |text: &mut String, out: &mut Vec<Run>, marks: &Marks| {
         if !text.is_empty() {
@@ -535,6 +578,100 @@ fn parse_rpr(rpr: Node, m: &mut Marks) {
             m.shading = None;
         }
     }
+}
+
+/// `word/comments.xml` + `commentsExtended.xml` → threads
+/// (`src/import/comments.ts`). Replies link to parents through the
+/// first paragraph's `w14:paraId`.
+pub fn parse_comments(xml: &str, extended: Option<&str>) -> Vec<Thread> {
+    const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = Document::parse_with_options(xml, opts) else { return Vec::new() };
+    struct Raw {
+        c: Comment,
+        para_id: Option<String>,
+    }
+    let mut raws: Vec<Raw> = Vec::new();
+    for n in doc.root_element().children().filter(|c| is_w(c, "comment")) {
+        let Some(id) = wattr(&n, "id") else { continue };
+        let paras: Vec<Node> = n.children().filter(|c| is_w(c, "p")).collect();
+        let text = paras
+            .iter()
+            .map(|p| p.descendants().filter(|d| is_w(d, "t")).filter_map(|t| t.text()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let para_id = paras.first().and_then(|p| p.attribute((W14, "paraId"))).map(str::to_string);
+        let author = wattr(&n, "author").unwrap_or("").to_string();
+        raws.push(Raw {
+            c: Comment {
+                id: id.to_string(),
+                kind: if author.ends_with("AI") { "ai".into() } else { "human".into() },
+                author,
+                initials: wattr(&n, "initials").unwrap_or("").to_string(),
+                date: wattr(&n, "date").unwrap_or("").to_string(),
+                text,
+                parent_id: None,
+                resolved: false,
+            },
+            para_id,
+        });
+    }
+    let mut parent_by_para: HashMap<String, String> = HashMap::new();
+    let mut done_by_para: HashMap<String, bool> = HashMap::new();
+    if let Some(ext) = extended.and_then(|x| Document::parse_with_options(x, opts).ok()) {
+        for e in ext.descendants().filter(|d| d.is_element() && d.tag_name().name() == "commentEx") {
+            let get = |name: &str| e.attributes().find(|a| a.name() == name).map(|a| a.value().to_string());
+            if let Some(pid) = get("paraId") {
+                if let Some(parent) = get("paraIdParent") {
+                    parent_by_para.insert(pid.clone(), parent);
+                }
+                if let Some(done) = get("done") {
+                    done_by_para.insert(pid, done != "0" && done != "false");
+                }
+            }
+        }
+    }
+    let id_by_para: HashMap<String, String> =
+        raws.iter().filter_map(|r| r.para_id.clone().map(|p| (p, r.c.id.clone()))).collect();
+    let parent_of = |r: &Raw| -> Option<String> {
+        let pp = parent_by_para.get(r.para_id.as_ref()?)?;
+        id_by_para.get(pp).cloned()
+    };
+    let parents: Vec<Option<String>> = raws.iter().map(|r| parent_of(r)).collect();
+    let root_of = |mut i: usize| -> usize {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(p) = &parents[i] {
+            if !seen.insert(i) {
+                break;
+            }
+            match raws.iter().position(|r| &r.c.id == p) {
+                Some(j) => i = j,
+                None => break,
+            }
+        }
+        i
+    };
+    let mut threads: Vec<Thread> = Vec::new();
+    for i in 0..raws.len() {
+        let root = root_of(i);
+        let mut c = raws[i].c.clone();
+        c.parent_id = parents[i].clone();
+        if i == root {
+            c.resolved = raws[i].para_id.as_ref().and_then(|p| done_by_para.get(p)).copied().unwrap_or(false);
+        }
+        let tid = raws[root].c.id.clone();
+        match threads.iter_mut().find(|t| t.id == tid) {
+            Some(t) => {
+                if i == root {
+                    t.comments.insert(0, c);
+                } else {
+                    t.comments.push(c);
+                }
+            }
+            None => threads.push(Thread { id: tid, comments: vec![c] }),
+        }
+    }
+    threads
 }
 
 fn parse_styles(xml: &str) -> HashMap<String, StyleInfo> {
