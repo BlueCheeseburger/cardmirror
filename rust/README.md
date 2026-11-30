@@ -100,10 +100,27 @@ To build locally: `cargo install cargo-packager --locked`, then
   .cmir as card attributes; separators, capital and bold substructure letters
   are in Settings.
 
+- Quick cards: **File → Add Quick Card…** saves the selection (or the
+  card / section at the cursor) with a name (prefilled from the nearest
+  heading), tags and a note; **Ctrl+Shift+Space** (or **Quick Card** on the
+  ribbon) searches by name, then content, with tag filters, and inserts with
+  Enter; **File → Manage Quick Cards…** renames, retags, notes and deletes.
+  The library is the desktop app's own `quick-cards.json`, so both apps
+  share it. Cards from a file insert their last stored copy.
+- Card cutter: turn it on in **Settings → Card cutter**, choose the engine
+  file (`cardcutter.global.js`, the same file the desktop app uses; by
+  default it's looked for in the desktop app's `plugins` folder) and an
+  Anthropic API key. **Cut Card** on the ribbon cuts the card at the cursor
+  (an already-underlined card only gets highlighted), with an optional
+  purpose and read-time cap; the engine's progress shows at the bottom and
+  the result is one undoable edit.
+
 ## Not ported yet
 
-Encrypted .docx, numbering indent options, linked copies / live views, collaboration,
-the card cutter, the paged Reading view, quick cards, AI features, voice
+Encrypted .docx, numbering indent options, linked copies / live views,
+collaboration, the card cutter's refine / omissions / bulk tools and
+play-up / play-down flags, quick cards from a file (live re-read), the paged
+Reading view, other AI features and AI providers besides Anthropic, voice
 commands, the multi-pane workspace, keybinding editor, spell check, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

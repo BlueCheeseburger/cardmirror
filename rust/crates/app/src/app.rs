@@ -70,6 +70,13 @@ pub struct Settings {
     pub hide_comments: bool,
     /// Autosave starts on for newly opened documents.
     pub autosave_default: bool,
+    /// Card cutter (off by default, like the TS app).
+    pub card_cutter_enabled: bool,
+    pub card_cutter_engine_path: String,
+    pub card_cutter_emphasis: String,
+    pub anthropic_api_key: String,
+    /// Empty = the TS app's default model.
+    pub ai_model: String,
 }
 
 pub struct App {
@@ -100,6 +107,12 @@ pub struct App {
     qc_manage: bool,
     /// Card being edited in the manager: (id, name, tags, note).
     qc_edit: Option<(String, String, String, String)>,
+    /// Card cutter launch panel: (intent, read-time cap in seconds).
+    cut_panel: Option<(String, String)>,
+    cut_tx: std::sync::mpsc::Sender<crate::cutter::CutEvent>,
+    cut_rx: std::sync::mpsc::Receiver<crate::cutter::CutEvent>,
+    /// Running cut: (job, tab uid, card, stage).
+    cut_running: Option<(u64, u64, crate::cutter::Focused, String)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -135,10 +148,14 @@ impl App {
         if settings.export_font.is_empty() {
             settings.export_font = "Calibri".into();
         }
+        if settings.card_cutter_emphasis.is_empty() {
+            settings.card_cutter_emphasis = "voice".into();
+        }
         let loaded = fonts::load(settings.display.font.as_deref());
         cc.egui_ctx.set_fonts(loaded.defs);
         apply_theme(&cc.egui_ctx, settings.display.dark);
 
+        let (cut_tx, cut_rx) = std::sync::mpsc::channel();
         let mut app = App {
             tabs: Vec::new(),
             active: 0,
@@ -163,6 +180,10 @@ impl App {
             qc_search: None,
             qc_manage: false,
             qc_edit: None,
+            cut_panel: None,
+            cut_tx,
+            cut_rx,
+            cut_running: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -710,6 +731,124 @@ impl App {
         }
     }
 
+    fn open_cut_panel(&mut self, ctx: &egui::Context) {
+        if self.cut_running.is_some() {
+            self.say("A card is already being cut.", ctx);
+            return;
+        }
+        self.cut_panel = Some((String::new(), String::new()));
+    }
+
+    fn start_cut(&mut self, intent: String, read_secs: Option<u32>, ctx: &egui::Context) {
+        let key = self.settings.anthropic_api_key.trim().to_string();
+        if key.is_empty() {
+            self.say("Set an API key in Settings to use the card cutter.", ctx);
+            return;
+        }
+        let path = if self.settings.card_cutter_engine_path.trim().is_empty() {
+            // Same place the Electron app looks: {userData}/plugins/cardcutter.global.js.
+            crate::quick_cards::library_path().and_then(|p| p.parent().map(|d| d.join("plugins").join("cardcutter.global.js")))
+        } else {
+            Some(PathBuf::from(self.settings.card_cutter_engine_path.trim()))
+        };
+        let Some(src) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) else {
+            self.say("Card-cutter engine not loaded. Pick the engine file in Settings → Card cutter.", ctx);
+            return;
+        };
+        let tab = &self.tabs[self.active];
+        let Some(f) = crate::cutter::focused_card(&tab.editor.doc, tab.editor.sel.head.para) else {
+            self.say("Put the cursor in a card with body text first.", ctx);
+            return;
+        };
+        if f.has_highlight {
+            self.say("This card is already highlighted.", ctx);
+            return;
+        }
+        // Words read per minute for the read-time cap (TS `readerWpm` default).
+        let wpm = 280.0;
+        let opts = crate::cutter::CutOptions {
+            target_words: read_secs.map(|s| ((s as f64 * wpm / 60.0).round() as u32).max(15)),
+            emphasis_style: self.settings.card_cutter_emphasis.clone(),
+            role: "block".into(),
+            context: (!f.card.section.is_empty()).then(|| format!("Section: {}", f.card.section)),
+            intent: (!intent.trim().is_empty()).then(|| intent.trim().to_string()),
+            model: if self.settings.ai_model.trim().is_empty() { "claude-sonnet-4-6".into() } else { self.settings.ai_model.trim().to_string() },
+        };
+        self.next_id += 1;
+        let job = self.next_id;
+        self.cut_running = Some((job, tab.uid, f.clone(), "starting".into()));
+        crate::cutter::spawn_cut(job, src, f, opts, crate::cutter::anthropic(key), self.cut_tx.clone(), ctx.clone());
+    }
+
+    fn card_cutter(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.cut_rx.try_recv() {
+            match ev {
+                crate::cutter::CutEvent::Stage(job, s) => {
+                    if let Some(r) = self.cut_running.as_mut().filter(|r| r.0 == job) {
+                        r.3 = crate::cutter::stage_label(&s).to_string();
+                    }
+                }
+                crate::cutter::CutEvent::Done(job, res) => {
+                    let Some((j, uid, f, _)) = self.cut_running.take() else { continue };
+                    if j != job {
+                        continue;
+                    }
+                    let Some(tab) = self.tabs.iter_mut().find(|t| t.uid == uid) else { continue };
+                    match res {
+                        Ok(r) => {
+                            let layers: Option<Vec<&str>> = f.has_underline.then(|| if f.has_emphasis { vec!["hl"] } else { vec!["em", "hl"] });
+                            let color = crate::cutter::highlight_color(&tab.editor.doc, &self.settings.display.highlight);
+                            let ok = tab.editor.apply_cut(&f, &r.spans, layers.as_deref(), &color);
+                            for w in &r.warnings {
+                                eprintln!("[cardcutter] {w}");
+                            }
+                            let msg = if !ok {
+                                "The card changed while cutting, so the cut wasn't applied.".to_string()
+                            } else if f.has_underline {
+                                format!("Card highlighted ({} words read). Ctrl+Z to undo.", r.read_words)
+                            } else {
+                                format!("Card cut ({} words read). Ctrl+Z to undo.", r.read_words)
+                            };
+                            self.say(msg, ctx);
+                        }
+                        Err(e) => self.status = Some((format!("Card cut failed: {e}"), f64::MAX)),
+                    }
+                }
+            }
+        }
+        if let Some((_, _, f, stage)) = &self.cut_running {
+            let label: String = f.card.tag.chars().take(40).collect();
+            egui::Area::new(Id::new("cut-pill")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -36.0]).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(format!("Card cutter is {stage}… ({label})"));
+                    });
+                });
+            });
+        }
+        if let Some((intent, secs)) = self.cut_panel.as_mut() {
+            let mut open = true;
+            let mut go = false;
+            egui::Window::new("Cut Card").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+                ui.label("What is this cut for? (optional)");
+                ui.add(egui::TextEdit::multiline(intent).desired_rows(2).desired_width(340.0).hint_text("e.g. 1AC impact card, read the warrant"));
+                ui.horizontal(|ui| {
+                    ui.label("Read time cap (seconds, optional)");
+                    ui.add(egui::TextEdit::singleline(secs).desired_width(60.0));
+                });
+                go = ui.button("Cut").clicked();
+            });
+            if go {
+                let (i, s) = (intent.clone(), secs.trim().parse::<u32>().ok());
+                self.cut_panel = None;
+                self.start_cut(i, s, ctx);
+            } else if !open {
+                self.cut_panel = None;
+            }
+        }
+    }
+
     fn author(&self) -> (String, String) {
         let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
         let initials = if self.settings.user_initials.trim().is_empty() {
@@ -1077,6 +1216,9 @@ impl App {
                 e.redo();
             }
             ui.separator();
+            if self.settings.card_cutter_enabled && b(ui, "Cut Card", "Cut the card at the cursor with the card-cutter engine") {
+                self.open_cut_panel(ctx);
+            }
             if b(ui, "Quick Card", "Search quick cards (Ctrl+Shift+Space); right-click to add one") {
                 self.open_qc_search();
             }
@@ -1392,6 +1534,34 @@ impl App {
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
+            ui.heading("Card cutter");
+            ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");
+            if self.settings.card_cutter_enabled {
+                ui.horizontal(|ui| {
+                    ui.label("Engine file");
+                    ui.add(egui::TextEdit::singleline(&mut self.settings.card_cutter_engine_path).hint_text("cardcutter.global.js").desired_width(220.0));
+                    if ui.button("Choose…").clicked() {
+                        if let Some(p) = rfd::FileDialog::new().set_title("Select card-cutter engine file").add_filter("JavaScript", &["js"]).pick_file() {
+                            self.settings.card_cutter_engine_path = p.display().to_string();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Anthropic API key");
+                    ui.add(egui::TextEdit::singleline(&mut self.settings.anthropic_api_key).password(true).desired_width(220.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Model");
+                    ui.add(egui::TextEdit::singleline(&mut self.settings.ai_model).hint_text("claude-sonnet-4-6").desired_width(220.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Emphasis");
+                    for (k, l) in [("voice", "Voice"), ("independent", "Independent"), ("minimal", "Minimal")] {
+                        ui.radio_value(&mut self.settings.card_cutter_emphasis, k.to_string(), l);
+                    }
+                });
+            }
+            ui.separator();
             ui.heading("Saving");
             ui.horizontal(|ui| {
                 ui.label("Default font written into .docx");
@@ -1535,6 +1705,7 @@ impl App {
         }
         self.note_editor(ctx);
         self.quick_card_windows(ctx);
+        self.card_cutter(ctx);
         self.close_dialog(ctx);
     }
 

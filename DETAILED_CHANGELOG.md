@@ -94,10 +94,36 @@ parity. `rust/README.md` lists what works and what doesn't.
   AppImage, which can't be built in the sandbox (its downloader rejects the
   proxy certificate); the .deb was built, installed and launched here.
   The NSIS section doesn't remove its registry keys on uninstall yet.
+- **Quick cards.** The library file is the Electron app's own
+  `{userData}/quick-cards.json` (`{version: 1, cards}`), so the two apps
+  share one library; unknown record fields (a card's `link`) are kept via
+  `serde(flatten)`. Content is ProseMirror slice JSON, converted with new
+  `native::slice_json` / `paras_from_slice_json`. Search ports
+  `searchQuickCards` (name tier by first-token position, then content tier
+  with a snippet; untagged cards always in scope). Inserting a card uses a
+  new `Doc::insert_blocks`, so a card lands as its own paragraphs instead of
+  merging into the one at the cursor (the first try merged the tag into an
+  analytic). Not ported: live re-read of cards from a file, the rest of
+  "Search Everything".
+- **Card cutter.** The engine isn't in the repo in either app: the TS app
+  loads a user-supplied `cardcutter.global.js` that calls
+  `window.__registerCardCutter`. The Rust app runs that same file in QuickJS
+  (rquickjs) on a worker thread, with a small prelude (`window`, `console`,
+  microtask `setTimeout`, `structuredClone`, `crypto.randomUUID`) and an
+  `llm` bridge to the Anthropic Messages API matching `makeLlm`/`callLlm`
+  (no temperature, 16k max tokens, error on `max_tokens`). Card extraction,
+  existing-mark seeding (`highlightCard` for underlined cards), the layers
+  applied, and the highlight-color rule follow the TS port; engine offsets
+  are UTF-16 and converted per paragraph. Verified with a stand-in engine
+  that follows the contract (stages, an llm call, spans after an emoji,
+  error propagation, a file that doesn't register, a card edited
+  mid-cut). Not verified with the real engine, which isn't available here.
+  Not ported: protected-span masking, genre hints, refine / omissions /
+  highlight-down / bulk cuts, play-up / play-down flags, other providers.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 26 core tests (also card numbering) (docx and cmir round-trips, pictures, comments
+**Verified:** 28 core tests and 4 app tests (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

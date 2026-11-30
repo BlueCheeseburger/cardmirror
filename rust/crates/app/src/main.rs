@@ -7,6 +7,7 @@ mod display;
 mod editor;
 mod fonts;
 mod persist;
+mod cutter;
 mod quick_cards;
 
 fn main() -> eframe::Result<()> {

@@ -1082,6 +1082,17 @@ impl Editor {
         self.current_heading().map(|h| self.doc.paras[h].text().trim().to_string()).unwrap_or_default()
     }
 
+    /// Apply a finished card cut as one undoable edit. False if the card
+    /// changed while the model was working.
+    pub fn apply_cut(&mut self, f: &crate::cutter::Focused, spans: &[crate::cutter::MarkSpan], layers: Option<&[&str]>, color: &str) -> bool {
+        let unchanged = f.body.iter().enumerate().all(|(k, &i)| self.doc.paras.get(i).map(|p| p.text()) == Some(f.card.paras[k].clone()));
+        if !unchanged {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        crate::cutter::apply_spans(&mut self.doc, f, spans, layers, color)
+    }
+
     // ---------- card numbering ----------
 
     /// Toggle the number / substructure role on the cards the selection
