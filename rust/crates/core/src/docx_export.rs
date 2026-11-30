@@ -1,0 +1,355 @@
+//! [`Doc`] → `.docx`. Port of the core of `src/export/exporter.ts` and the
+//! package boilerplate in `src/ooxml/docx.ts`: canonical Verbatim styles,
+//! the `Debate.dotm` attached-template hook, compatibility mode 15,
+//! heading-id bookmarks, hyperlinks, raw tables.
+
+use std::io::{Cursor, Write};
+
+use zip::write::SimpleFileOptions;
+
+use crate::docx_import::{R_NS, W_NS};
+use crate::model::*;
+
+const PROLOG: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+const STYLES_TEMPLATE: &str = include_str!("../assets/styles.xml");
+
+#[derive(Clone, Debug)]
+pub struct ExportOptions {
+    /// Literal docDefaults font in styles.xml.
+    pub default_font: String,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        ExportOptions { default_font: "Calibri".into() }
+    }
+}
+
+pub fn canonical_styles_xml(font: &str) -> String {
+    STYLES_TEMPLATE.replace("@@FONT@@", &esc_attr(font))
+}
+
+pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
+    let (document_xml, links) = document_xml(doc);
+    let mut rels = String::from(PROLOG);
+    rels.push_str("\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    rels.push_str("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>");
+    rels.push_str("<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>");
+    for (id, target) in &links {
+        let external = !target.starts_with('#');
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\"{}/>",
+            esc_attr(target),
+            if external { " TargetMode=\"External\"" } else { "" }
+        ));
+    }
+    rels.push_str("</Relationships>");
+
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buf);
+        let o = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut put = |name: &str, body: &str| {
+            zip.start_file(name, o).expect("zip entry");
+            zip.write_all(body.as_bytes()).expect("zip write");
+        };
+        put("[Content_Types].xml", CONTENT_TYPES_XML);
+        put("_rels/.rels", TOP_LEVEL_RELS_XML);
+        put("word/document.xml", &document_xml);
+        put("word/styles.xml", &canonical_styles_xml(&opts.default_font));
+        put("word/settings.xml", SETTINGS_XML);
+        put("word/_rels/settings.xml.rels", SETTINGS_RELS_XML);
+        put("word/_rels/document.xml.rels", &rels);
+        zip.finish().expect("zip finish");
+    }
+    buf.into_inner()
+}
+
+/// `word/document.xml` plus the hyperlink relationships it references.
+pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
+    let mut out = String::with_capacity(doc.paras.len() * 200);
+    out.push_str(PROLOG);
+    out.push_str("\n<w:document");
+    let mut declared: Vec<(String, String)> = vec![
+        ("w".into(), W_NS.into()),
+        ("r".into(), R_NS.into()),
+        ("w14".into(), "http://schemas.microsoft.com/office/word/2010/wordml".into()),
+        ("mc".into(), "http://schemas.openxmlformats.org/markup-compatibility/2006".into()),
+    ];
+    let uses_raw = doc.paras.iter().any(|p| p.kind == Kind::Raw);
+    if uses_raw {
+        for (p, u) in &doc.raw_namespaces {
+            if !declared.iter().any(|(dp, _)| dp == p) {
+                declared.push((p.clone(), u.clone()));
+            }
+        }
+    }
+    for (p, u) in &declared {
+        out.push_str(&format!(" xmlns:{p}=\"{}\"", esc_attr(u)));
+    }
+    // Only w14 is guaranteed declared; listing undeclared prefixes in
+    // mc:Ignorable makes Word reject the file.
+    out.push_str(" mc:Ignorable=\"w14\"><w:body>");
+
+    let mut links: Vec<(String, String)> = Vec::new();
+    let mut bookmark = 0u32;
+    for p in &doc.paras {
+        if p.kind == Kind::Raw {
+            match &p.raw {
+                Some(raw) => out.push_str(raw),
+                None => out.push_str(&simple_table_xml(&p.table)),
+            }
+            continue;
+        }
+        out.push_str("<w:p>");
+        let mut ppr = String::new();
+        if let Some(s) = p.kind.pstyle() {
+            ppr.push_str(&format!("<w:pStyle w:val=\"{s}\"/>"));
+        }
+        if !p.spacing.is_empty() {
+            ppr.push_str("<w:spacing");
+            for (k, v) in &p.spacing {
+                ppr.push_str(&format!(" {k}=\"{}\"", esc_attr(v)));
+            }
+            ppr.push_str("/>");
+        }
+        if p.indent > 0 {
+            ppr.push_str(&format!("<w:ind w:left=\"{}\"/>", p.indent));
+        }
+        if let Some(a) = &p.align {
+            ppr.push_str(&format!("<w:jc w:val=\"{}\"/>", esc_attr(a)));
+        }
+        if !ppr.is_empty() {
+            out.push_str("<w:pPr>");
+            out.push_str(&ppr);
+            out.push_str("</w:pPr>");
+        }
+        let id = if p.kind.is_heading() { p.id.as_deref() } else { None };
+        if let Some(id) = id {
+            out.push_str(&format!(
+                "<w:bookmarkStart w:id=\"{bookmark}\" w:name=\"{}{}\"/>",
+                HEADING_BOOKMARK_PREFIX,
+                esc_attr(id)
+            ));
+        }
+        let mut open_link: Option<&str> = None;
+        for r in &p.runs {
+            let link = r.marks.link.as_deref();
+            if link != open_link {
+                if open_link.is_some() {
+                    out.push_str("</w:hyperlink>");
+                }
+                if let Some(href) = link {
+                    if let Some(anchor) = href.strip_prefix('#') {
+                        out.push_str(&format!("<w:hyperlink w:anchor=\"{}\">", esc_attr(anchor)));
+                    } else {
+                        let rid = match links.iter().find(|(_, t)| t == href) {
+                            Some((id, _)) => id.clone(),
+                            None => {
+                                let id = format!("rId{}", links.len() + 10);
+                                links.push((id.clone(), href.to_string()));
+                                id
+                            }
+                        };
+                        out.push_str(&format!("<w:hyperlink r:id=\"{rid}\">"));
+                    }
+                }
+                open_link = link;
+            }
+            emit_run(&mut out, r);
+        }
+        if open_link.is_some() {
+            out.push_str("</w:hyperlink>");
+        }
+        if id.is_some() {
+            out.push_str(&format!("<w:bookmarkEnd w:id=\"{bookmark}\"/>"));
+            bookmark += 1;
+        }
+        out.push_str("</w:p>");
+    }
+    out.push_str(
+        "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+    );
+    out.push_str("</w:body></w:document>");
+    (out, links)
+}
+
+/// A plain bordered table rebuilt from cell text (for tables that came from
+/// .cmir, where no original OOXML exists).
+fn simple_table_xml(rows: &[Vec<String>]) -> String {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let w = 9360 / cols;
+    let mut o = String::from(
+        "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>\
+<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+</w:tblBorders></w:tblPr><w:tblGrid>",
+    );
+    for _ in 0..cols {
+        o.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
+    }
+    o.push_str("</w:tblGrid>");
+    for row in rows {
+        o.push_str("<w:tr>");
+        for c in 0..cols {
+            let t = row.get(c).map(String::as_str).unwrap_or("");
+            o.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr><w:p>"));
+            if !t.is_empty() {
+                o.push_str(&format!("<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc_text(t)));
+            }
+            o.push_str("</w:p></w:tc>");
+        }
+        o.push_str("</w:tr>");
+    }
+    o.push_str("</w:tbl>");
+    o
+}
+
+fn emit_run(out: &mut String, r: &Run) {
+    let rpr = rpr_xml(&r.marks);
+    // Text, tabs, line breaks and no-break hyphens become separate
+    // run children; one <w:r> holds them all.
+    out.push_str("<w:r>");
+    out.push_str(&rpr);
+    let mut buf = String::new();
+    let flush = |out: &mut String, buf: &mut String| {
+        if !buf.is_empty() {
+            let space = if buf.starts_with(' ') || buf.ends_with(' ') || buf.contains("  ") {
+                " xml:space=\"preserve\""
+            } else {
+                ""
+            };
+            out.push_str(&format!("<w:t{space}>{}</w:t>", esc_text(buf)));
+            buf.clear();
+        }
+    };
+    for ch in r.text.chars() {
+        match ch {
+            '\t' => {
+                flush(out, &mut buf);
+                out.push_str("<w:tab/>");
+            }
+            '\u{2028}' | '\n' => {
+                flush(out, &mut buf);
+                out.push_str("<w:br/>");
+            }
+            '\u{2011}' => {
+                flush(out, &mut buf);
+                out.push_str("<w:noBreakHyphen/>");
+            }
+            c => buf.push(c),
+        }
+    }
+    flush(out, &mut buf);
+    out.push_str("</w:r>");
+}
+
+/// `<w:rPr>` in Word's element order (`rPrFromMarks`).
+pub fn rpr_xml(m: &Marks) -> String {
+    let mut p = String::new();
+    let rstyle = match m.evidence {
+        Some(Evidence::Cite) => Some("Style13ptBold"),
+        Some(Evidence::Underline) => Some("StyleUnderline"),
+        Some(Evidence::Emphasis) => Some("Emphasis"),
+        None if m.undertag => Some("UndertagChar"),
+        None if m.analytic => Some("AnalyticChar"),
+        None => None,
+    };
+    if let Some(s) = rstyle {
+        p.push_str(&format!("<w:rStyle w:val=\"{s}\"/>"));
+    }
+    if let Some(f) = m.font.as_deref().filter(|f| !f.is_empty()) {
+        let f = esc_attr(f);
+        p.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>"));
+    }
+    if m.bold {
+        p.push_str("<w:b/>");
+    } else if m.bold_off {
+        p.push_str("<w:b w:val=\"0\"/>");
+    }
+    if m.italic || m.undertag {
+        p.push_str("<w:i/><w:iCs/>");
+    }
+    if m.strike {
+        p.push_str("<w:strike/>");
+    }
+    if let Some(c) = &m.color {
+        p.push_str(&format!("<w:color w:val=\"{}\"/>", esc_attr(c)));
+    }
+    if let Some(hp) = m.size {
+        p.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
+    }
+    if m.evidence == Some(Evidence::Underline) || m.underline_direct {
+        p.push_str("<w:u w:val=\"single\"/>");
+    }
+    if let Some(h) = &m.highlight {
+        p.push_str(&format!("<w:highlight w:val=\"{}\"/>", esc_attr(h)));
+    }
+    if let Some(s) = &m.shading {
+        p.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", esc_attr(s)));
+    }
+    // CT_RPr puts vertAlign after shd.
+    if m.superscript {
+        p.push_str("<w:vertAlign w:val=\"superscript\"/>");
+    } else if m.subscript {
+        p.push_str("<w:vertAlign w:val=\"subscript\"/>");
+    }
+    if p.is_empty() {
+        p
+    } else {
+        format!("<w:rPr>{p}</w:rPr>")
+    }
+}
+
+pub fn esc_text(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            // Characters XML 1.0 can't carry.
+            c if (c as u32) < 0x20 && c != '\t' && c != '\n' && c != '\r' => {}
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+pub fn esc_attr(s: &str) -> String {
+    esc_text(s).replace('"', "&quot;")
+}
+
+const CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="jpeg" ContentType="image/jpeg"/>
+  <Default Extension="gif" ContentType="image/gif"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+</Types>"#;
+
+const TOP_LEVEL_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+// See the comments on SETTINGS_XML / SETTINGS_RELS_XML in src/ooxml/docx.ts:
+// the attached-template hook lets Verbatim show its ribbon, and
+// compatibilityMode 15 keeps Word out of Compatibility Mode. w:compat must
+// follow w:attachedTemplate.
+const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:attachedTemplate r:id="rId1"/>
+  <w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat>
+</w:settings>"#;
+
+const SETTINGS_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="file:///Debate.dotm" TargetMode="External"/></Relationships>"#;

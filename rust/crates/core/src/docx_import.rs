@@ -1,0 +1,544 @@
+//! `.docx` → [`Doc`]. Port of the core of `src/import/importer.ts`.
+//!
+//! Ported: paragraph classification (canonical style ids, style names and
+//! aliases, analytic/undertag fallbacks, outline levels), run formatting,
+//! hyperlinks, heading-id bookmarks, accepted track changes, content
+//! controls, tables (kept verbatim when self-contained).
+//!
+//! Not ported yet: legacy-template heading remap, comments, footnotes,
+//! images, numbering reconstruction, encrypted files.
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+
+use roxmltree::{Document, Node};
+
+use crate::model::*;
+
+pub const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+#[derive(Debug)]
+pub enum ImportError {
+    Zip(String),
+    MissingPart(&'static str),
+    Xml(String),
+    Encrypted,
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImportError::Zip(e) => write!(f, "not a readable .docx (zip error: {e})"),
+            ImportError::MissingPart(p) => write!(f, "the .docx has no {p}"),
+            ImportError::Xml(e) => write!(f, "the .docx XML is malformed: {e}"),
+            ImportError::Encrypted => {
+                write!(f, "this .docx is password-protected; opening encrypted files isn't supported yet")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
+
+/// What the import couldn't carry over, for a status-bar notice.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ImportReport {
+    pub images_dropped: usize,
+    pub comments_dropped: usize,
+    pub tables_flattened: usize,
+}
+
+#[derive(Debug, Default, Clone)]
+struct StyleInfo {
+    name: Option<String>,
+    kind: Option<String>,
+    based_on: Option<String>,
+    outline: Option<u8>,
+}
+
+struct Ctx<'a> {
+    styles: HashMap<String, StyleInfo>,
+    rels: HashMap<String, String>,
+    report: &'a mut ImportReport,
+}
+
+pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
+    // Encrypted Office files are OLE compound documents, not zips.
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        return Err(ImportError::Encrypted);
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| ImportError::Zip(e.to_string()))?;
+    let mut read = |name: &str| -> Option<String> {
+        let mut f = zip.by_name(name).ok()?;
+        let mut s = String::new();
+        f.read_to_string(&mut s).ok()?;
+        Some(s)
+    };
+    let document = read("word/document.xml").ok_or(ImportError::MissingPart("word/document.xml"))?;
+    let styles = read("word/styles.xml");
+    let rels = read("word/_rels/document.xml.rels");
+    let mut report = ImportReport::default();
+    let doc = import_xml(&document, styles.as_deref(), rels.as_deref(), &mut report)?;
+    Ok((doc, report))
+}
+
+/// Import from the raw parts (also used by tests).
+pub fn import_xml(
+    document_xml: &str,
+    styles_xml: Option<&str>,
+    rels_xml: Option<&str>,
+    report: &mut ImportReport,
+) -> Result<Doc, ImportError> {
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
+    let styles = styles_xml.map(parse_styles).unwrap_or_default();
+    let rels = rels_xml.map(parse_rels).unwrap_or_default();
+    let mut ctx = Ctx { styles, rels, report };
+
+    let root = xml.root_element();
+    let mut raw_ns: Vec<(String, String)> = Vec::new();
+    for ns in root.namespaces() {
+        if let Some(p) = ns.name() {
+            raw_ns.push((p.to_string(), ns.uri().to_string()));
+        }
+    }
+
+    let body = root.children().find(|n| is_w(n, "body")).ok_or(ImportError::MissingPart("w:body"))?;
+    let mut paras = Vec::new();
+    walk_body(body, document_xml, &mut ctx, &mut paras);
+
+    let mut doc = Doc::new(paras);
+    doc.raw_namespaces = raw_ns;
+    dedupe_ids(&mut doc);
+    Ok(doc)
+}
+
+fn walk_body(parent: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
+    for n in parent.children().filter(|n| n.is_element()) {
+        match local(&n) {
+            "p" => out.push(parse_paragraph(n, ctx)),
+            "tbl" => parse_table(n, src, ctx, out),
+            "sdt" => {
+                if let Some(c) = n.children().find(|c| is_w(c, "sdtContent")) {
+                    walk_body(c, src, ctx, out);
+                }
+            }
+            "customXml" => walk_body(n, src, ctx, out),
+            _ => {}
+        }
+    }
+}
+
+fn parse_table(n: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
+    let raw = &src[n.range()];
+    // A table that points at relationships (hyperlinks, images) can't be
+    // re-emitted verbatim without its rels; flatten it to paragraphs.
+    let self_contained = !raw.contains("r:id=") && !raw.contains("r:embed=") && !raw.contains("r:link=");
+    let mut cells: Vec<Vec<String>> = Vec::new();
+    for row in n.children().filter(|d| is_w(d, "tr")) {
+        let texts: Vec<String> = row
+            .children()
+            .filter(|c| is_w(c, "tc"))
+            .map(|tc| {
+                tc.descendants()
+                    .filter(|d| is_w(d, "p"))
+                    .map(|p| para_plain_text(p))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        cells.push(texts);
+    }
+    if self_contained {
+        out.push(Para::table(Some(raw.to_string()), None, cells));
+    } else {
+        ctx.report.tables_flattened += 1;
+        for tc in n.descendants().filter(|d| is_w(d, "tc")) {
+            for p in tc.children().filter(|c| is_w(c, "p")) {
+                out.push(parse_paragraph(p, ctx));
+            }
+        }
+    }
+}
+
+fn para_plain_text(p: Node) -> String {
+    p.descendants().filter(|d| is_w(d, "t")).filter_map(|t| t.text()).collect()
+}
+
+fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
+    let ppr = p.children().find(|c| is_w(c, "pPr"));
+    let mut pstyle: Option<String> = None;
+    let mut indent = 0u32;
+    let mut spacing = Vec::new();
+    let mut align = None;
+    let mut outline: Option<u8> = None;
+    if let Some(ppr) = ppr {
+        for c in ppr.children().filter(|c| c.is_element()) {
+            match local(&c) {
+                "pStyle" => pstyle = wattr(&c, "val").map(str::to_string),
+                "ind" => {
+                    if let Some(v) = wattr(&c, "left").or_else(|| wattr(&c, "start")) {
+                        indent = v.parse::<i64>().unwrap_or(0).max(0) as u32;
+                    }
+                }
+                "spacing" => {
+                    for a in c.attributes() {
+                        let key = match a.namespace() {
+                            Some(W_NS) => format!("w:{}", a.name()),
+                            _ => continue,
+                        };
+                        spacing.push((key, a.value().to_string()));
+                    }
+                }
+                "jc" => align = wattr(&c, "val").map(str::to_string),
+                "outlineLvl" => outline = wattr(&c, "val").and_then(|v| v.parse().ok()),
+                _ => {}
+            }
+        }
+    }
+
+    let mut runs = Vec::new();
+    let mut heading_id = None;
+    collect_inlines(p, ctx, &Marks::default(), &mut runs, &mut heading_id);
+
+    let kind = classify(pstyle.as_deref(), outline, ctx);
+    let mut para = Para::new(kind, runs);
+    para.indent = indent;
+    para.spacing = spacing;
+    para.align = align;
+    if kind.is_heading() {
+        if let Some(id) = heading_id {
+            para.id = Some(id);
+        }
+    }
+    para.normalize();
+    para
+}
+
+/// Resolve a paragraph's kind from its style (`resolveNodeType` +
+/// `fallbackNodeType` + `outlineHeadingNode` in the TS importer).
+fn classify(pstyle: Option<&str>, outline: Option<u8>, ctx: &Ctx) -> Kind {
+    if let Some(id) = pstyle {
+        match id {
+            "Heading1" => return Kind::Pocket,
+            "Heading2" => return Kind::Hat,
+            "Heading3" => return Kind::Block,
+            "Heading4" => return Kind::Tag,
+            "Analytic" => return Kind::Analytic,
+            "Undertag" => return Kind::Undertag,
+            _ => {}
+        }
+        let info = ctx.styles.get(id);
+        let name = info.and_then(|i| i.name.as_deref()).map(tighten).unwrap_or_default();
+        let tid = tighten(id);
+        for t in [&name, &tid] {
+            match t.as_str() {
+                "heading1" | "pocket" => return Kind::Pocket,
+                "heading2" | "hat" => return Kind::Hat,
+                "heading3" | "block" => return Kind::Block,
+                "heading4" | "tag" => return Kind::Tag,
+                "analyticreal" => return Kind::Analytic,
+                _ => {}
+            }
+        }
+        let is_para_style = info.and_then(|i| i.kind.as_deref()) == Some("paragraph");
+        if is_para_style && (name.contains("analytic") || tid.contains("analytic")) {
+            return Kind::Analytic;
+        }
+        if is_para_style && (name.contains("undertag") || tid.contains("undertag")) {
+            return Kind::Undertag;
+        }
+    }
+    let level = outline.or_else(|| pstyle.and_then(|id| style_outline(id, ctx)));
+    match level {
+        Some(0) => Kind::Pocket,
+        Some(1) => Kind::Hat,
+        Some(2) => Kind::Block,
+        Some(3) => Kind::Tag,
+        _ => Kind::Normal,
+    }
+}
+
+fn style_outline(id: &str, ctx: &Ctx) -> Option<u8> {
+    let mut cur = Some(id.to_string());
+    for _ in 0..16 {
+        let info = ctx.styles.get(cur.as_deref()?)?;
+        if let Some(o) = info.outline {
+            return Some(o);
+        }
+        cur = info.based_on.clone();
+    }
+    None
+}
+
+/// Lowercase, drop spaces/punctuation (`tightenStyleToken`).
+fn tighten(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+fn collect_inlines(n: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>, heading_id: &mut Option<String>) {
+    for c in n.children().filter(|c| c.is_element()) {
+        match local(&c) {
+            "r" => parse_run(c, ctx, inherited, out),
+            "hyperlink" => {
+                let mut m = inherited.clone();
+                let target = c
+                    .attribute((R_NS, "id"))
+                    .and_then(|id| ctx.rels.get(id).cloned())
+                    .or_else(|| wattr(&c, "anchor").map(|a| format!("#{a}")));
+                if let Some(t) = target.filter(|t| is_safe_link(t)) {
+                    m.link = Some(t);
+                }
+                collect_inlines(c, ctx, &m, out, heading_id);
+            }
+            "ins" | "moveTo" | "smartTag" | "fldSimple" | "customXml" | "dir" | "bdo" => {
+                collect_inlines(c, ctx, inherited, out, heading_id)
+            }
+            "sdt" => {
+                if let Some(sc) = c.children().find(|x| is_w(x, "sdtContent")) {
+                    collect_inlines(sc, ctx, inherited, out, heading_id);
+                }
+            }
+            "bookmarkStart" => {
+                if let Some(name) = wattr(&c, "name") {
+                    if let Some(id) = name.strip_prefix(HEADING_BOOKMARK_PREFIX) {
+                        if heading_id.is_none() && !id.is_empty() {
+                            *heading_id = Some(id.to_string());
+                        }
+                    }
+                }
+            }
+            "commentRangeStart" => ctx.report.comments_dropped += 1,
+            // del / moveFrom: rejected text. pPr, proofErr, etc.: nothing.
+            _ => {}
+        }
+    }
+}
+
+fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
+    let mut marks = inherited.clone();
+    if let Some(rpr) = r.children().find(|c| is_w(c, "rPr")) {
+        parse_rpr(rpr, &mut marks);
+    }
+    let mut text = String::new();
+    for c in r.children().filter(|c| c.is_element()) {
+        match local(&c) {
+            "t" => text.push_str(c.text().unwrap_or("")),
+            "tab" | "ptab" => text.push('\t'),
+            "br" => {
+                // Page and column breaks don't exist in the editor.
+                if !matches!(wattr(&c, "type"), Some("page") | Some("column")) {
+                    text.push('\u{2028}');
+                }
+            }
+            "cr" => text.push('\u{2028}'),
+            "noBreakHyphen" => text.push('\u{2011}'),
+            "sym" => {
+                if let Some(ch) = wattr(&c, "char").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
+                    text.push(ch);
+                }
+            }
+            "drawing" | "pict" | "object" => ctx.report.images_dropped += 1,
+            "AlternateContent" => ctx.report.images_dropped += 1,
+            _ => {}
+        }
+    }
+    if !text.is_empty() {
+        out.push(Run::new(text, marks));
+    }
+}
+
+fn parse_rpr(rpr: Node, m: &mut Marks) {
+    let mut saw_u = false;
+    let mut saw_i = false;
+    let off = |c: &Node| matches!(wattr(c, "val"), Some("0") | Some("false") | Some("off"));
+    for c in rpr.children().filter(|c| c.is_element()) {
+        match local(&c) {
+            "rStyle" => {
+                if let Some(id) = wattr(&c, "val") {
+                    match id {
+                        "StyleUnderline" | "Underline" | "StyleBoldUnderline" => m.evidence = Some(Evidence::Underline),
+                        "Style13ptBold" | "StyleStyleBold12pt" | "Cite" => m.evidence = Some(Evidence::Cite),
+                        "Emphasis" => m.evidence = Some(Evidence::Emphasis),
+                        "UndertagChar" => m.undertag = true,
+                        "AnalyticChar" => m.analytic = true,
+                        _ => {}
+                    }
+                }
+            }
+            "b" => {
+                if off(&c) {
+                    m.bold_off = true;
+                    m.bold = false;
+                } else {
+                    m.bold = true;
+                    m.bold_off = false;
+                }
+            }
+            "i" => saw_i = !off(&c),
+            "strike" | "dstrike" => {
+                if !off(&c) {
+                    m.strike = true
+                }
+            }
+            "u" => {
+                if let Some(v) = wattr(&c, "val") {
+                    saw_u = v != "none" && v != "0";
+                }
+            }
+            "color" => {
+                if let Some(v) = wattr(&c, "val").filter(|v| is_hex6(v)) {
+                    m.color = Some(v.to_string());
+                }
+            }
+            "sz" => {
+                if let Some(hp) = wattr(&c, "val").and_then(|v| v.parse::<u32>().ok()).filter(|v| *v > 0) {
+                    m.size = Some(hp);
+                }
+            }
+            "highlight" => {
+                if let Some(v) = wattr(&c, "val").filter(|v| *v != "none") {
+                    m.highlight = Some(v.to_string());
+                }
+            }
+            "shd" => {
+                if let Some(v) = wattr(&c, "fill").filter(|v| is_hex6(v)) {
+                    m.shading = Some(v.to_string());
+                }
+            }
+            "rFonts" => {
+                let name = wattr(&c, "ascii").or_else(|| wattr(&c, "hAnsi")).or_else(|| wattr(&c, "cs"));
+                if let Some(n) = name.filter(|n| !n.is_empty()) {
+                    m.font = Some(n.to_string());
+                }
+            }
+            "vertAlign" => match wattr(&c, "val") {
+                Some("superscript") => m.superscript = true,
+                Some("subscript") => m.subscript = true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    if saw_u && m.evidence != Some(Evidence::Underline) {
+        m.underline_direct = true;
+    }
+    // Italic on an undertag run is the exporter's parity encoding.
+    if saw_i && !m.undertag {
+        m.italic = true;
+    }
+    // A shading fill that repeats the highlight color is just a highlight.
+    if let (Some(h), Some(s)) = (&m.highlight, &m.shading) {
+        if highlight_hex(h).is_some_and(|hex| hex.eq_ignore_ascii_case(s)) {
+            m.shading = None;
+        }
+    }
+}
+
+fn parse_styles(xml: &str) -> HashMap<String, StyleInfo> {
+    let mut map = HashMap::new();
+    let Ok(doc) = Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }) else {
+        return map;
+    };
+    for s in doc.root_element().children().filter(|c| is_w(c, "style")) {
+        let Some(id) = wattr(&s, "styleId") else { continue };
+        let mut info = StyleInfo { kind: wattr(&s, "type").map(str::to_string), ..Default::default() };
+        for c in s.children().filter(|c| c.is_element()) {
+            match local(&c) {
+                "name" => info.name = wattr(&c, "val").map(str::to_string),
+                "basedOn" => info.based_on = wattr(&c, "val").map(str::to_string),
+                "pPr" => {
+                    if let Some(o) = c.children().find(|x| is_w(x, "outlineLvl")) {
+                        info.outline = wattr(&o, "val").and_then(|v| v.parse().ok());
+                    }
+                }
+                _ => {}
+            }
+        }
+        map.insert(id.to_string(), info);
+    }
+    map
+}
+
+fn parse_rels(xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(doc) = Document::parse(xml) else { return map };
+    for r in doc.root_element().children().filter(|c| c.is_element()) {
+        if let (Some(id), Some(t)) = (r.attribute("Id"), r.attribute("Target")) {
+            map.insert(id.to_string(), t.to_string());
+        }
+    }
+    map
+}
+
+/// Two headings can arrive with one id (a copy-pasted Word section keeps
+/// its bookmark name). Later duplicates get fresh ids.
+fn dedupe_ids(doc: &mut Doc) {
+    let mut seen = std::collections::HashSet::new();
+    for p in &mut doc.paras {
+        if let Some(id) = &p.id {
+            if !seen.insert(id.clone()) {
+                p.id = Some(new_heading_id());
+            }
+        }
+    }
+}
+
+fn local<'a>(n: &Node<'a, '_>) -> &'a str {
+    n.tag_name().name()
+}
+
+fn is_w(n: &Node, name: &str) -> bool {
+    n.is_element() && n.tag_name().name() == name && n.tag_name().namespace() == Some(W_NS)
+}
+
+fn wattr<'a>(n: &Node<'a, '_>, name: &str) -> Option<&'a str> {
+    n.attribute((W_NS, name))
+}
+
+fn is_hex6(s: &str) -> bool {
+    s.len() == 6 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// http(s), mailto, relative and fragment links only (`isSafeLinkHref`).
+pub fn is_safe_link(href: &str) -> bool {
+    let h = href.trim_start();
+    match h.find(':') {
+        None => true,
+        Some(i) => {
+            let scheme = &h[..i];
+            let looks_like_scheme = scheme
+                .chars()
+                .enumerate()
+                .all(|(k, c)| if k == 0 { c.is_ascii_alphabetic() } else { c.is_ascii_alphanumeric() || "+.-".contains(c) });
+            if !looks_like_scheme || scheme.is_empty() {
+                return true;
+            }
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "mailto")
+        }
+    }
+}
+
+/// RGB a highlight name paints (`src/ooxml/highlight-colors.ts`).
+pub fn highlight_hex(name: &str) -> Option<&'static str> {
+    const T: &[(&str, &str)] = &[
+        ("yellow", "FFFF00"),
+        ("green", "00FF00"),
+        ("cyan", "00FFFF"),
+        ("magenta", "FF00FF"),
+        ("blue", "0000FF"),
+        ("red", "FF0000"),
+        ("darkBlue", "000080"),
+        ("darkCyan", "008080"),
+        ("darkGreen", "008000"),
+        ("darkMagenta", "800080"),
+        ("darkRed", "800000"),
+        ("darkYellow", "808000"),
+        ("darkGray", "808080"),
+        ("lightGray", "C0C0C0"),
+        ("black", "000000"),
+        ("white", "FFFFFF"),
+    ];
+    T.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| *h)
+}

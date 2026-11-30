@@ -1,0 +1,14 @@
+//! CardMirror core: the document model, editing operations, and the
+//! `.docx` / `.cmir` file formats. No UI code lives here.
+
+pub mod docx_export;
+pub mod docx_import;
+pub mod edit;
+pub mod model;
+pub mod native;
+
+pub use docx_export::{export_docx, ExportOptions};
+pub use docx_import::{import_docx, ImportReport};
+pub use edit::{Pos, Selection};
+pub use model::*;
+pub use native::{parse_native, serialize_native};

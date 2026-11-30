@@ -1,0 +1,480 @@
+//! Document model.
+//!
+//! The TypeScript editor keeps a ProseMirror tree (card → tag + body
+//! slots). Here the document is a flat list of paragraphs, which is what
+//! Word stores and what a text editor wants to walk. The card structure is
+//! derived, the same way the TS importer derives it: a Tag starts a card,
+//! and the body paragraphs after it belong to that card until the next
+//! heading-level paragraph. See [`Doc::outline`] and `native.rs`, which
+//! rebuilds the nested shape when writing `.cmir`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Paragraph kind. Maps 1:1 to a Verbatim paragraph style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// Heading 1 ("Pocket").
+    Pocket,
+    /// Heading 2 ("Hat").
+    Hat,
+    /// Heading 3 ("Block").
+    Block,
+    /// Heading 4 ("Tag"). Starts a card.
+    Tag,
+    /// Advanced Verbatim "Analytic" paragraph.
+    Analytic,
+    /// Advanced Verbatim "Undertag" paragraph.
+    Undertag,
+    /// Unstyled body text (Word's Normal). A Normal paragraph holding cite
+    /// runs is the card's cite paragraph; any other is card body.
+    Normal,
+    /// A block we keep verbatim but can't edit yet (tables). `raw` on the
+    /// paragraph holds the original OOXML.
+    Raw,
+}
+
+impl Kind {
+    /// Outline level for the navigation panel, if this kind is a heading.
+    pub fn outline_level(self) -> Option<u8> {
+        match self {
+            Kind::Pocket => Some(1),
+            Kind::Hat => Some(2),
+            Kind::Block => Some(3),
+            Kind::Tag => Some(4),
+            Kind::Analytic => Some(4),
+            _ => None,
+        }
+    }
+
+    /// Kinds that carry a stable heading id (bookmarked on export).
+    pub fn is_heading(self) -> bool {
+        matches!(self, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag | Kind::Analytic)
+    }
+
+    /// Structural slots use direct underline instead of the named
+    /// "Underline" character style (ARCHITECTURE.md §4, "Underline is
+    /// dual-encoded").
+    pub fn is_structural(self) -> bool {
+        !matches!(self, Kind::Normal | Kind::Raw)
+    }
+
+    /// Bold by default (styles render bold, so un-bolding needs `bold_off`).
+    pub fn bold_by_default(self) -> bool {
+        matches!(self, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag)
+    }
+
+    /// Word paragraph style id written on export.
+    pub fn pstyle(self) -> Option<&'static str> {
+        match self {
+            Kind::Pocket => Some("Heading1"),
+            Kind::Hat => Some("Heading2"),
+            Kind::Block => Some("Heading3"),
+            Kind::Tag => Some("Heading4"),
+            Kind::Analytic => Some("Analytic"),
+            Kind::Undertag => Some("Undertag"),
+            Kind::Normal | Kind::Raw => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Pocket => "Pocket",
+            Kind::Hat => "Hat",
+            Kind::Block => "Block",
+            Kind::Tag => "Tag",
+            Kind::Analytic => "Analytic",
+            Kind::Undertag => "Undertag",
+            Kind::Normal => "Normal",
+            Kind::Raw => "Table",
+        }
+    }
+}
+
+/// The three mutually exclusive named "evidence" styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Evidence {
+    /// rStyle `Style13ptBold` ("Cite").
+    Cite,
+    /// rStyle `StyleUnderline` + direct `<w:u>`.
+    Underline,
+    /// rStyle `Emphasis`.
+    Emphasis,
+}
+
+/// Inline formatting on a run. Mirrors the TS mark set
+/// (`src/schema/marks.ts`), minus comments, images and pilcrow markers,
+/// which are not ported yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Marks {
+    pub evidence: Option<Evidence>,
+    pub undertag: bool,
+    pub analytic: bool,
+    /// Direct underline (structural slots).
+    pub underline_direct: bool,
+    pub bold: bool,
+    /// Explicit `<w:b w:val="0"/>`, for un-bolding text in a bold-by-default
+    /// paragraph. Never set together with `bold`.
+    pub bold_off: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub superscript: bool,
+    pub subscript: bool,
+    /// OOXML highlight name (`yellow`, `cyan`, …).
+    pub highlight: Option<String>,
+    /// Shading fill, 6-digit hex.
+    pub shading: Option<String>,
+    /// Font color, 6-digit hex.
+    pub color: Option<String>,
+    /// Font size in half-points.
+    pub size: Option<u32>,
+    pub font: Option<String>,
+    pub link: Option<String>,
+}
+
+impl Marks {
+    pub fn is_plain(&self) -> bool {
+        *self == Marks::default()
+    }
+
+    /// Marks a character typed right after this run inherits. Links are
+    /// not inclusive at their end in the TS editor; everything else is.
+    pub fn for_typing(&self) -> Marks {
+        let mut m = self.clone();
+        m.link = None;
+        m
+    }
+
+    /// Whether this text is read aloud in read mode: highlighted with a
+    /// visible color (`white`/`none` count as unhighlighted).
+    pub fn is_highlighted(&self) -> bool {
+        match self.highlight.as_deref() {
+            None => false,
+            Some(c) => !c.eq_ignore_ascii_case("white") && !c.eq_ignore_ascii_case("none"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub marks: Marks,
+}
+
+impl Run {
+    pub fn new(text: impl Into<String>, marks: Marks) -> Self {
+        Run { text: text.into(), marks }
+    }
+    pub fn plain(text: impl Into<String>) -> Self {
+        Run { text: text.into(), marks: Marks::default() }
+    }
+}
+
+static NEXT_REV: AtomicU64 = AtomicU64::new(1);
+
+/// A fresh revision number. Every mutation of a paragraph stamps one so
+/// views can cache layout per paragraph.
+pub fn next_rev() -> u64 {
+    NEXT_REV.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug)]
+pub struct Para {
+    pub kind: Kind,
+    /// Stable heading id (UUID), for heading kinds.
+    pub id: Option<String>,
+    /// Left indent in dxa (1440 = 1 inch).
+    pub indent: u32,
+    /// `<w:spacing>` attributes, re-emitted as-is.
+    pub spacing: Vec<(String, String)>,
+    /// `<w:jc>` value, re-emitted as-is.
+    pub align: Option<String>,
+    pub runs: Vec<Run>,
+    /// Original OOXML for [`Kind::Raw`] blocks.
+    pub raw: Option<String>,
+    /// Plain-text label shown for a raw block.
+    pub raw_label: String,
+    /// Cell text of a raw table, row by row. Used to rebuild the table in
+    /// the other file format when only one original form is held.
+    pub table: Vec<Vec<String>>,
+    /// Original ProseMirror JSON of a raw block that came from `.cmir`.
+    pub raw_json: Option<String>,
+    /// Changes whenever the paragraph changes. Not part of equality.
+    pub rev: u64,
+}
+
+impl PartialEq for Para {
+    fn eq(&self, o: &Self) -> bool {
+        self.kind == o.kind
+            && self.id == o.id
+            && self.indent == o.indent
+            && self.spacing == o.spacing
+            && self.align == o.align
+            && self.runs == o.runs
+            && self.raw == o.raw
+            && self.raw_json == o.raw_json
+            && self.table == o.table
+    }
+}
+
+impl Para {
+    pub fn new(kind: Kind, runs: Vec<Run>) -> Self {
+        let mut p = Para {
+            kind,
+            id: None,
+            indent: 0,
+            spacing: Vec::new(),
+            align: None,
+            runs,
+            raw: None,
+            raw_label: String::new(),
+            table: Vec::new(),
+            raw_json: None,
+            rev: next_rev(),
+        };
+        if kind.is_heading() {
+            p.id = Some(new_heading_id());
+        }
+        p.normalize();
+        p
+    }
+
+    pub fn text_para(kind: Kind, text: &str) -> Self {
+        Para::new(kind, vec![Run::plain(text)])
+    }
+
+    /// A table kept as-is. `xml` is the original `<w:tbl>` when it came
+    /// from a .docx; `json` the original node when it came from .cmir.
+    pub fn table(xml: Option<String>, json: Option<String>, cells: Vec<Vec<String>>) -> Self {
+        let mut p = Para::new(Kind::Raw, Vec::new());
+        p.raw = xml;
+        p.raw_json = json;
+        p.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
+        p.table = cells;
+        p
+    }
+
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    /// Length in chars (the editor's position unit).
+    pub fn len(&self) -> usize {
+        self.runs.iter().map(|r| r.text.chars().count()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.runs.iter().all(|r| r.text.is_empty())
+    }
+
+    pub fn has_cite(&self) -> bool {
+        self.runs
+            .iter()
+            .any(|r| r.marks.evidence == Some(Evidence::Cite) && !r.text.trim().is_empty())
+    }
+
+    pub fn touch(&mut self) {
+        self.rev = next_rev();
+    }
+
+    /// Merge adjacent runs with equal marks, drop empty runs, and keep the
+    /// structural/body underline invariant.
+    pub fn normalize(&mut self) {
+        let structural = self.kind.is_structural();
+        let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
+        for mut r in self.runs.drain(..) {
+            if r.text.is_empty() {
+                continue;
+            }
+            if structural && r.marks.evidence == Some(Evidence::Underline) {
+                r.marks.evidence = None;
+                r.marks.underline_direct = true;
+            } else if !structural && r.marks.underline_direct && r.marks.evidence.is_none() {
+                r.marks.underline_direct = false;
+                r.marks.evidence = Some(Evidence::Underline);
+            }
+            if r.marks.bold && r.marks.bold_off {
+                r.marks.bold_off = false;
+            }
+            match out.last_mut() {
+                Some(last) if last.marks == r.marks => last.text.push_str(&r.text),
+                _ => out.push(r),
+            }
+        }
+        self.runs = out;
+        self.touch();
+    }
+
+    /// Marks at a char offset, as typing there would inherit them: the char
+    /// before the offset, or the first char when at the start.
+    pub fn marks_at(&self, at: usize) -> Marks {
+        let mut pos = 0;
+        let mut prev: Option<&Run> = None;
+        for r in &self.runs {
+            let n = r.text.chars().count();
+            if at > pos && at <= pos + n {
+                return r.marks.for_typing();
+            }
+            if at == 0 && pos == 0 {
+                return r.marks.for_typing();
+            }
+            pos += n;
+            prev = Some(r);
+        }
+        prev.map(|r| r.marks.for_typing()).unwrap_or_default()
+    }
+
+    /// Split runs so a run boundary falls at `at`; returns the index of the
+    /// first run at or after `at`.
+    pub(crate) fn split_at(&mut self, at: usize) -> usize {
+        let mut pos = 0;
+        for i in 0..self.runs.len() {
+            let n = self.runs[i].text.chars().count();
+            if at == pos {
+                return i;
+            }
+            if at < pos + n {
+                let byte = char_to_byte(&self.runs[i].text, at - pos);
+                let tail = self.runs[i].text.split_off(byte);
+                let marks = self.runs[i].marks.clone();
+                self.runs.insert(i + 1, Run::new(tail, marks));
+                return i + 1;
+            }
+            pos += n;
+        }
+        self.runs.len()
+    }
+}
+
+pub fn char_to_byte(s: &str, chars: usize) -> usize {
+    s.char_indices().nth(chars).map(|(b, _)| b).unwrap_or(s.len())
+}
+
+pub fn new_heading_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Docx bookmark prefix carrying a heading id (`src/schema/ids.ts`).
+pub const HEADING_BOOKMARK_PREFIX: &str = "pmd-heading-";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doc {
+    pub paras: Vec<Para>,
+    /// Stable per-document UUID from `.cmir`, kept across saves.
+    pub doc_id: Option<String>,
+    /// Namespace prefixes declared on the source `<w:document>`, so tables
+    /// kept as raw OOXML stay valid when re-emitted.
+    pub raw_namespaces: Vec<(String, String)>,
+}
+
+impl Default for Doc {
+    fn default() -> Self {
+        Doc { paras: vec![Para::new(Kind::Normal, Vec::new())], doc_id: None, raw_namespaces: Vec::new() }
+    }
+}
+
+/// One entry in the navigation outline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineItem {
+    pub para: usize,
+    pub level: u8,
+    pub kind: Kind,
+    pub title: String,
+}
+
+impl Doc {
+    pub fn new(paras: Vec<Para>) -> Self {
+        let mut d = Doc { paras, doc_id: None, raw_namespaces: Vec::new() };
+        d.ensure_nonempty();
+        d
+    }
+
+    pub fn ensure_nonempty(&mut self) {
+        if self.paras.is_empty() {
+            self.paras.push(Para::new(Kind::Normal, Vec::new()));
+        }
+    }
+
+    pub fn outline(&self) -> Vec<OutlineItem> {
+        self.paras
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                p.kind.outline_level().map(|level| OutlineItem {
+                    para: i,
+                    level,
+                    kind: p.kind,
+                    title: p.text(),
+                })
+            })
+            .collect()
+    }
+
+    /// Paragraph index range of the card starting at the Tag/Analytic at
+    /// `start`: that paragraph plus following body paragraphs.
+    pub fn card_range(&self, start: usize) -> std::ops::Range<usize> {
+        let mut end = start + 1;
+        while end < self.paras.len() {
+            match self.paras[end].kind {
+                Kind::Normal | Kind::Undertag | Kind::Raw => end += 1,
+                _ => break,
+            }
+        }
+        start..end
+    }
+
+    /// Paragraph range of the section a heading heads: until the next
+    /// heading at the same or a higher level.
+    pub fn section_range(&self, start: usize) -> std::ops::Range<usize> {
+        let Some(level) = self.paras[start].kind.outline_level() else {
+            return start..start + 1;
+        };
+        if matches!(self.paras[start].kind, Kind::Tag | Kind::Analytic) {
+            return self.card_range(start);
+        }
+        let mut end = start + 1;
+        while end < self.paras.len() {
+            if let Some(l) = self.paras[end].kind.outline_level() {
+                if l <= level {
+                    break;
+                }
+            }
+            end += 1;
+        }
+        start..end
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.paras.iter().map(|p| p.text().split_whitespace().count()).sum()
+    }
+
+    /// Words in highlighted text: what gets read aloud.
+    pub fn highlighted_word_count(&self) -> usize {
+        let mut text = String::new();
+        for p in &self.paras {
+            for r in &p.runs {
+                if r.marks.is_highlighted() {
+                    text.push_str(&r.text);
+                } else {
+                    text.push(' ');
+                }
+            }
+            text.push(' ');
+        }
+        text.split_whitespace().count()
+    }
+
+    pub fn plain_text(&self) -> String {
+        let mut s = String::new();
+        for (i, p) in self.paras.iter().enumerate() {
+            if i > 0 {
+                s.push('\n');
+            }
+            if p.kind == Kind::Raw {
+                s.push_str(&p.raw_label);
+            } else {
+                s.push_str(&p.text());
+            }
+        }
+        s
+    }
+}

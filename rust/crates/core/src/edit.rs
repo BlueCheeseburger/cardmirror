@@ -1,0 +1,424 @@
+//! Editing operations on [`Doc`]. Positions are (paragraph, char offset).
+
+use crate::model::*;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Pos {
+    pub para: usize,
+    pub offset: usize,
+}
+
+impl Pos {
+    pub fn new(para: usize, offset: usize) -> Self {
+        Pos { para, offset }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: Pos,
+    pub head: Pos,
+}
+
+impl Selection {
+    pub fn caret(p: Pos) -> Self {
+        Selection { anchor: p, head: p }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+    pub fn from(&self) -> Pos {
+        self.anchor.min(self.head)
+    }
+    pub fn to(&self) -> Pos {
+        self.anchor.max(self.head)
+    }
+}
+
+impl Doc {
+    pub fn clamp(&self, p: Pos) -> Pos {
+        let para = p.para.min(self.paras.len().saturating_sub(1));
+        Pos { para, offset: p.offset.min(self.paras[para].len()) }
+    }
+
+    pub fn start(&self) -> Pos {
+        Pos::new(0, 0)
+    }
+
+    pub fn end(&self) -> Pos {
+        let last = self.paras.len() - 1;
+        Pos::new(last, self.paras[last].len())
+    }
+
+    /// Insert text with the given marks. Newlines split paragraphs.
+    /// Returns the position after the inserted text.
+    pub fn insert_text(&mut self, at: Pos, text: &str, marks: &Marks) -> Pos {
+        let mut at = self.clamp(at);
+        if self.paras[at.para].kind == Kind::Raw {
+            self.paras.insert(at.para + 1, Para::new(Kind::Normal, Vec::new()));
+            at = Pos::new(at.para + 1, 0);
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let mut first = true;
+        for line in text.split('\n') {
+            if !first {
+                at = self.split_para(at);
+            }
+            first = false;
+            if line.is_empty() {
+                continue;
+            }
+            let p = &mut self.paras[at.para];
+            let i = p.split_at(at.offset);
+            p.runs.insert(i, Run::new(line, marks.clone()));
+            p.normalize();
+            at.offset += line.chars().count();
+        }
+        at
+    }
+
+    /// Split the paragraph at `at` (Enter). Returns the start of the new
+    /// paragraph.
+    pub fn split_para(&mut self, at: Pos) -> Pos {
+        let at = self.clamp(at);
+        let p = &mut self.paras[at.para];
+        if p.kind == Kind::Raw {
+            self.paras.insert(at.para + 1, Para::new(Kind::Normal, Vec::new()));
+            return Pos::new(at.para + 1, 0);
+        }
+        let len = p.len();
+        // Enter at the very start of a non-empty paragraph opens an empty
+        // paragraph of the same kind above it, like Word.
+        if at.offset == 0 && len > 0 {
+            let mut above = Para::new(p.kind, Vec::new());
+            above.indent = p.indent;
+            if p.kind.is_heading() {
+                above.id = Some(new_heading_id());
+            }
+            self.paras.insert(at.para, above);
+            return Pos::new(at.para + 1, 0);
+        }
+        let i = p.split_at(at.offset);
+        let tail: Vec<Run> = p.runs.split_off(i);
+        p.normalize();
+        // Enter at the end of a heading (or undertag) continues in body
+        // text; splitting in the middle keeps the kind, like Word's
+        // "next style" rule.
+        let kind = if tail.is_empty() { Kind::Normal } else { p.kind };
+        let mut np = Para::new(kind, tail);
+        np.indent = if kind == p.kind { p.indent } else { 0 };
+        np.spacing = if p.kind == Kind::Normal { p.spacing.clone() } else { Vec::new() };
+        self.paras.insert(at.para + 1, np);
+        Pos::new(at.para + 1, 0)
+    }
+
+    /// Delete `[from, to)`. Returns `from`.
+    pub fn delete(&mut self, from: Pos, to: Pos) -> Pos {
+        let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
+        if from == to {
+            return from;
+        }
+        if from.para == to.para {
+            let p = &mut self.paras[from.para];
+            let a = p.split_at(from.offset);
+            let b = p.split_at(to.offset);
+            p.runs.drain(a..b);
+            p.normalize();
+            return from;
+        }
+        // Tail of the last paragraph joins the first.
+        let mut last = self.paras[to.para].clone();
+        let i = last.split_at(to.offset);
+        let tail: Vec<Run> = last.runs.split_off(i);
+        let first_is_raw = self.paras[from.para].kind == Kind::Raw;
+        self.paras.drain(from.para + 1..=to.para);
+        if first_is_raw {
+            if from.offset == 0 {
+                // The whole raw block is inside the deletion.
+                let mut np = Para::new(last.kind, tail);
+                np.id = last.id.clone();
+                np.indent = last.indent;
+                self.paras[from.para] = np;
+            } else if !tail.is_empty() {
+                self.paras.insert(from.para + 1, Para::new(last.kind, tail));
+            }
+            self.ensure_nonempty();
+            return from;
+        }
+        let p = &mut self.paras[from.para];
+        let a = p.split_at(from.offset);
+        p.runs.truncate(a);
+        p.runs.extend(tail);
+        p.normalize();
+        from
+    }
+
+    /// Paragraphs covering `[from, to)`, trimmed to the range.
+    pub fn slice(&self, from: Pos, to: Pos) -> Vec<Para> {
+        let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
+        let mut out = Vec::new();
+        for i in from.para..=to.para {
+            let mut p = self.paras[i].clone();
+            if p.kind != Kind::Raw {
+                let end = if i == to.para { to.offset } else { p.len() };
+                let b = p.split_at(end);
+                p.runs.truncate(b);
+                if i == from.para {
+                    let a = p.split_at(from.offset);
+                    p.runs.drain(..a);
+                }
+                p.normalize();
+            }
+            out.push(p);
+        }
+        out
+    }
+
+    /// Plain text of `[from, to)`, paragraphs separated by newlines.
+    pub fn text_in(&self, from: Pos, to: Pos) -> String {
+        self.slice(from, to)
+            .iter()
+            .map(|p| if p.kind == Kind::Raw { p.raw_label.clone() } else { p.text() })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Insert copied paragraphs at `at` (rich paste). The first paragraph's
+    /// runs merge into the paragraph at `at`; the last paragraph's kind is
+    /// kept for the tail. Heading ids are re-minted so a paste never
+    /// duplicates an id. Returns the position after the paste.
+    pub fn insert_slice(&mut self, at: Pos, slice: &[Para]) -> Pos {
+        let mut at = self.clamp(at);
+        if slice.is_empty() {
+            return at;
+        }
+        let mut slice: Vec<Para> = slice.to_vec();
+        for p in &mut slice {
+            if p.kind.is_heading() {
+                p.id = Some(new_heading_id());
+            }
+            p.touch();
+        }
+        if slice.len() == 1 && slice[0].kind != Kind::Raw {
+            let runs = slice.remove(0).runs;
+            let p = &mut self.paras[at.para];
+            if p.kind == Kind::Raw {
+                return self.insert_slice(at, &[Para::new(Kind::Normal, runs)]);
+            }
+            let i = p.split_at(at.offset);
+            let n: usize = runs.iter().map(|r| r.text.chars().count()).sum();
+            for (k, r) in runs.into_iter().enumerate() {
+                p.runs.insert(i + k, r);
+            }
+            p.normalize();
+            at.offset += n;
+            return at;
+        }
+        // Multi-paragraph: split at the insertion point, then splice.
+        let target_empty = self.paras[at.para].is_empty();
+        if target_empty && self.paras[at.para].kind != Kind::Raw {
+            let n = slice.len();
+            let last_len = slice[n - 1].len();
+            self.paras.splice(at.para..=at.para, slice);
+            return Pos::new(at.para + n - 1, last_len);
+        }
+        let (head_idx, tail_para) = if self.paras[at.para].kind == Kind::Raw {
+            (at.para, None)
+        } else {
+            let p = &mut self.paras[at.para];
+            let i = p.split_at(at.offset);
+            let tail = p.runs.split_off(i);
+            p.normalize();
+            (at.para, Some(tail))
+        };
+        let mut insert_at = head_idx + 1;
+        let mut items = slice.into_iter().peekable();
+        // First slice para merges into the head (if text).
+        if let Some(first) = items.peek() {
+            if first.kind != Kind::Raw && self.paras[head_idx].kind != Kind::Raw {
+                let first = items.next().unwrap();
+                let p = &mut self.paras[head_idx];
+                if p.is_empty() {
+                    p.kind = first.kind;
+                    p.id = first.id.clone();
+                }
+                p.runs.extend(first.runs);
+                p.normalize();
+            }
+        }
+        let mut last_pos = Pos::new(head_idx, self.paras[head_idx].len());
+        for p in items {
+            let len = p.len();
+            self.paras.insert(insert_at, p);
+            last_pos = Pos::new(insert_at, len);
+            insert_at += 1;
+        }
+        if let Some(tail) = tail_para {
+            if !tail.is_empty() {
+                let lp = &mut self.paras[last_pos.para];
+                if lp.kind == Kind::Raw {
+                    self.paras.insert(last_pos.para + 1, Para::new(Kind::Normal, tail));
+                } else {
+                    lp.runs.extend(tail);
+                    lp.normalize();
+                }
+            }
+        }
+        last_pos
+    }
+
+    /// Apply `f` to the marks of every run in `[from, to)`.
+    pub fn apply_marks(&mut self, from: Pos, to: Pos, f: impl Fn(&mut Marks)) {
+        let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
+        for i in from.para..=to.para {
+            let p = &mut self.paras[i];
+            if p.kind == Kind::Raw {
+                continue;
+            }
+            let start = if i == from.para { from.offset } else { 0 };
+            let end = if i == to.para { to.offset } else { p.len() };
+            if start >= end {
+                continue;
+            }
+            let a = p.split_at(start);
+            let b = p.split_at(end);
+            for r in &mut p.runs[a..b] {
+                f(&mut r.marks);
+            }
+            p.normalize();
+        }
+    }
+
+    /// True when every non-whitespace char in `[from, to)` satisfies `pred`.
+    pub fn all_marks(&self, from: Pos, to: Pos, pred: impl Fn(&Marks) -> bool) -> bool {
+        let mut any = false;
+        for p in self.slice(from, to) {
+            for r in &p.runs {
+                if r.text.trim().is_empty() {
+                    continue;
+                }
+                any = true;
+                if !pred(&r.marks) {
+                    return false;
+                }
+            }
+        }
+        any
+    }
+
+    /// Set the kind of every paragraph touching `[from, to]`.
+    pub fn set_kind(&mut self, from: Pos, to: Pos, kind: Kind) {
+        let (a, b) = (from.para.min(to.para), from.para.max(to.para));
+        for i in a..=b.min(self.paras.len() - 1) {
+            let p = &mut self.paras[i];
+            if p.kind == Kind::Raw || p.kind == kind {
+                continue;
+            }
+            p.kind = kind;
+            if kind.is_heading() {
+                if p.id.is_none() {
+                    p.id = Some(new_heading_id());
+                }
+            } else {
+                p.id = None;
+            }
+            if kind != Kind::Normal {
+                p.indent = 0;
+            }
+            p.normalize();
+        }
+    }
+
+    /// Start of the word containing / before `p` (for Ctrl+Left).
+    pub fn word_left(&self, p: Pos) -> Pos {
+        if p.offset == 0 {
+            return if p.para == 0 { p } else { Pos::new(p.para - 1, self.paras[p.para - 1].len()) };
+        }
+        let chars: Vec<char> = self.paras[p.para].text().chars().collect();
+        let mut i = p.offset;
+        while i > 0 && !chars[i - 1].is_alphanumeric() {
+            i -= 1;
+        }
+        while i > 0 && chars[i - 1].is_alphanumeric() {
+            i -= 1;
+        }
+        Pos::new(p.para, i)
+    }
+
+    /// End of the word after `p` (for Ctrl+Right).
+    pub fn word_right(&self, p: Pos) -> Pos {
+        let len = self.paras[p.para].len();
+        if p.offset >= len {
+            return if p.para + 1 >= self.paras.len() { p } else { Pos::new(p.para + 1, 0) };
+        }
+        let chars: Vec<char> = self.paras[p.para].text().chars().collect();
+        let mut i = p.offset;
+        while i < len && !chars[i].is_alphanumeric() {
+            i += 1;
+        }
+        while i < len && chars[i].is_alphanumeric() {
+            i += 1;
+        }
+        Pos::new(p.para, i)
+    }
+
+    /// The word around `p` (double-click).
+    pub fn word_at(&self, p: Pos) -> (Pos, Pos) {
+        let chars: Vec<char> = self.paras[p.para].text().chars().collect();
+        let mut a = p.offset.min(chars.len());
+        let mut b = a;
+        while a > 0 && chars[a - 1].is_alphanumeric() {
+            a -= 1;
+        }
+        while b < chars.len() && chars[b].is_alphanumeric() {
+            b += 1;
+        }
+        (Pos::new(p.para, a), Pos::new(p.para, b))
+    }
+
+    /// Find all occurrences of `needle` (case-insensitive), within paragraphs.
+    pub fn find_all(&self, needle: &str) -> Vec<(Pos, Pos)> {
+        let mut out = Vec::new();
+        if needle.is_empty() {
+            return out;
+        }
+        let n: Vec<char> = needle.to_lowercase().chars().collect();
+        for (i, p) in self.paras.iter().enumerate() {
+            let hay: Vec<char> = p.text().chars().flat_map(|c| lower1(c)).collect();
+            if hay.len() < n.len() {
+                continue;
+            }
+            let mut k = 0;
+            while k + n.len() <= hay.len() {
+                if hay[k..k + n.len()] == n[..] {
+                    out.push((Pos::new(i, k), Pos::new(i, k + n.len())));
+                    k += n.len();
+                } else {
+                    k += 1;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Lowercase keeping a 1:1 char mapping so offsets stay valid.
+fn lower1(c: char) -> Option<char> {
+    let mut l = c.to_lowercase();
+    match (l.next(), l.next()) {
+        (Some(a), None) => Some(a),
+        _ => Some(c),
+    }
+}
+
+/// Verbatim "Clear" (F12): strip direct formatting and named styles,
+/// optionally keeping highlighting.
+pub fn clear_marks(m: &mut Marks, keep_highlight: bool) {
+    let hl = m.highlight.take();
+    let link = m.link.take();
+    *m = Marks::default();
+    m.link = link;
+    if keep_highlight {
+        m.highlight = hl;
+    }
+}

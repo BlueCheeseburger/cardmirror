@@ -1,0 +1,12 @@
+[package]
+name = "cardmirror"
+description = "CardMirror native desktop app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cardmirror-core = { path = "../core" }
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.15"
+fontdb = "0.23"
