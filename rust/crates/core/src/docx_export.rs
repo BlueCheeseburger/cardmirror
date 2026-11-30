@@ -30,7 +30,7 @@ pub fn canonical_styles_xml(font: &str) -> String {
 }
 
 pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
-    let (document_xml, links) = document_xml(doc);
+    let (document_xml, links, images) = document_parts(doc);
     let mut rels = String::from(PROLOG);
     rels.push_str("\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     rels.push_str("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>");
@@ -41,6 +41,11 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\"{}/>",
             esc_attr(target),
             if external { " TargetMode=\"External\"" } else { "" }
+        ));
+    }
+    for (id, target, _) in &images {
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{target}\"/>"
         ));
     }
     rels.push_str("</Relationships>");
@@ -60,13 +65,29 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
         put("word/settings.xml", SETTINGS_XML);
         put("word/_rels/settings.xml.rels", SETTINGS_RELS_XML);
         put("word/_rels/document.xml.rels", &rels);
+        // Already-compressed formats are stored, not deflated again.
+        let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (_, target, img) in &images {
+            let compressed = matches!(img.content_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp");
+            zip.start_file(format!("word/{target}"), if compressed { stored } else { o }).expect("zip entry");
+            zip.write_all(&img.data).expect("zip write");
+        }
         zip.finish().expect("zip finish");
     }
     buf.into_inner()
 }
 
+type ImagePart = (String, String, std::sync::Arc<Image>);
+
 /// `word/document.xml` plus the hyperlink relationships it references.
 pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
+    let (x, l, _) = document_parts(doc);
+    (x, l)
+}
+
+/// `word/document.xml`, hyperlink rels (id, target) and image parts
+/// (id, target under word/, image).
+pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePart>) {
     let mut out = String::with_capacity(doc.paras.len() * 200);
     out.push_str(PROLOG);
     out.push_str("\n<w:document");
@@ -92,6 +113,8 @@ pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
     out.push_str(" mc:Ignorable=\"w14\"><w:body>");
 
     let mut links: Vec<(String, String)> = Vec::new();
+    let mut images: Vec<ImagePart> = Vec::new();
+    let mut doc_pr = 1u32;
     let mut bookmark = 0u32;
     for p in &doc.paras {
         if p.kind == Kind::Raw {
@@ -156,7 +179,26 @@ pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
                 }
                 open_link = link;
             }
-            emit_run(&mut out, r);
+            match &r.image {
+                Some(img) => {
+                    // One media part per distinct image (pasted copies share bytes).
+                    let rid = match images.iter().find(|(_, _, i)| std::sync::Arc::ptr_eq(i, img)) {
+                        Some((id, _, _)) => id.clone(),
+                        None => {
+                            let id = format!("rIdImg{}", images.len() + 1);
+                            let target = format!("media/image{}.{}", images.len() + 1, img.extension());
+                            images.push((id.clone(), target, img.clone()));
+                            id
+                        }
+                    };
+                    out.push_str("<w:r>");
+                    out.push_str(&rpr_xml(&Marks { link: None, ..r.marks.clone() }));
+                    out.push_str(&drawing_xml(&rid, img, doc_pr));
+                    out.push_str("</w:r>");
+                    doc_pr += 1;
+                }
+                None => emit_run(&mut out, r),
+            }
         }
         if open_link.is_some() {
             out.push_str("</w:hyperlink>");
@@ -171,7 +213,27 @@ pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
         "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
     );
     out.push_str("</w:body></w:document>");
-    (out, links)
+    (out, links, images)
+}
+
+/// Inline picture drawing (`buildDrawingXml`): namespaces declared inline
+/// so nothing extra is needed on `<w:document>`.
+fn drawing_xml(rid: &str, img: &Image, id: u32) -> String {
+    let cx = if img.width_emu > 0 { img.width_emu } else { 3_657_600 };
+    let cy = if img.height_emu > 0 { img.height_emu } else { 2_743_200 };
+    let alt = esc_attr(&img.alt);
+    let name = format!("Picture {id}");
+    format!(
+        "<w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+<wp:docPr id=\"{id}\" name=\"{name}\" descr=\"{alt}\"/>\
+<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>\
+<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
+<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>\
+<pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
+<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
+</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"
+    )
 }
 
 /// A plain bordered table rebuilt from cell text (for tables that came from
@@ -329,6 +391,13 @@ const CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalo
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Default Extension="gif" ContentType="image/gif"/>
+  <Default Extension="bmp" ContentType="image/bmp"/>
+  <Default Extension="svg" ContentType="image/svg+xml"/>
+  <Default Extension="webp" ContentType="image/webp"/>
+  <Default Extension="tiff" ContentType="image/tiff"/>
+  <Default Extension="emf" ContentType="image/x-emf"/>
+  <Default Extension="wmf" ContentType="image/x-wmf"/>
+  <Default Extension="bin" ContentType="application/octet-stream"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>

@@ -155,10 +155,37 @@ impl Display {
             return job;
         }
         for r in &p.runs {
+            if let Some(img) = &r.image {
+                // Reserve the picture's box: leading space for its width and
+                // a line height for its height, on an invisible placeholder
+                // char. The editor paints the picture into that box.
+                let (w, h) = self.image_size(img, wrap);
+                let f = TextFormat {
+                    font_id: FontId::new(self.px(2.0).max(1.0), fonts::family(false, false)),
+                    color: Color32::TRANSPARENT,
+                    line_height: Some(h),
+                    valign: Align::BOTTOM,
+                    ..Default::default()
+                };
+                job.append(&r.text, w, f);
+                continue;
+            }
             let text: String = r.text.chars().map(|c| if c == '\u{2028}' { '\n' } else { c }).collect();
             job.append(&text, 0.0, self.format(p.kind, &r.marks, base_pt, read_mode));
         }
         job
+    }
+
+    /// On-screen size of a picture, scaled down to fit the text column.
+    pub fn image_size(&self, img: &cardmirror_core::Image, wrap: f32) -> (f32, f32) {
+        let (w, h) = img.size_px();
+        let (mut w, mut h) = (w * self.zoom, h * self.zoom);
+        let max_w = (wrap - 4.0).max(40.0);
+        if w > max_w {
+            h *= max_w / w;
+            w = max_w;
+        }
+        (w.max(4.0), h.max(4.0))
     }
 
     fn format(&self, kind: Kind, m: &Marks, base_pt: f32, read_mode: bool) -> TextFormat {

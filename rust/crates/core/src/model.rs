@@ -158,14 +158,77 @@ impl Marks {
 pub struct Run {
     pub text: String,
     pub marks: Marks,
+    /// An inline picture. Its run's text is the single char
+    /// [`IMAGE_CHAR`], so positions stay one char per image.
+    pub image: Option<std::sync::Arc<Image>>,
+}
+
+/// Object replacement character: the text of an image run.
+pub const IMAGE_CHAR: char = '\u{FFFC}';
+
+/// Inline picture (`image` node in `src/schema/nodes.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub data: Vec<u8>,
+    pub content_type: String,
+    /// Size in EMU (914,400 per inch). 0 = unknown.
+    pub width_emu: u64,
+    pub height_emu: u64,
+    pub alt: String,
+}
+
+impl Image {
+    pub const EMU_PER_PX: f64 = 9525.0;
+
+    /// Display size in CSS px at 96 dpi, with a fallback for unknown sizes.
+    pub fn size_px(&self) -> (f32, f32) {
+        let w = if self.width_emu > 0 { self.width_emu as f64 / Self::EMU_PER_PX } else { 384.0 };
+        let h = if self.height_emu > 0 { self.height_emu as f64 / Self::EMU_PER_PX } else { 288.0 };
+        (w as f32, h as f32)
+    }
+
+    pub fn extension(&self) -> &'static str {
+        match self.content_type.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpeg",
+            "image/gif" => "gif",
+            "image/bmp" => "bmp",
+            "image/svg+xml" => "svg",
+            "image/webp" => "webp",
+            "image/tiff" => "tiff",
+            "image/x-emf" => "emf",
+            "image/x-wmf" => "wmf",
+            _ => "bin",
+        }
+    }
+
+    /// Content type for a file extension (media part or dropped file).
+    pub fn content_type_for(path: &str) -> Option<&'static str> {
+        let ext = path.rsplit('.').next()?.to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" | "jpe" => "image/jpeg",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            "svg" => "image/svg+xml",
+            "webp" => "image/webp",
+            "tif" | "tiff" => "image/tiff",
+            "emf" => "image/x-emf",
+            "wmf" => "image/x-wmf",
+            _ => return None,
+        })
+    }
 }
 
 impl Run {
     pub fn new(text: impl Into<String>, marks: Marks) -> Self {
-        Run { text: text.into(), marks }
+        Run { text: text.into(), marks, image: None }
     }
     pub fn plain(text: impl Into<String>) -> Self {
-        Run { text: text.into(), marks: Marks::default() }
+        Run { text: text.into(), marks: Marks::default(), image: None }
+    }
+    pub fn image(img: Image, marks: Marks) -> Self {
+        Run { text: IMAGE_CHAR.to_string(), marks, image: Some(std::sync::Arc::new(img)) }
     }
 }
 
@@ -296,7 +359,9 @@ impl Para {
                 r.marks.bold_off = false;
             }
             match out.last_mut() {
-                Some(last) if last.marks == r.marks => last.text.push_str(&r.text),
+                Some(last) if last.marks == r.marks && last.image.is_none() && r.image.is_none() => {
+                    last.text.push_str(&r.text)
+                }
                 _ => out.push(r),
             }
         }

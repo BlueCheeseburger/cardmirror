@@ -321,6 +321,26 @@ impl App {
         }
     }
 
+    fn insert_image_file(&mut self, path: &Path, ctx: &egui::Context) {
+        let Some(ct) = cardmirror_core::Image::content_type_for(&path.to_string_lossy()) else { return };
+        match std::fs::read(path) {
+            Ok(data) => {
+                // Size from the pixels at 96 dpi, like a picture pasted into Word.
+                let (w, h) = image::load_from_memory(&data).map(|d| (d.width() as u64, d.height() as u64)).unwrap_or((0, 0));
+                let emu = cardmirror_core::Image::EMU_PER_PX as u64;
+                let img = cardmirror_core::Image {
+                    data,
+                    content_type: ct.to_string(),
+                    width_emu: w * emu,
+                    height_emu: h * emu,
+                    alt: String::new(),
+                };
+                self.tabs[self.active].editor.insert_image(img);
+            }
+            Err(e) => self.say(format!("Couldn't read {}: {e}", path.display()), ctx),
+        }
+    }
+
     fn send_to_speech(&mut self, ctx: &egui::Context) {
         let Some(s) = self.speech else {
             self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
@@ -427,6 +447,13 @@ impl App {
                 if ui.button("Save As…  (Ctrl+Shift+S)").clicked() {
                     ui.close();
                     self.save(self.active, true, ctx);
+                }
+                ui.separator();
+                if ui.button("Insert picture…").clicked() {
+                    ui.close();
+                    if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"]).pick_file() {
+                        self.insert_image_file(&p, ctx);
+                    }
                 }
                 ui.separator();
                 if ui.button("Settings…").clicked() {
@@ -824,7 +851,12 @@ impl App {
         // Files dropped onto the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in dropped {
-            self.open_path(&p);
+            // Pictures go into the document; documents open in a tab.
+            if cardmirror_core::Image::content_type_for(&p.to_string_lossy()).is_some() {
+                self.insert_image_file(&p, ctx);
+            } else {
+                self.open_path(&p);
+            }
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

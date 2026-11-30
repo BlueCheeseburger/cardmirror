@@ -29,6 +29,11 @@ fn main() {
             small(", triggering cascading failures across food systems, ocean circulation, and polar ice sheets that no adaptation strategy can offset."),
         ]));
     }
+    if let Ok(path) = std::env::var("SAMPLE_IMAGE") {
+        let data = std::fs::read(&path).unwrap();
+        let img = Image { data, content_type: "image/png".into(), width_emu: 600 * 9525, height_emu: 300 * 9525, alt: "chart".into() };
+        paras.insert(6, Para::new(Kind::Normal, vec![Run::plain("Figure 1: "), Run::image(img, Marks::default()), Run::plain(" (source: NOAA)")]));
+    }
     paras.push(Para::text_para(Kind::Analytic, "Extend this — they dropped the tipping point warrant"));
     let doc = Doc::new(paras);
     std::fs::write(&out, export_docx(&doc, &ExportOptions::default())).unwrap();

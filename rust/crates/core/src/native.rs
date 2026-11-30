@@ -193,10 +193,13 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
 fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
     let mut runs = Vec::with_capacity(n.content.len());
     for c in &n.content {
-        if c.ty == "text" {
-            runs.push(Run::new(c.text.as_deref().unwrap_or(""), read_marks(&c.marks)));
-        } else {
-            note_skipped(report, &c.ty);
+        match c.ty.as_ref() {
+            "text" => runs.push(Run::new(c.text.as_deref().unwrap_or(""), read_marks(&c.marks))),
+            "image" => match read_image(c.attrs.as_ref()) {
+                Some(img) => runs.push(Run::image(img, read_marks(&c.marks))),
+                None => note_skipped(report, "image"),
+            },
+            other => note_skipped(report, other),
         }
     }
     let mut p = Para::new(kind, runs);
@@ -213,6 +216,23 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
         p.align = a.get("alignment").and_then(Value::as_str).map(str::to_string);
     }
     p
+}
+
+fn read_image(a: Option<&Value>) -> Option<Image> {
+    use base64::Engine;
+    let a = a?;
+    let data = base64::engine::general_purpose::STANDARD.decode(a.get("data")?.as_str()?.trim()).ok()?;
+    if data.is_empty() {
+        return None;
+    }
+    let num = |k: &str| a.get(k).and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64;
+    Some(Image {
+        data,
+        content_type: a.get("contentType").and_then(Value::as_str).unwrap_or("image/png").to_string(),
+        width_emu: num("widthEmu"),
+        height_emu: num("heightEmu"),
+        alt: a.get("alt").and_then(Value::as_str).unwrap_or("").to_string(),
+    })
 }
 
 fn read_marks(v: &[InMark]) -> Marks {
@@ -300,9 +320,28 @@ pub enum OutNode<'a> {
         marks: Vec<OutMark<'a>>,
         text: &'a str,
     },
+    Image {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        attrs: ImageAttrs<'a>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        marks: Vec<OutMark<'a>>,
+    },
     /// A table carried as its original JSON.
     Raw(&'a serde_json::value::RawValue),
     Owned(Value),
+}
+
+#[derive(Serialize)]
+pub struct ImageAttrs<'a> {
+    data: String,
+    #[serde(rename = "contentType")]
+    content_type: &'a str,
+    #[serde(rename = "widthEmu")]
+    width_emu: u64,
+    #[serde(rename = "heightEmu")]
+    height_emu: u64,
+    alt: &'a str,
 }
 
 #[derive(Serialize, Default)]
@@ -432,7 +471,23 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
         .runs
         .iter()
         .filter(|r| !r.text.is_empty())
-        .map(|r| OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text })
+        .map(|r| match &r.image {
+            Some(img) => {
+                use base64::Engine;
+                OutNode::Image {
+                    ty: "image",
+                    attrs: ImageAttrs {
+                        data: base64::engine::general_purpose::STANDARD.encode(&img.data),
+                        content_type: &img.content_type,
+                        width_emu: img.width_emu,
+                        height_emu: img.height_emu,
+                        alt: &img.alt,
+                    },
+                    marks: out_marks(&r.marks),
+                }
+            }
+            None => OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text },
+        })
         .collect();
     OutNode::Node { ty, attrs: has_attrs.then_some(a), content }
 }

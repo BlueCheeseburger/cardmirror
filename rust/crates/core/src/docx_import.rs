@@ -60,6 +60,8 @@ struct StyleInfo {
 struct Ctx<'a> {
     styles: HashMap<String, StyleInfo>,
     rels: HashMap<String, String>,
+    /// Zip path (`word/media/image1.png`) → bytes.
+    media: &'a HashMap<String, Vec<u8>>,
     report: &'a mut ImportReport,
 }
 
@@ -78,8 +80,18 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let document = read("word/document.xml").ok_or(ImportError::MissingPart("word/document.xml"))?;
     let styles = read("word/styles.xml");
     let rels = read("word/_rels/document.xml.rels");
+    let mut media = HashMap::new();
+    let names: Vec<String> = zip.file_names().filter(|n| n.starts_with("word/media/")).map(str::to_string).collect();
+    for n in names {
+        if let Ok(mut f) = zip.by_name(&n) {
+            let mut b = Vec::new();
+            if f.read_to_end(&mut b).is_ok() {
+                media.insert(n, b);
+            }
+        }
+    }
     let mut report = ImportReport::default();
-    let doc = import_xml(&document, styles.as_deref(), rels.as_deref(), &mut report)?;
+    let doc = import_parts(&document, styles.as_deref(), rels.as_deref(), &media, &mut report)?;
     Ok((doc, report))
 }
 
@@ -90,11 +102,21 @@ pub fn import_xml(
     rels_xml: Option<&str>,
     report: &mut ImportReport,
 ) -> Result<Doc, ImportError> {
+    import_parts(document_xml, styles_xml, rels_xml, &HashMap::new(), report)
+}
+
+pub fn import_parts(
+    document_xml: &str,
+    styles_xml: Option<&str>,
+    rels_xml: Option<&str>,
+    media: &HashMap<String, Vec<u8>>,
+    report: &mut ImportReport,
+) -> Result<Doc, ImportError> {
     let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, report };
+    let mut ctx = Ctx { styles, rels, media, report };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -322,6 +344,11 @@ fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
         parse_rpr(rpr, &mut marks);
     }
     let mut text = String::new();
+    let flush = |text: &mut String, out: &mut Vec<Run>, marks: &Marks| {
+        if !text.is_empty() {
+            out.push(Run::new(std::mem::take(text), marks.clone()));
+        }
+    };
     for c in r.children().filter(|c| c.is_element()) {
         match local(&c) {
             "t" => text.push_str(c.text().unwrap_or("")),
@@ -339,13 +366,87 @@ fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
                     text.push(ch);
                 }
             }
-            "drawing" | "pict" | "object" => ctx.report.images_dropped += 1,
-            "AlternateContent" => ctx.report.images_dropped += 1,
+            "drawing" | "pict" | "object" | "AlternateContent" => {
+                // AlternateContent: prefer the Choice (drawing), else Fallback (VML).
+                match parse_picture(c, ctx) {
+                    Some(img) => {
+                        flush(&mut text, out, &marks);
+                        let mut m = marks.clone();
+                        m.link = None;
+                        out.push(Run::image(img, m));
+                    }
+                    None => ctx.report.images_dropped += 1,
+                }
+            }
             _ => {}
         }
     }
-    if !text.is_empty() {
-        out.push(Run::new(text, marks));
+    flush(&mut text, out, &marks);
+}
+
+/// An inline picture from `<w:drawing>` (DrawingML) or `<w:pict>` (VML).
+fn parse_picture(n: Node, ctx: &Ctx) -> Option<Image> {
+    let find = |local_name: &str| n.descendants().find(|d| d.is_element() && d.tag_name().name() == local_name);
+    let (rel, cx, cy, alt) = if let Some(blip) = find("blip") {
+        let rel = blip.attribute((R_NS, "embed")).or_else(|| blip.attribute((R_NS, "link")))?;
+        let ext = find("extent");
+        let num = |e: Option<Node>, a: &str| e.and_then(|e| e.attribute(a)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let alt = find("docPr")
+            .and_then(|d| d.attribute("descr"))
+            .or_else(|| find("cNvPr").and_then(|d| d.attribute("descr")))
+            .unwrap_or("");
+        (rel, num(ext, "cx"), num(ext, "cy"), alt)
+    } else if let Some(img) = find("imagedata") {
+        let rel = img.attribute((R_NS, "id")).or_else(|| img.attribute((R_NS, "href")))?;
+        // VML size lives in the shape's style: "width:300pt;height:200pt".
+        let style = find("shape").and_then(|s| s.attribute("style")).unwrap_or("");
+        let dim = |key: &str| -> u64 {
+            style
+                .split(';')
+                .filter_map(|kv| kv.split_once(':'))
+                .find(|(k, _)| k.trim() == key)
+                .and_then(|(_, v)| {
+                    let v = v.trim();
+                    let (num, unit) = v.split_at(v.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(v.len()));
+                    let x: f64 = num.parse().ok()?;
+                    Some(match unit {
+                        "pt" => x * 12700.0,
+                        "in" => x * 914400.0,
+                        "cm" => x * 360000.0,
+                        "mm" => x * 36000.0,
+                        _ => x * 9525.0,
+                    } as u64)
+                })
+                .unwrap_or(0)
+        };
+        (rel, dim("width"), dim("height"), img.attribute(("urn:schemas-microsoft-com:office:office", "title")).unwrap_or(""))
+    } else {
+        return None;
+    };
+    let target = ctx.rels.get(rel)?;
+    let path = resolve_part(target);
+    let data = ctx.media.get(&path)?.clone();
+    let content_type = Image::content_type_for(&path).unwrap_or("image/png").to_string();
+    Some(Image { data, content_type, width_emu: cx, height_emu: cy, alt: alt.to_string() })
+}
+
+/// `media/image1.png` or `/word/media/image1.png` → `word/media/image1.png`.
+fn resolve_part(target: &str) -> String {
+    let t = target.trim_start_matches('/');
+    if t.starts_with("word/") {
+        t.to_string()
+    } else {
+        let mut parts: Vec<&str> = vec!["word"];
+        for seg in t.split('/') {
+            match seg {
+                ".." => {
+                    parts.pop();
+                }
+                "." | "" => {}
+                s => parts.push(s),
+            }
+        }
+        parts.join("/")
     }
 }
 

@@ -76,6 +76,9 @@ pub struct Editor {
     viewport_h: f32,
     pub request_focus: bool,
     counts_cache: std::cell::Cell<(u64, usize, usize)>,
+    /// Decoded pictures, keyed by the image's allocation (the Arc is kept
+    /// alive in the value so the key stays unique). `None` = can't decode.
+    textures: std::collections::HashMap<usize, (Arc<cardmirror_core::Image>, Option<egui::TextureHandle>)>,
 }
 
 const MERGE_WINDOW: Duration = Duration::from_millis(1200);
@@ -107,6 +110,7 @@ impl Editor {
             viewport_h: 600.0,
             request_focus: true,
             counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
+            textures: std::collections::HashMap::new(),
         }
     }
 
@@ -851,6 +855,36 @@ impl Editor {
                     }
                 }
                 painter.galley(o, g.clone(), pal.text);
+                // Pictures, in the boxes the layout reserved for them.
+                let mut ci = 0usize;
+                let imgs: Vec<(usize, Arc<cardmirror_core::Image>)> = p
+                    .runs
+                    .iter()
+                    .filter_map(|r| {
+                        let at = ci;
+                        ci += r.text.chars().count();
+                        r.image.clone().map(|im| (at, im))
+                    })
+                    .collect();
+                for (at, im) in imgs {
+                    let (w, h) = display.image_size(&im, self.wrap - indent_px(&self.doc.paras[i], display));
+                    let glyph = g.pos_from_cursor(CCursor::new(at)).translate(o.to_vec2());
+                    let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
+                    match self.texture(ui.ctx(), &im) {
+                        Some(tex) => {
+                            painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+                        }
+                        None => {
+                            painter.rect_filled(r, 2.0, pal.raw_bg);
+                            painter.text(r.center(), egui::Align2::CENTER_CENTER, format!("[{}]", im.content_type), egui::FontId::proportional(12.0), pal.muted);
+                        }
+                    }
+                    let selected = !self.sel.is_empty() && Pos::new(i, at) >= sf && Pos::new(i, at + 1) <= st;
+                    if selected {
+                        painter.rect_filled(r, 0.0, pal.selection);
+                    }
+                }
+                let p = &self.doc.paras[i];
                 // Selection.
                 if !self.sel.is_empty() && i >= sf.para && i <= st.para {
                     let a = if i == sf.para { sf.offset } else { 0 };
@@ -893,6 +927,34 @@ impl Editor {
                 ui.scroll_to_rect(r, None);
             }
         });
+    }
+
+    fn texture(&mut self, ctx: &egui::Context, im: &Arc<cardmirror_core::Image>) -> Option<egui::TextureHandle> {
+        let key = Arc::as_ptr(im) as usize;
+        if let Some((_, t)) = self.textures.get(&key) {
+            return t.clone();
+        }
+        let tex = image::load_from_memory(&im.data).ok().map(|d| {
+            let rgba = d.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            ctx.load_texture(format!("img-{key}"), ci, egui::TextureOptions::LINEAR)
+        });
+        self.textures.insert(key, (im.clone(), tex.clone()));
+        tex
+    }
+
+    /// Insert a picture at the cursor.
+    pub fn insert_image(&mut self, img: cardmirror_core::Image) {
+        if self.read_mode {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let para = Para::new(Kind::Normal, vec![cardmirror_core::Run::image(img, Marks::default())]);
+        let end = self.doc.insert_slice(at, &[para]);
+        self.sel = Selection::caret(end);
+        self.moved();
     }
 
     fn link_at(&self, p: Pos) -> Option<String> {

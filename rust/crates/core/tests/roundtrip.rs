@@ -315,3 +315,68 @@ fn word_counts() {
     assert_eq!(d.word_count(), 4);
     assert_eq!(d.highlighted_word_count(), 2);
 }
+
+// ---- images ----
+
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F,
+    0, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+fn image_doc() -> Doc {
+    let img = Image {
+        data: PNG_1X1.to_vec(),
+        content_type: "image/png".into(),
+        width_emu: 914400,
+        height_emu: 457200,
+        alt: "A \"quoted\" chart & more".into(),
+    };
+    Doc::new(vec![Para::new(Kind::Normal, vec![Run::plain("Before "), Run::image(img, Marks::default()), Run::plain(" after")])])
+}
+
+#[test]
+fn image_docx_round_trip() {
+    let doc = image_doc();
+    assert_eq!(doc.paras[0].len(), "Before ".len() + 1 + " after".len());
+    let bytes = export_docx(&doc, &ExportOptions::default());
+    let xml = read_docx_part(&bytes, "word/document.xml").unwrap();
+    roxmltree::Document::parse(&xml).unwrap();
+    assert!(read_docx_part(&bytes, "word/_rels/document.xml.rels").unwrap().contains("media/image1.png"));
+    let (back, report) = import_docx(&bytes).unwrap();
+    assert_eq!(report.images_dropped, 0);
+    let img = back.paras[0].runs.iter().find_map(|r| r.image.clone()).expect("image survives");
+    assert_eq!(img.data, PNG_1X1);
+    assert_eq!((img.width_emu, img.height_emu), (914400, 457200));
+    assert_eq!(img.alt, "A \"quoted\" chart & more");
+    assert_eq!(back.paras[0].text(), doc.paras[0].text());
+}
+
+#[test]
+fn image_cmir_round_trip_and_editing() {
+    let doc = image_doc();
+    let f = parse_native(&serialize_native(&doc, None, "t")).unwrap();
+    assert_eq!(f.doc.paras, doc.paras);
+    // Copying a range with the image and deleting around it.
+    let mut d = doc.clone();
+    let s = d.slice(Pos::new(0, 5), Pos::new(0, 9));
+    assert!(s[0].runs.iter().any(|r| r.image.is_some()));
+    d.delete(Pos::new(0, 7), Pos::new(0, 8));
+    assert!(d.paras[0].runs.iter().all(|r| r.image.is_none()));
+    assert_eq!(d.paras[0].text(), "Before  after");
+}
+
+#[test]
+fn vml_picture_imports() {
+    let doc = format!(
+        r#"<w:document {W} xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt"><v:imagedata r:id="rId9"/></v:shape></w:pict></w:r></w:p></w:body></w:document>"#
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Target="media/old.gif"/></Relationships>"#;
+    let mut media = std::collections::HashMap::new();
+    media.insert("word/media/old.gif".to_string(), vec![1u8, 2, 3]);
+    let mut report = ImportReport::default();
+    let d = cardmirror_core::docx_import::import_parts(&doc, None, Some(rels), &media, &mut report).unwrap();
+    let img = d.paras[0].runs[0].image.clone().unwrap();
+    assert_eq!(img.content_type, "image/gif");
+    assert_eq!((img.width_emu, img.height_emu), (914400, 457200));
+}
