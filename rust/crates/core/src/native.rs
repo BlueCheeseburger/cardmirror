@@ -169,8 +169,18 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
     }
     match n.ty.as_ref() {
         "card" | "analytic_unit" => {
+            let start = out.len();
             for c in &n.content {
                 read_block(c, out, report);
+            }
+            // The card's numbering lives on its heading paragraph here.
+            if let (Some(a), Some(h)) = (&n.attrs, out.get_mut(start)) {
+                h.num_role = match a.get("numRole").and_then(Value::as_str) {
+                    Some("number") => NumRole::Number,
+                    Some("sub") => NumRole::Sub,
+                    _ => NumRole::None,
+                };
+                h.num_restart = a.get("numRestart").and_then(Value::as_bool).unwrap_or(false);
             }
         }
         "table" => {
@@ -227,6 +237,9 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
             p.spacing = sp.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect();
         }
         p.align = a.get("alignment").and_then(Value::as_str).map(str::to_string);
+        if kind == Kind::Block {
+            p.num_restart = a.get("numRestart").and_then(Value::as_bool).unwrap_or(true);
+        }
     }
     p
 }
@@ -349,6 +362,12 @@ pub enum OutNode<'a> {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         marks: Vec<OutMark<'a>>,
     },
+    Card {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        attrs: CardAttrs,
+        content: Vec<OutNode<'a>>,
+    },
     Note {
         #[serde(rename = "type")]
         ty: &'static str,
@@ -359,6 +378,14 @@ pub enum OutNode<'a> {
     /// A table carried as its original JSON.
     Raw(&'a serde_json::value::RawValue),
     Owned(Value),
+}
+
+#[derive(Serialize)]
+pub struct CardAttrs {
+    #[serde(rename = "numRole")]
+    num_role: &'static str,
+    #[serde(rename = "numRestart")]
+    num_restart: bool,
 }
 
 #[derive(Serialize)]
@@ -389,6 +416,9 @@ pub struct OutAttrs<'a> {
     spacing: Option<std::collections::BTreeMap<&'a str, &'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     alignment: Option<&'a str>,
+    /// Block only: false = continue the card count through this block.
+    #[serde(rename = "numRestart", skip_serializing_if = "Option::is_none")]
+    num_restart: Option<bool>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -433,9 +463,17 @@ fn doc_nodes(doc: &Doc) -> OutNode<'_> {
                 for q in &ps[r.start + 1..r.end] {
                     kids.push(body_node(q));
                 }
-                // Card attrs (numbering skeleton) take their schema defaults.
                 let ty = if p.kind == Kind::Tag { "card" } else { "analytic_unit" };
-                content.push(OutNode::Node { ty, attrs: None, content: kids });
+                if p.num_role == NumRole::None && !p.num_restart {
+                    content.push(OutNode::Node { ty, attrs: None, content: kids });
+                } else {
+                    let role = match p.num_role {
+                        NumRole::Number => "number",
+                        NumRole::Sub => "sub",
+                        NumRole::None => "none",
+                    };
+                    content.push(OutNode::Card { ty, attrs: CardAttrs { num_role: role, num_restart: p.num_restart }, content: kids });
+                }
                 i = r.end;
             }
             _ => {
@@ -505,7 +543,10 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
     if ty == "paragraph" {
         a.alignment = p.align.as_deref();
     }
-    let has_attrs = a.id.is_some() || a.indent > 0 || a.spacing.is_some() || a.alignment.is_some();
+    if p.kind == Kind::Block && !p.num_restart {
+        a.num_restart = Some(false);
+    }
+    let has_attrs = a.id.is_some() || a.indent > 0 || a.spacing.is_some() || a.alignment.is_some() || a.num_restart.is_some();
     let content = p
         .runs
         .iter()

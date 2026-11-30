@@ -33,6 +33,10 @@ enum EditKind {
 struct Layout {
     rev: u64,
     key: u64,
+    /// Card number drawn before the text, if any.
+    number: Option<String>,
+    /// Chars the number prefix adds before the paragraph's own text.
+    prefix: usize,
     galley: Arc<Galley>,
     /// Space above the text.
     above: f32,
@@ -658,6 +662,15 @@ impl Editor {
         self.tops.clear();
         self.notes_before.clear();
         let (mut fns, mut ens) = (0u32, 0u32);
+        let numbers: Vec<Option<(String, bool)>> = if display.show_numbering {
+            self.doc
+                .numbering()
+                .into_iter()
+                .map(|l| l.map(|l| (display.number_text(&l), !l.sub || display.sub_bold)))
+                .collect()
+        } else {
+            vec![None; self.doc.paras.len()]
+        };
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
             self.notes_before.push((fns, ens));
@@ -670,10 +683,12 @@ impl Editor {
                     }
                 }
             }
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key);
+            let number = numbers[i].as_ref().map(|(t, _)| t.clone());
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number);
             if !fresh {
                 let w = (wrap - indent_px(p, display)).max(80.0);
-                let job = display.layout_job(p, w, self.read_mode);
+                let job = display.layout_job_numbered(p, w, self.read_mode, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
+                let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let above = if i == 0 { 0.0 } else { display.space_above(p.kind) };
                 let pad = match p.kind {
@@ -683,7 +698,7 @@ impl Editor {
                     _ => 0.0,
                 };
                 let height = above + galley.size().y + pad;
-                self.layouts[i] = Some(Layout { rev: p.rev, key, galley, above, height });
+                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, galley, above, height });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
@@ -717,6 +732,11 @@ impl Editor {
         Pos2::new(self.text_left + ind + shift, self.tops[i] + l.above + pad_top)
     }
 
+    /// Chars of card-number prefix laid out before paragraph `i`'s text.
+    fn prefix(&self, i: usize) -> usize {
+        self.layouts.get(i).and_then(|l| l.as_ref()).map_or(0, |l| l.prefix)
+    }
+
     fn pos_from_point(&self, pt: Pos2, display: &Display) -> Pos {
         let i = self.para_at_y(pt.y);
         let o = self.text_origin(i, display);
@@ -725,7 +745,7 @@ impl Editor {
         }
         let g = &self.layouts[i].as_ref().unwrap().galley;
         let c = g.cursor_from_pos(pt - o);
-        Pos::new(i, c.index.min(self.doc.paras[i].len()))
+        Pos::new(i, c.index.saturating_sub(self.prefix(i)).min(self.doc.paras[i].len()))
     }
 
     /// Cursor rectangle in content coordinates.
@@ -735,7 +755,7 @@ impl Editor {
         if self.doc.paras[p.para].kind == Kind::Raw {
             return Rect::from_min_size(o, Vec2::new(1.0, l.galley.size().y));
         }
-        l.galley.pos_from_cursor(CCursor::new(p.offset)).translate(o.to_vec2())
+        l.galley.pos_from_cursor(CCursor::new(p.offset + l.prefix)).translate(o.to_vec2())
     }
 
     // ---------- the widget ----------
@@ -844,6 +864,7 @@ impl Editor {
                 let l = self.layouts[i].as_ref().unwrap();
                 let o = origin + self.text_origin(i, display).to_vec2();
                 let g = l.galley.clone();
+                let pre = l.prefix;
                 // Decorations.
                 match p.kind {
                     Kind::Pocket => {
@@ -881,7 +902,7 @@ impl Editor {
                         if !r.marks.comments.is_empty() {
                             let resolved = r.marks.comments.iter().all(|id| self.doc.threads.iter().any(|t| &t.id == id && t.resolved()));
                             let c = if resolved { pal.comment.gamma_multiply(0.4) } else { pal.comment };
-                            for rr in range_rects(&g, at, at + n) {
+                            for rr in range_rects(&g, at + pre, at + n + pre) {
                                 painter.rect_filled(rr.translate(o.to_vec2()).expand2(Vec2::new(0.0, 1.0)), 0.0, c);
                             }
                         }
@@ -892,7 +913,7 @@ impl Editor {
                 for (k, (a, b)) in self.find_matches.iter().enumerate() {
                     if a.para == i {
                         let c = if Some(k) == self.find_current { pal.find_current } else { pal.find };
-                        for r in range_rects(&g, a.offset, b.offset) {
+                        for r in range_rects(&g, a.offset + pre, b.offset + pre) {
                             painter.rect_filled(r.translate(o.to_vec2()), 2.0, c);
                         }
                     }
@@ -923,7 +944,7 @@ impl Editor {
                         fnum += 1;
                         fnum.to_string()
                     };
-                    let glyph = g.pos_from_cursor(CCursor::new(at)).translate(o.to_vec2());
+                    let glyph = g.pos_from_cursor(CCursor::new(at + pre)).translate(o.to_vec2());
                     let w = display.note_width();
                     let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y));
                     painter.text(
@@ -941,7 +962,7 @@ impl Editor {
                 }
                 for (at, im) in imgs {
                     let (w, h) = display.image_size(&im, self.wrap - indent_px(&self.doc.paras[i], display));
-                    let glyph = g.pos_from_cursor(CCursor::new(at)).translate(o.to_vec2());
+                    let glyph = g.pos_from_cursor(CCursor::new(at + pre)).translate(o.to_vec2());
                     let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
                     match self.texture(ui.ctx(), &im) {
                         Some(tex) => {
@@ -962,7 +983,7 @@ impl Editor {
                 if !self.sel.is_empty() && i >= sf.para && i <= st.para {
                     let a = if i == sf.para { sf.offset } else { 0 };
                     let b = if i == st.para { st.offset } else { p.len() };
-                    let mut rects = range_rects(&g, a, b);
+                    let mut rects = range_rects(&g, a + pre, b + pre);
                     if p.kind == Kind::Raw || (rects.is_empty() && i != st.para) {
                         rects = vec![Rect::from_min_size(Pos2::ZERO, Vec2::new(g.size().x.max(6.0), g.size().y))];
                     } else if i != st.para {
@@ -1032,6 +1053,68 @@ impl Editor {
         self.sel = Selection::caret(end);
         self.editing_note = Some((at, endnote, String::new()));
         self.moved();
+    }
+
+    // ---------- card numbering ----------
+
+    /// Toggle the number / substructure role on the cards the selection
+    /// touches (`makeRoleToggle`): all already that role → none.
+    pub fn toggle_num_role(&mut self, role: cardmirror_core::NumRole) -> bool {
+        let cards = self.doc.cards_in(self.sel.from().para, self.sel.to().para);
+        if cards.is_empty() || self.read_mode {
+            return false;
+        }
+        let next = if cards.iter().all(|&c| self.doc.paras[c].num_role == role) { cardmirror_core::NumRole::None } else { role };
+        self.checkpoint(EditKind::Other);
+        for c in cards {
+            self.doc.paras[c].num_role = next;
+            self.doc.paras[c].touch();
+        }
+        true
+    }
+
+    /// Toggle "start the count over here" (`toggleNumRestart`): on the
+    /// blocks a range spans (else its cards), or the cursor's block / card.
+    /// Normalised to the non-default state: blocks "continue", cards "restart".
+    pub fn toggle_num_restart(&mut self) -> bool {
+        if self.read_mode {
+            return false;
+        }
+        let (a, b) = (self.sel.from().para, self.sel.to().para);
+        let mut units: Vec<usize> = Vec::new();
+        if !self.sel.is_empty() {
+            units = (a..=b).filter(|&i| self.doc.paras[i].kind == Kind::Block).collect();
+            if units.is_empty() {
+                units = self.doc.cards_in(a, b);
+            }
+        } else {
+            let mut i = self.sel.head.para;
+            loop {
+                match self.doc.paras[i].kind {
+                    Kind::Block | Kind::Tag | Kind::Analytic => {
+                        units.push(i);
+                        break;
+                    }
+                    Kind::Pocket | Kind::Hat => break,
+                    _ if i == 0 => break,
+                    _ => i -= 1,
+                }
+            }
+        }
+        if units.is_empty() {
+            return false;
+        }
+        let flagged = |p: &Para| if p.kind == Kind::Block { !p.num_restart } else { p.num_restart };
+        let all = units.iter().all(|&u| flagged(&self.doc.paras[u]));
+        self.checkpoint(EditKind::Other);
+        for u in units {
+            let p = &mut self.doc.paras[u];
+            // Non-default: block=false (continue), card=true (restart).
+            let non_default = p.kind != Kind::Block;
+            p.num_restart = if all { !non_default } else { non_default };
+            p.touch();
+        }
+        true
     }
 
     // ---------- comments ----------
@@ -1313,7 +1396,8 @@ impl Editor {
     fn vertical(&mut self, p: Pos, down: bool, display: &Display) -> Pos {
         let g = self.layouts[p.para].as_ref().unwrap().galley.clone();
         let o = self.text_origin(p.para, display);
-        let cur = CCursor::new(p.offset);
+        let pre = self.prefix(p.para);
+        let cur = CCursor::new(p.offset + pre);
         let gx = self.goal_x.map(|x| x - o.x);
         let (c, hx) = if down { g.cursor_down_one_row(&cur, gx) } else { g.cursor_up_one_row(&cur, gx) };
         let x_abs = hx.map(|x| x + o.x).unwrap_or_else(|| g.pos_from_cursor(cur).min.x + o.x);
@@ -1321,7 +1405,7 @@ impl Editor {
         let rowi = g.layout_from_cursor(cur).row;
         let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
         if !at_edge {
-            return Pos::new(p.para, c.index);
+            return Pos::new(p.para, c.index.saturating_sub(pre).min(self.doc.paras[p.para].len()));
         }
         let np = if down { p.para + 1 } else { p.para.wrapping_sub(1) };
         if np >= self.doc.paras.len() {
@@ -1332,14 +1416,15 @@ impl Editor {
         let row = if down { 0 } else { ng.rows.len().saturating_sub(1) };
         let y = ng.rows.get(row).map(|r| r.rect().center().y).unwrap_or(0.0);
         let c = ng.cursor_from_pos(Vec2::new(x_abs - no.x, y));
-        Pos::new(np, c.index.min(self.doc.paras[np].len()))
+        Pos::new(np, c.index.saturating_sub(self.prefix(np)).min(self.doc.paras[np].len()))
     }
 
     fn row_edge(&self, p: Pos, end: bool) -> Pos {
         let g = &self.layouts[p.para].as_ref().unwrap().galley;
-        let c = CCursor::new(p.offset);
+        let pre = self.prefix(p.para);
+        let c = CCursor::new(p.offset + pre);
         let e = if end { g.cursor_end_of_row(&c) } else { g.cursor_begin_of_row(&c) };
-        Pos::new(p.para, e.index.min(self.doc.paras[p.para].len()))
+        Pos::new(p.para, e.index.saturating_sub(pre).min(self.doc.paras[p.para].len()))
     }
 }
 

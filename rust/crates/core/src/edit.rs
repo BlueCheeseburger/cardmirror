@@ -314,6 +314,12 @@ impl Doc {
             if p.kind == Kind::Raw || p.kind == kind {
                 continue;
             }
+            let was_card = matches!(p.kind, Kind::Tag | Kind::Analytic);
+            let is_card = matches!(kind, Kind::Tag | Kind::Analytic);
+            if !(was_card && is_card) {
+                p.num_role = NumRole::None;
+                p.num_restart = kind == Kind::Block;
+            }
             p.kind = kind;
             if kind.is_heading() {
                 if p.id.is_none() {
@@ -327,6 +333,28 @@ impl Doc {
             }
             p.normalize();
         }
+    }
+
+    /// The card heading (Tag / Analytic) each paragraph in `[a, b]` belongs
+    /// to, deduplicated, in order.
+    pub fn cards_in(&self, a: usize, b: usize) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for i in a..=b.min(self.paras.len() - 1) {
+            let mut j = i;
+            let head = loop {
+                match self.paras[j].kind {
+                    Kind::Tag | Kind::Analytic => break Some(j),
+                    Kind::Normal | Kind::Undertag | Kind::Raw if j > 0 => j -= 1,
+                    _ => break None,
+                }
+            };
+            if let Some(h) = head {
+                if !out.contains(&h) {
+                    out.push(h);
+                }
+            }
+        }
+        out
     }
 
     /// Start of the word containing / before `p` (for Ctrl+Left).

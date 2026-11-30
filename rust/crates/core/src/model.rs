@@ -90,6 +90,43 @@ impl Kind {
     }
 }
 
+/// A card's numbering role (`numRole`): the skeleton numbers are derived from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NumRole {
+    #[default]
+    None,
+    Number,
+    Sub,
+}
+
+/// The displayed number of a card: "1", "2"… or "a", "b"…
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumLabel {
+    pub sub: bool,
+    pub value: u32,
+}
+
+impl NumLabel {
+    pub fn text(&self) -> String {
+        if self.sub { to_letters(self.value) } else { self.value.to_string() }
+    }
+}
+
+/// Bijective base-26: 1→a, 26→z, 27→aa (`toLetters`).
+pub fn to_letters(mut n: u32) -> String {
+    let mut s = Vec::new();
+    while n > 0 {
+        let r = (n - 1) % 26;
+        s.push(b'a' + r as u8);
+        n = (n - 1) / 26;
+    }
+    if s.is_empty() {
+        return "a".into();
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap()
+}
+
 /// The three mutually exclusive named "evidence" styles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Evidence {
@@ -316,6 +353,11 @@ pub struct Para {
     pub table: Vec<Vec<String>>,
     /// Original ProseMirror JSON of a raw block that came from `.cmir`.
     pub raw_json: Option<String>,
+    /// Card numbering role (Tag / Analytic paragraphs: the card's).
+    pub num_role: NumRole,
+    /// `numRestart`: on a card, "start the count over here" (default off);
+    /// on a Block, false = "continue the count through" (default restart).
+    pub num_restart: bool,
     /// Changes whenever the paragraph changes. Not part of equality.
     pub rev: u64,
 }
@@ -331,6 +373,8 @@ impl PartialEq for Para {
             && self.raw == o.raw
             && self.raw_json == o.raw_json
             && self.table == o.table
+            && self.num_role == o.num_role
+            && self.num_restart == o.num_restart
     }
 }
 
@@ -347,6 +391,8 @@ impl Para {
             raw_label: String::new(),
             table: Vec::new(),
             raw_json: None,
+            num_role: NumRole::None,
+            num_restart: kind == Kind::Block,
             rev: next_rev(),
         };
         if kind.is_heading() {
@@ -604,6 +650,49 @@ impl Doc {
             end += 1;
         }
         start..end
+    }
+
+    /// Card numbers by paragraph index (`computeNumbering`): Pocket and Hat
+    /// reset the count, a Block resets unless it continues, a card's
+    /// restart flag resets, a number resets its subs, `None` is skipped.
+    pub fn numbering(&self) -> Vec<Option<NumLabel>> {
+        let (mut num, mut sub) = (0u32, 0u32);
+        self.paras
+            .iter()
+            .map(|p| match p.kind {
+                Kind::Pocket | Kind::Hat => {
+                    num = 0;
+                    sub = 0;
+                    None
+                }
+                Kind::Block => {
+                    if p.num_restart {
+                        num = 0;
+                        sub = 0;
+                    }
+                    None
+                }
+                Kind::Tag | Kind::Analytic => {
+                    if p.num_restart {
+                        num = 0;
+                        sub = 0;
+                    }
+                    match p.num_role {
+                        NumRole::Number => {
+                            num += 1;
+                            sub = 0;
+                            Some(NumLabel { sub: false, value: num })
+                        }
+                        NumRole::Sub => {
+                            sub += 1;
+                            Some(NumLabel { sub: true, value: sub })
+                        }
+                        NumRole::None => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn word_count(&self) -> usize {

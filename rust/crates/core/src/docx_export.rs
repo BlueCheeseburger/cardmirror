@@ -30,7 +30,7 @@ pub fn canonical_styles_xml(font: &str) -> String {
 }
 
 pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
-    let DocumentParts { xml: document_xml, links, images, footnotes, endnotes } = document_parts(doc);
+    let DocumentParts { xml: document_xml, links, images, footnotes, endnotes, num_ids } = document_parts(doc);
     let mut rels = String::from(PROLOG);
     rels.push_str("\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     rels.push_str("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>");
@@ -42,6 +42,9 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             esc_attr(target),
             if external { " TargetMode=\"External\"" } else { "" }
         ));
+    }
+    if !num_ids.is_empty() {
+        rels.push_str("<Relationship Id=\"rIdNumbering\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>");
     }
     if !footnotes.is_empty() {
         rels.push_str("<Relationship Id=\"rIdFootnotes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>");
@@ -75,6 +78,10 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             let (c, x) = comments_parts(&live);
             put("word/comments.xml", &c);
             put("word/commentsExtended.xml", &x);
+        }
+        if !num_ids.is_empty() {
+            overrides.push_str("  <Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\n");
+            put("word/numbering.xml", &numbering_xml(&num_ids));
         }
         for (endnote, list) in [(false, &footnotes), (true, &endnotes)] {
             if list.is_empty() {
@@ -123,6 +130,8 @@ pub struct DocumentParts {
     pub images: Vec<ImagePart>,
     pub footnotes: Vec<std::sync::Arc<Note>>,
     pub endnotes: Vec<std::sync::Arc<Note>>,
+    /// numIds used by numbered cards (empty = no numbering part).
+    pub num_ids: Vec<u32>,
 }
 
 /// `word/document.xml`, hyperlink rels (id, target) and image parts
@@ -156,6 +165,39 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
     let mut images: Vec<ImagePart> = Vec::new();
     let mut footnotes: Vec<std::sync::Arc<Note>> = Vec::new();
     let mut endnotes: Vec<std::sync::Arc<Note>> = Vec::new();
+    // Card numbering (`assignDocxNumbering`): a fresh numId at the first
+    // numbered card after every restart boundary.
+    let mut num_ids: Vec<u32> = Vec::new();
+    let mut num_of: Vec<Option<(u32, u32)>> = vec![None; doc.paras.len()];
+    {
+        let (mut next, mut cur, mut need_new) = (1u32, 0u32, true);
+        for (i, p) in doc.paras.iter().enumerate() {
+            match p.kind {
+                Kind::Pocket | Kind::Hat => need_new = true,
+                Kind::Block => {
+                    if p.num_restart {
+                        need_new = true;
+                    }
+                }
+                Kind::Tag | Kind::Analytic => {
+                    if p.num_restart {
+                        need_new = true;
+                    }
+                    if p.num_role == NumRole::None {
+                        continue;
+                    }
+                    if need_new {
+                        cur = next;
+                        next += 1;
+                        num_ids.push(cur);
+                        need_new = false;
+                    }
+                    num_of[i] = Some((cur, if p.num_role == NumRole::Number { 0 } else { 1 }));
+                }
+                _ => {}
+            }
+        }
+    }
     let live = doc.live_threads();
     let live_ids: Vec<&str> = live.iter().map(|t| t.id.as_str()).collect();
     // Every comment of a thread brackets the thread's text, as Word does.
@@ -163,7 +205,7 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         live.iter().map(|t| (t.id.as_str(), t.comments.iter().map(|c| c.id.as_str()).collect())).collect();
     let mut doc_pr = 1u32;
     let mut bookmark = 0u32;
-    for p in &doc.paras {
+    for (pi, p) in doc.paras.iter().enumerate() {
         if p.kind == Kind::Raw {
             match &p.raw {
                 Some(raw) => out.push_str(raw),
@@ -188,6 +230,9 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         }
         if let Some(a) = &p.align {
             ppr.push_str(&format!("<w:jc w:val=\"{}\"/>", esc_attr(a)));
+        }
+        if let Some((id, lvl)) = num_of[pi] {
+            ppr.push_str(&format!("<w:numPr><w:ilvl w:val=\"{lvl}\"/><w:numId w:val=\"{id}\"/></w:numPr>"));
         }
         if !ppr.is_empty() {
             out.push_str("<w:pPr>");
@@ -291,7 +336,21 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
     );
     out.push_str("</w:body></w:document>");
-    DocumentParts { xml: out, links, images, footnotes, endnotes }
+    DocumentParts { xml: out, links, images, footnotes, endnotes, num_ids }
+}
+
+/// `word/numbering.xml` (`buildNumberingXml`): one abstractNum (`1.` /
+/// `a.`) and a `<w:num>` per run, each restating its start so Word
+/// restarts where CardMirror does.
+pub fn numbering_xml(num_ids: &[u32]) -> String {
+    let mut x = format!("{PROLOG}\n<w:numbering xmlns:w=\"{W_NS}\"><w:abstractNum w:abstractNumId=\"0\">\
+<w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/></w:lvl>\
+<w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"lowerLetter\"/><w:lvlText w:val=\"%2.\"/><w:lvlJc w:val=\"left\"/></w:lvl></w:abstractNum>");
+    for id in num_ids {
+        x.push_str(&format!("<w:num w:numId=\"{id}\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride><w:lvlOverride w:ilvl=\"1\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>"));
+    }
+    x.push_str("</w:numbering>");
+    x
 }
 
 /// `word/footnotes.xml` or `endnotes.xml` and its rels (`buildNotesXml`).

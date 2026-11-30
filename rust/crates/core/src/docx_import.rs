@@ -73,6 +73,8 @@ struct Ctx<'a> {
     legacy: Option<LegacyPlan>,
     footnotes: HashMap<String, Vec<Vec<NoteRun>>>,
     endnotes: HashMap<String, Vec<Vec<NoteRun>>>,
+    /// Paragraph revision → (numId, ilvl) for numbered card headings.
+    card_num: HashMap<u64, (String, u32)>,
 }
 
 /// How a legacy document's organizational headings map to kinds
@@ -226,7 +228,7 @@ fn import_with(
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None, footnotes, endnotes };
+    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None, footnotes, endnotes, card_num: HashMap::new() };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -241,6 +243,7 @@ fn import_with(
     let mut paras = Vec::new();
     walk_body(body, document_xml, &mut ctx, &mut paras);
 
+    reconstruct_numbering(&mut paras, &ctx.card_num);
     let mut doc = Doc::new(paras);
     doc.raw_namespaces = raw_ns;
     doc.threads = threads;
@@ -307,6 +310,7 @@ fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
     let mut spacing = Vec::new();
     let mut align = None;
     let mut outline: Option<u8> = None;
+    let mut num: Option<(String, u32)> = None;
     if let Some(ppr) = ppr {
         for c in ppr.children().filter(|c| c.is_element()) {
             match local(&c) {
@@ -327,6 +331,12 @@ fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
                 }
                 "jc" => align = wattr(&c, "val").map(str::to_string),
                 "outlineLvl" => outline = wattr(&c, "val").and_then(|v| v.parse().ok()),
+                "numPr" => {
+                    let id = c.children().find(|x| is_w(x, "numId")).and_then(|x| wattr(&x, "val")).map(str::to_string);
+                    let lvl = c.children().find(|x| is_w(x, "ilvl")).and_then(|x| wattr(&x, "val")).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    // numId 0 means "no numbering".
+                    num = id.filter(|i| i != "0").map(|i| (i, lvl));
+                }
                 _ => {}
             }
         }
@@ -347,6 +357,13 @@ fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
         }
     }
     para.normalize();
+    if matches!(kind, Kind::Tag | Kind::Analytic) {
+        if let Some(n) = num {
+            // Keyed by the paragraph's (unique) revision: indices shift
+            // with tables and flattened cells.
+            ctx.card_num.insert(para.rev, n);
+        }
+    }
     para
 }
 
@@ -417,6 +434,42 @@ fn outline_heading(p: Node, outline: i32, pstyle: Option<&str>, ctx: &Ctx) -> Op
                 }
             });
             eff.then_some(Kind::Tag)
+        }
+    }
+}
+
+/// numId / ilvl back to the skeleton (`reconstructNumbering`): ilvl 0 is a
+/// number, 1 a sub; a new numId with no heading between marks a card
+/// restart; blocks crossed by a continuing numId are "continue" blocks.
+fn reconstruct_numbering(paras: &mut [Para], nums: &HashMap<u64, (String, u32)>) {
+    if nums.is_empty() {
+        return;
+    }
+    let mut last: Option<&str> = None;
+    let mut pending: Vec<usize> = Vec::new();
+    for i in 0..paras.len() {
+        match paras[i].kind {
+            Kind::Pocket | Kind::Hat => {
+                pending.clear();
+                last = None;
+            }
+            Kind::Block => pending.push(i),
+            Kind::Tag | Kind::Analytic => {
+                let Some((id, lvl)) = nums.get(&paras[i].rev) else { continue };
+                paras[i].num_role = if *lvl == 0 { NumRole::Number } else { NumRole::Sub };
+                if let Some(l) = last {
+                    if l == id {
+                        for &b in &pending {
+                            paras[b].num_restart = false;
+                        }
+                    } else if pending.is_empty() {
+                        paras[i].num_restart = true;
+                    }
+                }
+                last = Some(id.as_str());
+                pending.clear();
+            }
+            _ => {}
         }
     }
 }

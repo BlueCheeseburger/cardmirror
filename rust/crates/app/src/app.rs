@@ -806,6 +806,28 @@ impl App {
             if b(ui, "Send to speech", "` (backtick): copy the card or section at the cursor into the speech doc") {
                 self.send_to_speech(ctx);
             }
+            ui.separator();
+            let e = &mut self.tabs[self.active].editor;
+            if b(ui, "1.", "Number this card") {
+                if e.toggle_num_role(cardmirror_core::NumRole::Number) {
+                    self.settings.display.show_numbering = true;
+                }
+            }
+            if b(ui, "a)", "Mark as substructure") {
+                if e.toggle_num_role(cardmirror_core::NumRole::Sub) {
+                    self.settings.display.show_numbering = true;
+                }
+            }
+            if b(ui, "Restart", "Restart numbering here (on a block: continue the count through it)") {
+                if e.toggle_num_restart() {
+                    self.settings.display.show_numbering = true;
+                }
+            }
+            let shown = self.settings.display.show_numbering;
+            if ui.selectable_label(shown, "#").on_hover_text("Show or hide card numbering").clicked() {
+                self.settings.display.show_numbering = !shown;
+            }
+            ui.separator();
             if b(ui, "Comment", "Ctrl+Alt+M: comment on the selection") {
                 self.new_comment(ctx);
             }
@@ -1049,6 +1071,26 @@ impl App {
             ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
             ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
             ui.checkbox(&mut d.dim_unread, "Read mode dims text that isn't highlighted");
+            ui.checkbox(&mut d.show_numbering, "Show card numbering");
+            let seps = [("period", "1."), ("paren", "1)"), ("dash", "1 -"), ("colon", "1:"), ("emdash", "1—"), ("endash", "1–"), ("doublehyphen", "1--"), ("triplehyphen", "1---"), ("bracket", "1]"), ("brackets", "[1]")];
+            ui.horizontal(|ui| {
+                ui.label("Number style");
+                egui::ComboBox::from_id_salt("numfmt").selected_text(seps.iter().find(|s| s.0 == d.num_format).map_or("1.", |s| s.1)).show_ui(ui, |ui| {
+                    for (k, l) in seps {
+                        ui.selectable_value(&mut d.num_format, k.to_string(), l);
+                    }
+                });
+                ui.label("Substructure");
+                egui::ComboBox::from_id_salt("subfmt").selected_text(seps.iter().find(|s| s.0 == d.sub_format).map_or("a.", |s| s.1).replace('1', "a")).show_ui(ui, |ui| {
+                    for (k, l) in seps {
+                        ui.selectable_value(&mut d.sub_format, k.to_string(), l.replace('1', "a"));
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut d.sub_caps, "Capital substructure letters");
+                ui.checkbox(&mut d.sub_bold, "Bold substructure letters");
+            });
             ui.horizontal(|ui| {
                 ui.label("Display font");
                 let mut f = d.font.clone().unwrap_or_default();

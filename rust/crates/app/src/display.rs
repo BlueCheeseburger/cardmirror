@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::fonts;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Display {
     pub zoom: f32,
     pub dark: bool,
@@ -31,6 +32,12 @@ pub struct Display {
     pub dim_unread: bool,
     /// Preferred display font family.
     pub font: Option<String>,
+    /// Card numbering display (`showCardNumbering` and friends).
+    pub show_numbering: bool,
+    pub num_format: String,
+    pub sub_format: String,
+    pub sub_caps: bool,
+    pub sub_bold: bool,
 }
 
 impl Default for Display {
@@ -49,6 +56,11 @@ impl Default for Display {
             highlight: "cyan".into(),
             dim_unread: true,
             font: None,
+            show_numbering: true,
+            num_format: "period".into(),
+            sub_format: "period".into(),
+            sub_caps: false,
+            sub_bold: true,
         }
     }
 }
@@ -129,7 +141,52 @@ impl Display {
     }
 
     /// Lay out one paragraph. `dim` greys out text not read aloud.
-    pub fn layout_job(&self, p: &Para, wrap: f32, read_mode: bool) -> LayoutJob {
+    /// "1" + separator → "1."; brackets wrap ("[a]") (`applyNumberingSeparator`).
+    pub fn number_text(&self, label: &cardmirror_core::NumLabel) -> String {
+        let mut t = label.text();
+        if label.sub && self.sub_caps {
+            t = t.to_uppercase();
+        }
+        let sep = if label.sub { &self.sub_format } else { &self.num_format };
+        let glyph = match sep.as_str() {
+            "paren" => ")",
+            "dash" => " -",
+            "colon" => ":",
+            "emdash" => "\u{2014}",
+            "endash" => "\u{2013}",
+            "doublehyphen" => "--",
+            "triplehyphen" => "---",
+            "bracket" | "brackets" => "]",
+            _ => ".",
+        };
+        if sep == "brackets" { format!("[{t}]") } else { format!("{t}{glyph}") }
+    }
+
+    /// Lay out a paragraph, with a card number drawn first when given.
+    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, number: Option<(&str, bool)>) -> LayoutJob {
+        let mut job = self.layout_job_inner(p, wrap, read_mode);
+        if let Some((text, bold)) = number {
+            let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
+            let f = TextFormat {
+                font_id: FontId::new(base.font_id.size, fonts::family(bold, false)),
+                color: if self.dark { Color32::from_rgb(0x8A, 0xB4, 0xF8) } else { Color32::from_rgb(0x1F, 0x4E, 0x9C) },
+                background: Color32::TRANSPARENT,
+                ..base
+            };
+            // Prepend "1. " as its own section; the editor maps positions
+            // past it (see `Layout::prefix`).
+            let prefix = format!("{text} ");
+            let n = prefix.len();
+            job.text.insert_str(0, &prefix);
+            for s in &mut job.sections {
+                s.byte_range = (s.byte_range.start + n)..(s.byte_range.end + n);
+            }
+            job.sections.insert(0, eframe::egui::text::LayoutSection { leading_space: 0.0, byte_range: 0..n, format: f });
+        }
+        job
+    }
+
+    fn layout_job_inner(&self, p: &Para, wrap: f32, read_mode: bool) -> LayoutJob {
         let pal = self.palette();
         let mut job = LayoutJob::default();
         job.wrap.max_width = wrap;

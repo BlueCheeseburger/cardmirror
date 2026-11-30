@@ -505,3 +505,53 @@ fn footnotes_round_trip_docx_and_cmir() {
     let f = parse_native(&serialize_native(&back, "t")).unwrap();
     assert_eq!(f.doc.paras, back.paras);
 }
+
+// ---- card numbering ----
+
+fn numbered_doc() -> Doc {
+    let mut paras = vec![Para::text_para(Kind::Hat, "Hat")];
+    let card = |role: NumRole, restart: bool, t: &str| {
+        let mut p = Para::text_para(Kind::Tag, t);
+        p.num_role = role;
+        p.num_restart = restart;
+        p
+    };
+    paras.push(card(NumRole::Number, false, "one"));
+    paras.push(Para::text_para(Kind::Normal, "body"));
+    paras.push(card(NumRole::Sub, false, "one-a"));
+    paras.push(card(NumRole::Sub, false, "one-b"));
+    paras.push(card(NumRole::None, false, "skipped"));
+    paras.push(card(NumRole::Number, false, "two"));
+    let mut cont = Para::text_para(Kind::Block, "continue block");
+    cont.num_restart = false;
+    paras.push(cont);
+    paras.push(card(NumRole::Number, false, "three"));
+    paras.push(card(NumRole::Number, true, "restart one"));
+    paras.push(Para::text_para(Kind::Block, "restart block"));
+    paras.push(card(NumRole::Number, false, "one again"));
+    Doc::new(paras)
+}
+
+fn labels(d: &Doc) -> Vec<String> {
+    d.numbering().iter().map(|l| l.as_ref().map(|l| l.text()).unwrap_or_default()).collect()
+}
+
+#[test]
+fn numbering_is_derived_from_the_skeleton() {
+    let d = numbered_doc();
+    assert_eq!(labels(&d), vec!["", "1", "", "a", "b", "", "2", "", "3", "1", "", "1"]);
+    assert_eq!(to_letters(27), "aa");
+}
+
+#[test]
+fn numbering_round_trips_docx_and_cmir() {
+    let d = numbered_doc();
+    let bytes = export_docx(&d, &ExportOptions::default());
+    roxmltree::Document::parse(&read_docx_part(&bytes, "word/numbering.xml").unwrap()).unwrap();
+    let (back, _) = import_docx(&bytes).unwrap();
+    assert_eq!(labels(&back), labels(&d));
+    let roles = |d: &Doc| d.paras.iter().map(|p| (p.num_role, p.num_restart)).collect::<Vec<_>>();
+    assert_eq!(roles(&back), roles(&d));
+    let f = parse_native(&serialize_native(&d, "t")).unwrap();
+    assert_eq!(roles(&f.doc), roles(&d));
+}
