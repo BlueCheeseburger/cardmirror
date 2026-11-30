@@ -56,12 +56,29 @@ On Linux, the app needs the usual X11/Wayland libraries (`libxkbcommon-x11`,
 - Settings (File → Settings…): sizes per paragraph kind, un-underlined text
   scale, display font, text width, the font written into exported .docx.
 - Drag files onto the window, or pass them on the command line.
+- Pictures: imported from .docx (DrawingML and old VML) and .cmir, drawn
+  inline, saved back; insert with File → Insert picture… or by dropping an
+  image file on the window.
+- Comments: imported and saved with Word's comments and replies (and
+  resolved state); a sidebar to read, add (Ctrl+Alt+M), reply, edit
+  (double-click), resolve and delete; commented text is tinted. Your name
+  and initials are in Settings.
+- Footnotes and endnotes: kept through .docx and .cmir, numbered in
+  document order, note text on hover, double-click to edit, File → Insert
+  footnote / endnote.
+- Autosave (status bar checkbox per document; Settings → "Turn autosave on
+  for documents I open") saves 5 seconds after you stop typing, on a
+  background thread. Unsaved documents are copied to a recovery folder every
+  20 seconds and offered back after a crash.
+- Older Verbatim and pre-Verbatim templates: the legacy heading remap and
+  the outline-level promotion rules are the TypeScript importer's, and both
+  importers classify the test files identically.
 
 ## Not ported yet
 
-Images, comments UI, footnotes, the legacy-template heading remap, encrypted
-.docx, card numbering, linked copies / live views, collaboration, the card
-cutter, autosave, the paged Reading view, quick cards, AI features, the
+Encrypted .docx, card numbering, linked copies / live views, collaboration,
+the card cutter, the paged Reading view, quick cards, AI features, voice
+commands, the multi-pane workspace, keybinding editor, spell check, the
 auto-updater and installers. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

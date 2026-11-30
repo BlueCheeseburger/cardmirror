@@ -12,7 +12,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
-- **A native Rust edition of CardMirror is in progress (on the `cardmirror-rust` branch only).** It opens and saves .docx and .cmir, edits with the Verbatim keys (F3 to F12), has tabs with a speech doc and **Send to speech**, an outline you can click and drag, find and replace, read mode, and light and dark themes. It opens a large file about three times faster than the current app. Images, comments, footnotes and many other features aren't in it yet, and it isn't part of any release.
+- **A native Rust edition of CardMirror is in progress (on the `cardmirror-rust` branch only).** It opens and saves .docx and .cmir, edits with the Verbatim keys (F3 to F12), has tabs with a speech doc and **Send to speech**, an outline you can click and drag, find and replace, read mode, and light and dark themes. It also keeps pictures, comments (with a sidebar), footnotes and endnotes, autosaves, and recovers unsaved documents after a crash. It opens a large file about three times faster than the current app. Card numbering, linked copies, collaboration, the card cutter and many other features aren't in it yet, and it isn't part of any release.
 
 ## 1.18.0-bcb.1 — 2026-11-29
 

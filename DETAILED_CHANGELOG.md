@@ -53,12 +53,39 @@ parity. `rust/README.md` lists what works and what doesn't.
   on macOS and Windows, only when `rust/` changes. No Linux leg, matching
   `ci.yml`.
 
-**Verified:** 16 core tests (docx and cmir round-trips, import
+- **Pictures, comments, footnotes (second pass).** Pictures and notes are
+  atom runs whose text is one U+FFFC, so positions stay one char each and
+  copy/paste/undo need no special cases. Layout reserves their box with a
+  section's leading space (and line height, for pictures) and the editor
+  paints into it. Comments are a `comments: Vec<String>` mark field plus
+  `Doc::threads`; typing never extends a comment (`for_typing` clears it),
+  matching the TS mark's non-inclusive end. Threads with no anchored text
+  are dropped on save, like the TS GC. Footnotes keep the TS plain-JSON body
+  shape (`FootnoteContent`), so `.cmir` stays compatible both ways.
+- **Importer parity.** The first pass mapped style *names* ("Pocket",
+  "heading 1") to headings and promoted any outline level. The TS importer
+  does neither, so both were replaced with its rules: legacy remap first
+  (`legacy-styles.ts` vocabulary, mixed vs. inferred depth), then exact
+  style ids, then the analytic fallback, then outline-level promotion gated
+  on the same bold / size / underline checks. A side-by-side run of both
+  importers on four files gives identical paragraph kinds.
+- **Autosave and recovery.** Autosave follows the TS setting (on per
+  document, 5 s idle) and writes from a worker thread with a document
+  snapshot; a result only clears the dirty flag if nothing changed since.
+  Recovery copies are `.cmir` in the app data folder, tagged with the
+  process id so a running instance never offers its own copies back.
+- **Rejected:** a separate inline-object list beside the runs (every
+  editing op would need to keep two structures in step).
+
+**Verified:** 24 core tests (docx and cmir round-trips, pictures, comments
+with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
 Rust-written `.cmir` loads in the TypeScript app and passes `doc.check()`, and
-a TypeScript-written `.cmir` loads in Rust; LibreOffice opens Rust-exported
-`.docx`; the app was driven under Xvfb (typing, F7, F9, F11, Ctrl+F, Ctrl+S,
+a TypeScript-written `.cmir` loads in Rust; Rust-written `.cmir` files with
+pictures, a comment thread and footnotes pass `doc.check()` in TS; LibreOffice
+opens Rust-exported `.docx` and shows the comment on the right text;
+autosave and crash recovery were exercised (including `kill -9`); the app was driven under Xvfb (typing, F7, F9, F11, Ctrl+F, Ctrl+S,
 outline, a 5,000-card file). Timings are from this container, in
 `rust/README.md`.
 
