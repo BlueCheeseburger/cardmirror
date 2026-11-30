@@ -15,8 +15,21 @@ fn main() -> eframe::Result<()> {
             .with_title("CardMirror")
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([640.0, 400.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))))
+}
+
+fn window_icon() -> eframe::egui::IconData {
+    let png = include_bytes!("../../../packaging/icons/256x256.png");
+    match image::load_from_memory(png) {
+        Ok(img) => {
+            let rgba = img.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            eframe::egui::IconData { rgba: rgba.into_raw(), width, height }
+        }
+        Err(_) => eframe::egui::IconData::default(),
+    }
 }

@@ -74,10 +74,30 @@ parity. `rust/README.md` lists what works and what doesn't.
   snapshot; a result only clears the dirty flag if nothing changed since.
   Recovery copies are `.cmir` in the app data folder, tagged with the
   process id so a running instance never offers its own copies back.
+- **Card numbering.** The skeleton lives on the card's Tag / Analytic
+  paragraph (`num_role`, `num_restart`; a Block's `num_restart` defaults to
+  true, a card's to false, as in the schema). `Doc::numbering` ports
+  `computeNumbering`, the exporter ports `assignDocxNumbering` /
+  `buildNumberingXml` (including the per-num `startOverride`), and the
+  importer ports `reconstructNumbering`. The TS app computes the same numbers
+  from Rust-written .docx and .cmir. The number is laid out as a prefix
+  section of the tag line; editor positions skip it. Not ported: the
+  numbering indent settings and "match heading color".
+- **Installers.** cargo-packager builds .dmg, NSIS .exe, .deb, AppImage and a
+  pacman PKGBUILD in the Rust workflow's `installers` job (artifacts only, no
+  release). Identifier `com.cardmirror.native` / name "CardMirror Native" so it
+  coexists with the Electron app. `.docx` keeps the fork's rule: only `.cmir`
+  is a real association; macOS gets `.docx` through an Info.plist override
+  (Word's UTI, rank Alternate), Linux through the desktop file's MimeType, and
+  Windows through an NSIS section that writes `.docx\OpenWithProgids` only.
+  Not verified: the Windows and macOS installers on real machines, and the
+  AppImage, which can't be built in the sandbox (its downloader rejects the
+  proxy certificate); the .deb was built, installed and launched here.
+  The NSIS section doesn't remove its registry keys on uninstall yet.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 24 core tests (docx and cmir round-trips, pictures, comments
+**Verified:** 26 core tests (also card numbering) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

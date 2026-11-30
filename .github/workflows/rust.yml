@@ -8,6 +8,7 @@ on:
     paths: ['rust/**', '.github/workflows/rust.yml']
   pull_request:
     paths: ['rust/**', '.github/workflows/rust.yml']
+  workflow_dispatch:
 
 jobs:
   test:
@@ -28,11 +29,49 @@ jobs:
         with:
           workspaces: rust
       - run: cargo test --workspace --locked
-      - run: cargo build --release -p cardmirror --locked
+
+  # Installers for the native app, uploaded as workflow artifacts only
+  # (no GitHub release: releases belong to the Electron app, see CLAUDE.md).
+  # Linux runs here, like release.yml, because Linux installers can only be
+  # built on Linux; tests stay macOS + Windows only.
+  installers:
+    name: installers (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            formats: app,dmg
+          - os: windows-latest
+            formats: nsis
+          - os: ubuntu-latest
+            formats: deb,appimage,pacman
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust/crates/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfuse2
+      - run: cargo packager --release -f ${{ matrix.formats }}
       - uses: actions/upload-artifact@v4
         with:
-          name: cardmirror-${{ matrix.os }}
+          name: cardmirror-native-${{ matrix.os }}
           path: |
-            rust/target/release/cardmirror
-            rust/target/release/cardmirror.exe
-          if-no-files-found: ignore
+            rust/target/installers/*.dmg
+            rust/target/installers/*.exe
+            rust/target/installers/*.deb
+            rust/target/installers/*.AppImage
+            rust/target/installers/*.tar.gz
+            rust/target/installers/PKGBUILD
+          if-no-files-found: error

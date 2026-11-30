@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Replaces the packager's generated document types so .docx is
+       declared with Word's UTI (as the Electron build's
+       mac.extendInfo.CFBundleDocumentTypes does) alongside .cmir. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>CardMirror Document</string>
+      <key>CFBundleTypeExtensions</key><array><string>cmir</string></array>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Word Document</string>
+      <key>CFBundleTypeExtensions</key><array><string>docx</string></array>
+      <key>LSItemContentTypes</key><array><string>org.openxmlformats.wordprocessingml.document</string></array>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+    </dict>
+  </array>
+</dict>
+</plist>

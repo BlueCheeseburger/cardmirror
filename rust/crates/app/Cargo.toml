@@ -14,3 +14,48 @@ fontdb = "0.23"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 serde_json = "1"
+
+# Installers: `cargo packager --release -p cardmirror` (needs cargo-packager).
+# Separate identifier and name from the Electron app so both can be installed.
+[package.metadata.packager]
+product-name = "CardMirror Native"
+identifier = "com.cardmirror.native"
+description = "CardMirror, the native Rust edition: a debate editor that interoperates with Verbatim"
+homepage = "https://github.com/BlueCheeseburger/cardmirror"
+authors = ["Anthony Trufanov"]
+publisher = "CardMirror"
+category = "Productivity"
+out-dir = "../../target/installers"
+before-packaging-command = "cargo build --release -p cardmirror"
+binaries = [{ path = "cardmirror", main = true }]
+icons = ["../../packaging/icons/32x32.png", "../../packaging/icons/128x128.png", "../../packaging/icons/256x256.png", "../../packaging/icons/512x512.png", "../../packaging/icons/icon.ico"]
+# Only .cmir is a full association. .docx must never become the default
+# (on Windows that stamps Word's ProgId and breaks New > Word Document;
+# see CLAUDE.md), so it is declared per platform below instead.
+file-associations = [{ extensions = ["cmir"], mime-type = "application/x-cardmirror", description = "CardMirror Document", name = "CardMirror Document" }]
+
+[package.metadata.packager.macos]
+info-plist-path = "../../packaging/Info.plist"
+minimum-system-version = "11.0"
+
+[package.metadata.packager.deb]
+desktop-template = "../../packaging/cardmirror.desktop"
+section = "editors"
+# Teaches the desktop that *.cmir is application/x-cardmirror (dpkg's
+# shared-mime-info trigger rebuilds the database on install).
+files = { "../../packaging/cardmirror-mime.xml" = "usr/share/mime/packages/cardmirror-native.xml" }
+
+[package.metadata.packager.pacman]
+files = { "../../packaging/cardmirror-mime.xml" = "usr/share/mime/packages/cardmirror-native.xml" }
+
+[package.metadata.packager.nsis]
+installer-icon = "../../packaging/icons/icon.ico"
+# .docx goes under OpenWithProgids only, never the extension's default.
+preinstall-section = """
+Section CardMirrorDocxOpenWith
+  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx" "" "Word Document (CardMirror Native)"
+  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\DefaultIcon" "" "$INSTDIR\\cardmirror.exe,0"
+  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\shell\\open\\command" "" '"$INSTDIR\\cardmirror.exe" "%1"'
+  WriteRegStr HKCU "Software\\Classes\\.docx\\OpenWithProgids" "CardMirrorNative.docx" ""
+SectionEnd
+"""

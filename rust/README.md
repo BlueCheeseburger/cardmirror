@@ -28,6 +28,25 @@ cargo test --workspace
 On Linux, the app needs the usual X11/Wayland libraries (`libxkbcommon-x11`,
 `libGL`) at runtime.
 
+## Installers
+
+Every push to `cardmirror-rust` that touches `rust/` builds installers in
+the **Rust** workflow (Actions → Rust → the run → Artifacts):
+
+- macOS: `CardMirror Native.app` in a `.dmg`
+- Windows: an NSIS `-setup.exe`
+- Linux: `.deb`, `.AppImage`, and a pacman `PKGBUILD` + tarball
+
+They install as **CardMirror Native** (`com.cardmirror.native`), so they sit
+next to the Electron app instead of replacing it. Builds are unsigned, like
+the Electron betas: right-click → Open on macOS, More info → Run anyway on
+Windows. `.cmir` is associated with the app; `.docx` only appears under
+"Open with" (on Windows it is never made the default, which would break
+Word's New > Word Document).
+
+To build locally: `cargo install cargo-packager --locked`, then
+`cd rust/crates/app && cargo packager --release`.
+
 ## What works
 
 - Opens and saves `.docx` with Verbatim's canonical styles, the
@@ -74,12 +93,19 @@ On Linux, the app needs the usual X11/Wayland libraries (`libxkbcommon-x11`,
   the outline-level promotion rules are the TypeScript importer's, and both
   importers classify the test files identically.
 
+- Card numbering: **1.** numbers a card, **a)** marks substructure,
+  **Restart** starts the count over (on a Block: continues it through), **#**
+  shows or hides numbers. Numbers are derived from the stored skeleton exactly
+  as in the TypeScript app, saved to .docx as native Word numbering and to
+  .cmir as card attributes; separators, capital and bold substructure letters
+  are in Settings.
+
 ## Not ported yet
 
-Encrypted .docx, card numbering, linked copies / live views, collaboration,
+Encrypted .docx, numbering indent options, linked copies / live views, collaboration,
 the card cutter, the paged Reading view, quick cards, AI features, voice
 commands, the multi-pane workspace, keybinding editor, spell check, the
-auto-updater and installers. See `DETAILED_CHANGELOG.md` for details.
+auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed
 
