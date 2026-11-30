@@ -1055,6 +1055,33 @@ impl Editor {
         self.moved();
     }
 
+    /// Insert paragraphs at the cursor (quick cards), replacing a selection.
+    pub fn insert_paras(&mut self, paras: &[Para]) {
+        if self.read_mode || paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        // A single body paragraph goes in inline, like pasting a phrase;
+        // anything with structure goes in as whole blocks.
+        let inline = paras.len() == 1 && paras[0].kind == Kind::Normal;
+        let end = if inline { self.doc.insert_slice(at, paras) } else { self.doc.insert_blocks(at, paras) };
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
+    /// What "Add Quick Card" captures: the selection, else the card or
+    /// section at the cursor.
+    pub fn capture(&self) -> Vec<Para> {
+        self.current_unit()
+    }
+
+    /// Text of the smallest heading enclosing the cursor (the default
+    /// quick card name).
+    pub fn heading_text(&self) -> String {
+        self.current_heading().map(|h| self.doc.paras[h].text().trim().to_string()).unwrap_or_default()
+    }
+
     // ---------- card numbering ----------
 
     /// Toggle the number / substructure role on the cards the selection

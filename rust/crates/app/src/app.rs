@@ -93,8 +93,23 @@ pub struct App {
     /// Comment being written or edited: (thread, comment, text, focus).
     editing_comment: Option<(String, String, String, bool)>,
     jobs: crate::persist::Jobs,
+    qc: crate::quick_cards::Store,
+    /// Add Quick Card dialog: (name, tags, note, content, error).
+    qc_add: Option<(String, String, String, Vec<cardmirror_core::Para>, Option<String>)>,
+    qc_search: Option<QcSearch>,
+    qc_manage: bool,
+    /// Card being edited in the manager: (id, name, tags, note).
+    qc_edit: Option<(String, String, String, String)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
+}
+
+#[derive(Default)]
+struct QcSearch {
+    query: String,
+    active_tags: Vec<String>,
+    selected: usize,
+    focused: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +158,11 @@ impl App {
             reply_drafts: Default::default(),
             editing_comment: None,
             jobs: Default::default(),
+            qc: crate::quick_cards::Store::load(),
+            qc_add: None,
+            qc_search: None,
+            qc_manage: false,
+            qc_edit: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -452,6 +472,244 @@ impl App {
         }
     }
 
+    fn open_qc_add(&mut self, ctx: &egui::Context) {
+        let e = &self.tabs[self.active].editor;
+        let paras = e.capture();
+        if paras.is_empty() || paras.iter().all(|p| p.is_empty() && p.kind != Kind::Raw) {
+            self.say("Select something, or put the cursor in a card or section, to make a quick card.", ctx);
+            return;
+        }
+        self.qc_add = Some((e.heading_text(), String::new(), String::new(), paras, None));
+    }
+
+    fn open_qc_search(&mut self) {
+        self.qc.refresh();
+        self.qc_search = Some(QcSearch { focused: false, ..Default::default() });
+    }
+
+    fn quick_card_windows(&mut self, ctx: &egui::Context) {
+        use crate::quick_cards::{distinct_tags, parse_tags, search, QuickCard};
+        // ---- Add ----
+        if let Some((name, tags, note, paras, err)) = self.qc_add.as_mut() {
+            let mut open = true;
+            let mut save = false;
+            egui::Window::new("Add Quick Card").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+                ui.label(format!("{} paragraph(s) from the selection or the card at the cursor", paras.len()));
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(280.0));
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        save = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Tags");
+                    ui.add(egui::TextEdit::singleline(tags).hint_text("comma separated").desired_width(280.0));
+                });
+                ui.label("Note (not inserted, not searched)");
+                ui.add(egui::TextEdit::multiline(note).desired_rows(2).desired_width(320.0));
+                if let Some(e) = err {
+                    ui.colored_label(Color32::RED, e.as_str());
+                }
+                save |= ui.button("Add").clicked();
+            });
+            if save {
+                let t = parse_tags(tags);
+                if name.trim().is_empty() {
+                    *err = Some("Give the quick card a name.".into());
+                } else if self.qc.is_duplicate(name, &t, None) {
+                    *err = Some("A quick card with this name and these tags already exists.".into());
+                } else {
+                    let src = self.tabs[self.active].path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let card = QuickCard::new(name, t, paras, &src, note);
+                    let label = card.name.clone();
+                    self.qc.update(|cards| cards.push(card));
+                    self.qc_add = None;
+                    self.status = Some((format!("Added quick card \"{label}\""), ctx.input(|i| i.time) + 4.0));
+                }
+            } else if !open {
+                self.qc_add = None;
+            }
+        }
+        // ---- Search ----
+        let mut insert: Option<usize> = None;
+        let mut close_search = false;
+        if let Some(st) = self.qc_search.as_mut() {
+            let all_tags = distinct_tags(&self.qc.cards);
+            let active_lower: Vec<String> = st.active_tags.iter().map(|t| t.to_lowercase()).collect();
+            let results = search(&self.qc.cards, &st.query, &active_lower);
+            egui::Window::new("Quick Cards").collapsible(false).default_width(460.0).anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut st.query).hint_text("Search quick cards…").desired_width(f32::INFINITY));
+                if !st.focused {
+                    r.request_focus();
+                    st.focused = true;
+                }
+                if r.changed() {
+                    st.selected = 0;
+                }
+                let (down, up, enter, esc) = ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+                if down && st.selected + 1 < results.len() {
+                    st.selected += 1;
+                }
+                if up && st.selected > 0 {
+                    st.selected -= 1;
+                }
+                if enter && !results.is_empty() {
+                    insert = Some(results[st.selected.min(results.len() - 1)].index);
+                }
+                if esc {
+                    close_search = true;
+                }
+                if !all_tags.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Tags:").small());
+                        for t in &all_tags {
+                            let on = st.active_tags.iter().any(|a| a.eq_ignore_ascii_case(t));
+                            if ui.selectable_label(on, t).clicked() {
+                                if on {
+                                    st.active_tags.retain(|a| !a.eq_ignore_ascii_case(t));
+                                } else {
+                                    st.active_tags.push(t.clone());
+                                }
+                                st.selected = 0;
+                            }
+                        }
+                    });
+                }
+                ui.separator();
+                if self.qc.cards.is_empty() {
+                    ui.label(RichText::new("No quick cards yet. Use File → Add Quick Card….").weak());
+                } else if results.is_empty() {
+                    ui.label(RichText::new("No matches").weak());
+                }
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (k, res) in results.iter().enumerate().take(200) {
+                        let c = &self.qc.cards[res.index];
+                        let mut text = RichText::new(&c.name).strong();
+                        if !res.matched_name {
+                            text = RichText::new(&c.name);
+                        }
+                        let row = ui.selectable_label(k == st.selected, text);
+                        if k == st.selected && (up || down) {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            insert = Some(res.index);
+                        }
+                        if row.hovered() {
+                            st.selected = k;
+                        }
+                        let mut meta = c.tags.join(", ");
+                        if let Some(sn) = &res.snippet {
+                            meta = if meta.is_empty() { sn.clone() } else { format!("{meta} · {sn}") };
+                        }
+                        if let Some(f) = c.link_file() {
+                            meta = format!("{meta} (from {f})");
+                        }
+                        if !meta.is_empty() {
+                            ui.label(RichText::new(meta).small().weak());
+                        }
+                    }
+                });
+                ui.label(RichText::new("Enter inserts · Up/Down to move · Esc closes").small().weak());
+            });
+        }
+        if let Some(i) = insert {
+            let paras = self.qc.cards[i].paras();
+            self.tabs[self.active].editor.insert_paras(&paras);
+            self.tabs[self.active].editor.request_focus = true;
+            close_search = true;
+        }
+        if close_search {
+            self.qc_search = None;
+        }
+        // ---- Manage ----
+        if self.qc_manage {
+            let mut open = true;
+            let mut delete: Option<String> = None;
+            let mut save_edit = false;
+            let mut start_edit: Option<String> = None;
+            egui::Window::new("Manage Quick Cards").default_width(520.0).open(&mut open).show(ctx, |ui| {
+                if let Some(e) = &self.qc.error {
+                    ui.colored_label(Color32::RED, e);
+                }
+                ui.label(RichText::new(format!("{} quick card(s), shared with the CardMirror desktop app", self.qc.cards.len())).small().weak());
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+                    let mut order: Vec<usize> = (0..self.qc.cards.len()).collect();
+                    order.sort_by_key(|&i| self.qc.cards[i].name_lower.clone());
+                    for i in order {
+                        let c = &self.qc.cards[i];
+                        let editing = self.qc_edit.as_ref().is_some_and(|e| e.0 == c.id);
+                        ui.group(|ui| {
+                            ui.set_width(ui.available_width());
+                            if editing {
+                                let (_, name, tags, note) = self.qc_edit.as_mut().unwrap();
+                                ui.horizontal(|ui| {
+                                    ui.label("Name");
+                                    ui.text_edit_singleline(name);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Tags");
+                                    ui.text_edit_singleline(tags);
+                                });
+                                ui.add(egui::TextEdit::multiline(note).hint_text("Note").desired_rows(2).desired_width(f32::INFINITY));
+                                save_edit = ui.button("Save").clicked();
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&c.name).strong());
+                                    if !c.tags.is_empty() {
+                                        ui.label(RichText::new(c.tags.join(", ")).small().weak());
+                                    }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Delete").clicked() {
+                                            delete = Some(c.id.clone());
+                                        }
+                                        if ui.small_button("Edit").clicked() {
+                                            start_edit = Some(c.id.clone());
+                                        }
+                                    });
+                                });
+                                let preview: String = c.text_lower.chars().take(160).collect();
+                                ui.label(RichText::new(preview.replace('\n', " ")).small());
+                                if !c.note.is_empty() {
+                                    ui.label(RichText::new(format!("Note: {}", c.note)).small().italics());
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+            if let Some(id) = start_edit {
+                if let Some(c) = self.qc.cards.iter().find(|c| c.id == id) {
+                    self.qc_edit = Some((id, c.name.clone(), c.tags.join(", "), c.note.clone()));
+                }
+            }
+            if save_edit {
+                if let Some((id, name, tags, note)) = self.qc_edit.take() {
+                    let t = parse_tags(&tags);
+                    if !name.trim().is_empty() && !self.qc.is_duplicate(&name, &t, Some(&id)) {
+                        self.qc.update(|cards| {
+                            if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
+                                c.name = name.trim().to_string();
+                                c.tags = t;
+                                c.note = note.trim_end().chars().take(4000).collect();
+                                c.updated_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+                                c.reindex();
+                            }
+                        });
+                    } else {
+                        self.say("That name is empty or already used with the same tags.", ctx);
+                    }
+                }
+            }
+            if let Some(id) = delete {
+                self.qc.update(|cards| cards.retain(|c| c.id != id));
+            }
+            self.qc_manage = open;
+        }
+    }
+
     fn author(&self) -> (String, String) {
         let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
         let initials = if self.settings.user_initials.trim().is_empty() {
@@ -672,6 +930,9 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::Backtick))) {
             self.send_to_speech(ctx);
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space))) {
+            self.open_qc_search();
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::M))) {
             self.new_comment(ctx);
         }
@@ -723,6 +984,19 @@ impl App {
                 if ui.button("Save As…  (Ctrl+Shift+S)").clicked() {
                     ui.close();
                     self.save(self.active, true, ctx);
+                }
+                ui.separator();
+                if ui.button("Add Quick Card…").clicked() {
+                    ui.close();
+                    self.open_qc_add(ctx);
+                }
+                if ui.button("Search Quick Cards  (Ctrl+Shift+Space)").clicked() {
+                    ui.close();
+                    self.open_qc_search();
+                }
+                if ui.button("Manage Quick Cards…").clicked() {
+                    ui.close();
+                    self.qc_manage = true;
                 }
                 ui.separator();
                 if ui.button("Insert footnote").clicked() {
@@ -803,6 +1077,9 @@ impl App {
                 e.redo();
             }
             ui.separator();
+            if b(ui, "Quick Card", "Search quick cards (Ctrl+Shift+Space); right-click to add one") {
+                self.open_qc_search();
+            }
             if b(ui, "Send to speech", "` (backtick): copy the card or section at the cursor into the speech doc") {
                 self.send_to_speech(ctx);
             }
@@ -1257,6 +1534,7 @@ impl App {
             self.settings_window(ctx);
         }
         self.note_editor(ctx);
+        self.quick_card_windows(ctx);
         self.close_dialog(ctx);
     }
 

@@ -7,6 +7,7 @@ mod display;
 mod editor;
 mod fonts;
 mod persist;
+mod quick_cards;
 
 fn main() -> eframe::Result<()> {
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();

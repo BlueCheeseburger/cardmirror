@@ -638,3 +638,33 @@ fn out_marks<'a>(m: &'a Marks) -> Vec<OutMark<'a>> {
     }
     v
 }
+
+/// Paragraphs as a ProseMirror `Slice.toJSON()` (quick cards store their
+/// content this way): `{content: [...], openStart, openEnd}`.
+pub fn slice_json(paras: &[Para]) -> Value {
+    let doc = Doc { paras: paras.to_vec(), doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() };
+    let mut v = doc_json(&doc);
+    let content = v.get_mut("content").map(Value::take).unwrap_or(Value::Array(vec![]));
+    json!({ "content": content, "openStart": 0, "openEnd": 0 })
+}
+
+/// A ProseMirror slice (or doc) JSON back to paragraphs. Open slices are
+/// read the same way: their nodes are complete in the JSON.
+pub fn paras_from_slice_json(v: &Value) -> Vec<Para> {
+    let mut out = Vec::new();
+    let mut report = NativeReport::default();
+    for n in v.get("content").and_then(Value::as_array).into_iter().flatten() {
+        // InNode borrows from its source text, so parse from a local string.
+        let text = n.to_string();
+        let Ok(node) = serde_json::from_str::<InNode>(&text) else { continue };
+        match node.ty.as_ref() {
+            // A slice cut from inside a paragraph holds bare inline nodes.
+            "text" | "image" | "footnote" => {
+                let wrapper = InNode { ty: "paragraph".into(), attrs: None, content: vec![node], text: None, marks: vec![] };
+                read_block(&wrapper, &mut out, &mut report);
+            }
+            _ => read_block(&node, &mut out, &mut report),
+        }
+    }
+    out
+}

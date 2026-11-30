@@ -267,6 +267,43 @@ impl Doc {
         last_pos
     }
 
+    /// Insert whole paragraphs as their own blocks (quick cards, send to
+    /// speech): after the paragraph when the cursor is at its end, before it
+    /// at its start, replacing it when it is empty, else splitting it.
+    /// Never merges into the paragraph at `at`. Returns the end of the
+    /// last inserted paragraph.
+    pub fn insert_blocks(&mut self, at: Pos, paras: &[Para]) -> Pos {
+        let at = self.clamp(at);
+        if paras.is_empty() {
+            return at;
+        }
+        let mut items: Vec<Para> = paras.to_vec();
+        for p in &mut items {
+            if p.kind.is_heading() {
+                p.id = Some(new_heading_id());
+            }
+            p.touch();
+        }
+        let n = items.len();
+        let cur = &self.paras[at.para];
+        let idx = if cur.kind != Kind::Raw && cur.is_empty() && cur.kind == Kind::Normal {
+            self.paras.remove(at.para);
+            at.para
+        } else if cur.kind == Kind::Raw || at.offset >= cur.len() {
+            at.para + 1
+        } else if at.offset == 0 {
+            at.para
+        } else {
+            self.split_para(at);
+            at.para + 1
+        };
+        for (k, p) in items.into_iter().enumerate() {
+            self.paras.insert(idx + k, p);
+        }
+        let last = idx + n - 1;
+        Pos::new(last, self.paras[last].len())
+    }
+
     /// Apply `f` to the marks of every run in `[from, to)`.
     pub fn apply_marks(&mut self, from: Pos, to: Pos, f: impl Fn(&mut Marks)) {
         let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));

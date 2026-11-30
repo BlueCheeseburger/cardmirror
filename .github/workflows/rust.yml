@@ -36,7 +36,8 @@ jobs:
   # built on Linux; tests stay macOS + Windows only.
   installers:
     name: installers (${{ matrix.os }})
-    needs: test
+    # Not gated on `test`: the macOS test leg often waits with no runner,
+    # which would hold every installer back.
     strategy:
       fail-fast: false
       matrix:

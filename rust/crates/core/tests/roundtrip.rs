@@ -555,3 +555,30 @@ fn numbering_round_trips_docx_and_cmir() {
     let f = parse_native(&serialize_native(&d, "t")).unwrap();
     assert_eq!(roles(&f.doc), roles(&d));
 }
+
+#[test]
+fn quick_card_slice_json_round_trip() {
+    let d = sample();
+    let v = cardmirror_core::native::slice_json(&d.paras[3..6]);
+    assert_eq!(v["content"][0]["type"], "card");
+    let back = cardmirror_core::native::paras_from_slice_json(&v);
+    assert_eq!(back, d.paras[3..6].to_vec());
+    // A partial-paragraph slice (bare inline nodes).
+    let inline = serde_json::json!({"content":[{"type":"text","text":"just words"}],"openStart":1,"openEnd":1});
+    assert_eq!(cardmirror_core::native::paras_from_slice_json(&inline)[0].text(), "just words");
+}
+
+#[test]
+fn insert_blocks_never_merges() {
+    let card = vec![Para::text_para(Kind::Tag, "T"), Para::text_para(Kind::Normal, "b")];
+    let mut d = doc_of(&[(Kind::Analytic, "end here")]);
+    let end = d.insert_blocks(Pos::new(0, 8), &card);
+    assert_eq!(d.paras.iter().map(|p| p.kind).collect::<Vec<_>>(), vec![Kind::Analytic, Kind::Tag, Kind::Normal]);
+    assert_eq!(end, Pos::new(2, 1));
+    let mut d = doc_of(&[(Kind::Normal, "abcd")]);
+    d.insert_blocks(Pos::new(0, 2), &card);
+    assert_eq!(d.plain_text(), "ab\nT\nb\ncd");
+    let mut d = doc_of(&[(Kind::Normal, "")]);
+    d.insert_blocks(Pos::new(0, 0), &card);
+    assert_eq!(d.plain_text(), "T\nb");
+}
