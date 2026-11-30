@@ -75,6 +75,7 @@ pub struct Editor {
     wrap: f32,
     viewport_h: f32,
     pub request_focus: bool,
+    counts_cache: std::cell::Cell<(u64, usize, usize)>,
 }
 
 const MERGE_WINDOW: Duration = Duration::from_millis(1200);
@@ -105,7 +106,20 @@ impl Editor {
             wrap: 600.0,
             viewport_h: 600.0,
             request_focus: true,
+            counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
         }
+    }
+
+    /// (words, highlighted words), recomputed only when the doc changes.
+    pub fn counts(&self) -> (usize, usize) {
+        let key = self.doc.paras.iter().fold(self.doc.paras.len() as u64, |h, p| h.wrapping_mul(31).wrapping_add(p.rev));
+        let (k, w, r) = self.counts_cache.get();
+        if k == key {
+            return (w, r);
+        }
+        let (w, r) = (self.doc.word_count(), self.doc.highlighted_word_count());
+        self.counts_cache.set((key, w, r));
+        (w, r)
     }
 
     // ---------- history ----------
@@ -525,11 +539,9 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         let block: Vec<Para> = self.doc.paras.drain(r.clone()).collect();
         let dest = if to > r.start { to - block.len() } else { to };
-        let n = block.len();
         for (k, p) in block.into_iter().enumerate() {
             self.doc.paras.insert(dest + k, p);
         }
-        let _ = n;
         self.doc.ensure_nonempty();
         self.jump_to(dest);
     }
@@ -1038,7 +1050,7 @@ impl Editor {
         self.goal_x = Some(x_abs);
         let rowi = g.layout_from_cursor(cur).row;
         let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
-        if !at_edge || self.doc.paras[p.para].kind == Kind::Raw && false {
+        if !at_edge {
             return Pos::new(p.para, c.index);
         }
         let np = if down { p.para + 1 } else { p.para.wrapping_sub(1) };

@@ -121,8 +121,22 @@ struct InNode<'a> {
 struct InMark<'a> {
     #[serde(rename = "type", borrow)]
     ty: Cow<'a, str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    attrs: Option<Value>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    attrs: Option<InMarkAttrs<'a>>,
+}
+
+/// The mark attributes CardMirror reads. Others (font_size `origin`,
+/// font_color `role`) are dropped: they are UI provenance, not formatting.
+#[derive(Deserialize, Serialize, Default)]
+struct InMarkAttrs<'a> {
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    color: Option<Cow<'a, str>>,
+    #[serde(rename = "halfPoints", default, skip_serializing_if = "Option::is_none")]
+    half_points: Option<f64>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    name: Option<Cow<'a, str>>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    href: Option<Cow<'a, str>>,
 }
 
 fn note_skipped(report: &mut NativeReport, ty: &str) {
@@ -205,7 +219,7 @@ fn read_marks(v: &[InMark]) -> Marks {
     let mut m = Marks::default();
     for mk in v {
         let a = mk.attrs.as_ref();
-        let s = |k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::to_string);
+        let color = || a.and_then(|a| a.color.as_deref()).map(str::to_string);
         match mk.ty.as_ref() {
             "cite_mark" => m.evidence = Some(Evidence::Cite),
             "underline_mark" => m.evidence = Some(Evidence::Underline),
@@ -219,14 +233,12 @@ fn read_marks(v: &[InMark]) -> Marks {
             "strikethrough" => m.strike = true,
             "superscript" => m.superscript = true,
             "subscript" => m.subscript = true,
-            "highlight" => m.highlight = Some(s("color").unwrap_or_else(|| "yellow".into())),
-            "shading" => m.shading = Some(s("color").unwrap_or_else(|| "D2D2D2".into())),
-            "font_color" => m.color = s("color"),
-            "font_size" => {
-                m.size = a.and_then(|a| a.get("halfPoints")).and_then(Value::as_u64).map(|v| v as u32);
-            }
-            "font_family" => m.font = s("name").filter(|n| !n.is_empty()),
-            "link" => m.link = s("href"),
+            "highlight" => m.highlight = Some(color().unwrap_or_else(|| "yellow".into())),
+            "shading" => m.shading = Some(color().unwrap_or_else(|| "D2D2D2".into())),
+            "font_color" => m.color = color(),
+            "font_size" => m.size = a.and_then(|a| a.half_points).filter(|v| *v > 0.0).map(|v| v as u32),
+            "font_family" => m.font = a.and_then(|a| a.name.as_deref()).filter(|n| !n.is_empty()).map(str::to_string),
+            "link" => m.link = a.and_then(|a| a.href.as_deref()).map(str::to_string),
             _ => {}
         }
     }

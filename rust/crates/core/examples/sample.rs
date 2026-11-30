@@ -13,7 +13,8 @@ fn main() {
         Para::text_para(Kind::Hat, "Advantage One: Warming"),
         Para::text_para(Kind::Block, "Warming is real and anthropogenic"),
     ];
-    for i in 0..40 {
+    let n: usize = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(40);
+    for i in 0..n {
         paras.push(Para::text_para(Kind::Tag, &format!("Warming causes extinction — tipping points are close ({})", i + 1)));
         paras.push(Para::new(Kind::Normal, vec![cite("Smith 24"), Run::plain(" (Jane Smith, Professor of Climate Science at MIT, \"Tipping Points,\" Nature, 3-14-2024, accessed 11-30-2026)")]));
         paras.push(Para::new(Kind::Normal, vec![

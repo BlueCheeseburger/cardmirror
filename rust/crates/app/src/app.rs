@@ -570,42 +570,51 @@ impl App {
         });
         ui.separator();
         let ed = &mut self.tabs[self.active].editor;
-        let items = ed.doc.outline();
+        let items: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
         let current = ed.current_heading();
         let mut jump = None;
         let mut moved: Option<(usize, usize)> = None;
-        egui::ScrollArea::vertical().id_salt("outline").auto_shrink([false, false]).show(ui, |ui| {
-            for it in items.iter().filter(|it| it.level <= max) {
+        let row_h = 21.0;
+        // Only the visible rows are built, so a 5,000-card file costs nothing extra.
+        egui::ScrollArea::vertical().id_salt("outline").auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
+            let w = ui.available_width();
+            let (_, area) = ui.allocate_space(egui::vec2(w, row_h * items.len() as f32));
+            let first = (vp.min.y / row_h).floor().max(0.0) as usize;
+            let last = ((vp.max.y / row_h).ceil() as usize + 1).min(items.len());
+            for (k, it) in items.iter().enumerate().take(last).skip(first) {
                 let indent = (it.level as f32 - 1.0) * 14.0;
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let mut title = it.title.trim().to_string();
-                    if title.is_empty() {
-                        title = format!("({})", it.kind.label());
-                    }
-                    if title.chars().count() > 80 {
-                        title = title.chars().take(80).collect::<String>() + "…";
-                    }
-                    let text = match it.kind {
-                        Kind::Pocket => RichText::new(title).strong().size(14.0),
-                        Kind::Hat => RichText::new(title).strong(),
-                        Kind::Block => RichText::new(title),
-                        Kind::Analytic => RichText::new(title).italics(),
-                        _ => RichText::new(title).small(),
-                    };
-                    let r = ui
-                        .add(egui::Button::selectable(current == Some(it.para), text).sense(egui::Sense::click_and_drag()))
-                        .on_hover_text("Click to jump; drag onto another heading to move this section before it");
-                    if r.clicked() {
-                        jump = Some(it.para);
-                    }
-                    if r.dragged() {
-                        r.dnd_set_drag_payload(it.para);
-                    }
-                    if let Some(src) = r.dnd_release_payload::<usize>() {
-                        moved = Some((*src, it.para));
-                    }
-                });
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(area.min.x + indent, area.min.y + k as f32 * row_h),
+                    egui::vec2((w - indent).max(40.0), row_h - 1.0),
+                );
+                let mut title = it.title.trim().to_string();
+                if title.is_empty() {
+                    title = format!("({})", it.kind.label());
+                }
+                if title.chars().count() > 80 {
+                    title = title.chars().take(80).collect::<String>() + "…";
+                }
+                let text = match it.kind {
+                    Kind::Pocket | Kind::Hat => RichText::new(title).strong(),
+                    Kind::Block => RichText::new(title),
+                    Kind::Analytic => RichText::new(title).italics(),
+                    _ => RichText::new(title).small(),
+                };
+                let r = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        ui.add(egui::Button::selectable(current == Some(it.para), text).truncate().sense(egui::Sense::click_and_drag()))
+                    })
+                    .inner
+                    .on_hover_text("Click to jump; drag onto another heading to move this section before it");
+                if r.clicked() {
+                    jump = Some(it.para);
+                }
+                if r.dragged() {
+                    r.dnd_set_drag_payload(it.para);
+                }
+                if let Some(src) = r.dnd_release_payload::<usize>() {
+                    moved = Some((*src, it.para));
+                }
             }
         });
         if let Some(p) = jump {
@@ -669,8 +678,7 @@ impl App {
         let now = ui.input(|i| i.time);
         ui.horizontal(|ui| {
             let e = &self.tabs[self.active].editor;
-            let words = e.doc.word_count();
-            let read = e.doc.highlighted_word_count();
+            let (words, read) = e.counts();
             // Read time at a typical 250–300 wpm spreading pace; 280 here.
             let secs = (read as f64 / 280.0 * 60.0).round() as u64;
             ui.label(format!("{words} words · {read} highlighted · ~{}:{:02} to read", secs / 60, secs % 60));
@@ -799,6 +807,20 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_start = std::time::Instant::now();
+        self.frame_inner(ctx);
+        if std::env::var_os("CARDMIRROR_FRAME_TIMES").is_some() {
+            eprintln!("frame {:?}", frame_start.elapsed());
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+}
+
+impl App {
+    fn frame_inner(&mut self, ctx: &egui::Context) {
         // Files dropped onto the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in dropped {
@@ -836,10 +858,6 @@ impl eframe::App for App {
             self.settings_window(ctx);
         }
         self.close_dialog(ctx);
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
     }
 }
 

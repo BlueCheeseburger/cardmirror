@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Added
+
+- **A native Rust edition of CardMirror is in progress (on the `cardmirror-rust` branch only).** It opens and saves .docx and .cmir, edits with the Verbatim keys (F3 to F12), has tabs with a speech doc and **Send to speech**, an outline you can click and drag, find and replace, read mode, and light and dark themes. It opens a large file about three times faster than the current app. Images, comments, footnotes and many other features aren't in it yet, and it isn't part of any release.
+
 ## 1.18.0-bcb.1 — 2026-11-29
 
 ### Added

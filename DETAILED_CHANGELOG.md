@@ -10,6 +10,62 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### Native Rust rewrite (`cardmirror-rust` branch, `rust/`)
+
+The user asked for a full native rewrite in Rust on this branch only. It lives
+in `rust/` as a Cargo workspace beside the TypeScript app, which stays as the
+shipping app and the behavioral reference until the Rust edition reaches
+parity. `rust/README.md` lists what works and what doesn't.
+
+- **`crates/core`** ports the schema, importer, exporter and native format.
+  The model is a flat paragraph list (`Kind` per paragraph, runs with a
+  `Marks` struct) rather than ProseMirror's card tree; cards are derived the
+  way `assembleDoc` derives them (a Tag starts a card that runs to the next
+  heading-level paragraph) and rebuilt as `card` / `analytic_unit` nodes when
+  writing `.cmir`. A flat list is what an editor walks and what Word stores;
+  the tree only matters at the `.cmir` boundary. The underline invariant
+  (named style in body slots, direct underline in structural slots) is
+  enforced in `Para::normalize`. `styles.xml` is extracted verbatim from
+  `canonicalStylesXml`, and settings keep the `Debate.dotm` hook and
+  compatibility mode 15.
+- **Tables** are kept as their original `<w:tbl>` XML (or original `.cmir`
+  JSON) and shown as a read-only block. A table whose XML references
+  relationships (`r:id`, `r:embed`) would break without them, so it is
+  flattened to paragraphs and the import notice says so. Moving a table
+  between formats rebuilds it from cell text.
+- **`.cmir`** reads and writes go through typed serde structs. Building a
+  `serde_json::Value` tree first took ~0.5 s for 5,000 cards; the typed path
+  writes in ~70 ms. Mark attributes CardMirror doesn't read (font_size
+  `origin`, font_color `role`) are dropped on read.
+- **`crates/app`** is an egui/eframe app. Layout is cached per paragraph by
+  revision, only visible paragraphs are painted, the outline renders only
+  visible rows, and word counts are cached by document revision. Before the
+  last two, a frame on a 5,000-card file took ~16 ms; after, ~0.7 ms median.
+  Fonts come from the OS through fontdb (Calibri, then Carlito, then common
+  sans faces), because egui's built-in fonts have no bold or italic.
+- **Rejected:** keeping the ProseMirror tree in Rust (no editor wants a tree
+  of cards mid-keystroke, and every edit would need re-validation); Tauri
+  with the existing web UI (the user chose full native); a hand-rolled XML
+  writer for `styles.xml` (a verbatim copy can't drift from Verbatim's).
+- **CI:** `.github/workflows/rust.yml` runs `cargo test` and a release build
+  on macOS and Windows, only when `rust/` changes. No Linux leg, matching
+  `ci.yml`.
+
+**Verified:** 16 core tests (docx and cmir round-trips, import
+classification by style name / alias / outline level, accepted track changes,
+unsafe link schemes refused, table round-trip, editing operations); a
+Rust-written `.cmir` loads in the TypeScript app and passes `doc.check()`, and
+a TypeScript-written `.cmir` loads in Rust; LibreOffice opens Rust-exported
+`.docx`; the app was driven under Xvfb (typing, F7, F9, F11, Ctrl+F, Ctrl+S,
+outline, a 5,000-card file). Timings are from this container, in
+`rust/README.md`.
+
+**Not verified:** opening Rust-exported files in Word or with Verbatim
+installed; real macOS and Windows builds (CI will be the first); IME input;
+high-DPI rendering; screen readers.
+
 ## 1.18.0-bcb.1 — 2026-11-29
 
 ### Release workflow: publish by release ID, gather stray drafts

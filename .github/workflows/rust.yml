@@ -1,0 +1,38 @@
+name: Rust
+
+# Native Rust rewrite (rust/). Runs only when the Rust workspace changes.
+# macOS + Windows only, matching ci.yml (no Linux leg in this repo's CI).
+on:
+  push:
+    branches: [cardmirror-rust]
+    paths: ['rust/**', '.github/workflows/rust.yml']
+  pull_request:
+    paths: ['rust/**', '.github/workflows/rust.yml']
+
+jobs:
+  test:
+    name: cargo test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo test --workspace --locked
+      - run: cargo build --release -p cardmirror --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cardmirror-${{ matrix.os }}
+          path: |
+            rust/target/release/cardmirror
+            rust/target/release/cardmirror.exe
+          if-no-files-found: ignore

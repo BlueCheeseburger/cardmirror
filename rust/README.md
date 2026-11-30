@@ -1,0 +1,82 @@
+# CardMirror, native Rust edition
+
+A full native rewrite of CardMirror in Rust, on the `cardmirror-rust` branch
+only. It is a work in progress: the TypeScript/Electron app in the rest of
+this repository is still the shipping app and the reference for behavior.
+
+```
+rust/
+  crates/core   document model, editing operations, .docx and .cmir (no UI)
+  crates/app    the desktop app (egui / eframe)
+```
+
+## Build and run
+
+Needs a current stable Rust toolchain.
+
+```bash
+cd rust
+cargo run --release -p cardmirror -- path/to/file.docx
+```
+
+Tests:
+
+```bash
+cargo test --workspace
+```
+
+On Linux, the app needs the usual X11/Wayland libraries (`libxkbcommon-x11`,
+`libGL`) at runtime.
+
+## What works
+
+- Opens and saves `.docx` with Verbatim's canonical styles, the
+  `Debate.dotm` attached-template hook and compatibility mode 15, so files
+  open cleanly for Verbatim teammates. Heading ids round-trip as
+  `pmd-heading-*` bookmarks. Tables are kept as-is.
+- Opens and saves `.cmir`. Files written here open in the TypeScript app and
+  vice versa (checked both ways, including ProseMirror's `doc.check()`).
+  Comment threads in a `.cmir` are kept and written back, though not shown.
+- Editing: typing, selection (mouse, Shift+arrows, double/triple click),
+  word movement, Enter/Shift+Enter, Backspace/Delete, Tab indent, undo/redo,
+  copy/cut/paste (formatting kept between CardMirror tabs; F2 pastes plain
+  text).
+- Verbatim keys: F3 condense, F4 Pocket, F5 Hat, F6 Block, F7 Tag,
+  Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight
+  (color picker on the ribbon), F12 Clear (Shift+F12 also strips
+  highlighting). Ctrl+B / Ctrl+I / Ctrl+U.
+- Tabs for several documents; mark one as the speech doc (right-click its
+  tab) and send the card or section at the cursor to it with the backtick
+  key.
+- Outline panel with a level filter; click to jump, drag a heading onto
+  another to move its section.
+- Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
+  and dims text that isn't highlighted, word / highlighted-word counts and a
+  read-time estimate, zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
+- Settings (File → Settings…): sizes per paragraph kind, un-underlined text
+  scale, display font, text width, the font written into exported .docx.
+- Drag files onto the window, or pass them on the command line.
+
+## Not ported yet
+
+Images, comments UI, footnotes, the legacy-template heading remap, encrypted
+.docx, card numbering, linked copies / live views, collaboration, the card
+cutter, autosave, the paged Reading view, quick cards, AI features, the
+auto-updater and installers. See `DETAILED_CHANGELOG.md` for details.
+
+## Speed
+
+Measured on the same machine with a generated 5,000-card file (15,001
+paragraphs), TypeScript run through Node 22:
+
+| Step        | TypeScript | Rust   |
+|-------------|-----------:|-------:|
+| Open .docx  | ~660 ms    | ~200 ms |
+| Save .docx  | ~340 ms    | ~100 ms |
+| Save .cmir  | ~240 ms    | ~70 ms  |
+| Open .cmir  | ~150–200 ms | ~145–185 ms |
+
+The 5,000-card file opens to a ready window in about a third of a second,
+and a frame while typing in it takes about 0.7 ms (median). `cargo run
+--release -p cardmirror-core --example bench -- 5000` reproduces the Rust
+column.
