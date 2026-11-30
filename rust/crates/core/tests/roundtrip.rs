@@ -120,12 +120,13 @@ fn underline_follows_slot() {
 const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 
 #[test]
-fn import_classifies_by_style_name_outline_and_tracks_changes() {
+fn import_classifies_like_the_ts_importer_and_accepts_track_changes() {
     let doc = format!(
         r#"<w:document {W}><w:body>
-<w:p><w:pPr><w:pStyle w:val="MyPocket"/></w:pPr><w:r><w:t>P</w:t></w:r></w:p>
-<w:p><w:pPr><w:pStyle w:val="Custom"/></w:pPr><w:r><w:t>Tag via outline</w:t></w:r></w:p>
-<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>Hat via pPr outline</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="MyPocket"/></w:pPr><w:r><w:t>Name alone is not enough</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Custom"/></w:pPr><w:r><w:t>Tag via inherited outline + bold</w:t></w:r></w:p>
+<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="44"/></w:rPr><w:t>Hat via outline + 22pt bold</w:t></w:r></w:p>
+<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>Outline without the look stays Normal</w:t></w:r></w:p>
 <w:p><w:pPr><w:pStyle w:val="AnalyticReal"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
 <w:p><w:r><w:t xml:space="preserve">kept </w:t></w:r><w:ins><w:r><w:t>inserted</w:t></w:r></w:ins><w:del><w:r><w:delText>gone</w:delText></w:r></w:del>
 <w:hyperlink r:id="rId5"><w:r><w:t>link</w:t></w:r></w:hyperlink><w:hyperlink r:id="rId6"><w:r><w:t>bad</w:t></w:r></w:hyperlink></w:p>
@@ -135,7 +136,7 @@ fn import_classifies_by_style_name_outline_and_tracks_changes() {
     let styles = format!(
         r#"<w:styles {W}>
 <w:style w:type="paragraph" w:styleId="MyPocket"><w:name w:val="Pocket"/></w:style>
-<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:pPr><w:outlineLvl w:val="3"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:pPr><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Custom"><w:name w:val="Custom"/><w:basedOn w:val="Base"/></w:style>
 </w:styles>"#
     );
@@ -145,15 +146,48 @@ fn import_classifies_by_style_name_outline_and_tracks_changes() {
     let mut report = ImportReport::default();
     let d = import_xml(&doc, Some(&styles), Some(rels), &mut report).unwrap();
     let kinds: Vec<Kind> = d.paras.iter().map(|p| p.kind).collect();
-    assert_eq!(kinds, vec![Kind::Pocket, Kind::Tag, Kind::Hat, Kind::Analytic, Kind::Normal, Kind::Normal]);
-    assert_eq!(d.paras[4].text(), "kept insertedlinkbad");
-    let link = d.paras[4].runs.iter().find(|r| r.text == "link").unwrap();
+    assert_eq!(kinds, vec![Kind::Normal, Kind::Tag, Kind::Hat, Kind::Normal, Kind::Analytic, Kind::Normal, Kind::Normal]);
+    assert_eq!(d.paras[5].text(), "kept insertedlinkbad");
+    let link = d.paras[5].runs.iter().find(|r| r.text == "link").unwrap();
     assert_eq!(link.marks.link.as_deref(), Some("https://x.org"));
-    let bad = d.paras[4].runs.iter().find(|r| r.text == "bad").unwrap();
+    let bad = d.paras[5].runs.iter().find(|r| r.text == "bad").unwrap();
     assert_eq!(bad.marks.link, None);
-    let hl = &d.paras[5].runs[0].marks;
+    let hl = &d.paras[6].runs[0].marks;
     assert_eq!(hl.highlight.as_deref(), Some("cyan"));
     assert_eq!(hl.shading, None);
+}
+
+#[test]
+fn legacy_template_headings_get_inferred_levels() {
+    // Classic pre-Verbatim template: Block Headings at two outline depths,
+    // Tags, Cites, Cards, and Debate Underline / Author-Date char styles.
+    let doc = format!(
+        r#"<w:document {W}><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Top</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="BlockHeadings"/></w:pPr><w:r><w:t>Section</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Tags"/></w:pPr><w:r><w:t>Tag</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Cites"/></w:pPr><w:r><w:rPr><w:rStyle w:val="Author-Date"/></w:rPr><w:t>Smith 99</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Cards"/></w:pPr><w:r><w:rPr><w:rStyle w:val="DebateUnderline"/></w:rPr><w:t>read this</w:t></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let styles = format!(
+        r#"<w:styles {W}>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="BlockHeadings"><w:name w:val="Block Headings"/><w:pPr><w:outlineLvl w:val="2"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Tags"><w:name w:val="Tags"/></w:style>
+<w:style w:type="paragraph" w:styleId="Cites"><w:name w:val="Cites"/></w:style>
+<w:style w:type="paragraph" w:styleId="Cards"><w:name w:val="Cards"/></w:style>
+<w:style w:type="character" w:styleId="Author-Date"><w:name w:val="Author-Date"/></w:style>
+<w:style w:type="character" w:styleId="DebateUnderline"><w:name w:val="Debate Underline"/></w:style>
+</w:styles>"#
+    );
+    let mut report = ImportReport::default();
+    let d = import_xml(&doc, Some(&styles), None, &mut report).unwrap();
+    let kinds: Vec<Kind> = d.paras.iter().map(|p| p.kind).collect();
+    // Deepest legacy heading (outline 2) → Block, the next (outline 0) → Hat.
+    assert_eq!(kinds, vec![Kind::Hat, Kind::Block, Kind::Tag, Kind::Normal, Kind::Normal]);
+    assert_eq!(d.paras[3].runs[0].marks.evidence, Some(Evidence::Cite));
+    assert_eq!(d.paras[4].runs[0].marks.evidence, Some(Evidence::Underline));
 }
 
 #[test]

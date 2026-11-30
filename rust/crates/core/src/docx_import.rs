@@ -55,6 +55,8 @@ struct StyleInfo {
     kind: Option<String>,
     based_on: Option<String>,
     outline: Option<u8>,
+    /// The style's own `<w:rPr><w:b>` (None = not set).
+    bold: Option<bool>,
 }
 
 struct Ctx<'a> {
@@ -67,6 +69,79 @@ struct Ctx<'a> {
     comment_thread: HashMap<String, String>,
     /// Thread ids whose range is open at the current point.
     open_comments: Vec<String>,
+    /// Set when the document uses legacy debate styles.
+    legacy: Option<LegacyPlan>,
+}
+
+/// How a legacy document's organizational headings map to kinds
+/// (`planLegacy` / `buildLegacyHeadingMap`).
+struct LegacyPlan {
+    mixed: bool,
+    /// Outline levels used by legacy headings, deepest first.
+    levels: Vec<i32>,
+}
+
+impl LegacyPlan {
+    fn heading_kind(&self, outline: i32) -> Kind {
+        let level = if self.mixed {
+            (outline + 1).clamp(1, 5)
+        } else {
+            let ranked = [3, 2, 1];
+            self.levels.iter().position(|l| *l == outline).map(|i| ranked[i.min(2)]).unwrap_or(1)
+        };
+        match level {
+            1 => Kind::Pocket,
+            2 => Kind::Hat,
+            4 => Kind::Tag,
+            _ => Kind::Block,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LegacyRole {
+    Tag,
+    Heading,
+    Cite,
+    Body,
+    CharCite,
+    CharUnderline,
+}
+
+/// `legacyRole` in `src/ooxml/legacy-styles.ts`: by UI name, then styleId.
+fn legacy_role(name: Option<&str>, id: Option<&str>) -> Option<LegacyRole> {
+    use LegacyRole::*;
+    if let Some(n) = name {
+        let r = match n.to_lowercase().as_str() {
+            "tags" | "tag" | "debate tag" | "heading 4" => Some(Tag),
+            "block headings" | "block heading" | "block title" | "hidden block header" | "heading 1" | "heading 2"
+            | "heading 3" => Some(Heading),
+            "cites" | "cite" | "debate cite main" | "debate secondary cite" | "normalcite" => Some(Cite),
+            "cards" | "card" | "card text" | "card (indented)" | "nothing" | "normal text" | "evidence text" => Some(Body),
+            "author-date" | "style style bold + 12 pt" => Some(CharCite),
+            "debate underline" | "debate highlighted" | "underline" | "dotted underline" | "style bold underline" => {
+                Some(CharUnderline)
+            }
+            _ => None,
+        };
+        if r.is_some() {
+            return r;
+        }
+    }
+    match id? {
+        "Tags" => Some(Tag),
+        "BlockHeadings" | "BlockTitle" => Some(Heading),
+        "Cites" => Some(Cite),
+        "Cards" | "Nothing" => Some(Body),
+        "Author-Date" | "StyleStyleBold12pt" => Some(CharCite),
+        "DebateUnderline" | "DebateHighlighted" | "DottedUnderline" | "StyleBoldUnderline" => Some(CharUnderline),
+        _ => None,
+    }
+}
+
+fn is_unambiguous_legacy(name: Option<&str>, id: Option<&str>) -> bool {
+    legacy_role(name, id).is_some()
+        && !name.is_some_and(|n| matches!(n.to_lowercase().as_str(), "heading 1" | "heading 2" | "heading 3" | "heading 4"))
 }
 
 pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
@@ -143,7 +218,7 @@ fn import_with(
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new() };
+    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -154,6 +229,7 @@ fn import_with(
     }
 
     let body = root.children().find(|n| is_w(n, "body")).ok_or(ImportError::MissingPart("w:body"))?;
+    ctx.legacy = plan_legacy(body, &ctx);
     let mut paras = Vec::new();
     walk_body(body, document_xml, &mut ctx, &mut paras);
 
@@ -252,7 +328,7 @@ fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
     let mut heading_id = None;
     collect_inlines(p, ctx, &Marks::default(), &mut runs, &mut heading_id);
 
-    let kind = classify(pstyle.as_deref(), outline, ctx);
+    let kind = classify(p, pstyle.as_deref(), outline, ctx);
     let mut para = Para::new(kind, runs);
     para.indent = indent;
     para.spacing = spacing;
@@ -266,9 +342,21 @@ fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {
     para
 }
 
-/// Resolve a paragraph's kind from its style (`resolveNodeType` +
-/// `fallbackNodeType` + `outlineHeadingNode` in the TS importer).
-fn classify(pstyle: Option<&str>, outline: Option<u8>, ctx: &Ctx) -> Kind {
+/// Resolve a paragraph's kind (`resolveNodeType`, `fallbackNodeType` and
+/// `outlineHeadingNode` in the TS importer, in that order).
+fn classify(p: Node, pstyle: Option<&str>, outline: Option<u8>, ctx: &Ctx) -> Kind {
+    let info = pstyle.and_then(|id| ctx.styles.get(id));
+    let eff_outline = || -> i32 {
+        outline.map(i32::from).or_else(|| pstyle.and_then(|id| style_outline(id, ctx)).map(i32::from)).unwrap_or(-1)
+    };
+    if let (Some(plan), Some(id)) = (&ctx.legacy, pstyle) {
+        match legacy_role(info.and_then(|i| i.name.as_deref()), Some(id)) {
+            Some(LegacyRole::Tag) => return Kind::Tag,
+            Some(LegacyRole::Heading) => return plan.heading_kind(eff_outline()),
+            Some(LegacyRole::Cite) | Some(LegacyRole::Body) => return Kind::Normal,
+            _ => {}
+        }
+    }
     if let Some(id) = pstyle {
         match id {
             "Heading1" => return Kind::Pocket,
@@ -279,35 +367,91 @@ fn classify(pstyle: Option<&str>, outline: Option<u8>, ctx: &Ctx) -> Kind {
             "Undertag" => return Kind::Undertag,
             _ => {}
         }
-        let info = ctx.styles.get(id);
         let name = info.and_then(|i| i.name.as_deref()).map(tighten).unwrap_or_default();
         let tid = tighten(id);
-        for t in [&name, &tid] {
-            match t.as_str() {
-                "heading1" | "pocket" => return Kind::Pocket,
-                "heading2" | "hat" => return Kind::Hat,
-                "heading3" | "block" => return Kind::Block,
-                "heading4" | "tag" => return Kind::Tag,
-                "analyticreal" => return Kind::Analytic,
-                _ => {}
-            }
-        }
-        let is_para_style = info.and_then(|i| i.kind.as_deref()) == Some("paragraph");
-        if is_para_style && (name.contains("analytic") || tid.contains("analytic")) {
+        if name == "analyticreal" || tid == "analyticreal" {
             return Kind::Analytic;
         }
-        if is_para_style && (name.contains("undertag") || tid.contains("undertag")) {
-            return Kind::Undertag;
+        if info.and_then(|i| i.kind.as_deref()) == Some("paragraph") && (name.contains("analytic") || tid.contains("analytic")) {
+            return Kind::Analytic;
         }
     }
-    let level = outline.or_else(|| pstyle.and_then(|id| style_outline(id, ctx)));
-    match level {
-        Some(0) => Kind::Pocket,
-        Some(1) => Kind::Hat,
-        Some(2) => Kind::Block,
-        Some(3) => Kind::Tag,
-        _ => Kind::Normal,
+    outline_heading(p, eff_outline(), pstyle, ctx).unwrap_or(Kind::Normal)
+}
+
+/// A plain paragraph with an outline level is promoted only when its
+/// formatting matches Verbatim's heading look, so ordinary Word files that
+/// use outline levels aren't mis-structured.
+fn outline_heading(p: Node, outline: i32, pstyle: Option<&str>, ctx: &Ctx) -> Option<Kind> {
+    if !(0..=3).contains(&outline) {
+        return None;
     }
+    let rprs: Vec<Option<Node>> = p.children().filter(|c| is_w(c, "r")).map(|r| r.children().find(|c| is_w(c, "rPr"))).collect();
+    fn child<'a, 'i>(rpr: &Option<Node<'a, 'i>>, name: &str) -> Option<Node<'a, 'i>> {
+        rpr.and_then(|r| r.children().find(|c| is_w(c, name)))
+    }
+    let bold = |rpr: &Option<Node>| child(rpr, "b").map(|b| !matches!(wattr(&b, "val"), Some("0") | Some("false")));
+    let size = |rpr: &Option<Node>| child(rpr, "sz").and_then(|s| wattr(&s, "val")).and_then(|v| v.parse::<f32>().ok()).map(|v| v / 2.0);
+    let underlined = |rpr: &Option<Node>| child(rpr, "u").is_some_and(|u| wattr(&u, "val").unwrap_or("single") != "none");
+    let any = |f: &dyn Fn(&Option<Node>) -> bool| rprs.iter().any(f);
+    match outline {
+        0 => any(&|r| bold(r) == Some(true) && size(r) == Some(26.0)).then_some(Kind::Pocket),
+        1 => any(&|r| bold(r) == Some(true) && size(r) == Some(22.0)).then_some(Kind::Hat),
+        2 => any(&|r| bold(r) == Some(true) && underlined(r) && size(r) == Some(16.0)).then_some(Kind::Block),
+        _ => {
+            let pbold = pstyle.map(|id| style_bold(id, ctx)).unwrap_or(false);
+            let eff = rprs.iter().any(|r| match bold(r) {
+                Some(true) => true,
+                Some(false) => false,
+                None => {
+                    let rs = child(r, "rStyle").and_then(|s| wattr(&s, "val"));
+                    rs.map(|id| style_bold(id, ctx)).unwrap_or(false) || pbold
+                }
+            });
+            eff.then_some(Kind::Tag)
+        }
+    }
+}
+
+fn style_bold(id: &str, ctx: &Ctx) -> bool {
+    let mut cur = Some(id.to_string());
+    for _ in 0..16 {
+        let Some(info) = cur.as_deref().and_then(|c| ctx.styles.get(c)) else { return false };
+        if let Some(b) = info.bold {
+            return b;
+        }
+        cur = info.based_on.clone();
+    }
+    false
+}
+
+/// Whether (and how) this document uses legacy debate styles.
+fn plan_legacy(body: Node, ctx: &Ctx) -> Option<LegacyPlan> {
+    let mut tripped = false;
+    let mut levels: Vec<i32> = Vec::new();
+    for p in body.children().filter(|c| is_w(c, "p")) {
+        let ppr = p.children().find(|c| is_w(c, "pPr"));
+        let Some(id) = ppr.and_then(|x| x.children().find(|c| is_w(c, "pStyle"))).and_then(|s| wattr(&s, "val")) else { continue };
+        let name = ctx.styles.get(id).and_then(|i| i.name.as_deref());
+        let Some(role) = legacy_role(name, Some(id)) else { continue };
+        if is_unambiguous_legacy(name, Some(id)) {
+            tripped = true;
+        }
+        if role == LegacyRole::Heading {
+            let direct = ppr.and_then(|x| x.children().find(|c| is_w(c, "outlineLvl"))).and_then(|o| wattr(&o, "val")).and_then(|v| v.parse::<i32>().ok());
+            let lvl = direct.or_else(|| style_outline(id, ctx).map(i32::from)).unwrap_or(-1);
+            if !levels.contains(&lvl) {
+                levels.push(lvl);
+            }
+        }
+    }
+    if !tripped {
+        return None;
+    }
+    levels.sort_by(|a, b| b.cmp(a));
+    let has = |vs: &[&str]| vs.iter().any(|v| ctx.styles.contains_key(*v) || ctx.styles.values().any(|i| i.name.as_deref() == Some(*v)));
+    let mixed = has(&["Style13ptBold", "Style 13 pt Bold"]) && has(&["StyleUnderline", "Style Underline"]) && has(&["Emphasis"]);
+    Some(LegacyPlan { mixed, levels })
 }
 
 fn style_outline(id: &str, ctx: &Ctx) -> Option<u8> {
@@ -383,7 +527,7 @@ fn collect_inlines(n: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>
 fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
     let mut marks = inherited.clone();
     if let Some(rpr) = r.children().find(|c| is_w(c, "rPr")) {
-        parse_rpr(rpr, &mut marks);
+        parse_rpr(rpr, &mut marks, &ctx.styles);
     }
     marks.comments = ctx.open_comments.clone();
     let mut text = String::new();
@@ -493,7 +637,7 @@ fn resolve_part(target: &str) -> String {
     }
 }
 
-fn parse_rpr(rpr: Node, m: &mut Marks) {
+fn parse_rpr(rpr: Node, m: &mut Marks, styles: &HashMap<String, StyleInfo>) {
     let mut saw_u = false;
     let mut saw_i = false;
     let off = |c: &Node| matches!(wattr(c, "val"), Some("0") | Some("false") | Some("off"));
@@ -507,7 +651,11 @@ fn parse_rpr(rpr: Node, m: &mut Marks) {
                         "Emphasis" => m.evidence = Some(Evidence::Emphasis),
                         "UndertagChar" => m.undertag = true,
                         "AnalyticChar" => m.analytic = true,
-                        _ => {}
+                        other => match legacy_role(styles.get(other).and_then(|i| i.name.as_deref()), Some(other)) {
+                            Some(LegacyRole::CharCite) => m.evidence = Some(Evidence::Cite),
+                            Some(LegacyRole::CharUnderline) => m.evidence = Some(Evidence::Underline),
+                            _ => {}
+                        },
                     }
                 }
             }
@@ -689,6 +837,11 @@ fn parse_styles(xml: &str) -> HashMap<String, StyleInfo> {
                 "pPr" => {
                     if let Some(o) = c.children().find(|x| is_w(x, "outlineLvl")) {
                         info.outline = wattr(&o, "val").and_then(|v| v.parse().ok());
+                    }
+                }
+                "rPr" => {
+                    if let Some(b) = c.children().find(|x| is_w(x, "b")) {
+                        info.bold = Some(!matches!(wattr(&b, "val"), Some("0") | Some("false")));
                     }
                 }
                 _ => {}
