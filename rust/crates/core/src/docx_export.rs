@@ -30,7 +30,7 @@ pub fn canonical_styles_xml(font: &str) -> String {
 }
 
 pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
-    let (document_xml, links, images) = document_parts(doc);
+    let DocumentParts { xml: document_xml, links, images, footnotes, endnotes } = document_parts(doc);
     let mut rels = String::from(PROLOG);
     rels.push_str("\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     rels.push_str("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>");
@@ -42,6 +42,12 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             esc_attr(target),
             if external { " TargetMode=\"External\"" } else { "" }
         ));
+    }
+    if !footnotes.is_empty() {
+        rels.push_str("<Relationship Id=\"rIdFootnotes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>");
+    }
+    if !endnotes.is_empty() {
+        rels.push_str("<Relationship Id=\"rIdEndnotes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes\" Target=\"endnotes.xml\"/>");
     }
     let live = doc.live_threads();
     if !live.is_empty() {
@@ -63,18 +69,26 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
             zip.start_file(name, o).expect("zip entry");
             zip.write_all(body.as_bytes()).expect("zip write");
         };
-        if live.is_empty() {
-            put("[Content_Types].xml", CONTENT_TYPES_XML);
-        } else {
-            let ct = CONTENT_TYPES_XML.replace(
-                "</Types>",
-                "  <Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>\n  <Override PartName=\"/word/commentsExtended.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml\"/>\n</Types>",
-            );
-            put("[Content_Types].xml", &ct);
+        let mut overrides = String::new();
+        if !live.is_empty() {
+            overrides.push_str("  <Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>\n  <Override PartName=\"/word/commentsExtended.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml\"/>\n");
             let (c, x) = comments_parts(&live);
             put("word/comments.xml", &c);
             put("word/commentsExtended.xml", &x);
         }
+        for (endnote, list) in [(false, &footnotes), (true, &endnotes)] {
+            if list.is_empty() {
+                continue;
+            }
+            let name = if endnote { "endnotes" } else { "footnotes" };
+            overrides.push_str(&format!("  <Override PartName=\"/word/{name}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{name}+xml\"/>\n"));
+            let (x, r) = notes_part(endnote, list);
+            put(&format!("word/{name}.xml"), &x);
+            if let Some(r) = r {
+                put(&format!("word/_rels/{name}.xml.rels"), &r);
+            }
+        }
+        put("[Content_Types].xml", &CONTENT_TYPES_XML.replace("</Types>", &format!("{overrides}</Types>")));
         put("_rels/.rels", TOP_LEVEL_RELS_XML);
         put("word/document.xml", &document_xml);
         put("word/styles.xml", &canonical_styles_xml(&opts.default_font));
@@ -93,17 +107,27 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
     buf.into_inner()
 }
 
-type ImagePart = (String, String, std::sync::Arc<Image>);
+pub type ImagePart = (String, String, std::sync::Arc<Image>);
 
 /// `word/document.xml` plus the hyperlink relationships it references.
 pub fn document_xml(doc: &Doc) -> (String, Vec<(String, String)>) {
-    let (x, l, _) = document_parts(doc);
-    (x, l)
+    let p = document_parts(doc);
+    (p.xml, p.links)
+}
+
+/// Everything the document body references.
+pub struct DocumentParts {
+    pub xml: String,
+    /// Hyperlink relationships: (id, target).
+    pub links: Vec<(String, String)>,
+    pub images: Vec<ImagePart>,
+    pub footnotes: Vec<std::sync::Arc<Note>>,
+    pub endnotes: Vec<std::sync::Arc<Note>>,
 }
 
 /// `word/document.xml`, hyperlink rels (id, target) and image parts
 /// (id, target under word/, image).
-pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePart>) {
+pub fn document_parts(doc: &Doc) -> DocumentParts {
     let mut out = String::with_capacity(doc.paras.len() * 200);
     out.push_str(PROLOG);
     out.push_str("\n<w:document");
@@ -130,6 +154,8 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
 
     let mut links: Vec<(String, String)> = Vec::new();
     let mut images: Vec<ImagePart> = Vec::new();
+    let mut footnotes: Vec<std::sync::Arc<Note>> = Vec::new();
+    let mut endnotes: Vec<std::sync::Arc<Note>> = Vec::new();
     let live = doc.live_threads();
     let live_ids: Vec<&str> = live.iter().map(|t| t.id.as_str()).collect();
     // Every comment of a thread brackets the thread's text, as Word does.
@@ -221,6 +247,13 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
                 }
                 open_link = link;
             }
+            if let Some(note) = &r.note {
+                let list = if note.endnote { &mut endnotes } else { &mut footnotes };
+                list.push(note.clone());
+                let tag = if note.endnote { "w:endnoteReference" } else { "w:footnoteReference" };
+                out.push_str(&format!("<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><{tag} w:id=\"{}\"/></w:r>", list.len()));
+                continue;
+            }
             match &r.image {
                 Some(img) => {
                     // One media part per distinct image (pasted copies share bytes).
@@ -258,7 +291,55 @@ pub fn document_parts(doc: &Doc) -> (String, Vec<(String, String)>, Vec<ImagePar
         "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
     );
     out.push_str("</w:body></w:document>");
-    (out, links, images)
+    DocumentParts { xml: out, links, images, footnotes, endnotes }
+}
+
+/// `word/footnotes.xml` or `endnotes.xml` and its rels (`buildNotesXml`).
+pub fn notes_part(endnote: bool, notes: &[std::sync::Arc<Note>]) -> (String, Option<String>) {
+    let (root, tag, rf) = if endnote { ("w:endnotes", "w:endnote", "w:endnoteRef") } else { ("w:footnotes", "w:footnote", "w:footnoteRef") };
+    let mut rels: Vec<String> = Vec::new();
+    let mut x = format!("{PROLOG}\n<{root} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let sep = "<w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>";
+    x.push_str(&format!("<{tag} w:type=\"separator\" w:id=\"-1\">{sep}<w:r><w:separator/></w:r></w:p></{tag}>"));
+    x.push_str(&format!("<{tag} w:type=\"continuationSeparator\" w:id=\"0\">{sep}<w:r><w:continuationSeparator/></w:r></w:p></{tag}>"));
+    for (k, n) in notes.iter().enumerate() {
+        x.push_str(&format!("<{tag} w:id=\"{}\">", k + 1));
+        let empty = vec![vec![]];
+        let paras = if n.content.is_empty() { &empty } else { &n.content };
+        for (i, runs) in paras.iter().enumerate() {
+            x.push_str("<w:p>");
+            if i == 0 {
+                x.push_str(&format!("<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><{rf}/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>"));
+            }
+            for r in runs {
+                let mut pr = String::new();
+                if r.bold {
+                    pr.push_str("<w:b/>");
+                }
+                if r.italic {
+                    pr.push_str("<w:i/>");
+                }
+                if r.underline {
+                    pr.push_str("<w:u w:val=\"single\"/>");
+                }
+                let rpr = if pr.is_empty() { String::new() } else { format!("<w:rPr>{pr}</w:rPr>") };
+                let body = format!("<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>", esc_text(&r.text));
+                match &r.link {
+                    Some(l) => {
+                        let id = format!("rIdN{}", rels.len() + 1);
+                        rels.push(format!("<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>", esc_attr(l)));
+                        x.push_str(&format!("<w:hyperlink r:id=\"{id}\" w:history=\"1\">{body}</w:hyperlink>"));
+                    }
+                    None => x.push_str(&body),
+                }
+            }
+            x.push_str("</w:p>");
+        }
+        x.push_str(&format!("</{tag}>"));
+    }
+    x.push_str(&format!("</{root}>"));
+    let r = (!rels.is_empty()).then(|| format!("{PROLOG}\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{}</Relationships>", rels.concat()));
+    (x, r)
 }
 
 fn close_comments<'a>(
@@ -404,6 +485,10 @@ fn emit_run(out: &mut String, r: &Run) {
             '\u{2011}' => {
                 flush(out, &mut buf);
                 out.push_str("<w:noBreakHyphen/>");
+            }
+            '\u{00AD}' => {
+                flush(out, &mut buf);
+                out.push_str("<w:softHyphen/>");
             }
             c => buf.push(c),
         }

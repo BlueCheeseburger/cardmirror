@@ -58,6 +58,10 @@ pub struct Editor {
     layouts: Vec<Option<Layout>>,
     /// Paragraph tops (prefix sums of heights), rebuilt each frame.
     tops: Vec<f32>,
+    /// Footnotes / endnotes before each paragraph (for numbering).
+    notes_before: Vec<(u32, u32)>,
+    /// Note being edited: (position, endnote, text).
+    pub editing_note: Option<(Pos, bool, String)>,
     goal_x: Option<f32>,
     /// Marks the next typed text gets (after Ctrl+B with no selection etc.).
     typing_marks: Option<Marks>,
@@ -98,6 +102,8 @@ impl Editor {
             last_edit: None,
             layouts: Vec::new(),
             tops: Vec::new(),
+            notes_before: Vec::new(),
+            editing_note: None,
             goal_x: None,
             typing_marks: None,
             scroll_to_cursor: false,
@@ -650,8 +656,20 @@ impl Editor {
         self.layouts.resize_with(self.doc.paras.len(), || None);
         self.layouts.truncate(self.doc.paras.len());
         self.tops.clear();
+        self.notes_before.clear();
+        let (mut fns, mut ens) = (0u32, 0u32);
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
+            self.notes_before.push((fns, ens));
+            for r in &p.runs {
+                if let Some(n) = &r.note {
+                    if n.endnote {
+                        ens += 1;
+                    } else {
+                        fns += 1;
+                    }
+                }
+            }
             let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key);
             if !fresh {
                 let w = (wrap - indent_px(p, display)).max(80.0);
@@ -891,6 +909,36 @@ impl Editor {
                         r.image.clone().map(|im| (at, im))
                     })
                     .collect();
+                // Footnote numbers (endnotes in roman numerals, like Word).
+                let (mut fnum, mut enum_) = self.notes_before[i];
+                let mut ci = 0usize;
+                for r in &p.runs {
+                    let at = ci;
+                    ci += r.text.chars().count();
+                    let Some(n) = &r.note else { continue };
+                    let label = if n.endnote {
+                        enum_ += 1;
+                        roman(enum_)
+                    } else {
+                        fnum += 1;
+                        fnum.to_string()
+                    };
+                    let glyph = g.pos_from_cursor(CCursor::new(at)).translate(o.to_vec2());
+                    let w = display.note_width();
+                    let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y));
+                    painter.text(
+                        Pos2::new(rect.min.x + 1.0, rect.min.y),
+                        egui::Align2::LEFT_TOP,
+                        label,
+                        egui::FontId::new(display.px(display.body_pt * 0.7), crate::fonts::family(true, false)),
+                        pal.link,
+                    );
+                    let hover = ui.interact(rect, self.id.with(("note", i, at)), Sense::click());
+                    if hover.double_clicked() {
+                        self.editing_note = Some((Pos::new(i, at), n.endnote, n.plain_text()));
+                    }
+                    hover.on_hover_text(if n.content.is_empty() { "(empty note)".to_string() } else { n.plain_text() });
+                }
                 for (at, im) in imgs {
                     let (w, h) = display.image_size(&im, self.wrap - indent_px(&self.doc.paras[i], display));
                     let glyph = g.pos_from_cursor(CCursor::new(at)).translate(o.to_vec2());
@@ -952,6 +1000,38 @@ impl Editor {
                 ui.scroll_to_rect(r, None);
             }
         });
+    }
+
+    /// Replace the note at `pos` with plain text (the TS popover's editor).
+    pub fn set_note_text(&mut self, pos: Pos, text: &str) {
+        let mut at = 0;
+        let mut idx = None;
+        for (k, r) in self.doc.paras[pos.para].runs.iter().enumerate() {
+            if at == pos.offset && r.note.is_some() {
+                idx = Some(k);
+                break;
+            }
+            at += r.text.chars().count();
+        }
+        let Some(k) = idx else { return };
+        self.checkpoint(EditKind::Other);
+        let endnote = self.doc.paras[pos.para].runs[k].note.as_ref().is_some_and(|n| n.endnote);
+        self.doc.paras[pos.para].runs[k].note = Some(Arc::new(cardmirror_core::Note::from_plain(endnote, text)));
+        self.doc.paras[pos.para].touch();
+    }
+
+    /// Insert an empty footnote (or endnote) at the cursor and open it for editing.
+    pub fn insert_note(&mut self, endnote: bool) {
+        if self.read_mode {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let para = Para::new(Kind::Normal, vec![cardmirror_core::Run::note(cardmirror_core::Note { endnote, content: vec![] }, Marks::default())]);
+        let end = self.doc.insert_slice(at, &[para]);
+        self.sel = Selection::caret(end);
+        self.editing_note = Some((at, endnote, String::new()));
+        self.moved();
     }
 
     // ---------- comments ----------
@@ -1305,4 +1385,16 @@ pub fn iso_now() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+fn roman(mut n: u32) -> String {
+    const T: &[(u32, &str)] = &[(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
+    let mut s = String::new();
+    for (v, r) in T {
+        while n >= *v {
+            s.push_str(r);
+            n -= v;
+        }
+    }
+    s
 }

@@ -71,6 +71,8 @@ struct Ctx<'a> {
     open_comments: Vec<String>,
     /// Set when the document uses legacy debate styles.
     legacy: Option<LegacyPlan>,
+    footnotes: HashMap<String, Vec<Vec<NoteRun>>>,
+    endnotes: HashMap<String, Vec<Vec<NoteRun>>>,
 }
 
 /// How a legacy document's organizational headings map to kinds
@@ -160,6 +162,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let styles = read("word/styles.xml");
     let rels = read("word/_rels/document.xml.rels");
     let comments = read("word/comments.xml");
+    let footnotes = read("word/footnotes.xml").map(|x| parse_notes(&x, read("word/_rels/footnotes.xml.rels").as_deref())).unwrap_or_default();
+    let endnotes = read("word/endnotes.xml").map(|x| parse_notes(&x, read("word/_rels/endnotes.xml.rels").as_deref())).unwrap_or_default();
     let comments_ex = read("word/commentsExtended.xml");
     let mut media = HashMap::new();
     let names: Vec<String> = zip.file_names().filter(|n| n.starts_with("word/media/")).map(str::to_string).collect();
@@ -173,7 +177,8 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     }
     let mut report = ImportReport::default();
     let threads = comments.as_deref().map(|c| parse_comments(c, comments_ex.as_deref())).unwrap_or_default();
-    let mut doc = import_with(&document, styles.as_deref(), rels.as_deref(), &media, threads, &mut report)?;
+    let notes = (footnotes, endnotes);
+    let mut doc = import_with(&document, styles.as_deref(), rels.as_deref(), &media, threads, notes, &mut report)?;
     // Threads with no text left anchoring them are dropped.
     let live: Vec<String> = doc.thread_order();
     doc.threads.retain(|t| live.contains(&t.id));
@@ -197,8 +202,10 @@ pub fn import_parts(
     media: &HashMap<String, Vec<u8>>,
     report: &mut ImportReport,
 ) -> Result<Doc, ImportError> {
-    import_with(document_xml, styles_xml, rels_xml, media, Vec::new(), report)
+    import_with(document_xml, styles_xml, rels_xml, media, Vec::new(), Default::default(), report)
 }
+
+type Notes = HashMap<String, Vec<Vec<NoteRun>>>;
 
 fn import_with(
     document_xml: &str,
@@ -206,6 +213,7 @@ fn import_with(
     rels_xml: Option<&str>,
     media: &HashMap<String, Vec<u8>>,
     threads: Vec<Thread>,
+    (footnotes, endnotes): (Notes, Notes),
     report: &mut ImportReport,
 ) -> Result<Doc, ImportError> {
     let mut comment_thread = HashMap::new();
@@ -218,7 +226,7 @@ fn import_with(
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None };
+    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None, footnotes, endnotes };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -548,6 +556,15 @@ fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
             }
             "cr" => text.push('\u{2028}'),
             "noBreakHyphen" => text.push('\u{2011}'),
+            "softHyphen" => text.push('\u{00AD}'),
+            "footnoteReference" | "endnoteReference" => {
+                let endnote = local(&c) == "endnoteReference";
+                let map = if endnote { &ctx.endnotes } else { &ctx.footnotes };
+                let content = wattr(&c, "id").and_then(|id| map.get(id)).cloned().unwrap_or_default();
+                flush(&mut text, out, &marks);
+                let m = Marks { comments: marks.comments.clone(), ..Marks::default() };
+                out.push(Run::note(Note { endnote, content }, m));
+            }
             "sym" => {
                 if let Some(ch) = wattr(&c, "char").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
                     text.push(ch);
@@ -726,6 +743,73 @@ fn parse_rpr(rpr: Node, m: &mut Marks, styles: &HashMap<String, StyleInfo>) {
             m.shading = None;
         }
     }
+}
+
+/// `word/footnotes.xml` or `endnotes.xml` → id → flattened body
+/// (`importNotes` in `src/import/footnotes.ts`).
+pub fn parse_notes(xml: &str, rels_xml: Option<&str>) -> HashMap<String, Vec<Vec<NoteRun>>> {
+    let mut out = HashMap::new();
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = Document::parse_with_options(xml, opts) else { return out };
+    let rels = rels_xml.map(parse_rels).unwrap_or_default();
+    for n in doc.root_element().children().filter(|c| is_w(c, "footnote") || is_w(c, "endnote")) {
+        if matches!(wattr(&n, "type"), Some("separator") | Some("continuationSeparator") | Some("continuationNotice")) {
+            continue;
+        }
+        let Some(id) = wattr(&n, "id") else { continue };
+        let mut paras = Vec::new();
+        for p in n.children().filter(|c| is_w(c, "p")) {
+            let mut runs: Vec<NoteRun> = Vec::new();
+            let mut saw_marker = false;
+            fn walk(node: Node, link: Option<&str>, rels: &HashMap<String, String>, runs: &mut Vec<NoteRun>, saw: &mut bool) {
+                for c in node.children().filter(|c| c.is_element()) {
+                    if is_w(&c, "r") {
+                        let mut r = NoteRun { link: link.map(str::to_string), ..Default::default() };
+                        for rc in c.children().filter(|x| x.is_element()) {
+                            match local(&rc) {
+                                "t" => r.text.push_str(rc.text().unwrap_or("")),
+                                "tab" => r.text.push('\t'),
+                                "br" => r.text.push('\n'),
+                                "footnoteRef" | "endnoteRef" => *saw = true,
+                                "rPr" => {
+                                    for pr in rc.children().filter(|x| x.is_element()) {
+                                        let on = !matches!(wattr(&pr, "val"), Some("0") | Some("false"));
+                                        match local(&pr) {
+                                            "b" if on => r.bold = true,
+                                            "i" if on => r.italic = true,
+                                            "u" if wattr(&pr, "val") != Some("none") => r.underline = true,
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !r.text.is_empty() {
+                            runs.push(r);
+                        }
+                    } else if is_w(&c, "hyperlink") {
+                        let target = c.attribute((R_NS, "id")).and_then(|id| rels.get(id)).map(String::as_str);
+                        walk(c, target.or(link), rels, runs, saw);
+                    }
+                }
+            }
+            walk(p, None, &rels, &mut runs, &mut saw_marker);
+            if saw_marker {
+                while runs.first().is_some_and(|r| r.text.trim().is_empty()) {
+                    runs.remove(0);
+                }
+                if let Some(f) = runs.first_mut() {
+                    f.text = f.text.trim_start().to_string();
+                }
+            }
+            if !runs.is_empty() {
+                paras.push(runs);
+            }
+        }
+        out.insert(id.to_string(), paras);
+    }
+    out
 }
 
 /// `word/comments.xml` + `commentsExtended.xml` → threads

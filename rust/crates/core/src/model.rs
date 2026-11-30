@@ -164,6 +164,49 @@ pub struct Run {
     /// An inline picture. Its run's text is the single char
     /// [`IMAGE_CHAR`], so positions stay one char per image.
     pub image: Option<std::sync::Arc<Image>>,
+    /// A footnote or endnote reference; its text is one [`IMAGE_CHAR`].
+    pub note: Option<std::sync::Arc<Note>>,
+}
+
+/// Footnote / endnote (`footnote` node + `FootnoteContent` in
+/// `src/schema/footnotes.ts`): the body as paragraphs of simple runs.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Note {
+    pub endnote: bool,
+    pub content: Vec<Vec<NoteRun>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NoteRun {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+impl Note {
+    pub fn plain_text(&self) -> String {
+        self.content.iter().map(|p| p.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Plain text back to a body, one run per non-empty line
+    /// (`plainTextToFootnoteContent`).
+    pub fn from_plain(endnote: bool, text: &str) -> Note {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let n = lines.len();
+        let content = lines
+            .into_iter()
+            .enumerate()
+            .filter(|(i, l)| !l.is_empty() || (*i > 0 && *i < n - 1))
+            .map(|(_, l)| if l.is_empty() { vec![] } else { vec![NoteRun { text: l.to_string(), ..Default::default() }] })
+            .collect();
+        Note { endnote, content }
+    }
 }
 
 /// Object replacement character: the text of an image run.
@@ -225,13 +268,22 @@ impl Image {
 
 impl Run {
     pub fn new(text: impl Into<String>, marks: Marks) -> Self {
-        Run { text: text.into(), marks, image: None }
+        Run { text: text.into(), marks, image: None, note: None }
     }
     pub fn plain(text: impl Into<String>) -> Self {
-        Run { text: text.into(), marks: Marks::default(), image: None }
+        Run { text: text.into(), marks: Marks::default(), image: None, note: None }
     }
+    pub fn note(note: Note, marks: Marks) -> Self {
+        Run { text: IMAGE_CHAR.to_string(), marks, image: None, note: Some(std::sync::Arc::new(note)) }
+    }
+
+    /// An atom (picture or note): never merged with neighbours.
+    pub fn is_atom(&self) -> bool {
+        self.image.is_some() || self.note.is_some()
+    }
+
     pub fn image(img: Image, marks: Marks) -> Self {
-        Run { text: IMAGE_CHAR.to_string(), marks, image: Some(std::sync::Arc::new(img)) }
+        Run { text: IMAGE_CHAR.to_string(), marks, image: Some(std::sync::Arc::new(img)), note: None }
     }
 }
 
@@ -362,7 +414,7 @@ impl Para {
                 r.marks.bold_off = false;
             }
             match out.last_mut() {
-                Some(last) if last.marks == r.marks && last.image.is_none() && r.image.is_none() => {
+                Some(last) if last.marks == r.marks && !last.is_atom() && !r.is_atom() => {
                     last.text.push_str(&r.text)
                 }
                 _ => out.push(r),

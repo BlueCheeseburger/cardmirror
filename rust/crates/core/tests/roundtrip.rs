@@ -477,3 +477,31 @@ fn typing_inside_a_comment_does_not_extend_it() {
     d.insert_text(Pos::new(0, 10), "X", &m);
     assert_eq!(d.thread_order(), vec!["7".to_string()]);
 }
+
+// ---- footnotes ----
+
+#[test]
+fn footnotes_round_trip_docx_and_cmir() {
+    let note = Note {
+        endnote: false,
+        content: vec![vec![
+            NoteRun { text: "Smith, ".into(), ..Default::default() },
+            NoteRun { text: "Title".into(), italic: true, ..Default::default() },
+            NoteRun { text: " link".into(), link: Some("https://x.org".into()), ..Default::default() },
+        ]],
+    };
+    let end = Note::from_plain(true, "An endnote\nsecond line");
+    let doc = Doc::new(vec![Para::new(
+        Kind::Normal,
+        vec![Run::plain("Claim"), Run::note(note.clone(), Marks::default()), Run::plain(" more"), Run::note(end.clone(), Marks::default())],
+    )]);
+    let bytes = export_docx(&doc, &ExportOptions::default());
+    for part in ["word/footnotes.xml", "word/endnotes.xml", "word/_rels/footnotes.xml.rels"] {
+        roxmltree::Document::parse(&read_docx_part(&bytes, part).unwrap_or_else(|| panic!("{part}"))).unwrap();
+    }
+    let (back, _) = import_docx(&bytes).unwrap();
+    let notes: Vec<Note> = back.paras[0].runs.iter().filter_map(|r| r.note.as_deref().cloned()).collect();
+    assert_eq!(notes, vec![note, end]);
+    let f = parse_native(&serialize_native(&back, "t")).unwrap();
+    assert_eq!(f.doc.paras, back.paras);
+}

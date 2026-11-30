@@ -202,6 +202,12 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
     for c in &n.content {
         match c.ty.as_ref() {
             "text" => runs.push(Run::new(c.text.as_deref().unwrap_or(""), read_marks(&c.marks))),
+            "footnote" => {
+                let a = c.attrs.as_ref();
+                let endnote = a.and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("endnote");
+                let content = a.and_then(|a| a.get("content")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                runs.push(Run::note(Note { endnote, content }, read_marks(&c.marks)));
+            }
             "image" => match read_image(c.attrs.as_ref()) {
                 Some(img) => runs.push(Run::image(img, read_marks(&c.marks))),
                 None => note_skipped(report, "image"),
@@ -343,9 +349,22 @@ pub enum OutNode<'a> {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         marks: Vec<OutMark<'a>>,
     },
+    Note {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        attrs: NoteAttrs<'a>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        marks: Vec<OutMark<'a>>,
+    },
     /// A table carried as its original JSON.
     Raw(&'a serde_json::value::RawValue),
     Owned(Value),
+}
+
+#[derive(Serialize)]
+pub struct NoteAttrs<'a> {
+    kind: &'static str,
+    content: &'a [Vec<NoteRun>],
 }
 
 #[derive(Serialize)]
@@ -491,8 +510,13 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
         .runs
         .iter()
         .filter(|r| !r.text.is_empty())
-        .map(|r| match &r.image {
-            Some(img) => {
+        .map(|r| match (&r.image, &r.note) {
+            (_, Some(n)) => OutNode::Note {
+                ty: "footnote",
+                attrs: NoteAttrs { kind: if n.endnote { "endnote" } else { "footnote" }, content: &n.content },
+                marks: out_marks(&r.marks),
+            },
+            (Some(img), _) => {
                 use base64::Engine;
                 OutNode::Image {
                     ty: "image",
@@ -506,7 +530,7 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
                     marks: out_marks(&r.marks),
                 }
             }
-            None => OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text },
+            (None, None) => OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text },
         })
         .collect();
     OutNode::Node { ty, attrs: has_attrs.then_some(a), content }

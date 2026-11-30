@@ -158,6 +158,17 @@ impl Display {
             return job;
         }
         for r in &p.runs {
+            if r.note.is_some() {
+                // Reserve room for a superscript number; the editor paints it.
+                let w = self.note_width();
+                let f = TextFormat {
+                    font_id: FontId::new(self.px(2.0).max(1.0), fonts::family(false, false)),
+                    color: Color32::TRANSPARENT,
+                    ..Default::default()
+                };
+                job.append(&r.text, w, f);
+                continue;
+            }
             if let Some(img) = &r.image {
                 // Reserve the picture's box: leading space for its width and
                 // a line height for its height, on an invisible placeholder
@@ -177,6 +188,11 @@ impl Display {
             job.append(&text, 0.0, self.format(p.kind, &r.marks, base_pt, read_mode));
         }
         job
+    }
+
+    /// Width reserved for a footnote number.
+    pub fn note_width(&self) -> f32 {
+        self.px(self.body_pt * 0.7) * 1.3
     }
 
     /// On-screen size of a picture, scaled down to fit the text column.

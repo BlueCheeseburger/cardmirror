@@ -725,6 +725,14 @@ impl App {
                     self.save(self.active, true, ctx);
                 }
                 ui.separator();
+                if ui.button("Insert footnote").clicked() {
+                    ui.close();
+                    self.tabs[self.active].editor.insert_note(false);
+                }
+                if ui.button("Insert endnote").clicked() {
+                    ui.close();
+                    self.tabs[self.active].editor.insert_note(true);
+                }
                 if ui.button("Insert picture…").clicked() {
                     ui.close();
                     if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"]).pick_file() {
@@ -1206,7 +1214,27 @@ impl App {
         if self.show_settings {
             self.settings_window(ctx);
         }
+        self.note_editor(ctx);
         self.close_dialog(ctx);
+    }
+
+    fn note_editor(&mut self, ctx: &egui::Context) {
+        let e = &mut self.tabs[self.active].editor;
+        let Some((pos, endnote, mut text)) = e.editing_note.take() else { return };
+        let mut open = true;
+        let mut done = false;
+        egui::Window::new(if endnote { "Endnote" } else { "Footnote" }).collapsible(false).resizable(true).open(&mut open).show(ctx, |ui| {
+            let r = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(360.0));
+            if !r.has_focus() && text.is_empty() {
+                r.request_focus();
+            }
+            done = ui.button("Done").clicked();
+        });
+        if done || !open {
+            e.set_note_text(pos, &text);
+        } else {
+            e.editing_note = Some((pos, endnote, text));
+        }
     }
 }
 
