@@ -23,6 +23,9 @@ pub struct JobResult {
     /// The editor's change counter when the snapshot was taken.
     pub changes: u64,
     pub result: Result<(), String>,
+    /// Autosave: where it wrote, the new baseline, and whether that was a
+    /// conflicted copy (the file had changed on disk).
+    pub saved: Option<(PathBuf, Option<crate::disk::Baseline>, bool)>,
 }
 
 pub struct Jobs {
@@ -39,15 +42,45 @@ impl Default for Jobs {
 
 impl Jobs {
     /// Write `doc` to `path` in `format` on a worker thread.
-    pub fn autosave(&self, tab_uid: u64, changes: u64, doc: Doc, path: PathBuf, format: Format, font: String, ctx: eframe::egui::Context) {
+    /// Never overwrites someone else's version: a file that changed on disk
+    /// gets a conflicted copy beside it, and a moved or deleted file isn't
+    /// recreated (the save fails with a message).
+    #[allow(clippy::too_many_arguments)]
+    pub fn autosave(
+        &self,
+        tab_uid: u64,
+        changes: u64,
+        doc: Doc,
+        path: PathBuf,
+        format: Format,
+        font: String,
+        base: Option<crate::disk::Baseline>,
+        user: String,
+        ctx: eframe::egui::Context,
+    ) {
+        use crate::disk::{self, OnDisk};
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let bytes = match format {
                 Format::Docx => export_docx(&doc, &ExportOptions { default_font: font }),
                 Format::Cmir => serialize_native(&doc, APP_VERSION),
             };
-            let result = write_atomic(&path, &bytes).map_err(|e| e.to_string());
-            let _ = tx.send(JobResult { tab_uid, kind: JobKind::Autosave, changes, result });
+            let (target, copy) = match disk::check(&path, base.as_ref()) {
+                OnDisk::Same => (Some(path.clone()), false),
+                OnDisk::Changed => (Some(disk::conflicted_copy_path(&path, &user, &disk::today())), true),
+                OnDisk::Missing => (None, false),
+            };
+            let (result, saved) = match target {
+                None => (Err(format!("{} was moved or deleted; use Save As to put it somewhere new", path.display())), None),
+                Some(t) => match write_atomic(&t, &bytes) {
+                    Ok(()) => {
+                        let b = disk::baseline_of(&t, &bytes);
+                        (Ok(()), Some((t, b, copy)))
+                    }
+                    Err(e) => (Err(e.to_string()), None),
+                },
+            };
+            let _ = tx.send(JobResult { tab_uid, kind: JobKind::Autosave, changes, result, saved });
             ctx.request_repaint();
         });
     }
@@ -70,7 +103,7 @@ impl Jobs {
                 write_atomic(&base.with_extension("json"), meta.to_string().as_bytes())
             })()
             .map_err(|e| e.to_string());
-            let _ = tx.send(JobResult { tab_uid, kind: JobKind::Recovery, changes, result });
+            let _ = tx.send(JobResult { tab_uid, kind: JobKind::Recovery, changes, result, saved: None });
         });
     }
 }

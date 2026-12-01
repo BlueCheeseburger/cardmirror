@@ -260,6 +260,17 @@ impl CompareUi {
             }
         };
         self.error = None;
+        let (a, b) = (Side { name: a.name.clone(), path: a.path.clone() }, Side { name: b.name.clone(), path: b.path.clone() });
+        self.show(a, b, doc_a, doc_b);
+    }
+
+    /// Compare two documents already in hand (e.g. the file on disk and the
+    /// window's version, unsaved edits included).
+    pub fn compare_docs(&mut self, a: (String, PathBuf, Doc), b: (String, PathBuf, Doc)) {
+        self.show(Side { name: a.0, path: a.1 }, Side { name: b.0, path: b.1 }, a.2, b.2);
+    }
+
+    fn show(&mut self, a: Side, b: Side, doc_a: Doc, doc_b: Doc) {
         let cmp = doc_diff::compare(&doc_a, &doc_b);
         let mut marks_a = HashMap::new();
         let mut marks_b = HashMap::new();
@@ -291,8 +302,8 @@ impl CompareUi {
             }
         }
         self.results = Some(Box::new(Results {
-            a: Side { name: a.name.clone(), path: a.path.clone() },
-            b: Side { name: b.name.clone(), path: b.path.clone() },
+            a,
+            b,
             doc_a,
             doc_b,
             cmp,

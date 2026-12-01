@@ -2348,6 +2348,22 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Take the file's version from disk (Reload From Disk, or a clean
+    /// document following a change saved elsewhere). The cursor keeps its
+    /// paragraph and offset (clamped), the scroll stays, and the undo history
+    /// stays (its snapshots are whole documents).
+    pub fn reload_from_disk(&mut self, mut d: Doc) {
+        for p in &mut d.paras {
+            p.touch();
+        }
+        self.doc = d;
+        self.doc.ensure_nonempty();
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        self.last_edit = None;
+        self.dirty = false;
+    }
+
     // ---------- linked copies ----------
 
     pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_abs: &str, source_name: &str) -> Result<(), String> {

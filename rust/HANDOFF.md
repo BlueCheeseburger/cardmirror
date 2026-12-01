@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 69 core-lib + 32 app as of handoff).
+Tests: `cd rust && cargo test` (36 core + 69 core-lib + 35 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -147,7 +147,9 @@ add a folder to `save_locations` in `~/.local/share/cardmirror/app.ron`
 while the app is closed. Run Xvfb with `setsid nohup` or it dies with the
 shell that started it.
 
-Next, in order: disk-change detection (§16 "Saving"), Search Everything (§5).
+**Disk-change detection: done.** `app/src/disk.rs`; tab fields `disk_base` / `disk`; `watch_disk`, `reload_tab`, `disk_prompt_window`, `save_to_inner` in `app.rs`. Test it by copying another .docx over an open file while the app runs (4 s poll, then a 1.5 s settle).
+
+Next: Search Everything (§5). Then group 4 (collaboration).
 
 ## After group 1 (agreed order)
 

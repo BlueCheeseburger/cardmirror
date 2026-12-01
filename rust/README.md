@@ -317,6 +317,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   folder it overwrites the originals, only after you type "I accept the
   risk". **Protected styles** (names, case-insensitive, typed or picked from
   a template .docx) are never removed or reassigned.
+- Files changed on disk while open (by another program, or a teammate
+  through Dropbox): with no unsaved edits the new version simply appears
+  (cursor, scroll and undo stay; it waits while read mode or the timer
+  pop-out is on; **Settings → Files → Show changes saved by someone else**
+  turns it off). With unsaved edits an amber **Changed on disk** pill in
+  the bottom bar offers **See what changed** (Compare), **Keep their
+  changes**, **Keep my changes** and **Keep both**. A save never overwrites
+  someone else's version: it keeps both, writing your version beside it as
+  `Name (you's conflicted copy YYYY-MM-DD).docx` and moving the tab there
+  (the pill then reads **Conflicted copy**: open or compare with the
+  original). A file that was moved or deleted is never recreated: Save
+  explains and opens Save As. **File → Reload From Disk** (Ctrl+R) takes
+  the file's version (asking first over unsaved edits).
 - **Save As** (Ctrl+Shift+S, and the first Save of a new document) is a
   set of choices; nothing is written until **Save As** or Enter. **Name**
   (characters a file system can't take, like `/`, become a hyphen), what
@@ -351,7 +364,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Standard (older) Office encryption, numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

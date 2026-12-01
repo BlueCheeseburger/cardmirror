@@ -44,11 +44,15 @@ pub struct Tab {
     /// Co-editing session this document is in.
     pub collab: Option<crate::collab::Handle>,
     collab_last_send: f64,
+    /// The file as this app last read or wrote it, and what has happened to it since.
+    pub disk_base: Option<crate::disk::Baseline>,
+    pub disk: crate::disk::State,
+    last_poll: f64,
 }
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0 }
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0 }
     }
 }
 
@@ -124,6 +128,9 @@ pub struct Settings {
     pub history: crate::history::HistorySettings,
     /// Save As: folders saved into, and whether that list is open.
     pub save_locations: crate::save_as::SaveLocations,
+    /// Settings → Files → "Show changes saved by someone else" turned OFF
+    /// (stored negated so the default, on, needs no migration).
+    pub no_auto_apply_disk: bool,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -201,6 +208,10 @@ pub struct App {
     save_as: Option<crate::save_as::SaveAsDialog>,
     /// The tab the Save As dialog is for.
     save_as_uid: Option<u64>,
+    /// The changed-on-disk / conflicted-copy choices, for this tab.
+    disk_prompt: Option<u64>,
+    /// Reload From Disk over unsaved edits: waiting for the go-ahead (tab uid).
+    confirm_reload: Option<u64>,
     damaged: Option<crate::damaged::DamagedOffer>,
     compare: crate::compare::CompareUi,
     snapshots: crate::history::Snapshotter,
@@ -396,6 +407,8 @@ impl App {
             password_prompt: None,
             save_as: None,
             save_as_uid: None,
+            disk_prompt: None,
+            confirm_reload: None,
             damaged: None,
             compare: Default::default(),
             snapshots: Default::default(),
@@ -538,7 +551,8 @@ impl App {
         let id = self.fresh_id();
         let uid = self.next_id;
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let tab = Tab::new(Editor::new(doc, id), Some(path.to_path_buf()), format, title, uid, self.settings.autosave_default);
+        let mut tab = Tab::new(Editor::new(doc, id), Some(path.to_path_buf()), format, title, uid, self.settings.autosave_default);
+        tab.disk_base = std::fs::read(path).ok().and_then(|b| crate::disk::baseline_of(path, &b));
         if reuse {
             self.tabs[0] = tab;
             self.active = 0;
@@ -638,7 +652,8 @@ impl App {
             None => {
                 let (label, ext) = if c.format == Format::Cmir { ("CardMirror document", "cmir") } else { ("Word document", "docx") };
                 let mut d = rfd::FileDialog::new().add_filter(label, &[ext]).set_file_name(&c.filename);
-                if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()) {
+                // Beside the file, or as close to it as still exists (it may have moved).
+                if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()).and_then(crate::disk::nearest_existing_dir) {
                     d = d.set_directory(dir);
                 }
                 match d.save_file() {
@@ -697,6 +712,34 @@ impl App {
     /// Write tab `idx` to `path` (in the format its extension says) and
     /// make that its file.
     fn save_to(&mut self, idx: usize, path: PathBuf, ctx: &egui::Context) -> bool {
+        self.save_to_inner(idx, path, false, ctx)
+    }
+
+    /// `force`: write over a file that changed on disk (Keep my changes).
+    fn save_to_inner(&mut self, idx: usize, path: PathBuf, force: bool, ctx: &egui::Context) -> bool {
+        use crate::disk::{self, OnDisk};
+        let mut path = path;
+        let mut kept_copy_of = None;
+        // Onto its own file: never overwrite someone else's version, never
+        // recreate a file that was moved or deleted.
+        if self.tabs[idx].path.as_deref() == Some(path.as_path()) && !force {
+            match disk::check(&path, self.tabs[idx].disk_base.as_ref()) {
+                OnDisk::Same => {}
+                OnDisk::Changed => {
+                    kept_copy_of = Some(path.clone());
+                    path = disk::conflicted_copy_path(&path, &disk::copy_user_name(&self.settings.user_name), &disk::today());
+                }
+                OnDisk::Missing => {
+                    let name = self.tabs[idx].title.clone();
+                    self.status = Some((
+                        format!("“{name}” was moved or deleted, so it wasn't saved there. Use Save As to put it somewhere new."),
+                        f64::MAX,
+                    ));
+                    self.request_save(idx, true, ctx);
+                    return false;
+                }
+            }
+        }
         let format = Format::of(&path);
         let tab = &mut self.tabs[idx];
         // The document's identity (version history, Learn) is minted on the
@@ -716,6 +759,11 @@ impl App {
         let res = crate::persist::write_atomic(&path, &bytes);
         match res {
             Ok(()) => {
+                tab.disk_base = crate::disk::baseline_of(&path, &bytes);
+                tab.disk = match kept_copy_of {
+                    Some(original) => crate::disk::State::KeptCopy { original },
+                    None => crate::disk::State::Local,
+                };
                 tab.path = Some(path.clone());
                 tab.format = format;
                 tab.title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -778,10 +826,280 @@ impl App {
 
     /// Autosave (5 s after the last edit, like the TS app) and recovery
     /// copies (every 20 s while unsaved), both off the UI thread.
+    /// Read a document from its file for a reload (the formats `open_path`
+    /// handles; a password-protected or damaged file has to be reopened).
+    fn read_doc_file(path: &Path, format: Format) -> Result<(cardmirror_core::Doc, Vec<u8>), String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        if cardmirror_core::decrypt::is_compound_file(&bytes) {
+            return Err("it's password-protected; open it again to enter the password".into());
+        }
+        let doc = match format {
+            Format::Cmir => {
+                let f = parse_native(&bytes).map_err(|e| e.to_string())?;
+                if !f.report.dropped.is_empty() {
+                    return Err("it can't be read in full; open it again to repair it".into());
+                }
+                f.doc
+            }
+            Format::Docx => import_docx(&bytes).map_err(|e| e.to_string())?.0,
+        };
+        Ok((doc, bytes))
+    }
+
+    /// Replace tab `idx`'s document with its file (Keep their changes,
+    /// Reload From Disk, a clean document following a change).
+    fn reload_tab(&mut self, idx: usize) -> Result<(), String> {
+        let tab = &self.tabs[idx];
+        let Some(path) = tab.path.clone() else { return Err("this document has no file to reload".into()) };
+        let (mut doc, bytes) = Self::read_doc_file(&path, tab.format)?;
+        let tab = &mut self.tabs[idx];
+        // The window's id for the document survives a reload of the same file.
+        if doc.doc_id.is_none() {
+            doc.doc_id = tab.editor.doc.doc_id.clone();
+        }
+        tab.editor.reload_from_disk(doc);
+        tab.disk_base = crate::disk::baseline_of(&path, &bytes);
+        tab.disk = crate::disk::State::Local;
+        tab.seen_changes = tab.editor.changes;
+        crate::persist::clear_recovery(tab.uid);
+        Ok(())
+    }
+
+    /// The stat-only poll, and clean documents taking a change saved elsewhere.
+    fn watch_disk(&mut self, now: f64) {
+        use crate::disk::{State, POLL_SECS, RETRY_SECS, SETTLE_SECS};
+        let auto = !self.settings.no_auto_apply_disk;
+        let busy = self.settings.reading.timer.visible && self.settings.reading.timer.popped_out;
+        for k in 0..self.tabs.len() {
+            let tab = &mut self.tabs[k];
+            let (Some(path), Some(base)) = (tab.path.clone(), tab.disk_base.clone()) else { continue };
+            if !tab.saving && now - tab.last_poll >= POLL_SECS {
+                tab.last_poll = now;
+                if !matches!(tab.disk, State::Changed { .. }) && path.exists() && base.stat_differs(&path) {
+                    tab.disk = State::Changed { since: now, apply_at: auto.then_some(now + SETTLE_SECS) };
+                }
+            }
+            let State::Changed { since, apply_at: Some(at) } = tab.disk.clone() else { continue };
+            if now < at {
+                continue;
+            }
+            // Waits while read mode or the timer pop-out is up; never touches
+            // a document with unsaved edits, linked copies or a co-editing session.
+            if tab.editor.read_mode || busy {
+                tab.disk = State::Changed { since, apply_at: Some(now + RETRY_SECS) };
+                continue;
+            }
+            if !auto || tab.editor.dirty || !tab.editor.doc.zones.is_empty() || tab.collab.is_some() {
+                tab.disk = State::Changed { since, apply_at: None };
+                continue;
+            }
+            // Only the timestamp moved (a sync client's touch): nothing to take.
+            if let Ok(bytes) = std::fs::read(&path) {
+                if cardmirror_core::history::sha256_hex(&bytes) == base.hash {
+                    tab.disk_base = crate::disk::baseline_of(&path, &bytes);
+                    tab.disk = State::Local;
+                    continue;
+                }
+            }
+            if self.reload_tab(k).is_err() {
+                self.tabs[k].disk = State::Changed { since, apply_at: None };
+            }
+        }
+    }
+
+    /// The changed-on-disk pill's choices (`resolveBadgeClick`).
+    fn disk_prompt_window(&mut self, ctx: &egui::Context) {
+        use crate::disk::State;
+        let Some(uid) = self.disk_prompt else { return };
+        let Some(idx) = self.tabs.iter().position(|t| t.uid == uid) else {
+            self.disk_prompt = None;
+            return;
+        };
+        let tab = &self.tabs[idx];
+        let state = tab.disk.clone();
+        let name = tab.title.clone();
+        let hosting = tab.collab.is_some();
+        let dirty = tab.editor.dirty;
+        #[derive(PartialEq)]
+        enum Pick {
+            None,
+            Close,
+            Compare,
+            Theirs,
+            Mine,
+            Both,
+            Original,
+            CompareOriginal,
+            Reveal,
+        }
+        let mut pick = Pick::None;
+        egui::Modal::new(Id::new("disk-prompt")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            let choice = |ui: &mut egui::Ui, label: &str, blurb: &str| -> bool {
+                let r = ui.add(egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(440.0, 0.0)));
+                ui.weak(blurb);
+                ui.add_space(4.0);
+                r.clicked()
+            };
+            match &state {
+                State::Changed { .. } => {
+                    ui.label(format!("“{name}” was changed by another device or program while you were editing it."));
+                    if hosting {
+                        ui.weak("Keeping their changes is unavailable while you host a co-editing session — end the session first.");
+                    }
+                    ui.add_space(6.0);
+                    if choice(ui, "See what changed", "Compare their version on disk with yours, line by line. Nothing changes.") {
+                        pick = Pick::Compare;
+                    }
+                    if !hosting {
+                        let blurb = format!("Load their changes from disk. {}", if dirty { "Discards your unsaved changes." } else { "You have no unsaved changes." });
+                        if choice(ui, "Keep their changes", &blurb) {
+                            pick = Pick::Theirs;
+                        }
+                    }
+                    if choice(ui, "Keep my changes", "Overwrite their changes with your version.") {
+                        pick = Pick::Mine;
+                    }
+                    if choice(ui, "Keep both", "Saves a conflicted copy in the same folder.") {
+                        pick = Pick::Both;
+                    }
+                }
+                State::KeptCopy { original } => {
+                    let o = original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.label(format!("You are editing a conflicted copy of “{o}”."));
+                    ui.add_space(6.0);
+                    if choice(ui, "Open the original", "In another tab, alongside this copy.") {
+                        pick = Pick::Original;
+                    }
+                    if choice(ui, "Compare with the original", "See the differences line by line, or merge the two into a new file. Nothing changes.") {
+                        pick = Pick::CompareOriginal;
+                    }
+                    if choice(ui, "Reveal in folder", "Show both files in your file manager.") {
+                        pick = Pick::Reveal;
+                    }
+                }
+                State::Local => pick = Pick::Close,
+            }
+            if ui.button("Cancel").clicked() {
+                pick = Pick::Close;
+            }
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            pick = Pick::Close;
+        }
+        if pick == Pick::None {
+            return;
+        }
+        self.disk_prompt = None;
+        let path = self.tabs[idx].path.clone().unwrap_or_default();
+        let live = self.tabs[idx].editor.doc.clone();
+        let compare_with = |this: &mut App, file: &Path, other_label: String, mine_label: String| match Self::read_doc_file(file, Format::of(file)) {
+            Ok((doc, _)) => this.compare.compare_docs((other_label, file.to_path_buf(), doc), (mine_label, path.clone(), live.clone())),
+            Err(e) => this.status = Some((format!("Couldn't read {}: {e}", file.display()), f64::MAX)),
+        };
+        match pick {
+            Pick::Compare => compare_with(self, &path, format!("{name} (on disk)"), format!("{name} (your version)")),
+            Pick::Theirs => {
+                if let Err(e) = self.reload_tab(idx) {
+                    self.status = Some((format!("Reload problem: couldn't read {name}: {e}"), f64::MAX));
+                }
+            }
+            Pick::Mine => {
+                self.save_to_inner(idx, path, true, ctx);
+            }
+            Pick::Both => {
+                self.save_to(idx, path, ctx);
+            }
+            Pick::Original => {
+                if let State::KeptCopy { original } = state {
+                    self.open_path(&original);
+                }
+            }
+            Pick::CompareOriginal => {
+                if let State::KeptCopy { original } = &state {
+                    let o = original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    compare_with(self, original, format!("{o} (original)"), format!("{name} (this copy)"));
+                }
+            }
+            Pick::Reveal => {
+                if let Some(d) = path.parent() {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", d.display())));
+                }
+            }
+            Pick::None | Pick::Close => {}
+        }
+    }
+
+    /// Reload From Disk (Ctrl+R): the document as its file has it.
+    fn reload_from_disk_cmd(&mut self, ctx: &egui::Context) {
+        let idx = self.active;
+        let tab = &self.tabs[idx];
+        if tab.path.is_none() {
+            return self.say("This document hasn't been saved, so there's no file to reload.", ctx);
+        }
+        if tab.collab.is_some() {
+            return self.say("End the co-editing session before reloading this document.", ctx);
+        }
+        if tab.editor.dirty {
+            self.confirm_reload = Some(tab.uid);
+            return;
+        }
+        self.do_reload(idx, ctx);
+    }
+
+    fn do_reload(&mut self, idx: usize, ctx: &egui::Context) {
+        let name = self.tabs[idx].title.clone();
+        match self.reload_tab(idx) {
+            Ok(()) => self.say(format!("Reloaded {name} from disk."), ctx),
+            Err(e) => self.status = Some((format!("Reload problem: couldn't read {name}: {e}"), f64::MAX)),
+        }
+    }
+
+    fn confirm_reload_window(&mut self, ctx: &egui::Context) {
+        let Some(uid) = self.confirm_reload else { return };
+        let Some(idx) = self.tabs.iter().position(|t| t.uid == uid) else {
+            self.confirm_reload = None;
+            return;
+        };
+        let mut go = None;
+        egui::Modal::new(Id::new("confirm-reload")).show(ctx, |ui| {
+            ui.label(format!("Reload “{}” from disk? Your unsaved changes will be lost.", self.tabs[idx].title));
+            ui.horizontal(|ui| {
+                if ui.button("Reload").clicked() {
+                    go = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    go = Some(false);
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            go = Some(false);
+        }
+        if let Some(g) = go {
+            self.confirm_reload = None;
+            if g {
+                self.do_reload(idx, ctx);
+            }
+        }
+    }
+
     fn background_saves(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
+        self.watch_disk(now);
         while let Ok(r) = self.jobs.rx.try_recv() {
             let Some(tab) = self.tabs.iter_mut().find(|t| t.uid == r.tab_uid) else { continue };
+            if let Some((p, base, copy)) = r.saved {
+                tab.disk_base = base;
+                if copy {
+                    if let Some(original) = tab.path.replace(p.clone()) {
+                        tab.disk = crate::disk::State::KeptCopy { original };
+                    }
+                    tab.title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                } else if matches!(tab.disk, crate::disk::State::Changed { .. }) {
+                    tab.disk = crate::disk::State::Local;
+                }
+            }
             match (r.kind, r.result) {
                 (crate::persist::JobKind::Autosave, Ok(())) => {
                     tab.saving = false;
@@ -813,7 +1131,8 @@ impl App {
                     tab.saving = true;
                     self.snapshots.maybe_snapshot(&self.settings.history, &tab.editor.doc, cardmirror_core::history::Trigger::Auto);
                     let font = self.settings.export_font.clone();
-                    self.jobs.autosave(tab.uid, tab.editor.changes, tab.editor.doc.clone(), path, tab.format, font, ctx.clone());
+                    let user = crate::disk::copy_user_name(&self.settings.user_name);
+                    self.jobs.autosave(tab.uid, tab.editor.changes, tab.editor.doc.clone(), path, tab.format, font, tab.disk_base.clone(), user, ctx.clone());
                 }
             }
             if recovery_due && tab.editor.dirty && tab.recovery_changes != tab.editor.changes {
@@ -1982,6 +2301,9 @@ impl App {
             let e = &mut self.tabs[self.active].editor;
             e.read_mode = !e.read_mode;
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::R))) {
+            self.reload_from_disk_cmd(ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab))) {
             self.active = (self.active + 1) % self.tabs.len();
         }
@@ -2018,6 +2340,10 @@ impl App {
                         }
                     }
                 });
+                if ui.button("Reload From Disk  (Ctrl+R)").on_hover_text("Replace the document with what's saved in its file").clicked() {
+                    ui.close();
+                    self.reload_from_disk_cmd(ctx);
+                }
                 if ui.button("Recover Previous Version…").on_hover_text("Browse the saved versions of this document").clicked() {
                     ui.close();
                     let tab = &self.tabs[self.active];
@@ -3090,6 +3416,29 @@ impl App {
             ui.add_enabled_ui(tab.path.is_some(), |ui| {
                 ui.checkbox(&mut tab.autosave, "Autosave").on_hover_text(tip);
             });
+            // The file's state: amber when it changed on disk, a note when this
+            // tab is a conflicted copy. Click for the choices.
+            let pill = match &tab.disk {
+                crate::disk::State::Changed { since, .. } => Some((
+                    format!("⚠ Changed on disk · {}", crate::disk::relative_time(now - since)),
+                    egui::Color32::from_rgb(0xC9, 0x7A, 0x00),
+                    "Another device or program changed this file. Click to choose what to keep.",
+                )),
+                crate::disk::State::KeptCopy { .. } => Some((
+                    "Conflicted copy".to_string(),
+                    ui.visuals().text_color(),
+                    "This is a copy saved beside the original because the original changed on disk. Click for the original.",
+                )),
+                crate::disk::State::Local => None,
+            };
+            if let Some((label, color, hint)) = pill {
+                let uid = tab.uid;
+                ui.separator();
+                if ui.add(egui::Button::new(RichText::new(label).color(color).strong())).on_hover_text(hint).clicked() {
+                    self.disk_prompt = Some(uid);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+            }
             if let Some((msg, until)) = &self.status {
                 if now < *until {
                     ui.separator();
@@ -3276,6 +3625,14 @@ impl App {
             crate::reading::settings_ui(ui, &mut self.settings.reading);
             ui.separator();
             ui.heading("Files");
+            let mut auto = !self.settings.no_auto_apply_disk;
+            if ui
+                .checkbox(&mut auto, "Show changes saved by someone else")
+                .on_hover_text("When another device or program saves a file you have open and you have no unsaved edits, the new version appears on its own. With unsaved edits you get the amber “Changed on disk” pill to decide.")
+                .changed()
+            {
+                self.settings.no_auto_apply_disk = !auto;
+            }
             crate::history::settings_ui(ui, &mut self.settings.history, &mut self.history_usage, &mut self.history_confirm_clear);
             ui.add_space(6.0);
             ui.checkbox(&mut self.settings.show_dropzone, "Show the dropzone (Ctrl+` parks the card at the cursor)");
@@ -3627,6 +3984,8 @@ impl App {
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.open_guards(ctx);
+        self.disk_prompt_window(ctx);
+        self.confirm_reload_window(ctx);
         if let Some(d) = &mut self.save_as {
             match d.ui(ctx, &self.settings.presets, &mut self.settings.save_locations) {
                 crate::save_as::Outcome::Open => {}

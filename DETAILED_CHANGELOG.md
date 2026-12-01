@@ -522,6 +522,44 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **Disk-change detection.** `app/src/disk.rs` ports the pieces of
+  `disk-conflict.ts`, `disk-watch.ts` and `doc-writes.ts` that apply to one
+  window: a per-tab baseline (size, modified time, SHA-256 of the bytes)
+  taken on open and refreshed by every write, a stat-only poll every 4 s
+  (no reads, as in the TS, so an online-only placeholder isn't hydrated by
+  a timer), and the save-time check by content (a timestamp touch doesn't
+  count). A save onto a changed file keeps both: `conflictedCopyPath`
+  naming (`Name (<user>'s conflicted copy YYYY-MM-DD).ext`, ` (2)`…, a copy
+  of a copy numbered from the original; the user is the comment author
+  unless empty or "You", else the account name, else "user"), and the tab
+  moves to the copy. Autosave does the same on its thread and reports back.
+  A missing file isn't recreated: Save says so and opens Save As, which now
+  opens at `nearestExistingDir`. Clean documents follow a change after a
+  1.5 s settle (re-tried every 5 s while read mode or the timer pop-out is
+  up; never with unsaved edits, linked copies or a co-editing session; a
+  same-bytes change just refreshes the baseline), through a new
+  `Editor::reload_from_disk` that keeps the cursor (clamped), the scroll
+  and the undo history. The amber pill and its choices follow
+  `resolveBadgeClick` (See what changed opens Compare with the disk version
+  against the window's, unsaved edits included, through a new
+  `CompareUi::compare_docs`; Keep their changes is withheld while hosting a
+  session); the conflicted-copy pill offers the original, the comparison
+  and the folder. Reload From Disk (Ctrl+R, File menu) asks over unsaved
+  edits and reports a failed read as "Reload problem". The setting is
+  stored negated (`no_auto_apply_disk`) so its default, on, needs no
+  migration. Not ported: the cloud-provider detection and badge (icons,
+  drag-out, copy path), returning to the choices after closing a
+  comparison, and the TS's per-window ownership (one window here).
+  Checked: tests for the copy names, the same / changed / missing check
+  (a rewrite with the same bytes counts as the same), relative times; in
+  the GUI with a .docx changed by another process: the clean document took
+  it within the settle time, an edited one showed the pill and its four
+  choices, See what changed opened the comparison, Ctrl+S wrote the
+  conflicted copy and moved the tab (the original's bytes unchanged), a
+  deleted copy wasn't recreated (message + Save As), Reload From Disk asked
+  first and reported the missing file. **Not verified:** a real Dropbox
+  folder; autosave's keep-both path in the GUI (covered by the shared
+  check, not watched happening).
 - **Save As dialog.** `app/src/save_as.rs` ports `save-as-ui.ts` and
   `save-locations-store.ts`: Name (`sanitizeFilename`, including the DOS
   device names), the six modes with their descriptions and counts, Custom
@@ -598,7 +636,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 105 core tests and 32 app tests (also the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 105 core tests and 35 app tests (also disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

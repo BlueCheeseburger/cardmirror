@@ -5,6 +5,7 @@
 mod app;
 mod collab;
 mod damaged;
+mod disk;
 mod display;
 mod clean;
 mod compare;
