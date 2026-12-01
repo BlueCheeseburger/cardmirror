@@ -8,11 +8,26 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
-## Unreleased
+## 1.18.2-bcb.1 — 2026-12-01
+
+### Added
+
+- **Paste a file path into Search Everything to open it.** Paste the full path of a `.docx` or `.cmir` file, or its Dropbox path (the part after your Dropbox folder, as **Copy Dropbox file path** gives it), and press **Enter**. Quotes around the path are fine. Desktop app only.
+
+- **Opening a document that's already open now asks what you want.** Instead of jumping to the open copy (or just saying it's already open), CardMirror asks: **Go to it** takes you to the open copy, bringing it to the top of its pane's stack, and **Open a second view** shows the same document a second time, the way **New Window** does. A second view isn't a copy: type in either and both change, and there is still one file to save. In three panes you pick the pane for the view; in a single-pane window it opens in a window of its own. It works when the copy is in another window too: that window comes forward and opens the view there. **Enter** goes to it and **Esc** cancels. Picking several files at once asks about each one that's already open.
 
 ### Fixed
 
 - **The "which slot?" chooser has its spacing back.** Since 1.18.0-bcb.1 the chooser that asks where to open a document (**Open … into…**, **New document in…**) lost its padding, so the title, slot buttons and **Cancel** sat against its edges. It looks as before again, and dragging a document over a pane no longer adds an extra blue overlay.
+
+### From upstream
+
+Synced through upstream CardMirror 1.18.2 (full notes in the `## 1.18.2` and `## 1.18.1` sections further down this file):
+
+- **Unlink a quick card from its file.** A quick card made with **Add Quick Card from File** has an **Unlink** button in **Manage Quick Cards**: the card keeps what the file holds now as its own and stops following the file.
+- **Picking a file and a header lists only files.** **Insert Linked Copy from a File**, **Re-pick source** and **Add Quick Card from File** open the search bar for that one job: it shows only files and folders, and **Enter** on a file goes inside it.
+- **Add Quick Card from File's dialogs no longer open behind Manage Quick Cards.**
+- **Switching layout in a second view of a document no longer reopens it as a separate copy.** In a window opened with **New Window**, switching between one document per window and three panes brought the document back as its own unlinked copy. Now it stays in the window that holds it.
 
 ## 1.18.0-bcb.1 — 2026-11-29
 
@@ -1401,6 +1416,42 @@ user report, but each was a real race with a real bad outcome if hit:
 
 *The sections below are upstream CardMirror's own release notes, synced into
 this fork. This fork's own changes are the release sections above.*
+
+## 1.18.2 — 2026-11-30
+
+### Added
+
+- **Unlink a quick card from its file.** A quick card made with Add
+  Quick Card from File has an **Unlink** button in Manage Quick Cards.
+  After a confirmation the card keeps the content the file has at that
+  moment as its own, stops following the file, and can be edited in
+  the window like any other quick card. The file is not changed.
+
+### Changed
+
+- **The search bar for picking a header lists only files.** Insert
+  Linked Copy from a File, a linked copy's Re-pick source, and Add
+  Quick Card from File open the bar for one job: finding a file and a
+  header in it. It now shows only files and folders there (no
+  commands, settings, quick cards or windows), and Enter on a file
+  goes inside it instead of opening it. The ordinary search bar is
+  unchanged.
+
+### Fixed
+
+- **Add Quick Card from File: dialogs hidden behind Manage Quick
+  Cards.** Started from the window's Add from file… button, the name
+  and tags box, and the question about bookmarking a Word file, came
+  up behind the window. They now appear on top.
+
+## 1.18.1 — 2026-11-30
+
+### Fixed
+
+- **Switching to the three-pane workspace with a document open in
+  several windows.** Each New Window of the document came back as its
+  own separate copy, and the copies did not stay in sync. The document
+  now comes back once, in one pane.
 
 ## 1.18.0 — 2026-11-29
 

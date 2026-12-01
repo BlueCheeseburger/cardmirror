@@ -155,3 +155,25 @@ export async function detectCloudRelativePath(filePath: string): Promise<string 
   const env = await realEnv();
   return cloudRelativePath(pathFor(env.platform).resolve(real), env);
 }
+
+/** Every Dropbox folder this machine may have, for resolving a pasted
+ *  Dropbox path (`/Neg files/1NC.docx`): the folders Dropbox's info.json
+ *  names (personal and business), `~/Dropbox`, and on macOS each
+ *  `~/Library/CloudStorage/Dropbox*` File Provider mount. Not checked for
+ *  existence: a missing one just never matches. */
+export async function listDropboxRoots(): Promise<string[]> {
+  const env = await realEnv();
+  const P = pathFor(env.platform);
+  const roots = [...dropboxRoots(env.dropboxInfo), P.join(env.home, 'Dropbox')];
+  if (env.platform === 'darwin') {
+    const cloudStorage = P.join(env.home, 'Library', 'CloudStorage');
+    try {
+      for (const name of await fs.readdir(cloudStorage)) {
+        if (name.toLowerCase().startsWith('dropbox')) roots.push(P.join(cloudStorage, name));
+      }
+    } catch {
+      /* no CloudStorage folder */
+    }
+  }
+  return [...new Set(roots)];
+}

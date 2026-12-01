@@ -10,7 +10,42 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
-## Unreleased
+## 1.18.2-bcb.1 — 2026-12-01
+
+### Upstream 1.18.1 and 1.18.2 sync
+
+Upstream's own notes: [§ 1.18.2](#1182--2026-11-30) and [§ 1.18.1](#1181--2026-11-30) below. Six conflicting files:
+
+- **Mode switch (1.18.1).** Upstream's fix journals a document open in several windows (New Window) once: the window doing the file work journals it as `journalAndCloseOtherWindows` closes it, and the switching window skips it (`modeSwitchDocJournaledElsewhere`). This fork's switch is per window and closes no other window, so the fork's side is kept and only the guard is taken: `journalAllForModeSwitch` returns nothing when `fileWorkIsElsewhere()`. The document then stays in the window that owns it, still linked to its other views, instead of reopening as an unlinked copy in the switched window. Not taken: the flag, which only matters when the owning window closes during the switch. Not verified in the desktop app. Still open (fork-only, since 1.18.0-bcb.1): switching the OWNING window while other views exist reopens it there while the views carry on, i.e. two copies; not addressed here.
+- **Pick-a-file bar (1.18.2).** Upstream's `pickFileOnly` / `prefixOf` taken. Kept from the fork: the evidence (`e`) and Logos handling in `runSearch`, a card hit (tagline) going inside its file like a file does, and the Logos preview hint; the fork's own `parsePrefix(this.input.value)` calls (author and tagline refresh, the prefix-hint check) now use `prefixOf` so they agree with the search in pick mode. The fork's pasted-path Enter is skipped in pick mode. `tests/editor/quick-card-search-transclude-enter.test.ts` now types `cap` instead of `f cap` (no prefixes in pick mode); upstream's `palette-pick-file.test.ts` drops `paneEl`, which the fork's centered bar removed.
+- **MANUAL.md**: upstream's Insert Linked Copy wording, with the fork's Tab-to-dive.
+- **Versions**: 1.18.2-bcb.1 (this is also the release).
+
+### Search Everything: paste a file path, press Enter, it opens
+
+Requested as hidden: no hint, no result row. On Enter, if the bar holds what looks like a path (`looksLikePastedPath`: a slash or backslash, a `.cmir` / `.docx` / `.cmir-journal` ending, no line break, after dropping one pair of `'`, `"` or curly quotes), the palette asks main (`host:resolve-pasted-path`) for the file and opens it through the usual `openFilePath`, so the "already open" question, recents and the pane chooser all apply. Ordinary searches ("1NC.docx", "f cap") never reach main.
+
+Main (`apps/desktop/src/pasted-path.ts`, pure and tested per platform) tries, in order: a full path as given (POSIX, `C:\`, `\\server`, `~/`), then the text under each Dropbox folder: info.json's personal and business paths, `~/Dropbox`, and on macOS each `~/Library/CloudStorage/Dropbox*` mount. A Dropbox path is what this fork's **Copy Dropbox file path** writes (`/Neg/1NC.docx`, relative to the Dropbox folder); a leading slash is optional and either slash works. On Windows, `/Neg/1NC.docx` is only tried as a Dropbox path.
+
+Read scope (read-scope.ts) is kept: a path main can already read is served; any other only when the unquoted text equals what the clipboard holds right now (the user just pasted it), and it is then granted like a picked file. Without that, the IPC would let a renderer open any file by name. A candidate that fails both is never stat'ed, so the IPC can't probe which files exist. Consequence: a path typed by hand (not pasted) outside the file-search folders and recent files doesn't open.
+
+Not verified: the desktop app (real clipboard, real Dropbox folders on macOS and Windows).
+
+### "Already open" question: Go to it / Open a second view
+
+Opening a file that was already open used to refuse: a copy in this window was focused (three-pane) or nothing happened (single-pane) with an "is already open" toast, and a copy in another window was brought forward by main as a side effect of `host:open-path-check`. Now every open path asks first (`already-open-prompt.ts`, built on `promptForChoice`, which gains a greyed-out choice with a tooltip reason): **Go to it** (the default, Enter), **Open a second view**, **Cancel**. A second view is upstream's New Window (`LinkedViews` in three-pane, the doc-host `RemoteWindow` in single-pane), so the two views are one document and cannot save over each other.
+
+- **Same window, three-pane** (`surfaceDuplicateIfOpen` → `resolveDuplicate`): Go to it shows the record and focuses its pane; a second view goes through `openViewOf(record, into?)`, the old `openNewView` body taking a record and an optional slot. When the user already named a slot (a pane's own Open button, or the slot picked for a batch) the view goes straight there; otherwise the pane chooser asks.
+- **Several files** (`loadBatchIntoSlot`): each file already open gets its own question, at the user's request; a second view lands in the batch's slot.
+- **Same window, single-pane** (`resolveSingleDocDuplicate`): Go to it refocuses the editor; a second view runs `runNewWindowSingleDoc`. Greyed out on the web (no doc host) and in a co-editing session. A Recents click on the document behind the Home screen still just closes the Home screen, with no question; File → Open Recent on it, with no Home screen up, asks.
+- **Another window** (`resolveOpenElsewhere`): `openPathCheck` takes `{ focus: false }` so the check no longer brings the owner forward; the question is asked in the window the user is in, and the answer goes to main's new `host:act-on-path-owner`, which brings the owner forward and sends it `host:path-owner-act` with the path and the action. The owner shows the record (three-pane) or opens the view: its pane chooser in three-pane, a linked window in single-pane. If the owner let go of the file while the question was up, the open goes ahead here. Web keeps the old toast (tabs can't bring each other forward).
+- **OS open** (Finder / Explorer double-click, "Open with"): `openExternalFiles` now calls `promptExistingOwner`, which brings the owner forward and sends `host:already-open-prompt`; the owner asks the question itself.
+
+Rejected: a view of a document held by another three-pane window inside the window the user is in. Upstream's cross-window views exist only for single-pane windows (`RemoteWindow` plus about fifty hooks in index.ts for saving, disk changes, speech routing and closing); giving each three-pane record the same would be a rewrite of that machinery in the shell, in code upstream is redesigning (discussion #70). The view opens where the document already lives instead. Also rejected: calling the option "linked copy", which is this app's name for transclusions (separate copies kept in step), not a second view of one document.
+
+Unchanged: workspace restore and Show in context skip or focus without asking; never-saved documents have no file to match; a window with Compare documents up still counts as not having the file.
+
+Tests: whole-app steps for three-pane (`already-open-three-pane`: cancel, go to a buried copy, Enter, second view into a picked pane, a batch, another window's copy, requests from another window, the OS-open prompt) and single-pane (`already-open-single-pane`, with the in-process doc host: second view spawns a linked window, cross-window, requests routed here), plus the question alone. Not verified: the desktop app, i.e. main's routing between two real windows, the window coming forward, and the OS-open path.
 
 ### Slot chooser padding: drop upstream's leftover grab-handle CSS
 
@@ -3655,6 +3690,50 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.18.2 — 2026-11-30
+
+### Added: Unlink for file-linked quick cards
+
+- `quick-cards-manage-ui.ts` `unlinkCard`: resolves the card first
+  (`currentQuickCardContent`, so the copy kept is the file's current
+  section, or the stored copy with the reason when the file or header is
+  missing), confirms, then upserts the card without `link`. Valid
+  unsaved name / tags / note drafts are carried. A `.docx` bookmark
+  written at link time is left in the file.
+
+### Changed: pick-a-file mode in the search palette
+
+- `pickFileOnly` (= `transcludeMode || pickHeader`) in
+  `quick-card-search-ui.ts`. `prefixOf` replaces `parsePrefix` at the
+  three call sites and returns the `f` source for the whole input, so
+  only the file source (and `/`, `/c` browsing) runs. Enter or click on
+  a file calls `enterInFile`; Tab does not open the tag filter; the
+  placeholder and hint strip are specific to the mode. Add Quick Card
+  from File no longer seeds `f `.
+
+### Fixed: dialogs under the Manage Quick Cards window
+
+- `.pmd-qc-add-overlay` raised to z-index 1350 (manager 1200, palette
+  1300, route dialogs 1400). The `.docx` bookmark consent uses
+  `confirmDialog` (route overlay, overlay stack) in place of
+  `showConfirm` (backdrop at 1000).
+
+## 1.18.1 — 2026-11-30
+
+### Fixed: layout switch journaled a multi-window document once per window
+
+- In single-pane, every window of a document opened with New Window
+  ran `journalAllForModeSwitch` and wrote a journal under its own uid,
+  so the post-reload recovery reopened one unlinked copy per window.
+  Now only the window doing the document's file work journals it:
+  `journalAllForModeSwitch` returns nothing when `fileWorkIsElsewhere()`.
+- A switch started in a secondary window records that fact before the
+  other windows close (`modeSwitchDocJournaledElsewhere`), because once
+  the primary has closed the toggling window inherits the file work and
+  would otherwise journal the same document again.
+- Three-pane to single-pane was already once per document
+  (`representsDocument`). Views collapse to one across a switch.
 
 ## 1.18.0 — 2026-11-29
 

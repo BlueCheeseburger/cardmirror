@@ -76,6 +76,7 @@ import { getHost, getElectronHost, isWindowsHost } from './host/index.js';
 import type { WindowListEntry } from './host/electron-host.js';
 import { namesSpeechDoc, renderDocNames, renderWindowPills, windowPillKinds, type WindowPillKind } from './window-pills.js';
 import { showToast } from './toast.js';
+import { looksLikePastedPath, pathFileName, unquotePastedPath } from './pasted-path.js';
 import { confirmDialog } from './text-prompt.js';
 import { showConfirm } from './confirm-dialog.js';
 import {
@@ -1326,6 +1327,8 @@ function enterVerb(source: PaletteResult['source']): string {
 }
 
 const SEARCH_PLACEHOLDER = 'Search…';
+/** Placeholder while the bar is only for finding a file and a header. */
+const PICK_FILE_PLACEHOLDER = 'Find a file, then pick a header…';
 
 /** The prefix hint in the empty palette is shown until the user has run a real
  *  search and got a result; after that it has done its job and stays gone.
@@ -1383,6 +1386,22 @@ class QuickCardSearchUI {
   /** When set, choosing a header RE-TARGETS this existing zone (Re-pick source)
    *  instead of inserting a new one. Located by identity at replace time. */
   private rePickTarget: { pos: number; identity: string } | null = null;
+
+  /** The bar was opened ONLY to navigate to a file and choose a header
+   *  in it (Insert Linked Copy from a File, a linked copy's Re-pick
+   *  source, Add Quick Card from File). Then it lists files and folders
+   *  and nothing else — no commands, settings, quick cards, dropzone or
+   *  windows — and a file is something to go INTO, not to open. */
+  private get pickFileOnly(): boolean {
+    return this.transcludeMode || this.pickHeader != null;
+  }
+
+  /** The typed text split into source prefix and query. In pick-a-file
+   *  mode there are no letter prefixes: everything typed is a file-name
+   *  query (so "c budget" looks for a file, not a command). */
+  private prefixOf(raw: string): { prefix: Prefix; query: string } {
+    return this.pickFileOnly ? { prefix: 'f', query: raw } : parsePrefix(raw);
+  }
 
   private results: PaletteResult[] = [];
   /** Materialized head of the current query's ranked results (every
@@ -1591,6 +1610,7 @@ class QuickCardSearchUI {
     this.unsubscribe = quickCardsStore.subscribe(() => this.runSearch());
 
     if (opts.initialQuery) this.input.value = opts.initialQuery;
+    this.input.placeholder = this.pickFileOnly ? PICK_FILE_PLACEHOLDER : SEARCH_PLACEHOLDER;
     this.runSearch();
     // Wake the file-index service NOW instead of on the first keystroke:
     // configure kicks its revalidation (once per palette open, matching
@@ -1620,6 +1640,24 @@ class QuickCardSearchUI {
   private focusBefore: HTMLElement | null = null;
 
   private onResize = (): void => this.reposition();
+
+  /** Enter on a pasted file path (full, `~/…`, or Dropbox-relative,
+   *  quoted or not): main finds the file and checks it may be read; the
+   *  bar closes and it opens like any file-search pick. Not found: a toast,
+   *  and the bar stays as it is. */
+  private async openPastedPath(text: string): Promise<void> {
+    const token = this.asyncToken;
+    const found = await getElectronHost()?.resolvePastedPath(text);
+    // Closed (or the query changed under a new search) meanwhile.
+    if (token !== this.asyncToken || !this.root) return;
+    if (!found) {
+      showToast(`Couldn\u2019t find "${pathFileName(unquotePastedPath(text))}".`);
+      return;
+    }
+    recordUsage(found);
+    this.close();
+    this.openFilePath(found, pathFileName(found));
+  }
 
   close(): void {
     if (!this.root) return;
@@ -1667,7 +1705,7 @@ class QuickCardSearchUI {
 
   /** Whether the bar is open on the `w ` (Switch Window) source. */
   isInWindowMode(): boolean {
-    return !!this.root && !this.inFile && parsePrefix(this.input.value).prefix === 'w';
+    return !!this.root && !this.inFile && this.prefixOf(this.input.value).prefix === 'w';
   }
 
   /** Move the highlighted row — Switch Window pressed again while open
@@ -1776,6 +1814,17 @@ class QuickCardSearchUI {
         // listener, which would otherwise catch this very Enter and
         // instantly dismiss itself.
         e.stopPropagation();
+        // A pasted file path opens that file (hidden: no hint, no row).
+        // Not while the bar is only picking a file and a header in it.
+        if (
+          !this.inFile &&
+          !this.pickFileOnly &&
+          looksLikePastedPath(this.input.value) &&
+          getElectronHost()
+        ) {
+          void this.openPastedPath(this.input.value);
+          break;
+        }
         this.activateSelected(e.altKey, e.metaKey || e.ctrlKey);
         break;
       case 'Tab':
@@ -1796,7 +1845,8 @@ class QuickCardSearchUI {
           void this.enterInFile();
           break;
         }
-        if (this.browseActive) break;
+        // Browsing folders, or picking a file: no quick cards to filter.
+        if (this.browseActive || this.pickFileOnly) break;
         // Otherwise: the quick-card tag filter.
         this.openTagFilter();
         break;
@@ -1848,7 +1898,7 @@ class QuickCardSearchUI {
       return;
     }
     if (this.browseActive) this.resetBrowseState();
-    const { prefix, query } = parsePrefix(this.input.value);
+    const { prefix, query } = this.prefixOf(this.input.value);
     if (prefix !== 'g' && prefix !== 'e') this.cancelLogos();
     if (prefix === 'e') {
       this.runEvidenceSearch(query);
@@ -2092,7 +2142,7 @@ class QuickCardSearchUI {
           if (!this.authorUnsub) {
             this.authorUnsub = client.onTaglinesChanged(() => {
               if (!this.root || this.inFile) return;
-              const { prefix, query: q } = parsePrefix(this.input.value);
+              const { prefix, query: q } = this.prefixOf(this.input.value);
               if (prefix !== 'e' || parseEvidenceSub(q).sub !== 'a') return;
               this.authorKey = null;
               this.rerunPreservingView();
@@ -2748,7 +2798,7 @@ class QuickCardSearchUI {
           if (!this.taglineUnsub) {
             this.taglineUnsub = client.onTaglinesChanged(() => {
               if (!this.root || this.inFile) return;
-              const { prefix, query: q } = parsePrefix(this.input.value);
+              const { prefix, query: q } = this.prefixOf(this.input.value);
               if (prefix !== 'f' || !/^c\s/i.test(q)) return;
               this.taglineKey = null;
               this.rerunPreservingView();
@@ -2974,7 +3024,7 @@ class QuickCardSearchUI {
       this.rerunPreservingView();
       return;
     }
-    const { prefix, query } = parsePrefix(this.input.value);
+    const { prefix, query } = this.prefixOf(this.input.value);
     const fileVisible = prefix === 'f' || (prefix === null && query.trim() !== '');
     if (!fileVisible) return;
     this.rerunPreservingView();
@@ -3243,7 +3293,7 @@ class QuickCardSearchUI {
     const { savedQuery, returnBrowse } = this.inFile;
     this.inFile = null;
     if (returnBrowse) this.browseLocation = returnBrowse.location;
-    this.input.placeholder = SEARCH_PLACEHOLDER;
+    this.input.placeholder = this.pickFileOnly ? PICK_FILE_PLACEHOLDER : SEARCH_PLACEHOLDER;
     this.input.value = savedQuery;
     this.runSearch();
     if (returnBrowse) {
@@ -3277,14 +3327,18 @@ class QuickCardSearchUI {
 
     if (this.results.length > 0) segs.push('↑↓ navigate');
     if (sel) {
-      const goesInside =
-        this.transcludeMode && !inFile && (sel.source === 'file' || sel.source === 'tagline');
-      segs.push(`↵ ${goesInside ? 'search inside' : enterVerb(sel.source)}`);
+      const goesInside = this.pickFileOnly && !inFile && (sel.source === 'file' || sel.source === 'tagline');
+      const verb = goesInside
+        ? 'search inside'
+        : this.pickHeader && sel.source === 'fileobject'
+          ? 'choose'
+          : enterVerb(sel.source);
+      segs.push(`↵ ${verb}`);
       // Alt+Enter (insert at end of doc) only applies to inserts.
-      if (isInsertSource(sel.source)) segs.push('⌥↵ at end');
+      if (isInsertSource(sel.source) && !this.pickHeader) segs.push('⌥↵ at end');
       if (sel.source === 'logos') segs.push('right-click: preview');
       // In-file: any header can be transcluded (live zone) instead of copied.
-      if (inFile && sel.source === 'fileobject' && !this.transcludeMode) {
+      if (inFile && sel.source === 'fileobject' && !this.pickFileOnly) {
         segs.push('⌘↵ transclude');
       }
     }
@@ -3292,8 +3346,10 @@ class QuickCardSearchUI {
     // nothing while already inside a file.
     if (!inFile) {
       if (sel?.source === 'folder') segs.push('⇥ enter folder');
-      else if (sel?.source === 'file' || sel?.source === 'tagline') segs.push('⇥ search inside');
-      else if (!this.browseActive) segs.push('⇥ tags');
+      else if (sel?.source === 'file' || sel?.source === 'tagline') {
+        // Picking a header: Enter already goes inside (the ↵ hint says so).
+        if (!this.pickFileOnly) segs.push('⇥ search inside');
+      } else if (!this.browseActive && !this.pickFileOnly) segs.push('⇥ tags');
     }
     if (sel?.source === 'file') segs.push(sel.pinned ? 'alt+p unpin' : 'alt+p pin');
     // Outline browse (in-file, empty query) → mention collapse.
@@ -3359,7 +3415,7 @@ class QuickCardSearchUI {
     if (
       !this.inFile &&
       !this.browseActive &&
-      parsePrefix(this.input.value).query.trim() !== '' &&
+      this.prefixOf(this.input.value).query.trim() !== '' &&
       !prefixHintSeen()
     ) {
       markPrefixHintSeen();
@@ -3649,21 +3705,15 @@ class QuickCardSearchUI {
         });
       return;
     }
-    // Opened by "Insert Linked Copy from a File": the point is to pick a heading
-    // INSIDE a file, so Enter on a file (or on a card hit from one) goes in, like
-    // Tab, instead of opening the document (which, for a file that is already
-    // open, only said "already open").
+    // Picking a header (Insert Linked Copy from a File, Re-pick source, Add
+    // Quick Card from File): a file, or a card hit from one, is somewhere to
+    // look for the header, so Enter goes in, like Tab, instead of opening the
+    // document (which, for a file that is already open, only asked about it).
     if (
-      this.transcludeMode &&
+      this.pickFileOnly &&
       !this.inFile &&
       (result.source === 'file' || result.source === 'tagline')
     ) {
-      void this.enterInFile();
-      return;
-    }
-    // Pick mode: a file is somewhere to look for a header, not something
-    // to open; a header is what was asked for.
-    if (this.pickHeader && result.source === 'file') {
       void this.enterInFile();
       return;
     }

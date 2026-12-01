@@ -248,7 +248,7 @@ export interface ChoicePromptOptions<T extends string> {
    *  what the returned promise resolves to. The button marked
    *  `primary: true` (or the first one if none is) is activated by
    *  Enter; Esc / overlay-click always resolves to null. */
-  choices: { value: T; label: string; primary?: boolean }[];
+  choices: { value: T; label: string; primary?: boolean; disabledReason?: string | null }[];
   /** Label on the trailing cancel button. Defaults to 'Cancel'. */
   cancelLabel?: string;
   /** Render `detail` as ordinary inline prose under the message — no
@@ -319,6 +319,12 @@ export function promptForChoice<T extends string>(
       btn.type = 'button';
       btn.className = 'pmd-text-prompt-ok';
       btn.textContent = choice.label;
+      // Greyed out with its reason as the tooltip: shown so the user
+      // learns the option exists, but it can't be picked here.
+      if (choice.disabledReason) {
+        btn.disabled = true;
+        btn.title = choice.disabledReason;
+      }
       btn.addEventListener('click', () => {
         cleanup();
         resolve(choice.value);
@@ -343,6 +349,7 @@ export function promptForChoice<T extends string>(
         return true;
       }
       if (e.key === 'Enter') {
+        if (primary.disabledReason) return true;
         cleanup();
         resolve(primary.value);
         return true;

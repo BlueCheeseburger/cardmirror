@@ -92,7 +92,9 @@ describe('Enter on a file while inserting a linked copy from a file', () => {
       transcludeMode: true,
       docPath: '/root/1NC.cmir',
     });
-    type('f cap');
+    // Picking a header lists only files, with no letter prefixes (upstream
+    // 1.18.2): the words typed are the file name.
+    type('cap');
     await settle();
     await settle();
     expect(hints()).toContain('↵ search inside');

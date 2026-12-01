@@ -512,7 +512,20 @@ interface ElectronAPI {
       isMinimized?: boolean;
     }>
   >;
-  openPathCheck(path: string): Promise<{ takenByOther: boolean }>;
+  /** `focus: false` only asks (main does not bring the owner forward). */
+  openPathCheck(path: string, opts?: { focus?: boolean }): Promise<{ takenByOther: boolean }>;
+  /** Bring the window that owns `path` forward, or have it open a second
+   *  view of the document. `delivered: false` when no other window owns
+   *  it (or an older preload lacks the channel). */
+  actOnPathOwner?(path: string, action: 'focus' | 'second-view'): Promise<{ delivered: boolean }>;
+  /** A file path pasted into Search Everything → the file it names
+   *  (absolute, readable), or null. */
+  resolvePastedPath?(text: string): Promise<string | null>;
+  /** Another window's "already open" choice for `path`, which this
+   *  window has: show the document ('focus') or open a second view. */
+  onPathOwnerAct?(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void;
+  /** The OS asked to open `path`, which this window already has. */
+  onAlreadyOpenPrompt?(handler: (payload: { path: string }) => void): () => void;
   openPathRegister(
     path: string,
     opts?: { journaledBase?: DiskBase | null; inherit?: boolean },
@@ -1525,8 +1538,28 @@ export class ElectronHost implements Host {
    *  successful mount; `openPathRelease` drops the claim on
    *  unmount. Window-close auto-cleanup handles force-quits.
    *  See the IPC handlers in `apps/desktop/src/main.ts`. */
-  async openPathCheck(path: string): Promise<{ takenByOther: boolean }> {
-    return await api().openPathCheck(path);
+  async openPathCheck(path: string, opts?: { focus?: boolean }): Promise<{ takenByOther: boolean }> {
+    return opts ? await api().openPathCheck(path, opts) : await api().openPathCheck(path);
+  }
+
+  async actOnPathOwner(path: string, action: 'focus' | 'second-view'): Promise<{ delivered: boolean }> {
+    const fn = api().actOnPathOwner;
+    return typeof fn === 'function' ? await fn(path, action) : { delivered: false };
+  }
+
+  async resolvePastedPath(text: string): Promise<string | null> {
+    const fn = api().resolvePastedPath;
+    return typeof fn === 'function' ? await fn(text) : null;
+  }
+
+  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void {
+    const fn = api().onPathOwnerAct;
+    return typeof fn === 'function' ? fn(handler) : () => {};
+  }
+
+  onAlreadyOpenPrompt(handler: (payload: { path: string }) => void): () => void {
+    const fn = api().onAlreadyOpenPrompt;
+    return typeof fn === 'function' ? fn(handler) : () => {};
   }
 
   async openPathRegister(

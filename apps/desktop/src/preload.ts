@@ -637,10 +637,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
    *  (close, replace, Save-As to a different path). Main also
    *  cleans up claims automatically when a window closes, so
    *  missed releases don't permanently block re-opening. */
-  openPathCheck: (path: string) =>
-    ipcRenderer.invoke('host:open-path-check', path) as Promise<{
+  openPathCheck: (path: string, opts?: { focus?: boolean }) =>
+    ipcRenderer.invoke('host:open-path-check', path, opts) as Promise<{
       takenByOther: boolean;
     }>,
+  /** Act on the window that owns `path`: bring it forward, or have it
+   *  open a second view of the document. */
+  actOnPathOwner: (path: string, action: 'focus' | 'second-view') =>
+    ipcRenderer.invoke('host:act-on-path-owner', path, action) as Promise<{ delivered: boolean }>,
+  /** Another window's "already open" choice for `path`, which this
+   *  window has: show the document ('focus') or open a second view. */
+  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void {
+    const listener = (_evt: unknown, payload: { path: string; action: 'focus' | 'second-view' }): void => handler(payload);
+    ipcRenderer.on('host:path-owner-act', listener);
+    return () => ipcRenderer.removeListener('host:path-owner-act', listener);
+  },
+  /** The OS asked to open `path`, which this window already has: ask
+   *  "Go to it / Open a second view". */
+  onAlreadyOpenPrompt(handler: (payload: { path: string }) => void): () => void {
+    const listener = (_evt: unknown, payload: { path: string }): void => handler(payload);
+    ipcRenderer.on('host:already-open-prompt', listener);
+    return () => ipcRenderer.removeListener('host:already-open-prompt', listener);
+  },
+  /** A file path pasted into Search Everything → the file it names, or
+   *  null (see `host:resolve-pasted-path`). */
+  resolvePastedPath: (text: string) =>
+    ipcRenderer.invoke('host:resolve-pasted-path', text) as Promise<string | null>,
   /** Cloud-sync provider for a path (null = local folder). */
   cloudProvider: (path: string) =>
     ipcRenderer.invoke('host:cloud-provider', path) as Promise<

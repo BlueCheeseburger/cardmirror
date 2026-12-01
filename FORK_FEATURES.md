@@ -60,6 +60,10 @@ layout. In the original, all windows had to share one layout.
   **N hidden** chip next to the search icon brings them back.
 - **Opening a fourth document** while all three panes are full offers **New window**
   next to the pane picker.
+- **Opening a document that's already open** asks: **Go to it** (takes you to the
+  open copy, in this window or another) or **Open a second view** (the same
+  document shown twice, as **New Window** does: type in either and both change).
+  Always on; there is no setting for it.
 - **Name a window** (handy for telling windows apart): right-click the ribbon and
   choose to name it. The name replaces the file name in the title bar.
 

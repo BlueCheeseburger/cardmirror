@@ -1227,6 +1227,15 @@ you *browse* that whole source.
 Searching **version** (or "about this install") shows the running app
 version, and Enter jumps to the About this install section of Settings.
 
+**Paste a file path (fork, desktop).** Paste the path of a `.docx`, `.cmir`
+or `.cmir-journal` file into the bar and press **Enter**, and the file opens,
+just as picking it in file search does. The bar shows no hint or row for
+this. It takes a full path (`/Users/me/Dropbox/Neg/1NC.docx`,
+`C:\Users\me\Dropbox\Neg\1NC.docx`, `~/Dropbox/Neg/1NC.docx`) or a Dropbox
+path, the part after the Dropbox folder that **Copy Dropbox file path**
+gives (`/Neg/1NC.docx`), with or without `'` or `"` around it. When no
+such file can be found, a message says so and the bar stays open.
+
 Results show 50 at a time. When there are more, the last row says so —
 click **show more** (or just keep arrowing down past the end) to reveal
 the next fifty. When a result's name or folder path is too long to fit
@@ -1439,7 +1448,10 @@ available from **any window**.
     changes asks first.
   - A card from a file shows a link mark, says which header and file it
     comes from, shows the file's current content read-only, and has an
-    **Open file** button. Edit its content in the file.
+    **Open file** button. Edit its content in the file. **Unlink**
+    (after a confirmation) cuts it loose: the card keeps the content the
+    file has at that moment as its own, stops following the file, and is
+    edited here like any other card. The file is not changed.
   - **Active tags**, at the top, controls which quick cards appear in
     search results. It is the same setting, and the same picker, as
     pressing Tab on an empty search palette. (The **Filter** beside the
@@ -1636,8 +1648,21 @@ writing in another.
   you can undo. Single-pane New Window needs the desktop app; on the
   web, use the three-pane workspace.
 
-Opening the same file a second time still focuses the copy that is
-already open; New Window is how you get a second view on purpose.
+**Opening a file that is already open (Fork).** CardMirror asks what you
+want instead of opening a second copy:
+
+- **Go to it** (Enter) takes you to the open copy: its pane gets focus and
+  the document comes to the top of its stack, or its window comes forward.
+- **Open a second view** does what New Window does: in three-pane you pick
+  the pane; in single-pane it opens a window of its own. If the copy is in
+  another window, that window comes forward and opens the view there.
+- **Cancel** (Esc) does nothing.
+
+Picking several files at once asks about each one that is already open;
+a second view goes into the pane you chose for the batch. Clicking the
+document behind the Home screen in Recents just takes you back to it.
+**Open a second view** is greyed out for a document in a co-editing
+session, and in a single-pane window on the web.
 
 ### Moving content between panes
 
@@ -2594,9 +2619,12 @@ connected to its source. There are two flavors, and the difference is simple —
   Favorites are remembered per file on this computer; a document that hasn't
   been saved yet keeps them until it is closed.
 - **Insert Linked Copy from a File** — open the Search Everything palette, dive
-  into the source file (**Enter** or **Tab** on it), land on a heading — or on a
-  card's tag, to copy just that one card — and press **Enter**. (From the
-  ordinary palette, dive in with **Tab** and press **Mod-Enter** on the heading.) The source
+  into the source file (**Tab** on it), land on a heading — or on a card's tag,
+  to copy just that one card — and press **Mod-Enter**. Or run the *Insert
+  Linked Copy from a File* command: it opens the bar for this one job, listing
+  only files and folders (no commands, settings or quick cards), where **Enter**
+  on a file goes inside it and **Enter** on a heading inserts the linked copy.
+  Re-pick source and *Add Quick Card from File* use the same bar. The source
   can be a `.cmir` or a Word `.docx`; for a Word file CardMirror adds a small,
   invisible bookmark so it can find the section again (nothing else changes), and
   declines if it can't. *(Making and refreshing a copy from a file is
@@ -3011,7 +3039,7 @@ Keyboard shortcuts**. They appear only on Windows.
 
 ## 15. Voice control
 
-> **Experimental — and, as of 1.18.0, commands are still unreliable.** Dictation works
+> **Experimental — and, as of 1.18.2, commands are still unreliable.** Dictation works
 > well. The single-word commands do not yet: the recognizer decodes an open
 > vocabulary, so a one-word utterance often comes back as some other word
 > and nothing fires. Calibration helps only a little. A keyword-spotting pass
@@ -3147,7 +3175,7 @@ more documents gets the grouped workspace entry. On
 desktop you can also **drag a `.docx`, `.cmir`, or `.cmir-journal`** from your
 file manager onto any CardMirror window — the editor, the navigation pane, or the
 home screen — to open it, exactly like File → Open (including the unsaved-changes
-prompt, and focusing a copy that's already open). Other file types are ignored,
+prompt, and asking about a copy that's already open). Other file types are ignored,
 and dragging cards around inside the editor is unaffected.
 
 **Opening several files at once.** On the desktop app the Open dialog

@@ -108,10 +108,8 @@ import {
   modeSwitchDirtyMap,
   type ModeSwitchDoc,
 } from './mode-switch.js';
-import {
-  isFileOpenInAnotherWindow,
-  installWindowCoordination,
-} from './window-coordination.js';
+import { installWindowCoordination } from './window-coordination.js';
+import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { resolveMobileLayout } from './mobile-layout.js';
 import { mobilePlugin, setMobileShellActive } from './mobile-plugin.js';
 import { installCardCutterGate, cardCutterActive } from './card-cutter-gate.js';
@@ -817,7 +815,6 @@ export function runAddQuickCardFromFile(): void {
     openFilePath: openFileByPath,
     docPath: view ? getViewDocPath(view) : null,
     // Start in file search: the first thing to pick is the file.
-    initialQuery: 'f ',
     pickHeader: (pick) => void finishAddQuickCardFromFile(pick),
   });
   showToast('Pick a file (Tab or Enter opens it), then the header to make a quick card from.');
@@ -1355,6 +1352,8 @@ let multiDocSendToRecipient: (() => void) | null = null;
 let multiDocGetFocusedFilename: (() => string | null) | null = null;
 let multiDocGetFocusedHost: (() => DocumentHost | null) | null = null;
 let multiDocNewView: (() => Promise<void>) | null = null;
+let multiDocActOnOpenPath: ((path: string, action: 'focus' | 'second-view') => Promise<boolean>) | null = null;
+let multiDocPromptAlreadyOpenAtPath: ((path: string) => Promise<boolean>) | null = null;
 let multiDocFocusedHasLinkedViews: (() => boolean) | null = null;
 let multiDocSetFocusedFilename: ((name: string) => void) | null = null;
 /** All-slots filename accessor. Used by `updateWindowTitle` so the
@@ -1504,6 +1503,10 @@ export function enableMultiDocMode(opts: {
   toggleAutosave?: () => void;
   /** New Window: open another view of the focused pane's document. */
   newView?: () => Promise<void>;
+  /** Another window's "already open" choice for a file open here. */
+  actOnOpenPath?: (path: string, action: 'focus' | 'second-view') => Promise<boolean>;
+  /** The OS asked to open a file this window has: ask about it here. */
+  promptAlreadyOpenAtPath?: (path: string) => Promise<boolean>;
   focusedHasLinkedViews?: () => boolean;
   /** Views of the document with `uid`, when it has more than one. */
   speechViewsFor?: (uid: string) => Array<{ label: string; isSpeechView: boolean; select: () => void }> | null;
@@ -1605,6 +1608,8 @@ export function enableMultiDocMode(opts: {
   multiDocToggleReaderView = opts.toggleReaderView ?? null;
   multiDocToggleAutosave = opts.toggleAutosave ?? null;
   multiDocNewView = opts.newView ?? null;
+  multiDocActOnOpenPath = opts.actOnOpenPath ?? null;
+  multiDocPromptAlreadyOpenAtPath = opts.promptAlreadyOpenAtPath ?? null;
   multiDocFocusedHasLinkedViews = opts.focusedHasLinkedViews ?? null;
   setSpeechDocViewsResolver(opts.speechViewsFor ?? null);
   multiDocZoomBy = opts.zoomFocusedBy ?? null;
@@ -8082,10 +8087,7 @@ async function routeOpenedFilesToSlot(opened: OpenedFile[]): Promise<void> {
       showToast(`"${file.name}" is corrupt or could not be read.`);
       continue;
     }
-    if (src.handle != null && (await isFileOpenInAnotherWindow(src.handle))) {
-      showToast(`"${src.name}" is already open in another window.`);
-      continue;
-    }
+    if (await resolveOpenElsewhere(src.handle, src.name)) continue;
     files.push({ name: src.name, bytes: src.bytes, handle: src.handle });
   }
   if (files.length === 0) return;
@@ -8112,16 +8114,15 @@ async function routeOpenedFile(opened: OpenedFile): Promise<void> {
     return;
   }
   // Cross-window duplicate-open guard: if any other window already has this
-  // file open, refuse (Electron focuses that window; web just toasts). Runs
+  // file open, ask "Go to it / Open a second view" (Electron; main then
+  // brings that window forward or has it open the view) or refuse with a
+  // toast (web). Runs
   // BEFORE the multi-doc / spawn-window / mount branches so the same check
   // applies whether this window is single-doc or multi-pane and whether we're
   // about to mount here or spawn a fresh window. Handle-keyed — never-saved
   // docs (handle == null, incl. a recovered journal) have no identity yet so
   // they're not deduped.
-  if (src.handle != null && (await isFileOpenInAnotherWindow(src.handle))) {
-    showToast(`"${src.name}" is already open in another window.`);
-    return;
-  }
+  if (await resolveOpenElsewhere(src.handle, src.name)) return;
   if (await openInNewWindowWhileTakenOver([src])) return;
   if (multiDocActive && multiDocOnFileOpen) {
     // Multi-pane shell runs its own within-window duplicate-open
@@ -8145,9 +8146,9 @@ async function routeOpenedFile(opened: OpenedFile): Promise<void> {
     return;
   }
   // Single-doc within-window duplicate-open guard: if the file is
-  // already the current doc, refuse and toast.
+  // already the current doc, ask "Go to it / Open a second view".
   if (src.handle != null && (await isSameOpenHandle(singleDocHost.handle, src.handle))) {
-    showToast(`"${src.name}" is already open.`);
+    await resolveSingleDocDuplicate(src.name);
     return;
   }
   const format = src.format;
@@ -8692,10 +8693,7 @@ async function pickAndLoadInPlace(): Promise<boolean> {
     void alertDialog('That .cmir-journal file is corrupt or could not be read.');
     return false;
   }
-  if (src.handle != null && (await isFileOpenInAnotherWindow(src.handle))) {
-    showToast(`"${src.name}" is already open in another window.`);
-    return false;
-  }
+  if (await resolveOpenElsewhere(src.handle, src.name)) return false;
   try {
     await loadFileInPlace({
       filename: src.name,
@@ -8869,6 +8867,59 @@ getElectronHost()?.onFocusAnchor(({ descriptor }) => {
   requestAnimationFrame(() =>
     focusDescriptorInActiveView(descriptor, singleDocHost.filename || 'document'),
   );
+});
+
+/** Why this single-pane window can't open a second view of its document
+ *  right now, or null when it can. */
+function singleDocSecondViewBlocker(): string | null {
+  if (!getElectronHost() || !docHostAvailable()) {
+    return 'A second view in its own window needs the desktop app. On the web, use the three-pane workspace.';
+  }
+  if (collabPluginSourceFor(singleDocHost.uid) != null) return SECOND_VIEW_COLLAB_REASON;
+  return null;
+}
+
+/** The "already open" question for this single-pane window's own
+ *  document: Go to it puts the caret back in it; Open a second view
+ *  opens a linked window (New Window). */
+async function resolveSingleDocDuplicate(name: string): Promise<void> {
+  const choice = await askAlreadyOpen({ name, secondViewUnavailable: singleDocSecondViewBlocker() });
+  if (choice === 'second-view') await runNewWindowSingleDoc();
+  else if (choice === 'go') view?.focus();
+}
+
+/** Whether `path` is this single-pane window's document. */
+async function singleDocHasPath(path: string): Promise<boolean> {
+  return singleDocHost.handle != null && (await isSameOpenHandle(singleDocHost.handle, path));
+}
+
+// Cross-window "already open" (every window, like the anchor listener):
+// main sends these to the window that owns the file.
+//   - another window's choice: show the document, or open a second view
+//   - the OS opened a file this window has: ask about it here
+getElectronHost()?.onPathOwnerAct(({ path, action }) => {
+  void (async () => {
+    if (multiDocActive) {
+      await multiDocActOnOpenPath?.(path, action);
+      return;
+    }
+    if (!(await singleDocHasPath(path))) return;
+    homeScreen.hide();
+    if (action === 'second-view') await runNewWindowSingleDoc();
+    else view?.focus();
+  })();
+});
+getElectronHost()?.onAlreadyOpenPrompt(({ path }) => {
+  void (async () => {
+    if (multiDocActive) {
+      await multiDocPromptAlreadyOpenAtPath?.(path);
+      return;
+    }
+    if (await singleDocHasPath(path)) {
+      homeScreen.hide();
+      await resolveSingleDocDuplicate(singleDocHost.filename ?? path.replace(/^.*[\\/]/, ''));
+    }
+  })();
 });
 
 /** Subscribe to main's `host:external-open` forward (an OS "Open
@@ -9284,9 +9335,7 @@ async function openRecentInPlace(recent: RecentFile): Promise<void> {
       }),
     };
   }
-  const { takenByOther } = await electron.openPathCheck(file.handle);
-  if (takenByOther) {
-    showToast(`"${file.name}" is already open in another window.`);
+  if (await resolveOpenElsewhere(file.handle, file.name)) {
     homeScreen.hide();
     return;
   }
@@ -9315,7 +9364,10 @@ async function openRecentInPlace(recent: RecentFile): Promise<void> {
     // home screen would mint a duplicate window.) Hiding home lands the
     // user on the doc they asked for.
     if (singleDocHost.handle != null && (await isSameOpenHandle(singleDocHost.handle, file.handle))) {
-      homeScreen.hide();
+      // From Recents on the Home screen: going back to the document is
+      // the whole answer. From File → Open Recent (no Home screen up), ask.
+      if (homeScreen.isVisible()) homeScreen.hide();
+      else await resolveSingleDocDuplicate(file.name);
       return;
     }
     homeScreen.hide();
@@ -13072,6 +13124,12 @@ async function journalAllForModeSwitch(): Promise<ModeSwitchDoc[]> {
   if (multiDocActive && multiDocJournalAll) {
     return await multiDocJournalAll();
   }
+  // One of several windows of a document whose file work another window
+  // does (New Window): that window keeps the document. Journaling it here
+  // too reopened it in this window's new layout as its own unlinked copy.
+  // (Upstream 1.18.1. The fork's switch leaves other windows open, so the
+  // owning window is still there and still has the document.)
+  if (fileWorkIsElsewhere()) return [];
   // Untouched onboarding starter — nothing real is open in this
   // window. Journaling it would reopen a redundant Untitled doc
   // in the new layout.
