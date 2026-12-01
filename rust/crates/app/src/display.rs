@@ -286,6 +286,8 @@ impl Display {
         }
         if let Some(hp) = m.size {
             pt = hp as f32 / 2.0;
+        } else if m.pilcrow {
+            pt = 6.0;
         }
         let mut valign = Align::BOTTOM;
         if m.superscript || m.subscript {

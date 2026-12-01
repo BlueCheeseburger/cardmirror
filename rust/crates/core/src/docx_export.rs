@@ -590,6 +590,9 @@ pub fn rpr_xml(m: &Marks) -> String {
     }
     if let Some(hp) = m.size {
         p.push_str(&format!("<w:sz w:val=\"{hp}\"/><w:szCs w:val=\"{hp}\"/>"));
+    } else if m.pilcrow {
+        // Verbatim's 6 pt pilcrow.
+        p.push_str("<w:sz w:val=\"12\"/><w:szCs w:val=\"12\"/>");
     }
     if m.evidence == Some(Evidence::Underline) || m.underline_direct {
         p.push_str("<w:u w:val=\"single\"/>");

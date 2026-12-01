@@ -75,6 +75,12 @@ pub struct Settings {
     pub autosave_default: bool,
     /// Shrink leaves omission notes and integrity markers full size.
     pub shrink_unprotected: bool,
+    /// F3 merges paragraphs (instead of only cleaning whitespace).
+    pub integrity_off: bool,
+    /// When F3 merges, it joins with spaces instead of pilcrows.
+    pub no_pilcrows: bool,
+    /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
+    pub warning_delim: String,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
     /// Collaboration relay (Settings → Collaboration).
@@ -1751,9 +1757,22 @@ impl App {
             if b(ui, "Clear", "F12 (Shift+F12 also strips highlighting)") {
                 e.clear_formatting(self.settings.strip_highlight_on_clear);
             }
-            if b(ui, "Condense", "F3: join paragraphs") {
-                e.condense();
+            if b(ui, "Condense", "F3: clean up whitespace (merges paragraphs when paragraph integrity is off). Alt+F3 merge with spaces, Ctrl+Alt+F3 with pilcrows, Ctrl+Alt+Shift+F3 uncondense, Shift+F3 case") {
+                if let Some(m) = e.condense() {
+                    self.say(m, ctx);
+                }
             }
+            let e = &mut self.tabs[self.active].editor;
+            let integ = !self.settings.integrity_off;
+            if ui.selectable_label(integ, "¶ Integrity").on_hover_text("Paragraph integrity: F3 keeps paragraphs separate").clicked() {
+                self.settings.integrity_off = integ;
+            }
+            if b(ui, "Condense w/ warning", "Merge the selected body paragraphs between PARAGRAPH INTEGRITY PAUSES / RESUMES lines") {
+                if let Some(m) = e.condense_cmd(crate::editor::CondenseMode::Warning) {
+                    self.say(m, ctx);
+                }
+            }
+            let e = &mut self.tabs[self.active].editor;
             let normal = self.settings.display.body_pt;
             let protect = !self.settings.shrink_unprotected;
             let mut shrink_msg = None;
@@ -2146,6 +2165,23 @@ impl App {
             ui.separator();
             ui.heading("Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
+            let mut integ = !self.settings.integrity_off;
+            if ui.checkbox(&mut integ, "Paragraph integrity: F3 only cleans up whitespace").changed() {
+                self.settings.integrity_off = !integ;
+            }
+            let mut pil = !self.settings.no_pilcrows;
+            if ui.checkbox(&mut pil, "When F3 merges, mark old breaks with 6 pt pilcrows").changed() {
+                self.settings.no_pilcrows = !pil;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Condense with warning markers");
+                for d in ["[", "[[", "<", "<<", "{", "{{"] {
+                    let cur = if self.settings.warning_delim.is_empty() { "[" } else { self.settings.warning_delim.as_str() };
+                    if ui.selectable_label(cur == d, d).clicked() {
+                        self.settings.warning_delim = d.into();
+                    }
+                }
+            });
             let mut protect = !self.settings.shrink_unprotected;
             if ui.checkbox(&mut protect, "Shrink leaves omission notes ([Table Omitted] …) full size").changed() {
                 self.settings.shrink_unprotected = !protect;
@@ -2304,6 +2340,27 @@ impl App {
             self.sync_slots();
         }
         self.background_saves(ctx);
+        let (open, close) = match self.settings.warning_delim.as_str() {
+            "[[" => ("[[", "]]"),
+            "<" => ("<", ">"),
+            "<<" => ("<<", ">>"),
+            "{" => ("{", "}"),
+            "{{" => ("{{", "}}"),
+            _ => ("[", "]"),
+        };
+        let mut msg = None;
+        for t in &mut self.tabs {
+            t.editor.paragraph_integrity = !self.settings.integrity_off;
+            t.editor.use_pilcrows = !self.settings.no_pilcrows;
+            t.editor.warning_open = open.into();
+            t.editor.warning_close = close.into();
+            if let Some(m) = t.editor.last_message.take() {
+                msg = Some(m);
+            }
+        }
+        if let Some(m) = msg {
+            self.say(m, ctx);
+        }
         self.collab_sync(ctx);
         self.recovery_dialog(ctx);
         let title = format!("{} — CardMirror", self.tabs[self.active].label());

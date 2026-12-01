@@ -299,6 +299,7 @@ fn read_marks(v: &[InMark]) -> Marks {
             "strikethrough" => m.strike = true,
             "superscript" => m.superscript = true,
             "subscript" => m.subscript = true,
+            "pilcrow_marker" => m.pilcrow = true,
             "highlight" => m.highlight = Some(color().unwrap_or_else(|| "yellow".into())),
             "shading" => m.shading = Some(color().unwrap_or_else(|| "D2D2D2".into())),
             "font_color" => m.color = color(),
@@ -805,6 +806,9 @@ fn out_marks<'a>(m: &'a Marks) -> Vec<OutMark<'a>> {
     }
     if m.subscript {
         push("subscript", None);
+    }
+    if m.pilcrow {
+        push("pilcrow_marker", None);
     }
     if let Some(h) = &m.link {
         push("link", Some(MarkAttrs::Href { href: h }));

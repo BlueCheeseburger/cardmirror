@@ -168,6 +168,9 @@ pub struct Marks {
     pub link: Option<String>,
     /// Comment threads covering this text (thread ids, sorted).
     pub comments: Vec<String>,
+    /// The 6 pt `¶` Condense leaves at an old paragraph break
+    /// (`pilcrow_marker`, non-inclusive).
+    pub pilcrow: bool,
 }
 
 impl Marks {
@@ -181,6 +184,7 @@ impl Marks {
         let mut m = self.clone();
         m.link = None;
         m.comments.clear();
+        m.pilcrow = false;
         m
     }
 

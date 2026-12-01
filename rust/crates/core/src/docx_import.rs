@@ -639,6 +639,13 @@ fn parse_run(r: Node, ctx: &mut Ctx, inherited: &Marks, out: &mut Vec<Run>) {
         }
     }
     flush(&mut text, out, &marks);
+    // A 6 pt run of only pilcrows is Condense's break marker.
+    if let Some(last) = out.last_mut() {
+        if last.marks.size == Some(12) && !last.text.is_empty() && last.text.chars().all(|c| c == '\u{b6}') && last.image.is_none() && last.note.is_none() {
+            last.marks.size = None;
+            last.marks.pilcrow = true;
+        }
+    }
 }
 
 /// An inline picture from `<w:drawing>` (DrawingML) or `<w:pict>` (VML).

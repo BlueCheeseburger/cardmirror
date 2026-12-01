@@ -17,6 +17,16 @@ use eframe::egui::{
 use crate::display::Display;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CondenseMode {
+    Default,
+    Spaces,
+    Pilcrows,
+    Uncondense,
+    ToggleCase,
+    Warning,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShrinkMode {
     Cycle,
     Smart,
@@ -122,6 +132,13 @@ pub struct Editor {
     pub request_focus: bool,
     pub show_comments: bool,
     last_paste_event: f64,
+    /// Condense settings, set by the app.
+    pub paragraph_integrity: bool,
+    pub use_pilcrows: bool,
+    pub warning_open: String,
+    pub warning_close: String,
+    /// A notice from a key command for the status bar.
+    pub last_message: Option<&'static str>,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -172,6 +189,11 @@ impl Editor {
             request_focus: true,
             show_comments: true,
             last_paste_event: -10.0,
+            paragraph_integrity: true,
+            use_pilcrows: true,
+            warning_open: "[".into(),
+            warning_close: "]".into(),
+            last_message: None,
             zone_status: Default::default(),
             zone_action: None,
             changes: 0,
@@ -512,59 +534,48 @@ impl Editor {
         self.doc.set_kind(a, b, if all { Kind::Normal } else { kind });
     }
 
-    /// F3 condense: join the selected paragraphs (or the current card's
-    /// body) into one paragraph.
-    pub fn condense(&mut self) {
+    /// The F3 family. Returns a message when nothing happened.
+    pub fn condense_cmd(&mut self, mode: CondenseMode) -> Option<&'static str> {
         if self.locked() {
-            return;
+            return None;
         }
-        let (a, b) = if self.sel.from().para != self.sel.to().para {
-            (self.sel.from().para, self.sel.to().para)
-        } else {
-            // Whole card body around the cursor.
-            let h = self.sel.head.para;
-            let mut start = h;
-            while start > 0 && self.doc.paras[start].kind == Kind::Normal {
-                start -= 1;
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let mut d = self.doc.clone();
+        let changed = match mode {
+            CondenseMode::Default => {
+                if self.paragraph_integrity {
+                    d.condense_clean(a, b)
+                } else {
+                    d.condense_merge(a, b, self.use_pilcrows)
+                }
             }
-            if self.doc.paras[start].kind != Kind::Normal {
-                start += 1;
-            }
-            // Skip the cite paragraph.
-            while start < self.doc.paras.len() && self.doc.paras[start].has_cite() {
-                start += 1;
-            }
-            let mut end = start;
-            while end + 1 < self.doc.paras.len() && self.doc.paras[end + 1].kind == Kind::Normal {
-                end += 1;
-            }
-            if start >= self.doc.paras.len() || start > end {
-                return;
-            }
-            (start, end)
+            CondenseMode::Spaces => d.condense_merge(a, b, false),
+            CondenseMode::Pilcrows => d.condense_merge(a, b, true),
+            CondenseMode::Uncondense => d.uncondense(a, b),
+            CondenseMode::ToggleCase => d.toggle_case(a, b),
+            CondenseMode::Warning => match d.condense_with_warning(a, b, &self.warning_open, &self.warning_close) {
+                Ok(_) => true,
+                Err(e) => return Some(e),
+            },
         };
-        if a >= b {
-            return;
+        if !changed {
+            return Some(match mode {
+                CondenseMode::ToggleCase => "Select some text to change its case",
+                CondenseMode::Uncondense => "No pilcrows to split at here",
+                _ => "Put the cursor in a card, or select paragraphs, to condense",
+            });
         }
         self.checkpoint(EditKind::Other);
-        let mut i = a;
-        let mut last = b;
-        while i < last {
-            if self.doc.paras[i].kind == Kind::Raw || self.doc.paras[i + 1].kind == Kind::Raw {
-                i += 1;
-                continue;
-            }
-            let len = self.doc.paras[i].len();
-            let marks = self.doc.paras[i].marks_at(len);
-            let needs_space = !self.doc.paras[i].text().ends_with(' ') && !self.doc.paras[i + 1].is_empty();
-            self.doc.delete(Pos::new(i, len), Pos::new(i + 1, 0));
-            if needs_space {
-                self.doc.insert_text(Pos::new(i, len), " ", &Marks { highlight: None, ..marks });
-            }
-            last -= 1;
-        }
-        self.sel = Selection::caret(Pos::new(a, 0));
+        self.doc = d;
+        let keep = self.doc.clamp(self.sel.head);
+        self.sel = if mode == CondenseMode::ToggleCase { Selection { anchor: self.doc.clamp(a), head: self.doc.clamp(b) } } else { Selection::caret(keep) };
         self.moved();
+        None
+    }
+
+    /// F3 as the ribbon's Condense button runs it.
+    pub fn condense(&mut self) -> Option<&'static str> {
+        self.condense_cmd(CondenseMode::Default)
     }
 
     pub fn indent(&mut self, out: bool) {
@@ -1655,7 +1666,16 @@ impl Editor {
             }
             Key::I if m.command => self.toggle_mark(|m| m.italic, |m, on| m.italic = on),
             Key::U if m.command => self.toggle_evidence(Evidence::Underline),
-            Key::F3 => self.condense(),
+            Key::F3 => {
+                let mode = match (m.command, m.alt, m.shift) {
+                    (true, true, true) => CondenseMode::Uncondense,
+                    (true, true, false) => CondenseMode::Pilcrows,
+                    (false, true, false) => CondenseMode::Spaces,
+                    (false, false, true) => CondenseMode::ToggleCase,
+                    _ => CondenseMode::Default,
+                };
+                self.last_message = self.condense_cmd(mode);
+            }
             Key::F4 => self.set_kind(Kind::Pocket),
             Key::F5 => self.set_kind(Kind::Hat),
             Key::F6 => self.set_kind(Kind::Block),

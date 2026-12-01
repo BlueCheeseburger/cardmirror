@@ -2,6 +2,7 @@
 //! `.docx` / `.cmir` file formats. No UI code lives here.
 
 pub mod collab;
+pub mod condense;
 pub mod docx_export;
 pub mod docx_import;
 pub mod edit;
