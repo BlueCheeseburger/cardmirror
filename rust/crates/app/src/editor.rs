@@ -114,6 +114,7 @@ pub struct Editor {
     viewport_h: f32,
     pub request_focus: bool,
     pub show_comments: bool,
+    last_paste_event: f64,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -163,6 +164,7 @@ impl Editor {
             viewport_h: 600.0,
             request_focus: true,
             show_comments: true,
+            last_paste_event: -10.0,
             zone_status: Default::default(),
             zone_action: None,
             changes: 0,
@@ -367,8 +369,28 @@ impl Editor {
                 self.sel = Selection::caret(end);
                 self.moved();
             }
-            None => self.paste_plain(text),
+            None => {
+                // From another app: its HTML, if it offers some (Word, web
+                // pages), keeps formatting and debate structure.
+                let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty());
+                match html.map(|h| cardmirror_core::html_paste::convert(&h)).filter(|p| !p.is_empty()) {
+                    Some(paras) => self.paste_paras(&paras),
+                    None => self.paste_plain(text),
+                }
+            }
         }
+    }
+
+    /// Paste converted paragraphs (smart paste from Word or the web).
+    pub fn paste_paras(&mut self, paras: &[Para]) {
+        if self.locked() || paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let end = self.doc.insert_slice(at, paras);
+        self.sel = Selection::caret(end);
+        self.moved();
     }
 
     /// Paste as plain text in the surrounding formatting (F2).
@@ -1478,6 +1500,19 @@ impl Editor {
 
     fn handle_keys(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
         let events = ui.input(|i| i.events.clone());
+        // egui-winit swallows Ctrl+V and only reports a Paste event when the
+        // clipboard has plain text. For an HTML-only clipboard, the key's
+        // release (which still arrives) with no Paste just before it means
+        // "paste the HTML".
+        let now = ui.input(|i| i.time);
+        if events.iter().any(|e| matches!(e, Event::Paste(_))) {
+            self.last_paste_event = now;
+        }
+        let v_released = events.iter().any(|e| matches!(e, Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command && !modifiers.shift));
+        if v_released && now - self.last_paste_event > 1.0 {
+            let rich = clipboard.clone();
+            self.paste("", Some(&rich));
+        }
         for ev in events {
             match ev {
                 Event::Text(t) => {
@@ -1941,4 +1976,34 @@ mod reader_tests {
 
 fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+    use cardmirror_core::{Kind, Para};
+
+    /// The X clipboard's text/html reaches the paste code (run with
+    /// CM_X11_CLIP=1 while `xclip -t text/html` serves a Word sample).
+    #[test]
+    fn reads_html_from_the_system_clipboard() {
+        if std::env::var("CM_X11_CLIP").is_err() {
+            return;
+        }
+        let html = arboard::Clipboard::new().unwrap().get().html().unwrap();
+        let paras = cardmirror_core::html_paste::convert(&html);
+        assert_eq!(paras.first().map(|p| p.kind), Some(Kind::Tag), "{html}");
+    }
+
+    #[test]
+    fn smart_paste_inserts_converted_paragraphs() {
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, "")]), egui::Id::new("t"));
+        let html = r#"<meta content="Microsoft Word"><body><h4>Tag</h4><p><span class=x style="font-weight:bold;font-size:13pt">Cite 24</span> quals</p><p>body</p></body>"#;
+        e.paste_paras(&cardmirror_core::html_paste::convert(html));
+        let kinds: Vec<Kind> = e.doc.paras.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, vec![Kind::Tag, Kind::Normal, Kind::Normal]);
+        assert!(e.doc.paras[1].has_cite());
+        e.undo();
+        assert_eq!(e.doc.plain_text(), "");
+    }
 }

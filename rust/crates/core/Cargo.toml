@@ -13,6 +13,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 base64 = "0.22"
 loro = "1.19"
+scraper = "0.20"
+ego-tree = "0.6"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
