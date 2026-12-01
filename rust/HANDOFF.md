@@ -108,7 +108,54 @@ temporary tsx scripts, and in the GUI. Leftovers: timer beeps and keyboard
 transport, the Save As dialog's preset choices (group 3), printing without
 the browser.
 
-**Next: group 3** (below), starting with stylepox cleaning.
+## Current work: group 3 — files (just started, nothing written yet)
+
+**State at handoff:** everything is committed and pushed
+(`0eceeb8`, Print); Rust CI was green for it. No uncommitted work.
+
+**Stylepox cleaning (first item).** Findings from reading the TS, so you
+don't have to re-derive them:
+- UI: `src/editor/clean-ui.ts` (815 lines; the Home screen's **Clean**:
+  file or folder, recursive, destination or beside the original,
+  `cleaned_` prefix toggle, overwrite-in-place needs typing
+  "I accept the risk", progress bar, **Protected styles** gear: names,
+  case-insensitive, or picked from an uploaded template's styles).
+  MANUAL.md §16 "Cleaning .docx styles ("stylepox")" describes it.
+- Engine: `src/ooxml/style-clean/` (1,437 lines): `style-cleaner.ts`
+  (`cleanDocumentBytes`: normalizeRequiredStyleNames → inject canonical
+  styles if Style13ptBold / StyleUnderline / Emphasis are missing →
+  `remapLegacyStyles` (legacy-remap.ts; mixedMode = required styles were
+  present) → protected closure (basedOn + link) → normalizeStyleDefinitions
+  → attemptTextConversion: heading detection by outline level + bold/size,
+  Analytic by style name, removal of unmapped character styles, the
+  run-level pass (Title → Underline, borders → Emphasis, cite rules after a
+  heading, bold+underline → Emphasis if the section has underline, etc.),
+  sweeps (highlighted plain → Underline, ≤7pt size cleared on styled runs),
+  clear font names and paragraph spacing/ind/jc, unwrap hyperlinks →
+  processDocumentStyles (keep only `COMBINED_STYLE_MAP` + protected) →
+  `fixDanglingStyleRefs`), `ooxml-doc.ts` (a python-docx-like shim over the
+  XML DOM: Paragraph / Run / styles with realBold / realUnderline /
+  clearFormatting modes 'always' | 'conditional' | 'skip'),
+  `template-styles.ts` (`COMBINED_STYLE_MAP`), `style-fixup.ts`.
+- It edits raw OOXML and writes it back, so the Rust port needs a mutable
+  XML tree. roxmltree (in use) is read-only; add a writable one
+  (`xmltree` or quick-xml events) in core, e.g. `core/src/style_clean/`.
+  Port it as a faithful line-by-line translation of those files, then
+  differential-test: run TS `cleanDocumentBytes` and the Rust port on the
+  same .docx files (make fixtures with Word-ish junk styles, legacy
+  `Tags`/`Cards`/`Cites`/`Block Headings`, `!!` names, direct bold /
+  underline / highlight) and compare the resulting document.xml paragraphs
+  (style ids + text) and styles.xml style ids.
+- App side: Rust has no Home screen; put **Clean .docx files…** in the File
+  menu with the same options window.
+
+Then the rest of group 3, in order: compare/merge (MANUAL §16 "Comparing
+two documents"), version history (§16), damaged / encrypted .docx (§16
+"Damaged files", "Password-protected Word files"), the Save As dialog
+redesign (§16 "Save As": the As-Is / Send / Read / Marked / Starred /
+Custom choices — the transforms already exist in `core/src/export.rs`,
+saved-folders list, format), disk-change detection (§16 "Saving"), Search
+Everything (§5).
 
 ## After group 1 (agreed order)
 
@@ -131,3 +178,25 @@ the browser.
   `retry-no-runner.yml` only covers CI/Release and only works from `main`).
 - Commit messages: end with the Co-Authored-By line; never add a
   `Claude-Session:` line (CLAUDE.md overrides the harness attribution).
+- Ctrl+Alt+M changed from New comment to Save Marked Cards (desktop app's
+  binding); told the user.
+- Not verified in the GUI: Auto-Scroll page turns in the Reading view.
+- Each feature's docs go in `rust/README.md` (What works / Not ported yet),
+  the one Rust bullet under `## Unreleased` in `CHANGELOG.md`, and a bullet
+  in the `### Native Rust rewrite` section of `DETAILED_CHANGELOG.md`
+  (rationale, how it was checked, what wasn't); keep the test counts in its
+  **Verified:** line and in this file current.
+
+## Session tips
+
+- Container setup if missing: `apt-get install -y libxkbcommon-x11-0 xdotool`
+  (GUI), `npm ci --ignore-scripts && npx --no-install patch-package` (TS
+  differential scripts). A tsx script that imports `src/editor/*` needs a
+  `globalThis.localStorage` stub and must end with `process.exit()` or it
+  hangs. Delete temp `cm-*-tmp.ts` files afterwards.
+- Glyphs like ▾ ⇱ ↑ ✓ draw as boxes in common UI fonts; use ⏷ ✔ (egui's
+  icon font) or words.
+- Key shortcuts: egui's `consume_shortcut` matches logically, so check
+  Ctrl+Alt+X before Ctrl+X. Read modifiers from the key event itself (a quick
+  chord can be released before the frame handles it).
+- The Settings window scrolls (`vscroll`); new sections go in it.
