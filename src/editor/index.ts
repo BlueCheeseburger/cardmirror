@@ -815,7 +815,6 @@ export function runAddQuickCardFromFile(): void {
     openFilePath: openFileByPath,
     docPath: view ? getViewDocPath(view) : null,
     // Start in file search: the first thing to pick is the file.
-    initialQuery: 'f ',
     pickHeader: (pick) => void finishAddQuickCardFromFile(pick),
   });
   showToast('Pick a file (Tab or Enter opens it), then the header to make a quick card from.');
@@ -13125,6 +13124,12 @@ async function journalAllForModeSwitch(): Promise<ModeSwitchDoc[]> {
   if (multiDocActive && multiDocJournalAll) {
     return await multiDocJournalAll();
   }
+  // One of several windows of a document whose file work another window
+  // does (New Window): that window keeps the document. Journaling it here
+  // too reopened it in this window's new layout as its own unlinked copy.
+  // (Upstream 1.18.1. The fork's switch leaves other windows open, so the
+  // owning window is still there and still has the document.)
+  if (fileWorkIsElsewhere()) return [];
   // Untouched onboarding starter — nothing real is open in this
   // window. Journaling it would reopen a redundant Untitled doc
   // in the new layout.

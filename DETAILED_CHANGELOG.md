@@ -10,7 +10,16 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
-## Unreleased
+## 1.18.2-bcb.1 — 2026-12-01
+
+### Upstream 1.18.1 and 1.18.2 sync
+
+Upstream's own notes: [§ 1.18.2](#1182--2026-11-30) and [§ 1.18.1](#1181--2026-11-30) below. Six conflicting files:
+
+- **Mode switch (1.18.1).** Upstream's fix journals a document open in several windows (New Window) once: the window doing the file work journals it as `journalAndCloseOtherWindows` closes it, and the switching window skips it (`modeSwitchDocJournaledElsewhere`). This fork's switch is per window and closes no other window, so the fork's side is kept and only the guard is taken: `journalAllForModeSwitch` returns nothing when `fileWorkIsElsewhere()`. The document then stays in the window that owns it, still linked to its other views, instead of reopening as an unlinked copy in the switched window. Not taken: the flag, which only matters when the owning window closes during the switch. Not verified in the desktop app. Still open (fork-only, since 1.18.0-bcb.1): switching the OWNING window while other views exist reopens it there while the views carry on, i.e. two copies; not addressed here.
+- **Pick-a-file bar (1.18.2).** Upstream's `pickFileOnly` / `prefixOf` taken. Kept from the fork: the evidence (`e`) and Logos handling in `runSearch`, a card hit (tagline) going inside its file like a file does, and the Logos preview hint; the fork's own `parsePrefix(this.input.value)` calls (author and tagline refresh, the prefix-hint check) now use `prefixOf` so they agree with the search in pick mode. The fork's pasted-path Enter is skipped in pick mode. `tests/editor/quick-card-search-transclude-enter.test.ts` now types `cap` instead of `f cap` (no prefixes in pick mode); upstream's `palette-pick-file.test.ts` drops `paneEl`, which the fork's centered bar removed.
+- **MANUAL.md**: upstream's Insert Linked Copy wording, with the fork's Tab-to-dive.
+- **Versions**: 1.18.2-bcb.1 (this is also the release).
 
 ### Search Everything: paste a file path, press Enter, it opens
 
@@ -3681,6 +3690,50 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.18.2 — 2026-11-30
+
+### Added: Unlink for file-linked quick cards
+
+- `quick-cards-manage-ui.ts` `unlinkCard`: resolves the card first
+  (`currentQuickCardContent`, so the copy kept is the file's current
+  section, or the stored copy with the reason when the file or header is
+  missing), confirms, then upserts the card without `link`. Valid
+  unsaved name / tags / note drafts are carried. A `.docx` bookmark
+  written at link time is left in the file.
+
+### Changed: pick-a-file mode in the search palette
+
+- `pickFileOnly` (= `transcludeMode || pickHeader`) in
+  `quick-card-search-ui.ts`. `prefixOf` replaces `parsePrefix` at the
+  three call sites and returns the `f` source for the whole input, so
+  only the file source (and `/`, `/c` browsing) runs. Enter or click on
+  a file calls `enterInFile`; Tab does not open the tag filter; the
+  placeholder and hint strip are specific to the mode. Add Quick Card
+  from File no longer seeds `f `.
+
+### Fixed: dialogs under the Manage Quick Cards window
+
+- `.pmd-qc-add-overlay` raised to z-index 1350 (manager 1200, palette
+  1300, route dialogs 1400). The `.docx` bookmark consent uses
+  `confirmDialog` (route overlay, overlay stack) in place of
+  `showConfirm` (backdrop at 1000).
+
+## 1.18.1 — 2026-11-30
+
+### Fixed: layout switch journaled a multi-window document once per window
+
+- In single-pane, every window of a document opened with New Window
+  ran `journalAllForModeSwitch` and wrote a journal under its own uid,
+  so the post-reload recovery reopened one unlinked copy per window.
+  Now only the window doing the document's file work journals it:
+  `journalAllForModeSwitch` returns nothing when `fileWorkIsElsewhere()`.
+- A switch started in a secondary window records that fact before the
+  other windows close (`modeSwitchDocJournaledElsewhere`), because once
+  the primary has closed the toggling window inherits the file work and
+  would otherwise journal the same document again.
+- Three-pane to single-pane was already once per document
+  (`representsDocument`). Views collapse to one across a switch.
 
 ## 1.18.0 — 2026-11-29
 
