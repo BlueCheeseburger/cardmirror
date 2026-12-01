@@ -13,8 +13,10 @@ pub mod edit;
 pub mod html_paste;
 pub mod model;
 pub mod native;
+pub mod readtime;
 pub mod shrink;
 pub mod spell;
+pub mod timer;
 pub mod zones;
 
 pub use docx_export::{export_docx, ExportOptions};

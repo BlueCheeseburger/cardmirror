@@ -512,6 +512,94 @@ impl Doc {
 }
 
 /// Word's red for reading-position markers.
+impl Doc {
+    fn card_has_marker(&self, h: usize) -> bool {
+        self.card_range(h).any(|i| self.paras[i].runs.iter().any(is_marker_run))
+    }
+
+    /// Mark Card (`buildMarkCardsTransaction`): Tag cards only. When every
+    /// card already has a marker, unmark them all; otherwise add `label` at
+    /// the end of each unmarked card's last body paragraph (else its last
+    /// cite paragraph, else a new body paragraph). False when no card.
+    pub fn mark_cards(&mut self, heads: &[usize], label: &str) -> bool {
+        let heads: Vec<usize> = heads.iter().copied().filter(|&h| self.paras[h].kind == Kind::Tag).collect();
+        if heads.is_empty() {
+            return false;
+        }
+        let unmark = heads.iter().all(|&h| self.card_has_marker(h));
+        let marks = Marks { color: Some(READING_MARKER_COLOR.into()), ..Default::default() };
+        for &h in heads.iter().rev() {
+            let range = self.card_range(h);
+            if unmark {
+                for i in range.rev() {
+                    let p = &mut self.paras[i];
+                    if p.runs.iter().any(is_marker_run) {
+                        p.runs.retain(|r| !is_marker_run(r));
+                        p.normalize();
+                    }
+                }
+                continue;
+            }
+            if self.card_has_marker(h) {
+                continue;
+            }
+            let body = range.clone().filter(|&i| self.paras[i].kind == Kind::Normal && !self.paras[i].has_cite()).last();
+            let cite = range.clone().filter(|&i| self.paras[i].kind == Kind::Normal && self.paras[i].has_cite()).last();
+            match body.or(cite) {
+                Some(i) => {
+                    let p = &mut self.paras[i];
+                    p.runs.push(Run::new(label, marks.clone()));
+                    p.normalize();
+                }
+                None => {
+                    let mut p = Para::new(Kind::Normal, vec![Run::new(label, marks.clone())]);
+                    p.zone = self.paras[h].zone;
+                    self.paras.insert(range.end, p);
+                }
+            }
+        }
+        true
+    }
+
+    /// Marked cards' labels by heading index (`computeMarkInfo`).
+    pub fn marked_cards(&self) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
+        for (h, p) in self.paras.iter().enumerate() {
+            if p.kind != Kind::Tag {
+                continue;
+            }
+            if let Some(r) = self.card_range(h).flat_map(|i| self.paras[i].runs.iter()).find(|r| is_marker_run(r)) {
+                out.push((h, r.text.clone()));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+
+    #[test]
+    fn mark_and_unmark_cards() {
+        let cite = Marks { evidence: Some(Evidence::Cite), ..Default::default() };
+        let mut d = Doc::new(vec![
+            Para::text_para(Kind::Tag, "A"),
+            Para::new(Kind::Normal, vec![Run::new("Smith 24", cite)]),
+            Para::text_para(Kind::Normal, "body"),
+            Para::text_para(Kind::Tag, "B"),
+            Para::text_para(Kind::Analytic, "C"),
+        ]);
+        assert!(d.mark_cards(&[0, 3], "Marked 7:32"));
+        assert_eq!(d.paras[2].text(), "bodyMarked 7:32");
+        assert_eq!(d.paras[4].text(), "Marked 7:32", "a card with no body gets a new paragraph");
+        assert_eq!(d.marked_cards().len(), 2);
+        assert!(d.mark_cards(&[0, 3], "Marked 7:33"));
+        assert!(d.marked_cards().is_empty());
+        assert!(!d.mark_cards(&[5], "x"), "analytics aren't marked");
+    }
+}
+
 pub const READING_MARKER_COLOR: &str = "FF0000";
 
 /// A run is a reading marker when it's red and reads `Marked h:mm` or

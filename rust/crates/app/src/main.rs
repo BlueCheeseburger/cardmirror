@@ -10,6 +10,7 @@ mod fonts;
 mod persist;
 mod cutter;
 mod quick_cards;
+mod reading;
 
 fn main() -> eframe::Result<()> {
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();

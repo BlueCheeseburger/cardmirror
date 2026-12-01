@@ -112,6 +112,8 @@ pub struct Settings {
     pub spell_check_names: bool,
     /// The personal dictionary.
     pub user_dictionary: Vec<String>,
+    /// Read times and the speech / prep timer.
+    pub reading: crate::reading::ReadingSettings,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -175,6 +177,7 @@ pub struct App {
     /// Repair Paragraph Integrity's phrase box.
     repair_text: String,
     repair_focus: bool,
+    word_count_open: bool,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -282,6 +285,7 @@ impl App {
             link_dialog: None,
             repair_text: String::new(),
             repair_focus: false,
+            word_count_open: false,
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1248,11 +1252,12 @@ impl App {
                 if ed_ui.memory(|m| m.has_focus(tab.editor.id)) && !focused {
                     focus = Some(tab.uid);
                 }
-                let (w, r) = tab.editor.counts();
                 let fr = egui::Rect::from_min_max(egui::pos2(avail.min.x, avail.max.y - footer_h), avail.max);
                 let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(fr).layout(egui::Layout::left_to_right(egui::Align::Center)));
                 f_ui.add_space(6.0);
-                f_ui.label(RichText::new(format!("{w} words · {r} highlighted")).small().weak());
+                f_ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                let rs = self.settings.reading.clone();
+                rs.readout_ui(&mut f_ui, &mut tab.editor, "Sel");
                 f_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Open…").on_hover_text("Open a file in this pane").clicked() {
                         open_in = Some(slot);
@@ -1911,6 +1916,10 @@ impl App {
             if ui.selectable_label(!self.settings.hide_comments, "Comments").on_hover_text("Show the comments sidebar").clicked() {
                 self.settings.hide_comments = !self.settings.hide_comments;
             }
+            let tv = self.settings.reading.timer.visible;
+            if ui.selectable_label(tv, "Timer").on_hover_text("Show or hide the speech and prep timer").clicked() {
+                self.settings.reading.timer.set_visible(!tv, crate::reading::now_ms());
+            }
             let e = &mut self.tabs[self.active].editor;
             let rv = e.reader_view;
             if ui.selectable_label(rv, "Reading view").on_hover_text("Paged columns for reading aloud: arrows, PgUp/PgDn, Space or the wheel flip pages; Esc leaves").clicked() {
@@ -2364,6 +2373,27 @@ impl App {
         }
     }
 
+    /// The timer in a small always-on-top window (desktop pop-out).
+    fn timer_popout(&mut self, ctx: &egui::Context) {
+        if !(self.settings.reading.timer.visible && self.settings.reading.timer.popped_out) {
+            return;
+        }
+        // As in the TS, the pace line lives only in the in-app panel.
+        let pace = None;
+        let mut rs = std::mem::take(&mut self.settings.reading);
+        let vb = egui::ViewportBuilder::default().with_title("Timer").with_always_on_top().with_inner_size([460.0, 64.0]).with_resizable(false);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("cardmirror-timer"), vb, |ctx, _class| {
+            egui::CentralPanel::default().show(ctx, |ui| crate::reading::timer_panel(ui, &mut rs, pace.clone(), true));
+            if ctx.input(|i| i.viewport().close_requested()) {
+                rs.timer.popped_out = false;
+            }
+            if rs.timer.running {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        });
+        self.settings.reading = rs;
+    }
+
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let mut close = None;
@@ -2573,11 +2603,12 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         ui.horizontal(|ui| {
+            if ui.small_button("Σ").on_hover_text("Word count and every reader's read time").clicked() {
+                self.word_count_open = true;
+            }
+            let rs = self.settings.reading.clone();
+            rs.readout_ui(ui, &mut self.tabs[self.active].editor, "Selection");
             let e = &self.tabs[self.active].editor;
-            let (words, read) = e.counts();
-            // Read time at a typical 250–300 wpm spreading pace; 280 here.
-            let secs = (read as f64 / 280.0 * 60.0).round() as u64;
-            ui.label(format!("{words} words · {read} highlighted · ~{}:{:02} to read", secs / 60, secs % 60));
             let h = e.sel.head;
             ui.separator();
             ui.label(format!("{} · ¶ {}", e.doc.paras[h.para].kind.label(), h.para + 1));
@@ -2623,7 +2654,8 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         let mut refont = false;
-        egui::Window::new("Settings").open(&mut open).resizable(false).show(ctx, |ui| {
+        let max_h = ctx.screen_rect().height() - 60.0;
+        egui::Window::new("Settings").open(&mut open).resizable(false).vscroll(true).max_height(max_h).show(ctx, |ui| {
             let d = &mut self.settings.display;
             ui.heading("Appearance");
             ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
@@ -2769,6 +2801,8 @@ impl App {
                     self.settings.ac_new_to.clear();
                 }
             });
+            ui.separator();
+            crate::reading::settings_ui(ui, &mut self.settings.reading);
             ui.separator();
             ui.heading("Collaboration");
             ui.horizontal(|ui| {
@@ -2930,6 +2964,23 @@ impl App {
             "{{" => ("{{", "}}"),
             _ => ("[", "]"),
         };
+        // Read times and the timer: the marker label, each document's default
+        // speed, and the pace bar on the speech doc (else the active one).
+        let now = crate::reading::now_ms();
+        self.settings.reading.timer.check_expired(now);
+        let marker = self.settings.reading.timer.marker_elapsed(now);
+        let target = self.speech.unwrap_or(self.active);
+        for (k, t) in self.tabs.iter_mut().enumerate() {
+            if !t.editor.lay_initialized {
+                t.editor.lay = self.settings.reading.default_lay && self.settings.reading.has_lay();
+                t.editor.lay_initialized = true;
+            }
+            t.editor.marker_label = marker.clone();
+            t.editor.pace = if k == target { self.settings.reading.pace_for(&t.editor, now) } else { None };
+        }
+        if self.settings.reading.timer.running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         let mut msg = None;
         for t in &mut self.tabs {
             t.editor.paragraph_integrity = !self.settings.integrity_off;
@@ -2965,6 +3016,11 @@ impl App {
         egui::TopBottomPanel::top("ribbon").show(ctx, |ui| {
             ui.add_space(2.0);
             self.ribbon(ui, ctx);
+            if self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out {
+                let target = self.speech.unwrap_or(self.active);
+                let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(target).map(|t| &t.editor), crate::reading::now_ms());
+                crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
+            }
             ui.add_space(2.0);
             if !self.settings.workspace {
                 self.tab_bar(ui);
@@ -2978,6 +3034,12 @@ impl App {
             egui::TopBottomPanel::top("repair").show(ctx, |ui| self.repair_bar(ui, ctx));
         }
         self.link_dialog_ui(ctx);
+        self.timer_popout(ctx);
+        if self.word_count_open {
+            let mut open = true;
+            crate::reading::word_count_window(ctx, &mut open, &self.tabs[self.active].editor, &self.settings.reading);
+            self.word_count_open = open;
+        }
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some();
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
         if !self.settings.hide_comments && has_comments {

@@ -36,6 +36,9 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   cleanup.rs       analytics→tags, URLs/links, Extract Undertag, formatting gaps
                    (manual + automatic bridge), Repair Paragraph matches
   spell.rs         spellbook over src/editor/dict (en.aff/en.dic/debate.dic)
+  readtime.rs      read-aloud counts, readers, CountTable (Left, posAtReadSeconds)
+  timer.rs         speech/prep timer state, typed times, pace verdict
+rust/crates/app/src/reading.rs  readouts, Word Count dialog, timer panel, settings
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
@@ -45,7 +48,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 36 core-lib + 17 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 43 core-lib + 17 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -91,7 +94,12 @@ needs multi-range selection; paintbrush; acronym variants; Emphasis +
 Background; "Highlight underlined text only"; HTML copies to other apps;
 spellcheck suggestions are spellbook's, not nspell's).
 
-**Next: group 2** (below), starting with the speech/prep timer.
+**Group 2 in progress.** Done: read-time readouts (readers, lay, Doc /
+Card / Left, Word Count), the timer (profiles, prep, stopwatch, flash,
+pop-out window, blue pace bar, pace line), "Marked at", Mark Card.
+Next: Auto-Scroll (+ speed card, following the pace bar), Marked Doc /
+Starred Doc (stars in the outline) / Send Doc, the dropzone, printing.
+Checked with `examples/read_counts.rs` + a temporary tsx script.
 
 ## After group 1 (agreed order)
 

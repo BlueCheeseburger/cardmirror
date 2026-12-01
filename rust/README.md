@@ -70,8 +70,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 - Outline panel with a level filter; click to jump, drag a heading onto
   another to move its section.
 - Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
-  and dims text that isn't highlighted, word / highlighted-word counts and a
-  read-time estimate, zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
+  and dims text that isn't highlighted, zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
 - Settings (File → Settings…): sizes per paragraph kind, un-underlined text
   scale, display font, text width, the font written into exported .docx.
 - Drag files onto the window, or pass them on the command line.
@@ -226,6 +225,27 @@ To build locally: `cargo install cargo-packager --locked`, then
   and a right-click menu with suggestions, **Add to Dictionary** (kept
   between sessions) and **Ignore** (this session). No underlines in read
   mode.
+- Read times: the bottom bar shows the read-aloud time of the document,
+  the card / analytic / block you're in (or the selection) and, if you turn
+  it on, what's left from the line you're reading, for the first two
+  readers. Readers (name, words per minute, an optional faster rate for
+  tags and cites, optional lay rates) are in **Settings → Read times**,
+  with which readouts to show and their order. Click the times to switch a
+  document to lay speed (blue). **Σ** opens Word Count with every reader.
+  The counting is the desktop app's: highlighted body text at the main
+  rate, headings, tags, analytics and cites at the tag rate.
+- Timer (**Timer** on the ribbon): reset, the clock (click it while paused
+  to type a time, `8:00` or `800`), start / pause, three speech presets
+  (four if you like) from the College / High school / Pomodoro profile,
+  and Aff / Neg prep. It flashes red at the alert points and stays red when
+  time runs out; at 0:00 Start counts up instead. **Pop out** moves it to a
+  small always-on-top window. With the speech clock started, a blue bar in
+  the margin of the speech doc shows where you should be reading, and with
+  "Left" on, a line under the clock shows the time left and a colored dot
+  for your pace. It keeps running across a restart.
+- Reading markers say "Marked at 2:15" while the speech clock runs; in read
+  mode Space and Enter drop one too. **Ctrl+Alt+D** (Mark Card) marks the
+  whole card at the end of its text, or unmarks it.
 - **Settings → Editing**: Copy Previous Cite nearest-only, default colors,
   the standardize exceptions, and the Create Reference options (heading,
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
@@ -250,7 +270,9 @@ the "distinguish background from highlighting" cue, rich (HTML) copies to
 other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
-check in the Reading view, the
+check in the Reading view, the timer's beeps, keyboard commands for the
+timer, Auto-Scroll, the Marked / Starred / Send docs, the dropzone and
+printing (in progress), the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

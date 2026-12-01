@@ -195,13 +195,30 @@ pub struct Editor {
     spell_hit: Option<(usize, usize, usize, String, Vec<String>)>,
     /// Words added to the dictionary, for the app to save.
     pub spell_added: Vec<String>,
+    /// Read times in lay speed for this document (clicking the readout).
+    pub lay: bool,
+    /// The app applied the default speed to this document already.
+    pub lay_initialized: bool,
+    /// "Marked at 2:15" while the speech clock runs, set by the app.
+    pub marker_label: Option<String>,
+    /// Per-paragraph read counts (rev, counts) and the table built from them.
+    read_cache: std::cell::RefCell<(u64, Vec<(u64, cardmirror_core::readtime::ReadCounts)>, std::rc::Rc<cardmirror_core::readtime::CountTable>)>,
+    container_cache: std::cell::RefCell<Option<(u64, Pos, Pos, cardmirror_core::readtime::ReadCounts)>>,
+    /// The line being read: a third of the way down the window.
+    pub reading_pos: Pos,
+    /// The reading-position marker: (seconds into the doc's read time,
+    /// reader, lay), set by the app while the speech clock has started.
+    pub pace: Option<(f64, cardmirror_core::readtime::Reader, bool)>,
+    /// Where the pace bar is drawn (content y), gliding toward its target.
+    pace_shown_y: Option<f32>,
+    /// The pace bar's target position, for Auto-Scroll to follow.
+    pub pace_pos: Option<(Pos, bool)>,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
     pub zone_action: Option<ZoneAction>,
     /// Bumped on every edit (and undo/redo): autosave and recovery compare it.
     pub changes: u64,
-    counts_cache: std::cell::Cell<(u64, usize, usize)>,
     /// Decoded pictures, keyed by the image's allocation (the Arc is kept
     /// alive in the value so the key stays unique). `None` = can't decode.
     textures: std::collections::HashMap<usize, (Arc<cardmirror_core::Image>, Option<egui::TextureHandle>)>,
@@ -264,26 +281,22 @@ impl Editor {
             spell_cache: Vec::new(),
             spell_hit: None,
             spell_added: Vec::new(),
+            lay: false,
+            lay_initialized: false,
+            marker_label: None,
+            read_cache: std::cell::RefCell::new((u64::MAX, Vec::new(), Default::default())),
+            container_cache: std::cell::RefCell::new(None),
+            reading_pos: Pos::new(0, 0),
+            pace: None,
+            pace_shown_y: None,
+            pace_pos: None,
             autocorrect: Default::default(),
             ac_undo: None,
             zone_status: Default::default(),
             zone_action: None,
             changes: 0,
-            counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
             textures: std::collections::HashMap::new(),
         }
-    }
-
-    /// (words, highlighted words), recomputed only when the doc changes.
-    pub fn counts(&self) -> (usize, usize) {
-        let key = self.doc.paras.iter().fold(self.doc.paras.len() as u64, |h, p| h.wrapping_mul(31).wrapping_add(p.rev));
-        let (k, w, r) = self.counts_cache.get();
-        if k == key {
-            return (w, r);
-        }
-        let (w, r) = (self.doc.word_count(), self.doc.highlighted_word_count());
-        self.counts_cache.set((key, w, r));
-        (w, r)
     }
 
     /// Editing is off in read mode and in the Reading view (markers excepted).
@@ -292,9 +305,78 @@ impl Editor {
     }
 
     /// Ctrl+Shift+D: the reading-position marker. Allowed while locked.
+    fn marker_text(&self) -> String {
+        self.marker_label.clone().unwrap_or_else(|| format!("Marked {}", chrono::Local::now().format("%-I:%M")))
+    }
+
+    /// Mark Card (Ctrl+Alt+D): a marker at the end of each card the
+    /// selection touches, or remove them when all are marked. Works in read mode.
+    pub fn mark_card(&mut self) -> Option<&'static str> {
+        let heads = cardmirror_core::colors::cards_for_selection(&self.doc, self.sel.from(), self.sel.to());
+        let label = self.marker_text();
+        let mut d = self.doc.clone();
+        if !d.mark_cards(&heads, &label) {
+            return Some("Put the cursor in a card to mark it");
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        None
+    }
+
+    // ---------- read times ----------
+
+    fn doc_key(&self) -> u64 {
+        self.doc.paras.iter().fold(self.doc.paras.len() as u64, |h, p| h.wrapping_mul(31).wrapping_add(p.rev))
+    }
+
+    /// The per-paragraph count table, rebuilt only for changed paragraphs.
+    pub fn read_table(&self) -> std::rc::Rc<cardmirror_core::readtime::CountTable> {
+        use cardmirror_core::readtime::{para_counts, CountTable};
+        let key = self.doc_key();
+        let mut c = self.read_cache.borrow_mut();
+        if c.0 != key {
+            let old = std::mem::take(&mut c.1);
+            let mut by_rev: std::collections::HashMap<u64, cardmirror_core::readtime::ReadCounts> = old.into_iter().collect();
+            let per: Vec<(u64, cardmirror_core::readtime::ReadCounts)> =
+                self.doc.paras.iter().map(|p| (p.rev, by_rev.remove(&p.rev).unwrap_or_else(|| para_counts(p)))).collect();
+            c.2 = std::rc::Rc::new(CountTable::from_counts(per.iter().map(|x| x.1).collect()));
+            c.1 = per;
+            c.0 = key;
+        }
+        c.2.clone()
+    }
+
+    /// The selection's counts, if there is one.
+    pub fn selection_counts(&self) -> Option<cardmirror_core::readtime::ReadCounts> {
+        (!self.sel.is_empty()).then(|| cardmirror_core::readtime::range_counts(&self.doc, self.sel.from(), self.sel.to()))
+    }
+
+    /// The card / analytic / block section around the cursor and its counts.
+    pub fn container_counts(&self) -> Option<(&'static str, cardmirror_core::readtime::ReadCounts)> {
+        let (label, a, b) = cardmirror_core::readtime::enclosing_container(&self.doc, self.sel.head)?;
+        let key = self.doc_key();
+        let mut c = self.container_cache.borrow_mut();
+        if let Some((k, ca, cb, counts)) = *c {
+            if (k, ca, cb) == (key, a, b) {
+                return Some((label, counts));
+            }
+        }
+        let counts = cardmirror_core::readtime::range_counts(&self.doc, a, b);
+        *c = Some((key, a, b, counts));
+        Some((label, counts))
+    }
+
+    /// What's left from the reading line (or the selection's end).
+    pub fn remaining_counts(&self) -> cardmirror_core::readtime::ReadCounts {
+        let at = if self.reader_view || self.tops.is_empty() { self.sel.to() } else { self.reading_pos };
+        self.read_table().remaining(&self.doc, at)
+    }
+
     pub fn toggle_reading_marker(&mut self) {
         self.checkpoint(EditKind::Other);
-        let label = format!("Marked {}", chrono::Local::now().format("%-I:%M"));
+        let label = self.marker_text();
         let p = self.doc.toggle_reading_marker(self.sel.head, &label);
         self.sel = Selection::caret(p);
         self.typing_marks = None;
@@ -1637,6 +1719,42 @@ impl Editor {
                 }
             }
 
+            // The reading line: a third of the way down, easing in from the top.
+            {
+                let st = viewport.min.y;
+                let y = st + 6.0 + (viewport.height() / 3.0).min(st);
+                let p = self.pos_from_point(Pos2::new(self.text_left + wrap / 2.0, y), display);
+                self.reading_pos = p;
+            }
+            // The reading-position marker: a blue bar in the margin that glides
+            // toward where the clock says the reader should be.
+            self.pace_pos = None;
+            if let Some((secs, reader, lay)) = self.pace.clone() {
+                let table = self.read_table();
+                if let Some(p) = table.pos_at_seconds(&self.doc, secs, &reader, lay) {
+                    let total = cardmirror_core::readtime::read_seconds(table.whole(), &reader, lay).unwrap_or(0.0);
+                    self.pace_pos = Some((p, secs >= total - 0.01));
+                    let r = self.cursor_rect(p, display);
+                    let target = r.center().y;
+                    let dt = ui.input(|i| i.stable_dt).min(0.1);
+                    let shown = match self.pace_shown_y {
+                        Some(y) => {
+                            let step = (target - y) * (1.0 - (-dt / 0.12).exp());
+                            y + step.clamp(-1400.0 * dt, 1400.0 * dt)
+                        }
+                        None => target,
+                    };
+                    self.pace_shown_y = Some(shown);
+                    let bar = Rect::from_center_size(Pos2::new(self.text_left - 22.0, shown), Vec2::new(5.0, 40.0)).translate(origin.to_vec2());
+                    painter.rect_filled(bar, 2.0, egui::Color32::from_rgb(0x2F, 0x6F, 0xEB));
+                    if (shown - target).abs() > 0.5 {
+                        ui.ctx().request_repaint();
+                    }
+                }
+            } else {
+                self.pace_shown_y = None;
+            }
+
             // ---- paint ----
             let vis_top = viewport.min.y;
             let vis_bot = viewport.max.y;
@@ -2270,7 +2388,10 @@ impl Editor {
         for ev in events {
             match ev {
                 Event::Text(t) => {
-                    if !t.chars().all(|c| c.is_control()) {
+                    if self.read_mode && t == " " {
+                        // In read mode Space drops (or removes) the reading marker.
+                        self.toggle_reading_marker();
+                    } else if !t.chars().all(|c| c.is_control()) {
                         self.type_text(&t);
                     }
                 }
@@ -2367,6 +2488,8 @@ impl Editor {
                 }
             }
             Key::Delete => self.delete_forward(word),
+            // In read mode Enter drops (or removes) the reading marker.
+            Key::Enter if self.read_mode && !m.any() => self.toggle_reading_marker(),
             Key::Enter => {
                 self.autolink_before_cursor();
                 self.enter(m.shift);
@@ -2390,6 +2513,7 @@ impl Editor {
             }
             Key::I if m.command => self.toggle_mark(|m| m.italic, |m, on| m.italic = on),
             Key::K if m.command && !m.shift && !m.alt => self.last_message = self.toggle_link(),
+            Key::D if m.command && m.alt && !m.shift => self.last_message = self.mark_card(),
             Key::U if m.command => self.toggle_evidence(Evidence::Underline),
             Key::F3 => {
                 let mode = match (m.command, m.alt, m.shift) {

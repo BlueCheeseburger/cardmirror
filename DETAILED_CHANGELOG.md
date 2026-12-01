@@ -329,10 +329,42 @@ parity. `rust/README.md` lists what works and what doesn't.
   Esc) and the Ctrl+K dialog. Rejected for now: Select Similar Formatting,
   which needs the TS's multi-range ("shadow") selection the Rust editor
   doesn't have.
+- **Read times.** `core::readtime` ports `word-count.ts` (the two buckets,
+  `bold_off` words in a tag left out, the word join across read runs,
+  `readTimeSeconds` with lay rates never falling back to flow) and the
+  parts of `live-read-time.ts` the bar needs: the enclosing card /
+  analytic / block section, the "Left" count from the reading line (a third
+  of the way down, easing in from the top as `readingLineOffset` does), and
+  `posAtReadSeconds`. The editor caches per-paragraph counts by paragraph
+  revision, so an edit recounts one paragraph. The old status bar's fixed
+  280 wpm estimate is gone. **Checked against the TS:** per-paragraph
+  counts, enclosing-container counts and 11 reading positions on three
+  fixtures (the 40-card sample, two small ones) through
+  `countReadAloudSplit`, `findEnclosingContainer` and `posAtReadSeconds`:
+  identical, except at an exact card boundary, where floating-point rounding
+  puts the TS at the next card's start and the Rust at the previous card's
+  last word (the same reading point).
+- **Timer.** `core::timer` ports `timer-state.ts` (three clocks, the
+  stopwatch at 0:00, the ran-out latch cleared only by re-arming, typed
+  times via `parseTimeInput`), the pace math of `timer-pace.ts`
+  (verdict, tolerance, hue, the whole-doc-into-whole-speech scaling, the
+  three-minute masterfile cut-off) and `markerLabel`. State is epoch-ms
+  data kept in the settings file, so a running clock survives a restart, as
+  the TS's localStorage copy does. The pop-out is an egui always-on-top
+  viewport. The blue bar glides with the TS's 0.12 s time constant and
+  1,400 px/s cap. Not ported: audible alerts (no audio output in the Rust
+  app yet), the compact layout and the keyboard transport commands (there
+  is no keybinding editor yet). **Mark Card** ports
+  `buildMarkCardsTransaction` (Tag cards only; after the last body
+  paragraph, else the last cite, else a new paragraph). In GUI checks: the
+  readouts, Card: 26 in a card, the timer panel, the clock surviving a
+  restart, the blue bar at card 8 about 45 seconds into a 3-minute speech,
+  and the pace line ("Left 4:23", red). The Settings window now scrolls
+  (it had grown past the screen).
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 67 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 75 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
