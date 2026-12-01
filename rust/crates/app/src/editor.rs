@@ -114,6 +114,41 @@ pub struct Repair {
     pub hint: String,
 }
 
+/// Auto-Scroll's running state (`RunningState` in `auto-scroll.ts`).
+#[derive(Clone, Debug)]
+pub struct AutoScroll {
+    velocity: f32,
+    pos: Option<f32>,
+    last_sample: f64,
+    /// The speed card's adjustment on top of the measured pace.
+    pub factor: f64,
+    /// The speed card was used: stop following the blue bar.
+    pub released: bool,
+    /// Following the blue bar (chosen when it started).
+    follow: bool,
+    reader: cardmirror_core::readtime::Reader,
+    lay: bool,
+    /// Reading view: when to turn the page.
+    page_due: Option<f64>,
+}
+
+impl AutoScroll {
+    /// The pace the card shows, in words per minute.
+    pub fn wpm(&self) -> i64 {
+        (self.base_wpm() * self.factor).round() as i64
+    }
+    fn base_wpm(&self) -> f64 {
+        match self.reader.lay_wpm {
+            Some(l) if self.lay && l > 0.0 => l,
+            _ if self.reader.wpm > 0.0 => self.reader.wpm,
+            _ => 200.0,
+        }
+    }
+    pub fn following(&self) -> bool {
+        self.follow && !self.released
+    }
+}
+
 const REPAIR_HINT: &str = "Narrow to one match, then Enter to break before it — Ctrl-Enter also indents it. Esc to exit.";
 
 pub struct Editor {
@@ -147,6 +182,8 @@ pub struct Editor {
     /// Rows placed by the last Reading view layout: (para, row, column, y).
     reader_rows: Vec<(usize, usize, usize, f32)>,
     reader_pages: usize,
+    /// Columns per Reading view page.
+    reader_cols: usize,
     pub dirty: bool,
     pub id: Id,
     /// Paragraph index at the top of the viewport (for the outline).
@@ -213,6 +250,10 @@ pub struct Editor {
     pace_shown_y: Option<f32>,
     /// The pace bar's target position, for Auto-Scroll to follow.
     pub pace_pos: Option<(Pos, bool)>,
+    /// Auto-Scroll, while it runs.
+    pub auto_scroll: Option<AutoScroll>,
+    /// Scroll offset seen last frame.
+    last_scroll_top: f32,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -252,6 +293,7 @@ impl Editor {
             reader_last_flip: 0.0,
             reader_rows: Vec::new(),
             reader_pages: 1,
+            reader_cols: 1,
             dirty: false,
             id,
             top_para: 0,
@@ -290,6 +332,8 @@ impl Editor {
             pace: None,
             pace_shown_y: None,
             pace_pos: None,
+            auto_scroll: None,
+            last_scroll_top: 0.0,
             autocorrect: Default::default(),
             ac_undo: None,
             zone_status: Default::default(),
@@ -372,6 +416,153 @@ impl Editor {
     pub fn remaining_counts(&self) -> cardmirror_core::readtime::ReadCounts {
         let at = if self.reader_view || self.tops.is_empty() { self.sel.to() } else { self.reading_pos };
         self.read_table().remaining(&self.doc, at)
+    }
+
+    // ---------- Auto-Scroll ----------
+
+    /// Start Auto-Scroll at `reader`'s pace (following the blue bar when
+    /// `follow`). False when there's nothing left to scroll or turn.
+    pub fn start_auto_scroll(&mut self, reader: cardmirror_core::readtime::Reader, lay: bool, follow: bool) -> bool {
+        if self.auto_scroll.is_some() {
+            return false;
+        }
+        if self.reader_view {
+            if self.reader_pages < 2 || self.reader_page >= self.reader_pages - 1 {
+                return false;
+            }
+        } else {
+            let total = *self.tops.last().unwrap_or(&0.0) + 200.0;
+            let max_top = total - self.viewport_h;
+            if max_top < 2.0 || self.last_scroll_top >= max_top - 1.0 {
+                return false;
+            }
+        }
+        self.auto_scroll = Some(AutoScroll { velocity: 60.0, pos: None, last_sample: f64::MIN, factor: 1.0, released: false, follow, reader, lay, page_due: None });
+        true
+    }
+
+    pub fn stop_auto_scroll(&mut self) {
+        self.auto_scroll = None;
+    }
+
+    /// The speed card's ◀ / ▶ (`adjustAutoScrollSpeed`): this run only, and
+    /// it lets go of the blue bar.
+    pub fn adjust_auto_scroll(&mut self, delta: i64) {
+        if let Some(a) = self.auto_scroll.as_mut() {
+            let base = a.base_wpm();
+            let shown = (base * a.factor).round() as i64;
+            a.factor = (shown + delta).clamp(30, 1000) as f64 / base;
+            a.released = true;
+            a.last_sample = f64::MIN;
+            a.page_due = None;
+        }
+    }
+
+    /// Seconds to read the paragraph rows on the current Reading view page.
+    fn page_read_seconds(&self, reader: &cardmirror_core::readtime::Reader, lay: bool) -> f64 {
+        let count = self.reader_cols.max(1);
+        let mut c = cardmirror_core::readtime::ReadCounts::default();
+        for &(i, r, col, _) in &self.reader_rows {
+            if col / count != self.reader_page {
+                continue;
+            }
+            let Some(l) = self.layouts.get(i).and_then(|l| l.as_ref()) else { continue };
+            let start: usize = l.galley.rows[..r].iter().map(|x| x.char_count_including_newline()).sum();
+            let end = start + l.galley.rows[r].char_count_including_newline();
+            let pre = l.prefix;
+            let (a, b) = (start.saturating_sub(pre), end.saturating_sub(pre));
+            c = c.add(cardmirror_core::readtime::para_range_counts(&self.doc.paras[i], a, b));
+        }
+        cardmirror_core::readtime::read_seconds(c, reader, lay).unwrap_or(0.0)
+    }
+
+    /// One Reading view tick: follow the bar's page, or turn after the page's read time.
+    fn auto_scroll_pages(&mut self, now: f64, ctx: &egui::Context) {
+        let Some(a) = self.auto_scroll.clone() else { return };
+        if a.following() {
+            if let Some((p, at_end)) = self.pace_pos {
+                let count = self.reader_cols.max(1);
+                if let Some(r) = self.reader_rows.iter().find(|r| r.0 >= p.para) {
+                    self.reader_page = r.2 / count;
+                }
+                if at_end {
+                    self.auto_scroll = None;
+                    return;
+                }
+                ctx.request_repaint_after(Duration::from_millis(300));
+                return;
+            }
+        }
+        match a.page_due {
+            None => {
+                let secs = self.page_read_seconds(&a.reader, a.lay) / a.factor;
+                self.auto_scroll.as_mut().unwrap().page_due = Some(now + secs);
+                ctx.request_repaint_after(Duration::from_secs_f64(secs.max(0.05)));
+            }
+            Some(due) if now >= due => {
+                if self.reader_page + 1 >= self.reader_pages {
+                    self.auto_scroll = None;
+                    return;
+                }
+                self.reader_page += 1;
+                self.auto_scroll.as_mut().unwrap().page_due = None;
+                ctx.request_repaint_after(Duration::from_millis(300));
+            }
+            Some(due) => ctx.request_repaint_after(Duration::from_secs_f64((due - now).max(0.01))),
+        }
+    }
+
+    /// The next scroll offset while Auto-Scroll runs in the scrolling view.
+    fn auto_scroll_offset(&mut self, ui: &Ui, display: &Display, total_h: f32) -> Option<f32> {
+        let a = self.auto_scroll.clone()?;
+        let vh = self.viewport_h;
+        let now = ui.input(|i| i.time);
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        if a.following() {
+            if let Some((p, at_end)) = self.pace_pos {
+                let y = self.pace_shown_y.unwrap_or_else(|| self.cursor_rect(p, display).center().y);
+                // `scrollTopForReadingLine`, the inverse of the reading line.
+                let rel = y - 6.0;
+                let third = vh / 3.0;
+                let to = if rel <= 0.0 { 0.0 } else if rel < 2.0 * third { rel / 2.0 } else { rel - third };
+                if at_end {
+                    self.auto_scroll = None;
+                }
+                return Some(to);
+            }
+        }
+        let st = self.last_scroll_top;
+        let mut a2 = a.clone();
+        if now - a.last_sample >= 0.3 {
+            // Sample the read-aloud time of the 220 px under the reading line.
+            let top = st + 1.0 + (vh / 3.0).min(st);
+            let bot = (top + 220.0).min(st + vh - 1.0);
+            a2.velocity = if bot <= top {
+                60.0
+            } else {
+                let x = self.text_left + self.wrap / 2.0;
+                let (p1, p2) = (self.pos_from_point(Pos2::new(x, top), display), self.pos_from_point(Pos2::new(x, bot), display));
+                let c = cardmirror_core::readtime::range_counts(&self.doc, p1.min(p2), p1.max(p2));
+                match cardmirror_core::readtime::read_seconds(c, &a.reader, a.lay) {
+                    None => 60.0,
+                    Some(s) if s <= 0.0 => 900.0,
+                    Some(s) => ((bot - top) / s as f32).clamp(3.0, 900.0),
+                }
+            };
+            a2.last_sample = now;
+        }
+        let mut pos = a.pos.unwrap_or(st);
+        if (st - pos).abs() > 1.5 {
+            pos = st;
+        }
+        pos += a2.velocity * a.factor as f32 * dt;
+        a2.pos = Some(pos);
+        if pos >= total_h - vh - 1.0 {
+            self.auto_scroll = None;
+            return Some(pos);
+        }
+        self.auto_scroll = Some(a2);
+        Some(pos)
     }
 
     pub fn toggle_reading_marker(&mut self) {
@@ -1575,9 +1766,27 @@ impl Editor {
                 scroll = scroll.vertical_scroll_offset((self.tops[p] - 8.0).max(0.0));
             }
         }
+        if self.auto_scroll.is_some() {
+            if let Some(o) = self.auto_scroll_offset(ui, display, total_h) {
+                scroll = scroll.vertical_scroll_offset(o.max(0.0));
+            }
+            ui.ctx().request_repaint();
+        }
 
         scroll.show_viewport(ui, |ui, viewport| {
             self.viewport_h = viewport.height();
+            self.last_scroll_top = viewport.min.y;
+            // A wheel, a click or a scrolling key hands control back.
+            if self.auto_scroll.is_some() {
+                let wheel = ui.rect_contains_pointer(ui.clip_rect()) && ui.input(|i| i.raw_scroll_delta.y != 0.0);
+                let click = ui.rect_contains_pointer(ui.clip_rect()) && ui.input(|i| i.pointer.any_pressed());
+                let key = ui.input(|i| {
+                    i.events.iter().any(|e| matches!(e, Event::Key { key: Key::Escape | Key::PageUp | Key::PageDown | Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.alt))
+                });
+                if wheel || click || key {
+                    self.auto_scroll = None;
+                }
+            }
             let (_, rect) = ui.allocate_space(Vec2::new(avail, total_h));
             // One widget id for clicks and keyboard focus, so a click focuses it.
             let resp = ui.interact(rect, self.id, Sense::click_and_drag());
@@ -2774,6 +2983,15 @@ impl Editor {
         if flip != 0 {
             self.reader_last_flip = now;
             self.reader_page = (self.reader_page as i64 + flip).clamp(0, pages as i64 - 1) as usize;
+            // Flipping a page yourself stops Auto-Scroll.
+            self.auto_scroll = None;
+        }
+        if ui.memory(|m| m.has_focus(self.id)) && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.auto_scroll = None;
+        }
+        self.reader_cols = count;
+        if self.auto_scroll.is_some() {
+            self.auto_scroll_pages(now, ui.ctx());
         }
 
         // ---- paint the current page ----

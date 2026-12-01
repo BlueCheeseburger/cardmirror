@@ -243,6 +243,15 @@ To build locally: `cargo install cargo-packager --locked`, then
   the margin of the speech doc shows where you should be reading, and with
   "Left" on, a line under the clock shows the time left and a colored dot
   for your pace. It keeps running across a restart.
+- Auto-Scroll (**Auto-Scroll** on the ribbon): scrolls at the pace the
+  text under the reading line takes to read aloud at the first reader's
+  rate (fast through unread text), or, once the speech clock has started,
+  keeps the blue bar on the reading line. In the Reading view it turns
+  pages instead. A wheel, a click, Esc, Page Up/Down, Home, End or the
+  up/down arrows stop it; so does the end of the document. A small card
+  shows the pace with ◀ / ▶ (Shift for 50 wpm) and Stop. **Settings → Timer
+  → Start and pause Auto-Scroll with the timer** links it to the speech
+  clock.
 - Reading markers say "Marked at 2:15" while the speech clock runs; in read
   mode Space and Enter drop one too. **Ctrl+Alt+D** (Mark Card) marks the
   whole card at the end of its text, or unmarks it.
@@ -271,7 +280,7 @@ other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
 check in the Reading view, the timer's beeps, keyboard commands for the
-timer, Auto-Scroll, the Marked / Starred / Send docs, the dropzone and
+timer, the Marked / Starred / Send docs, the dropzone and
 printing (in progress), the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

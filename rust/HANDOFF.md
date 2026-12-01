@@ -67,6 +67,8 @@ Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
   psycopg, `DATABASE_URL=postgresql://relay:relay@localhost:5432/relay
   RELAY_TOKEN=testtoken uvicorn server:app --port 8410` in `relay/`. Unset the
   proxy env vars for localhost calls.
+- **GUI**: eframe restores each scroll area's position from the last run
+  (egui memory persistence), so a relaunched test document may open scrolled.
 - **GUI**: Xvfb `:99` + xdotool + `import` screenshots work. A fresh
   container may need `apt-get install -y libxkbcommon-x11-0 xdotool` (the
   app panics in xkbcommon-dl without it). Keys only arrive after
@@ -96,8 +98,9 @@ spellcheck suggestions are spellbook's, not nspell's).
 
 **Group 2 in progress.** Done: read-time readouts (readers, lay, Doc /
 Card / Left, Word Count), the timer (profiles, prep, stopwatch, flash,
-pop-out window, blue pace bar, pace line), "Marked at", Mark Card.
-Next: Auto-Scroll (+ speed card, following the pace bar), Marked Doc /
+pop-out window, blue pace bar, pace line), "Marked at", Mark Card,
+Auto-Scroll (+ speed card, following the pace bar, page turns).
+Next: Marked Doc /
 Starred Doc (stars in the outline) / Send Doc, the dropzone, printing.
 Checked with `examples/read_counts.rs` + a temporary tsx script.
 

@@ -46,6 +46,9 @@ pub struct ReadingSettings {
     pub pace_guides: bool,
     /// "both", "text" (A: / N:) or "color".
     pub prep_label: String,
+    /// The Auto-Scroll button also starts the speech clock, and pausing the
+    /// clock stops Auto-Scroll (`autoScrollWithTimer`).
+    pub auto_scroll_with_timer: bool,
     pub timer: Timer,
     #[serde(skip)]
     pub flash_text: Option<String>,
@@ -72,6 +75,7 @@ impl Default for ReadingSettings {
             flash_secs: vec![5, 3, 1],
             pace_guides: true,
             prep_label: "both".into(),
+            auto_scroll_with_timer: false,
             timer: Timer::default(),
             flash_text: None,
         }
@@ -458,10 +462,40 @@ pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
         }
     });
     ui.checkbox(&mut rs.pace_guides, "Show pace guides (the blue reading-position bar and the time left under the timer)");
+    ui.checkbox(&mut rs.auto_scroll_with_timer, "Start and pause Auto-Scroll with the timer");
     ui.horizontal(|ui| {
         ui.label("Prep button label style:");
         for (k, l) in [("both", "A: / N: and color"), ("text", "A: / N:"), ("color", "Color")] {
             ui.selectable_value(&mut rs.prep_label, k.to_string(), l);
         }
     });
+}
+
+/// The Auto-Scroll speed card: the pace, ◀ / ▶ (Shift for 50), Stop.
+pub fn speed_card(ctx: &egui::Context, e: &mut Editor) {
+    let Some(a) = e.auto_scroll.as_ref() else { return };
+    let (wpm, following) = (a.wpm(), a.following());
+    let mut stop = false;
+    let mut delta = 0;
+    egui::Window::new("Auto-Scroll").collapsible(false).resizable(false).title_bar(true).default_pos([ctx.screen_rect().right() - 220.0, ctx.screen_rect().bottom() - 120.0]).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            let step = if ui.input(|i| i.modifiers.shift) { 50 } else { 10 };
+            if ui.button("◀").on_hover_text("Slower (Shift: 50 wpm)").clicked() {
+                delta = -step;
+            }
+            ui.label(RichText::new(format!("{wpm} wpm")).strong()).on_hover_text(if following { "Following the blue reading-position bar" } else { "Pacing by the reader's speed" });
+            if ui.button("▶").on_hover_text("Faster (Shift: 50 wpm)").clicked() {
+                delta = step;
+            }
+            if ui.button("Stop").clicked() {
+                stop = true;
+            }
+        });
+    });
+    if delta != 0 {
+        e.adjust_auto_scroll(delta);
+    }
+    if stop {
+        e.stop_auto_scroll();
+    }
 }

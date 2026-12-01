@@ -361,10 +361,22 @@ parity. `rust/README.md` lists what works and what doesn't.
   restart, the blue bar at card 8 about 45 seconds into a 3-minute speech,
   and the pace line ("Left 4:23", red). The Settings window now scrolls
   (it had grown past the screen).
+- **Auto-Scroll.** Ports `auto-scroll.ts`: the velocity is the 220 px
+  under the reading line divided by its read time (3 to 900 px/s, 60 when
+  unmeasurable), resampled every 300 ms; following the blue bar uses the
+  inverse of the reading line (`scrollTopForReadingLine`) on the bar's
+  gliding position; the Reading view turns a page after that page's read
+  time (counted from the rows the page holds); the speed card
+  (`adjustAutoScrollSpeed`, 30 to 1,000 wpm) lets go of the bar; the
+  interrupt keys, wheel and click stop it; the timer link
+  (`startClockWithAutoScroll` / pause stops it) and stopping when another
+  pane takes focus. Checked in the GUI: the scroll advanced at the sampled
+  ~14 px/s, ▶ raised 200 to 220 wpm, Stop and the ribbon state. Not
+  verified: the Reading view page turns and following the bar in the GUI.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 75 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 74 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

@@ -178,6 +178,9 @@ pub struct App {
     repair_text: String,
     repair_focus: bool,
     word_count_open: bool,
+    /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
+    auto_scroll_tab: Option<usize>,
+    timer_was_running: bool,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -286,6 +289,8 @@ impl App {
             repair_text: String::new(),
             repair_focus: false,
             word_count_open: false,
+            auto_scroll_tab: None,
+            timer_was_running: false,
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1916,6 +1921,10 @@ impl App {
             if ui.selectable_label(!self.settings.hide_comments, "Comments").on_hover_text("Show the comments sidebar").clicked() {
                 self.settings.hide_comments = !self.settings.hide_comments;
             }
+            let on = self.tabs[self.active].editor.auto_scroll.is_some();
+            if ui.selectable_label(on, "Auto-Scroll").on_hover_text("Scroll at the pace the text takes to read aloud (Esc, a scroll or a click stops it)").clicked() {
+                self.toggle_auto_scroll(ctx);
+            }
             let tv = self.settings.reading.timer.visible;
             if ui.selectable_label(tv, "Timer").on_hover_text("Show or hide the speech and prep timer").clicked() {
                 self.settings.reading.timer.set_visible(!tv, crate::reading::now_ms());
@@ -2370,6 +2379,34 @@ impl App {
             if ok && tab < self.tabs.len() {
                 self.tabs[tab].editor.apply_link(&req, &text, &href);
             }
+        }
+    }
+
+    /// Start or stop Auto-Scroll in the active document.
+    fn toggle_auto_scroll(&mut self, ctx: &egui::Context) {
+        let k = self.active;
+        if self.tabs[k].editor.auto_scroll.is_some() {
+            self.tabs[k].editor.stop_auto_scroll();
+            self.auto_scroll_tab = None;
+            return;
+        }
+        let Some(reader) = self.settings.reading.readers.first().cloned() else {
+            self.say("Add a reader in Settings → Read times first", ctx);
+            return;
+        };
+        let now = crate::reading::now_ms();
+        let rs = &mut self.settings.reading;
+        // `startClockWithAutoScroll`: a loaded speech time, not running.
+        let t = &rs.timer;
+        if rs.auto_scroll_with_timer && !t.running && t.mode == cardmirror_core::timer::Mode::Speech && !t.stopwatch && t.speech_base_ms > 0 {
+            rs.timer.start(now);
+        }
+        let follow = rs.pace_guides && rs.timer.speech_started(now);
+        let lay = self.tabs[k].editor.lay;
+        if self.tabs[k].editor.start_auto_scroll(reader, lay, follow) {
+            self.auto_scroll_tab = Some(k);
+        } else {
+            self.say("Nothing left to scroll", ctx);
         }
     }
 
@@ -2981,6 +3018,21 @@ impl App {
         if self.settings.reading.timer.running {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // Auto-Scroll stops when the clock is paused (with the link on) or
+        // when another pane or tab takes focus.
+        let running = self.settings.reading.timer.running;
+        if let Some(k) = self.auto_scroll_tab {
+            let paused = self.timer_was_running && !running && self.settings.reading.auto_scroll_with_timer;
+            if k != self.active || paused || k >= self.tabs.len() {
+                if let Some(t) = self.tabs.get_mut(k) {
+                    t.editor.stop_auto_scroll();
+                }
+                self.auto_scroll_tab = None;
+            } else if self.tabs[k].editor.auto_scroll.is_none() {
+                self.auto_scroll_tab = None;
+            }
+        }
+        self.timer_was_running = running;
         let mut msg = None;
         for t in &mut self.tabs {
             t.editor.paragraph_integrity = !self.settings.integrity_off;
@@ -3035,6 +3087,7 @@ impl App {
         }
         self.link_dialog_ui(ctx);
         self.timer_popout(ctx);
+        crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
         if self.word_count_open {
             let mut open = true;
             crate::reading::word_count_window(ctx, &mut open, &self.tabs[self.active].editor, &self.settings.reading);
