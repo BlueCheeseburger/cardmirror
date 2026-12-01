@@ -267,6 +267,20 @@ To build locally: `cargo install cargo-packager --locked`, then
   what follows. In read mode it prints what read mode shows. It opens as a
   page in your browser, which shows your computer's print dialog (printer,
   Save as PDF, pages).
+- **File → Compare documents…** (the desktop app's Home-screen **Compare
+  documents**): choose two .cmir or .docx files (or both at once). The
+  comparison takes over the window: the first file on the left, the second
+  on the right, line by line; lines only in the first are red, only in the
+  second green, and an edited line sits beside its new version with the
+  changed words struck through / underlined. The top bar counts the changed
+  lines. Each side has an outline colored by what changed in each section
+  (greyed when the heading has no line to jump to); clicking jumps there,
+  folding and the level buttons act on both outlines, and the heading at
+  the reading line is lit on both sides as you scroll. **Merge into new
+  file…** keeps every line from both, lists the lines edited differently
+  with **Keep first / Keep second / Keep both**, and saves a new .docx or
+  .cmir (comments and linked copies come along). **Esc** goes back, then
+  closes. Text only; neither file is opened or changed.
 - **File → Clean .docx files…** (the desktop app's Home-screen **Clean**,
   "stylepox" cleaning): pick one .docx or a folder (every .docx under it,
   skipping Word lock files). The formatting is converted to the Verbatim
@@ -299,7 +313,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Encrypted .docx, numbering indent options,
+Encrypted .docx, numbering indent options, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

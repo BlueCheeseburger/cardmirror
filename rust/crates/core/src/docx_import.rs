@@ -388,7 +388,11 @@ fn classify(p: Node, pstyle: Option<&str>, outline: Option<u8>, ctx: &Ctx) -> Ki
         match legacy_role(info.and_then(|i| i.name.as_deref()), Some(id)) {
             Some(LegacyRole::Tag) => return Kind::Tag,
             Some(LegacyRole::Heading) => return plan.heading_kind(eff_outline()),
-            Some(LegacyRole::Cite) | Some(LegacyRole::Body) => return Kind::Normal,
+            // Still a plain paragraph, so outline promotion below applies
+            // (as `resolveNodeType` → 'paragraph' → `outlineHeadingNode`).
+            Some(LegacyRole::Cite) | Some(LegacyRole::Body) => {
+                return outline_heading(p, eff_outline(), pstyle, ctx).unwrap_or(Kind::Normal)
+            }
             _ => {}
         }
     }

@@ -191,6 +191,26 @@ fn legacy_template_headings_get_inferred_levels() {
 }
 
 #[test]
+fn legacy_cite_paragraph_with_tag_formatting_is_still_promoted() {
+    // A legacy "Cites" paragraph with a direct outline level 3 and bold text
+    // is a plain paragraph to the legacy rules, so outline promotion still
+    // makes it a tag (as `resolveNodeType` → `outlineHeadingNode` in the TS).
+    let doc = format!(
+        r#"<w:document {W}><w:body>
+<w:p><w:pPr><w:pStyle w:val="Cites"/><w:outlineLvl w:val="3"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Tag-looking</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Cites"/></w:pPr><w:r><w:t>plain cite line</w:t></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let styles = format!(
+        r#"<w:styles {W}><w:style w:type="paragraph" w:styleId="Cites"><w:name w:val="Cites"/></w:style></w:styles>"#
+    );
+    let mut report = ImportReport::default();
+    let d = import_xml(&doc, Some(&styles), None, &mut report).unwrap();
+    let kinds: Vec<Kind> = d.paras.iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, vec![Kind::Tag, Kind::Normal]);
+}
+
+#[test]
 fn raw_table_round_trips_verbatim() {
     let doc = format!(
         r#"<w:document {W}><w:body><w:p><w:r><w:t>before</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#

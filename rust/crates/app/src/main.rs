@@ -6,6 +6,7 @@ mod app;
 mod collab;
 mod display;
 mod clean;
+mod compare;
 mod dropzone;
 mod editor;
 mod fonts;

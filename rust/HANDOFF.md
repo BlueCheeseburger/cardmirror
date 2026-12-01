@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 54 core-lib + 25 app as of handoff).
+Tests: `cd rust && cargo test` (32 core + 61 core-lib + 27 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -122,8 +122,14 @@ protected names; then `cargo run -p cardmirror-core --example
 style_clean_files -- <dir>` writes `rs-N.docx`; compare the parts with
 Python's ElementTree (tag, sorted attrs, text, tail, children).
 
-Next, in order: compare/merge (MANUAL §16 "Comparing two documents"),
-version history (§16), damaged / encrypted .docx (§16 "Damaged files",
+**Compare / merge: done.** `core/src/doc_diff.rs`, `app/src/compare.rs`
+(File → Compare documents…; takes over the window while open).
+`CARDMIRROR_COMPARE="a|b"` opens a comparison at startup, handy for GUI
+checks since the native pickers can't be driven under Xvfb. Checked with
+`examples/diff_check.rs` against a dump from the TS (`diffLines`,
+`toDiffRows`, `extractDiffLines`, `planMerge` on the stylepox fixtures).
+
+Next, in order: version history (§16), damaged / encrypted .docx (§16 "Damaged files",
 "Password-protected Word files"; `src/ooxml/decrypt-docx.ts`, `aes.ts`,
 `sha512.ts`), the Save As dialog redesign (§16 "Save As": the As-Is / Send
 / Read / Marked / Starred / Custom choices — the transforms already exist

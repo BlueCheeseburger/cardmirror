@@ -455,10 +455,49 @@ parity. `rust/README.md` lists what works and what doesn't.
   worker is covered by a test that cleans a folder), files made by Word
   itself (none in the repo), and the web edition's single-file flow (not
   applicable).
+- **Compare documents and Merge into new file (File → Compare
+  documents…).** `core/src/doc_diff.rs` ports `doc-diff.ts` (line
+  extraction, Myers' linear-space diff with the prefix/suffix trim and
+  one-sided-line filter, `toDiffRows` / `alignRegion` with the Dice pairing,
+  `wordDiff` / `toSegments`, `cellMark`, `outlineDiffStatuses`) and
+  `doc-merge.ts` (`extractMergeUnits`, `planMerge`, `buildMerged`). The flat
+  paragraph model stands in for the TS containers: a card is a Tag /
+  Analytic paragraph plus its body (the blank line goes before each), a
+  linked copy is one merge unit like the TS's top-level `transclusion_ref`,
+  a table's cells give lines. Lines keep their paragraph, so outline jumps
+  and colors go by paragraph instead of the TS's "Nth occurrence of this
+  text" (the same answer except where repeated text would have picked the
+  wrong row). `buildMerged`'s "card child whose card didn't make it in"
+  needs no case: in a flat document it is the same paragraphs either way.
+  Added over the TS: comment threads and linked copies from the second
+  document are carried into the merged file, with their ids renumbered
+  (`-b1`) where they clash with the first's; the TS builds the merged doc
+  from the first document's attributes only. The UI takes over the window
+  (as `enterTakeover` does): top bar with paths and the +/− count, a
+  virtualized two-column table (row heights laid out once per width),
+  outline rails with level buttons, folds mirrored through headings that
+  share a row, the reading-line follow (a jump pauses it 0.4 s and puts the
+  row on the reading line), and the merge screen with the format choice.
+  `CARDMIRROR_COMPARE="a|b"` opens a comparison at startup (for testing,
+  like `CARDMIRROR_FRAME_TIMES`). **Checked** against the TS: 400 random
+  line-list pairs with word edits, inserts, deletes and reversals (diff,
+  rows and word segments identical) and 120 .docx pairs (extracted lines and
+  the merge plan identical in 118; the other 2 hold tables with hyperlinks,
+  which the Rust importer turns into paragraphs, a known gap). In the GUI:
+  the comparison, a jump, the merge screen, the radio choices, Esc. Speed:
+  two 20,000-line documents in about 10 ms (release). **Not verified:**
+  saving the merged file through the native save dialog (the merge itself is
+  tested in core), and the "file is also open in Compare" notice and the
+  narrow stacked layout (not ported).
+- **Importer fix found by the Compare check:** a paragraph in a legacy
+  cite / card style (Cites, Cards, …) that also has an outline level and
+  heading formatting is promoted to a tag or heading again, as in the TS
+  (legacy cite/body → "paragraph" → `outlineHeadingNode`); it had stayed
+  Normal.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 85 core tests and 25 app tests (also stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 93 core tests and 27 app tests (also compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

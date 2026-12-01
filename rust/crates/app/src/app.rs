@@ -193,6 +193,7 @@ pub struct App {
     sent_undo: Option<(u64, u64)>,
     dropzone: crate::dropzone::Dropzone,
     clean: crate::clean::CleanUi,
+    compare: crate::compare::CompareUi,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -378,6 +379,7 @@ impl App {
             sent_undo: None,
             dropzone: Default::default(),
             clean: Default::default(),
+            compare: Default::default(),
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -410,6 +412,13 @@ impl App {
         };
         for f in files {
             app.open_path(&f);
+        }
+        // Testing hook: CARDMIRROR_COMPARE="first|second" opens Compare on them.
+        if let Some(pair) = std::env::var_os("CARDMIRROR_COMPARE") {
+            let pair = pair.to_string_lossy().into_owned();
+            if let Some((a, b)) = pair.split_once('|') {
+                app.compare.compare_paths(a.into(), b.into());
+            }
         }
         if app.tabs.is_empty() {
             app.new_tab();
@@ -1865,6 +1874,10 @@ impl App {
                         }
                     }
                 });
+                if ui.button("Compare documents…").on_hover_text("A line-by-line diff of two documents, or merge them into a new file").clicked() {
+                    ui.close();
+                    self.compare.open = true;
+                }
                 if ui.button("Clean .docx files…").on_hover_text("Clean a .docx's styles to the Verbatim standard").clicked() {
                     ui.close();
                     self.clean.open = true;
@@ -3297,6 +3310,15 @@ impl App {
             self.confirm_close = Some(CloseRequest::Window);
         }
 
+        // Compare documents owns the window while it shows a comparison.
+        if self.compare.takeover() {
+            self.background_saves(ctx);
+            let font = self.settings.export_font.clone();
+            self.compare.show_takeover(ctx, &font, APP_VERSION);
+            self.compare.error_window(ctx);
+            self.close_dialog(ctx);
+            return;
+        }
         self.shortcuts(ctx);
         if self.settings.workspace {
             self.sync_slots();
@@ -3444,6 +3466,7 @@ impl App {
         self.zone_windows(ctx);
         self.collab_windows(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
+        self.compare.picker(ctx);
         self.close_dialog(ctx);
     }
 
