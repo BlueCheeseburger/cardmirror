@@ -229,10 +229,57 @@ parity. `rust/README.md` lists what works and what doesn't.
   undoes the aid (as in the TS plugins). Defaults match the TS settings:
   everything off, `'24` curling on, `---` → em dash. The settings are the
   Rust app's own; they aren't read from the desktop app's settings.
+- **Citation and color tools.** `core::cites` ports Copy Previous Cite
+  (`findPreviousCites`: the card's own earlier cites, else the latest source
+  before the card, a card with cites or a run of free-standing cite
+  paragraphs; `computeCitePasteLocation`: replace a blank body paragraph,
+  else insert before at offset 0, else after; nearest-only on by default as
+  in the TS settings), Extract Card (`buildExtractCardTransaction`: every
+  touched paragraph must be card body of one card, even one touched only at
+  its edge; fresh heading id, numbering role kept but never a restart),
+  Copy All Cards With Matching Cite (`citeQueryFromSelection`,
+  `normalizeCiteText` with `\p{Dash}` and the "..." fold, live-view cards
+  skipped, numbering cleared) and Create Reference (`buildReferenceNodes`,
+  `referenceHeadingText`, `collectCiteText`; whole paragraphs, and the
+  converted shading replaces any existing one, as the TS code does despite
+  its doc comment). `core::colors` ports Lock Highlighting, `uniHighlight` /
+  `uniShade` (document or trimmed selection, null pen strips, exception
+  spared), the two converters (`nearestHighlightName` walks the TS table
+  order), the background pen's same-color toggle and `setFontColor`.
+  **Checked against the TS:** a Rust example (`examples/cite_tools.rs`)
+  wrote a fixture and the result of 12 scenarios; a temporary `tsx` script
+  ran the real TS commands (`copyPreviousCite` in four placements, the
+  extract transaction, `lockHighlighting`, `uniHighlight` with an exception,
+  both converters, `buildReferenceNodes`, `collectCardsWithMatchingCite`
+  whole and partial) on the same fixture; all 12 gave identical paragraphs,
+  types, text and marks.
+- **Unhighlight / Rehighlight Card.** The TS keeps the removed highlights
+  in a plugin and maps their positions through every later transaction.
+  The Rust editor has no position mapping, so the stash records each
+  paragraph by its card's heading id and its place in the card, plus its
+  text; on rehighlight an edited paragraph's offsets are carried over by the
+  unchanged text before and after the edit, and text inside an edit is
+  clamped to its edge. The undo-depth rule is the TS one: a stash dies for
+  good once its unhighlight is undone. Rejected: adding position mapping to
+  every editing op for this one feature. Not verified: rehighlight after
+  heavy edits inside the same paragraph (it can then miss or shift), and
+  the Card menu offering Rehighlight for a selection spanning several cards.
+- **Color pickers.** The "no color" pens are kept outside `Display` (whose
+  `Debug` text keys the layout cache) in a new `ColorSettings`, with the TS
+  defaults (background pen and default `C0C0C0`, exceptions yellow /
+  `FFFF00`). The picker arrow is `⏷` from egui's bundled icon font, since
+  `▾` is missing from common UI fonts. The pickers list "No …" as a row
+  above the grid rather than the TS's top-left swatch.
+  Checked in the GUI under Xvfb (the libxkbcommon-x11 package had to be
+  installed in this container, and keys need `xdotool windowfocus` first):
+  the pickers, the Card menu turning into Rehighlight after Unhighlight,
+  Alt+F8 and Alt+Shift+F8. Not ported: Format Cite (AI), Emphasis +
+  Background Color, paintbrush mode, acronym variants, "Highlight
+  underlined text only", rich HTML copies for other apps.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 46 core tests and 11 app tests (also smart paste, shrink, condense and the typing aids) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 60 core tests and 14 app tests (also smart paste, shrink, condense, the typing aids and the citation and color tools) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

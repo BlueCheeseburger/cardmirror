@@ -7,7 +7,7 @@ use cardmirror_core::{export_docx, import_docx, parse_native, serialize_native, 
 use eframe::egui::{self, Color32, Id, Key, KeyboardShortcut, Modifiers, RichText};
 use serde::{Deserialize, Serialize};
 
-use crate::display::{Display, HIGHLIGHTS};
+use crate::display::Display;
 use crate::editor::{Editor, RichClipboard};
 use crate::fonts;
 
@@ -99,6 +99,55 @@ pub struct Settings {
     pub anthropic_api_key: String,
     /// Empty = the TS app's default model.
     pub ai_model: String,
+    /// Citation and color tools.
+    pub colors: ColorSettings,
+}
+
+/// Color pens and the citation / color tools' options.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct ColorSettings {
+    /// The "No highlight" pen is active (F11 and the button strip).
+    pub no_highlight: bool,
+    /// Background pen (hex); None = "No background color".
+    pub shading: Option<String>,
+    /// Font color pen (hex); None = Automatic.
+    pub font: Option<String>,
+    /// Settings → Editing → Default colors.
+    pub default_highlight: String,
+    pub default_shading: String,
+    /// Settings → Editing → Standardize exceptions.
+    pub highlight_exception: String,
+    pub shading_exception: String,
+    /// Copy Previous Cite takes only the nearest cite (`copyPreviousCiteNearestOnly`).
+    pub cite_nearest_only: bool,
+    pub reference: cardmirror_core::cites::RefOptions,
+}
+
+impl Default for ColorSettings {
+    fn default() -> Self {
+        ColorSettings {
+            no_highlight: false,
+            shading: Some("C0C0C0".into()),
+            font: None,
+            default_highlight: "yellow".into(),
+            default_shading: "C0C0C0".into(),
+            highlight_exception: "yellow".into(),
+            shading_exception: "FFFF00".into(),
+            cite_nearest_only: true,
+            reference: Default::default(),
+        }
+    }
+}
+
+/// Text color that reads on a swatch.
+fn on_swatch(hex: &str) -> Color32 {
+    let h = |i: usize| u32::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
+    if h(0) * 299 + h(2) * 587 + h(4) * 114 > 140_000 { Color32::BLACK } else { Color32::WHITE }
+}
+
+fn swatch(hex: &str) -> Color32 {
+    crate::display::hex(hex).unwrap_or(Color32::WHITE)
 }
 
 pub struct App {
@@ -1748,17 +1797,7 @@ impl App {
             if b(ui, "Emphasis", "F10") {
                 e.toggle_evidence(Evidence::Emphasis);
             }
-            let hl = self.settings.display.highlight.clone();
-            let swatch = crate::display::hex(cardmirror_core::docx_import::highlight_hex(&hl).unwrap_or("FFFF00")).unwrap_or(Color32::YELLOW);
-            if ui.button(RichText::new(" Highlight ").background_color(swatch).color(Color32::BLACK)).on_hover_text("F11").clicked() {
-                e.toggle_highlight(&hl);
-            }
-            egui::ComboBox::from_id_salt("hl-color").width(24.0).selected_text("").show_ui(ui, |ui| {
-                for c in HIGHLIGHTS {
-                    let col = crate::display::hex(cardmirror_core::docx_import::highlight_hex(c).unwrap()).unwrap();
-                    ui.selectable_value(&mut self.settings.display.highlight, c.to_string(), RichText::new(*c).background_color(col).color(if matches!(*c, "yellow" | "cyan" | "green" | "lightGray" | "magenta") { Color32::BLACK } else { Color32::WHITE }));
-                }
-            });
+            self.color_controls(ui, ctx);
             let e = &mut self.tabs[self.active].editor;
             if b(ui, "Clear", "F12 (Shift+F12 also strips highlighting)") {
                 e.clear_formatting(self.settings.strip_highlight_on_clear);
@@ -1788,6 +1827,8 @@ impl App {
             if let Some(m) = shrink_msg {
                 self.say(m, ctx);
             }
+            self.card_menu(ui, ctx);
+            self.doc_menu(ui, ctx);
             let e = &mut self.tabs[self.active].editor;
             ui.separator();
             if b(ui, "Undo", "Ctrl+Z") {
@@ -1855,6 +1896,304 @@ impl App {
                 apply_theme(ctx, !dark);
             }
         });
+    }
+
+    /// Highlight, background and font color split buttons: the main button
+    /// applies the active pen, the arrow opens the 16-swatch picker, whose
+    /// first swatch is the "no color" pen.
+    fn color_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use cardmirror_core::colors::{shading_colors, HIGHLIGHT_COLORS};
+        let c = self.settings.colors.clone();
+        // Highlight.
+        let hl = self.settings.display.highlight.clone();
+        let hl_hex = if c.no_highlight { "FFFFFF" } else { cardmirror_core::docx_import::highlight_hex(&hl).unwrap_or("FFFF00") };
+        let tip = if c.no_highlight { "F11: remove highlighting (No highlight pen)".to_string() } else { format!("F11: highlight ({}); Ctrl+F11 white", cardmirror_core::colors::highlight_label(&hl)) };
+        if ui.button(RichText::new(" Highlight ").background_color(swatch(hl_hex)).color(on_swatch(hl_hex))).on_hover_text(tip).clicked() {
+            let pen = (!c.no_highlight).then_some(hl.clone());
+            self.tabs[self.active].editor.toggle_highlight(pen.as_deref());
+        }
+        let mut pick: Option<Option<String>> = None;
+        ui.menu_button("⏷", |ui| {
+            if ui.button("No highlight").clicked() {
+                pick = Some(None);
+                ui.close();
+            }
+            egui::Grid::new("hl-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+                for (k, (name, rgb, label)) in HIGHLIGHT_COLORS.iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
+                        pick = Some(Some(name.to_string()));
+                        ui.close();
+                    }
+                    if k % 5 == 4 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        if let Some(p) = pick {
+            self.settings.colors.no_highlight = p.is_none();
+            if let Some(n) = &p {
+                self.settings.display.highlight = n.clone();
+            }
+            self.tabs[self.active].editor.paint(false, p.as_deref());
+        }
+        // Background.
+        let sh_hex = c.shading.clone().unwrap_or_else(|| "FFFFFF".into());
+        let tip = match &c.shading {
+            Some(h) => format!("Ctrl+Shift+F11: background ({})", cardmirror_core::colors::shading_label(h)),
+            None => "Ctrl+Shift+F11: remove background color (No background pen)".into(),
+        };
+        if ui.button(RichText::new(" Background ").background_color(swatch(&sh_hex)).color(on_swatch(&sh_hex))).on_hover_text(tip).clicked() {
+            self.tabs[self.active].editor.toggle_shading();
+        }
+        let mut pick: Option<Option<String>> = None;
+        ui.menu_button("⏷", |ui| {
+            if ui.button("No background color").clicked() {
+                pick = Some(None);
+                ui.close();
+            }
+            egui::Grid::new("sh-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+                for (k, (rgb, label)) in shading_colors().iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
+                        pick = Some(Some(rgb.to_string()));
+                        ui.close();
+                    }
+                    if k % 5 == 4 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        if let Some(p) = pick {
+            self.settings.colors.shading = p.clone();
+            self.tabs[self.active].editor.paint(true, p.as_deref());
+        }
+        // Font color.
+        let fc = c.font.clone();
+        let glyph = RichText::new(" A ").strong().underline();
+        let glyph = match &fc {
+            Some(h) => glyph.color(swatch(h)),
+            None => glyph,
+        };
+        if ui.button(glyph).on_hover_text(match &fc { Some(h) => format!("Font color ({})", cardmirror_core::colors::shading_label(h)), None => "Font color (Automatic)".into() }).clicked() {
+            self.tabs[self.active].editor.set_font_color(fc.as_deref());
+        }
+        let mut pick: Option<Option<String>> = None;
+        ui.menu_button("⏷", |ui| {
+            if ui.button("Automatic").clicked() {
+                pick = Some(None);
+                ui.close();
+            }
+            egui::Grid::new("fc-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+                for (k, (_, rgb, label)) in HIGHLIGHT_COLORS.iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
+                        pick = Some(Some(rgb.to_string()));
+                        ui.close();
+                    }
+                    if k % 5 == 4 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        if let Some(p) = pick {
+            self.settings.colors.font = p.clone();
+            self.tabs[self.active].editor.set_font_color(p.as_deref());
+        }
+        let _ = ctx;
+    }
+
+    /// Settings → Editing: default colors, standardize exceptions and
+    /// Create Reference.
+    fn color_settings(&mut self, ui: &mut egui::Ui) {
+        use cardmirror_core::cites::RefHighlight;
+        use cardmirror_core::colors::{highlight_label, shading_colors, shading_label, HIGHLIGHT_COLORS};
+        let c = &mut self.settings.colors;
+        let hl_combo = |ui: &mut egui::Ui, id: &str, v: &mut String| {
+            egui::ComboBox::from_id_salt(id.to_string()).selected_text(highlight_label(v)).show_ui(ui, |ui| {
+                for (n, rgb, l) in HIGHLIGHT_COLORS {
+                    ui.selectable_value(v, n.to_string(), RichText::new(*l).background_color(swatch(rgb)).color(on_swatch(rgb)));
+                }
+            });
+        };
+        let sh_combo = |ui: &mut egui::Ui, id: &str, v: &mut String| {
+            egui::ComboBox::from_id_salt(id.to_string()).selected_text(shading_label(v)).show_ui(ui, |ui| {
+                for (rgb, l) in shading_colors() {
+                    ui.selectable_value(v, rgb.to_string(), RichText::new(l).background_color(swatch(rgb)).color(on_swatch(rgb)));
+                }
+                ui.selectable_value(v, "D2D2D2".to_string(), "Protected Grey");
+            });
+        };
+        ui.horizontal(|ui| {
+            ui.label("Default colors: highlight");
+            hl_combo(ui, "def-hl", &mut c.default_highlight);
+            ui.label("background");
+            sh_combo(ui, "def-sh", &mut c.default_shading);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Standardize exceptions: highlight");
+            hl_combo(ui, "exc-hl", &mut c.highlight_exception);
+            ui.label("background");
+            sh_combo(ui, "exc-sh", &mut c.shading_exception);
+        });
+        egui::CollapsingHeader::new("Create Reference").show(ui, |ui| {
+            let r = &mut c.reference;
+            ui.checkbox(&mut r.include_heading, "Add a heading line");
+            ui.add_enabled_ui(r.include_heading, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Brackets");
+                    for d in ["[", "[[", "<", "<<", "{", "{{"] {
+                        ui.selectable_value(&mut r.delimiter, d.to_string(), d);
+                    }
+                });
+                ui.checkbox(&mut r.include_cite, "Put the cite in the heading");
+                ui.horizontal(|ui| {
+                    ui.label("Custom label (%Cite% marks where the cite goes)");
+                    ui.add(egui::TextEdit::singleline(&mut r.custom_heading).hint_text("FOR REFERENCE").desired_width(160.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut r.heading_bold, "Bold");
+                    ui.checkbox(&mut r.heading_italic, "Italic");
+                    ui.checkbox(&mut r.heading_emphasized, "Emphasis");
+                    ui.add_enabled(!r.heading_emphasized, egui::Checkbox::new(&mut r.heading_underlined, "Underline"));
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut r.shrink, "Shrink the text by");
+                ui.add_enabled(r.shrink, egui::DragValue::new(&mut r.shrink_pt).range(1.0..=10.0).speed(0.5).suffix(" pt"));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Highlights become");
+                ui.selectable_value(&mut r.highlight, RefHighlight::Shading, "gray background");
+                ui.selectable_value(&mut r.highlight, RefHighlight::Convert, "background in the same color");
+                ui.selectable_value(&mut r.highlight, RefHighlight::Keep, "kept");
+                ui.selectable_value(&mut r.highlight, RefHighlight::Remove, "removed");
+            });
+            ui.checkbox(&mut r.gray50, "Gray-50% body text");
+        });
+    }
+
+    /// The Card menu: citation, excerpt and highlighting commands for the
+    /// card at the cursor (or the selection).
+    fn card_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut say: Option<String> = None;
+        let mut copy: Option<RichClipboard> = None;
+        ui.menu_button("Card", |ui| {
+            let normal = self.settings.display.body_pt;
+            let opts = self.settings.colors.reference.clone();
+            let e = &mut self.tabs[self.active].editor;
+            ui.label(RichText::new("Citations").small().weak());
+            if ui.button("Copy Previous Cite  (Alt+F8)").clicked() {
+                say = e.copy_previous_cite().map(Into::into);
+                ui.close();
+            }
+            if ui.button("Extract Card  (Alt+Shift+F8)").clicked() {
+                say = Some(e.extract_card().into());
+                ui.close();
+            }
+            if ui.button("Copy All Cards With Matching Cite").clicked() {
+                match e.matching_cite_cards() {
+                    Ok((c, m)) => {
+                        copy = Some(c);
+                        say = Some(m);
+                    }
+                    Err(m) => say = Some(m.into()),
+                }
+                ui.close();
+            }
+            ui.separator();
+            ui.label(RichText::new("Excerpt").small().weak());
+            if ui.button("Create Reference").clicked() {
+                match e.create_reference(&opts, normal) {
+                    Some(c) => {
+                        copy = Some(c);
+                        say = Some("Copied!".into());
+                    }
+                    None => say = Some("Create Reference: select body text inside a single card first.".into()),
+                }
+                ui.close();
+            }
+            ui.separator();
+            ui.label(RichText::new("Highlighting").small().weak());
+            if ui.button("Lock Highlighting").clicked() {
+                if !e.lock_highlighting() {
+                    say = Some("Nothing highlighted to lock here".into());
+                }
+                ui.close();
+            }
+            if e.offers_rehighlight() {
+                if ui.button("Rehighlight Card").clicked() {
+                    e.rehighlight_card();
+                    ui.close();
+                }
+            } else if ui.button("Unhighlight Card").clicked() {
+                if !e.unhighlight_card() {
+                    say = Some("Nothing highlighted in this card".into());
+                }
+                ui.close();
+            }
+            if ui.button("Highlight to Background").clicked() {
+                if !e.convert_highlight(true) {
+                    say = Some("No highlighting to convert here".into());
+                }
+                ui.close();
+            }
+            if ui.button("Background to Highlight").clicked() {
+                if !e.convert_highlight(false) {
+                    say = Some("No background color to convert here".into());
+                }
+                ui.close();
+            }
+        });
+        if let Some(c) = copy {
+            ctx.copy_text(c.text.clone());
+            self.clipboard = c;
+        }
+        if let Some(m) = say {
+            self.say(m, ctx);
+        }
+    }
+
+    /// The Doc menu: Standardize Highlighting / Background (with exception).
+    fn doc_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut said = None;
+        ui.menu_button("Doc", |ui| {
+            let c = self.settings.colors.clone();
+            let e = &mut self.tabs[self.active].editor;
+            let scope = if e.sel.is_empty() { "document" } else { "selection" };
+            ui.label(RichText::new(format!("Standardize (whole {scope})")).small().weak());
+            let mut run = |e: &mut crate::editor::Editor, shading: bool, except: Option<&str>| {
+                if !e.standardize(shading, except) {
+                    said = Some(if shading { "No background color to standardize" } else { "No highlighting to standardize" });
+                }
+            };
+            if ui.button("Standardize Highlighting").clicked() {
+                run(e, false, None);
+                ui.close();
+            }
+            if ui.button("Standardize Background Color").clicked() {
+                run(e, true, None);
+                ui.close();
+            }
+            if ui.button(format!("Standardize Highlighting (except {})", cardmirror_core::colors::highlight_label(&c.highlight_exception))).clicked() {
+                run(e, false, Some(&c.highlight_exception));
+                ui.close();
+            }
+            if ui.button(format!("Standardize Background Color (except {})", cardmirror_core::colors::shading_label(&c.shading_exception))).clicked() {
+                run(e, true, Some(&c.shading_exception));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Reset to Default Colors").clicked() {
+                self.settings.display.highlight = c.default_highlight.clone();
+                self.settings.colors.no_highlight = false;
+                self.settings.colors.shading = Some(c.default_shading.clone());
+                ui.close();
+            }
+        });
+        if let Some(m) = said {
+            self.say(m, ctx);
+        }
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
@@ -2192,6 +2531,8 @@ impl App {
             if ui.checkbox(&mut protect, "Shrink leaves omission notes ([Table Omitted] …) full size").changed() {
                 self.settings.shrink_unprotected = !protect;
             }
+            ui.checkbox(&mut self.settings.colors.cite_nearest_only, "Copy Previous Cite copies only the nearest cite");
+            self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
             ui.heading("Typing aids");
@@ -2409,6 +2750,9 @@ impl App {
         let mut msg = None;
         for t in &mut self.tabs {
             t.editor.paragraph_integrity = !self.settings.integrity_off;
+            t.editor.highlight_pen = (!self.settings.colors.no_highlight).then(|| self.settings.display.highlight.clone());
+            t.editor.shading_pen = self.settings.colors.shading.clone();
+            t.editor.cite_nearest_only = self.settings.colors.cite_nearest_only;
             t.editor.use_pilcrows = !self.settings.no_pilcrows;
             t.editor.warning_open = open.into();
             t.editor.warning_close = close.into();

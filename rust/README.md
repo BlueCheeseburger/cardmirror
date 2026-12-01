@@ -61,8 +61,8 @@ To build locally: `cargo install cargo-packager --locked`, then
   copy/cut/paste (formatting kept between CardMirror tabs; F2 pastes plain
   text).
 - Verbatim keys: F3 condense (below), F4 Pocket, F5 Hat, F6 Block, F7 Tag,
-  Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight
-  (color picker on the ribbon), F12 Clear (Shift+F12 also strips
+  Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight,
+  Ctrl+F11 highlight with white, Ctrl+Shift+F11 background color, F12 Clear (Shift+F12 also strips
   highlighting). Ctrl+B / Ctrl+I / Ctrl+U.
 - Tabs for several documents; mark one as the speech doc (right-click its
   tab) and send the card or section at the cursor to it with the backtick
@@ -182,6 +182,32 @@ To build locally: `cargo install cargo-packager --locked`, then
   analytics, and turning typed URLs into links. Backspace right after one
   of them fires puts back what you typed.
 
+- Colors: **Highlight**, **Background** and font color (**A**) on the
+  ribbon each apply the active color, and their arrow opens Word's 15
+  colors plus a "no color" pen (**No highlight**, **No background color**,
+  **Automatic**), which then removes the color wherever you apply it.
+  Picking a swatch also paints the selection. Pressing a color again over
+  text that already has exactly that color removes it.
+- Card menu (ribbon): **Copy Previous Cite** (Alt+F8) copies the cite from
+  earlier in the card, or else from the previous card, into the current
+  one; **Extract Card** (Alt+Shift+F8) copies the selected body text into a
+  new card below, under the same tag and cite; **Copy All Cards With
+  Matching Cite** copies every card sharing the cite at the cursor (or
+  whose cite contains the selected part of one); **Create Reference**
+  copies a `<<SMITH 24 FOR REFERENCE>>` excerpt of the selected body text,
+  3 pt smaller with gray backgrounds for highlights; **Lock Highlighting**
+  turns highlights into a light gray background; **Unhighlight Card** /
+  **Rehighlight Card** strips a card's highlighting and puts it back while
+  the unhighlight can still be undone; **Highlight to Background** and back.
+- Doc menu (ribbon): **Standardize Highlighting** and **Standardize
+  Background Color** (the whole document, or the selection) turn every color
+  into the active one, with **(except …)** versions that spare one color;
+  **Reset to Default Colors**.
+- **Settings → Editing**: Copy Previous Cite nearest-only, default colors,
+  the standardize exceptions, and the Create Reference options (heading,
+  brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
+  what highlights become, Gray-50% text).
+
 ## Not ported yet
 
 Encrypted .docx, numbering indent options,
@@ -195,7 +221,11 @@ decorations in the Reading view, other AI features and AI providers besides Anth
 commands, the workspace's wide-scroll layout, dragging selected text between panes,
 several windows / move to window, keybinding editor, Shrink to N pt and
 your own Shrink protection rules, Condense's strict / demolish heading modes,
-the citation and color tools, spell check, the
+Format Cite (AI), Emphasis + Background Color, the highlighter paintbrush
+mode, the acronym highlight variants, "Highlight underlined text only",
+the "distinguish background from highlighting" cue, rich (HTML) copies to
+other apps (Create Reference and other copies reach Word as plain text),
+spell check, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

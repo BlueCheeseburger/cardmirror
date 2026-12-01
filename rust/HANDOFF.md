@@ -31,6 +31,8 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
                    linked-copy hashes (cyrb53/stableStringify, TS-identical)
   zones.rs         linked copies; collab.rs Loro mapping (loro-prosemirror layout)
   html_paste.rs    smart paste; shrink.rs; condense.rs; autocorrect.rs
+  cites.rs         Copy Previous Cite, Extract Card, matching cite, Create Reference
+  colors.rs        Lock / Standardize / convert highlight, pens, Unhighlight stash
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
@@ -40,7 +42,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 15 core-lib + 11 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 29 core-lib + 14 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -59,8 +61,13 @@ Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
   psycopg, `DATABASE_URL=postgresql://relay:relay@localhost:5432/relay
   RELAY_TOKEN=testtoken uvicorn server:app --port 8410` in `relay/`. Unset the
   proxy env vars for localhost calls.
-- **GUI**: Xvfb `:99` + xdotool + `import` screenshots worked for most of the
-  session. **After the container changed mid-session, the app hangs in Mesa
+- **GUI**: Xvfb `:99` + xdotool + `import` screenshots work. A fresh
+  container may need `apt-get install -y libxkbcommon-x11-0 xdotool` (the
+  app panics in xkbcommon-dl without it). Keys only arrive after
+  `xdotool windowfocus --sync $W` (no window manager); size the window with
+  `xdotool windowsize $W 1400 900`. In the previous container the app once
+  hung in Mesa `SwapBuffers`; this one was fine.
+  Older note: Xvfb worked for most of the earlier session. **After the container changed mid-session, the app hangs in Mesa
   `SwapBuffers` under Xvfb** (main thread never processes input). Tried
   `LP_NUM_THREADS=0`, `vblank_mode=0`, `LIBGL_DRI3_DISABLE=1`: no fix. If a
   fresh container still hangs, verify with unit tests instead (as done for
@@ -71,33 +78,21 @@ Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 
 ## Current work: "group 1 — cutting cards"
 
-Done this round: smart paste (Word/web HTML), Shrink/Smart Shrink/Regrow
-(Ctrl+8 / Ctrl+Alt+8 / Ctrl+Shift+8), condense family (F3 / Alt-F3 /
-Ctrl+Alt-F3 / Ctrl+Alt+Shift-F3 / Shift-F3, Condense with warning), pilcrow
-mark, typing aids (smart quotes, custom dash, custom autocorrect,
-auto-capitalize, link URLs; Backspace reverts). **Docs for these are NOT yet
-written** into README / CHANGELOG / DETAILED_CHANGELOG — do that first.
-Also fix the stale "linked copies / live views," at the top of README's
-"Not ported yet" (linked copies are done).
+Done: smart paste, Shrink family, condense family, typing aids (docs
+written), and the citation and color tools (Copy Previous Cite, Extract
+Card, Copy All Cards With Matching Cite, Create Reference, Lock
+Highlighting, Unhighlight/Rehighlight Card, Standardize (+ exception),
+highlight ↔ background, background / font color pickers with "no color"
+pens; Card and Doc menus on the ribbon; checked against the TS commands with
+`examples/cite_tools.rs` + a temporary tsx script, 12 scenarios identical).
 
-Was in the middle of: **citation and color tools** (MANUAL.md §3 "Citations"
-and "Colors"). Findings so far from the TS:
-- Copy Previous Cite (Alt-F8): `copyPreviousCite` /`findPreviousCites` /
-  `computeCitePasteLocation` in `src/editor/ribbon-commands.ts` ~4201, 4539,
-  4635 — cites earlier in the current card win; else the last cite group /
-  card cites before the card; paste replaces a blank body para, else goes
-  before the para at offset 0, else after the current para. Setting
-  `copyPreviousCiteNearestOnly`.
-- Lock Highlighting: `src/editor/create-reference.ts:332` — highlight →
-  shading `C0C0C0` (existing shading kept).
-- Standardize Highlighting (+ with exception), highlight↔shading converts:
-  dispatch ~`ribbon-commands.ts:6965` (`uniHighlight`, `uniShade`,
-  `highlightToShading`, `shadingToHighlight`).
-- Extract Card (Alt-Shift-F8), Copy All Cards With Matching Cite,
-  Create Reference, Unhighlight/Rehighlight Card are also in that section.
-Then remaining group 1: font color / background pickers, document cleanup
-and paragraph-integrity repair, **spell check** (TS uses nspell + a Hunspell
-dictionary; a Rust option is the `spellbook` crate with the same .dic/.aff).
+Left in group 1: document cleanup and paragraph-integrity repair (MANUAL.md
+§3 "Document and card cleanup", "Repair paragraph integrity"), then **spell
+check** (TS uses nspell + a Hunspell dictionary; a Rust option is the
+`spellbook` crate with the same .dic/.aff). Smaller leftovers in the color
+area are listed under README's "Not ported yet" (paintbrush, acronym
+variants, Emphasis + Background, "Highlight underlined text only", HTML
+copies to other apps).
 
 ## After group 1 (agreed order)
 

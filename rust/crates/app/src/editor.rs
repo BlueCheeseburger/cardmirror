@@ -143,6 +143,14 @@ pub struct Editor {
     ac_undo: Option<(usize, usize, usize, String)>,
     /// A notice from a key command for the status bar.
     pub last_message: Option<&'static str>,
+    /// Color pens, set by the app: None is the "no color" pen (strips).
+    pub highlight_pen: Option<String>,
+    pub shading_pen: Option<String>,
+    /// Copy Previous Cite takes only the nearest cite.
+    pub cite_nearest_only: bool,
+    /// What Unhighlight Card removed, with the undo depth right after it;
+    /// dropped once that unhighlight leaves the undo history.
+    hl_stash: Vec<(cardmirror_core::colors::HighlightStash, usize)>,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -198,6 +206,10 @@ impl Editor {
             warning_open: "[".into(),
             warning_close: "]".into(),
             last_message: None,
+            highlight_pen: Some("cyan".into()),
+            shading_pen: Some(cardmirror_core::colors::LOCKED_GRAY.into()),
+            cite_nearest_only: true,
+            hl_stash: Vec::new(),
             autocorrect: Default::default(),
             ac_undo: None,
             zone_status: Default::default(),
@@ -260,6 +272,10 @@ impl Editor {
             let zones = std::mem::replace(&mut self.doc.zones, s.zones);
             self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, zones, sel: self.sel });
             self.sel = s.sel;
+            // An undone unhighlight can't be rehighlighted any more, even
+            // after later edits bring the history back to that depth.
+            let depth = self.undo.len();
+            self.hl_stash.retain(|(_, d)| *d <= depth);
             self.after_history();
         }
     }
@@ -558,7 +574,9 @@ impl Editor {
         });
     }
 
-    pub fn toggle_highlight(&mut self, color: &str) {
+    /// F11 / the Highlight button: repaint with `color`, or strip when the
+    /// range already wears it. None is the "No highlight" pen: strip.
+    pub fn toggle_highlight(&mut self, color: Option<&str>) {
         if self.locked() {
             return;
         }
@@ -566,10 +584,177 @@ impl Editor {
         if a == b {
             return;
         }
-        let on = !self.doc.all_marks(a, b, |m| m.highlight.as_deref() == Some(color));
+        let on = match color {
+            Some(c) => !self.doc.all_marks(a, b, |m| m.highlight.as_deref() == Some(c)),
+            None => {
+                if !self.doc.slice(a, b).iter().any(|p| p.runs.iter().any(|r| r.marks.highlight.is_some())) {
+                    return;
+                }
+                false
+            }
+        };
         self.checkpoint(EditKind::Other);
-        let c = color.to_string();
-        self.doc.apply_marks(a, b, |m| m.highlight = if on { Some(c.clone()) } else { None });
+        let c = color.map(str::to_string);
+        self.doc.apply_marks(a, b, |m| m.highlight = if on { c.clone() } else { None });
+    }
+
+    // ---------- citation and color tools ----------
+
+    /// Alt+F8: Copy Previous Cite.
+    pub fn copy_previous_cite(&mut self) -> Option<&'static str> {
+        if self.locked() {
+            return None;
+        }
+        let mut d = self.doc.clone();
+        let Some(p) = d.copy_previous_cite(self.sel.from(), self.cite_nearest_only) else {
+            return Some("No earlier cite to copy");
+        };
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        self.sel = Selection::caret(p);
+        self.moved();
+        None
+    }
+
+    /// Alt+Shift+F8: Extract Card. The selection stays where it was.
+    pub fn extract_card(&mut self) -> &'static str {
+        if self.locked() {
+            return "Extract Card doesn't work in read mode";
+        }
+        let mut d = self.doc.clone();
+        match d.extract_card(self.sel.from(), self.sel.to()) {
+            Some(at) => {
+                let analytic = d.paras[at].kind == Kind::Analytic;
+                self.checkpoint(EditKind::Other);
+                self.doc = d;
+                if analytic { "Extracted to a new analytic below." } else { "Extracted to a new card below." }
+            }
+            None => "Select body text inside one card to extract it",
+        }
+    }
+
+    /// Copy All Cards With Matching Cite: the clipboard and a notice.
+    pub fn matching_cite_cards(&self) -> Result<(RichClipboard, String), &'static str> {
+        use cardmirror_core::cites;
+        let q = cites::cite_query(&self.doc, self.sel.from(), self.sel.to())
+            .ok_or("Put the cursor in a cite, or select part of one, to copy the cards that share it.")?;
+        let paras = cites::cards_with_matching_cite(&self.doc, &q);
+        let n = paras.iter().filter(|p| matches!(p.kind, Kind::Tag | Kind::Analytic)).count();
+        if n == 0 {
+            return Err("No card has a matching cite.");
+        }
+        let text = paras.iter().map(|p| if p.kind == Kind::Raw { p.raw_label.clone() } else { p.text() }).collect::<Vec<_>>().join("\n");
+        let what = if q.whole { "with this cite" } else { "whose cite contains the selection" };
+        Ok((RichClipboard { text, paras }, format!("Copied {n} card{} {what}.", if n == 1 { "" } else { "s" })))
+    }
+
+    /// Create Reference: the excerpt for the clipboard.
+    pub fn create_reference(&self, o: &cardmirror_core::cites::RefOptions, normal_pt: f32) -> Option<RichClipboard> {
+        let paras = cardmirror_core::cites::reference_paras(&self.doc, self.sel.from(), self.sel.to(), normal_pt, o)?;
+        Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras })
+    }
+
+    /// Run a document edit as one undo step if it changed anything.
+    fn color_edit(&mut self, f: impl FnOnce(&mut Doc, Pos, Pos) -> bool) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let mut d = self.doc.clone();
+        if !f(&mut d, self.sel.from(), self.sel.to()) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras = d.paras;
+        true
+    }
+
+    pub fn lock_highlighting(&mut self) -> bool {
+        self.color_edit(|d, a, b| d.lock_highlighting(a, b))
+    }
+
+    /// Standardize Highlighting / Background Color (document, or the
+    /// selection), optionally sparing one color.
+    pub fn standardize(&mut self, shading: bool, except: Option<&str>) -> bool {
+        let pen = if shading { self.shading_pen.clone() } else { self.highlight_pen.clone() };
+        self.color_edit(|d, a, b| if shading { d.standardize_shading(a, b, pen.as_deref(), except) } else { d.standardize_highlight(a, b, pen.as_deref(), except) })
+    }
+
+    /// Highlight ↔ Background over the selection, or the card at the
+    /// cursor (as the Card menu runs it).
+    pub fn convert_highlight(&mut self, to_shading: bool) -> bool {
+        self.color_edit(|d, a, b| {
+            let (a, b) = if a == b { match cardmirror_core::colors::card_span(d, a) { Some(r) => r, None => return false } } else { (a, b) };
+            if to_shading { d.highlight_to_shading(a, b) } else { d.shading_to_highlight(a, b) }
+        })
+    }
+
+    /// Ctrl+Shift+F11 / the Background button.
+    pub fn toggle_shading(&mut self) -> bool {
+        let pen = self.shading_pen.clone();
+        self.color_edit(|d, a, b| d.toggle_shading(a, b, pen.as_deref()))
+    }
+
+    pub fn set_font_color(&mut self, color: Option<&str>) -> bool {
+        self.color_edit(|d, a, b| d.set_font_color(a, b, color))
+    }
+
+    /// Paint the selection with a picked swatch (`setHighlightColor` /
+    /// `setShadingColor`; None strips).
+    pub fn paint(&mut self, shading: bool, color: Option<&str>) -> bool {
+        self.color_edit(|d, a, b| {
+            if a == b {
+                return false;
+            }
+            let c = color.map(|c| if shading { c.to_uppercase() } else { c.to_string() });
+            d.apply_marks(a, b, |m| if shading { m.shading = c.clone() } else { m.highlight = c.clone() });
+            true
+        })
+    }
+
+    fn selected_cards(&self) -> Vec<usize> {
+        cardmirror_core::colors::cards_for_selection(&self.doc, self.sel.from(), self.sel.to())
+    }
+
+    /// The Card menu's one highlighting row: true = Rehighlight Card.
+    pub fn offers_rehighlight(&self) -> bool {
+        let heads = self.selected_cards();
+        let depth = self.undo.len();
+        !cardmirror_core::colors::cards_have_highlight(&self.doc, &heads)
+            && self.hl_stash.iter().any(|(s, d)| *d <= depth && self.doc.can_rehighlight(&heads, s))
+    }
+
+    pub fn unhighlight_card(&mut self) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let heads = self.selected_cards();
+        if !cardmirror_core::colors::cards_have_highlight(&self.doc, &heads) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        let stash = self.doc.unhighlight_cards(&heads);
+        self.hl_stash.push((stash, self.undo.len()));
+        if self.hl_stash.len() > 16 {
+            self.hl_stash.remove(0);
+        }
+        true
+    }
+
+    pub fn rehighlight_card(&mut self) -> bool {
+        if self.locked() || !self.offers_rehighlight() {
+            return false;
+        }
+        let heads = self.selected_cards();
+        self.checkpoint(EditKind::Other);
+        let depth = self.undo.len() - 1;
+        let mut any = false;
+        for (s, d) in self.hl_stash.iter_mut().rev() {
+            if *d <= depth {
+                any |= self.doc.rehighlight_cards(&heads, s);
+            }
+        }
+        self.hl_stash.retain(|(s, _)| !s.is_empty());
+        any
     }
 
     /// F12: clear formatting (keeps highlighting unless `strip_highlight`).
@@ -1760,12 +1945,19 @@ impl Editor {
             Key::F6 => self.set_kind(Kind::Block),
             Key::F7 if m.command => self.set_kind(Kind::Analytic),
             Key::F7 => self.set_kind(Kind::Tag),
+            Key::F8 if m.alt && m.shift => self.last_message = Some(self.extract_card()),
+            Key::F8 if m.alt => self.last_message = self.copy_previous_cite(),
             Key::F8 => self.toggle_evidence(Evidence::Cite),
             Key::F9 => self.toggle_evidence(Evidence::Underline),
             Key::F10 => self.toggle_evidence(Evidence::Emphasis),
+            Key::F11 if m.command && m.shift => {
+                self.toggle_shading();
+            }
+            // Highlight with white: covers any other highlight; again removes it.
+            Key::F11 if m.command => self.toggle_highlight(Some("white")),
             Key::F11 => {
-                let c = display.highlight.clone();
-                self.toggle_highlight(&c);
+                let c = self.highlight_pen.clone();
+                self.toggle_highlight(c.as_deref());
             }
             Key::F12 => self.clear_formatting(m.shift),
             _ => {}
@@ -2171,5 +2363,80 @@ mod autocorrect_tests {
         }
         e.type_text(" ");
         assert!(e.doc.paras[0].runs.iter().any(|r| r.text == "https://x.org" && r.marks.link.as_deref() == Some("https://x.org")));
+    }
+}
+
+#[cfg(test)]
+mod color_tool_tests {
+    use super::*;
+    use cardmirror_core::{Kind, Para, Run};
+
+    fn card() -> Editor {
+        let hl = Marks { highlight: Some("cyan".into()), ..Default::default() };
+        let cite = Marks { evidence: Some(Evidence::Cite), ..Default::default() };
+        let doc = Doc::new(vec![
+            Para::text_para(Kind::Tag, "Tag"),
+            Para::new(Kind::Normal, vec![Run::new("Smith 24", cite)]),
+            Para::new(Kind::Normal, vec![Run::new("read", hl), Run::plain(" this")]),
+            Para::text_para(Kind::Tag, "Next"),
+            Para::text_para(Kind::Normal, "body"),
+        ]);
+        Editor::new(doc, egui::Id::new("t"))
+    }
+
+    #[test]
+    fn rehighlight_lasts_only_while_the_unhighlight_is_undoable() {
+        let mut e = card();
+        e.sel = Selection::caret(Pos::new(2, 1));
+        assert!(!e.offers_rehighlight());
+        assert!(e.unhighlight_card());
+        assert!(e.offers_rehighlight());
+        // Type elsewhere in the card, then rehighlight.
+        e.sel = Selection::caret(Pos::new(2, 9));
+        e.insert_text("x");
+        assert!(e.rehighlight_card());
+        assert_eq!(e.doc.paras[2].runs.iter().find(|r| r.text == "read").and_then(|r| r.marks.highlight.clone()).as_deref(), Some("cyan"));
+        // Undo the unhighlight: nothing to rehighlight afterwards.
+        let mut e = card();
+        e.sel = Selection::caret(Pos::new(2, 1));
+        e.unhighlight_card();
+        e.undo();
+        e.unhighlight_card();
+        e.undo();
+        e.insert_text("y");
+        assert!(!e.offers_rehighlight());
+    }
+
+    #[test]
+    fn previous_cite_and_extract_are_one_undo_step() {
+        let mut e = card();
+        e.sel = Selection::caret(Pos::new(4, 4));
+        assert_eq!(e.copy_previous_cite(), None);
+        assert_eq!(e.doc.paras[5].text(), "Smith 24");
+        assert_eq!(e.sel.head, Pos::new(5, 8));
+        e.undo();
+        assert_eq!(e.doc.paras.len(), 5);
+        e.sel = Selection { anchor: Pos::new(2, 0), head: Pos::new(2, 4) };
+        assert_eq!(e.extract_card(), "Extracted to a new card below.");
+        assert_eq!(e.doc.paras[3].text(), "Tag");
+        assert_eq!(e.doc.paras[5].text(), "read");
+        assert_eq!(e.sel, Selection { anchor: Pos::new(2, 0), head: Pos::new(2, 4) }, "selection kept");
+    }
+
+    #[test]
+    fn pens_and_no_color() {
+        let mut e = card();
+        e.sel = Selection { anchor: Pos::new(2, 0), head: Pos::new(2, 9) };
+        e.toggle_highlight(None);
+        assert!(e.doc.paras[2].runs.iter().all(|r| r.marks.highlight.is_none()));
+        e.shading_pen = Some("ffff00".into());
+        assert!(e.toggle_shading());
+        assert!(e.doc.paras[2].runs.iter().all(|r| r.marks.shading.as_deref() == Some("FFFF00")));
+        let (c, msg) = {
+            e.sel = Selection::caret(Pos::new(1, 2));
+            e.matching_cite_cards().unwrap()
+        };
+        assert_eq!(msg, "Copied 1 card with this cite.");
+        assert_eq!(c.paras.len(), 3);
     }
 }

@@ -352,9 +352,3 @@ pub fn hex(s: &str) -> Option<Color32> {
 fn luma(c: Color32) -> f32 {
     (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
 }
-
-/// Named highlight colors offered in the UI.
-pub const HIGHLIGHTS: &[&str] = &[
-    "yellow", "cyan", "green", "magenta", "blue", "red", "darkBlue", "darkCyan", "darkGreen", "darkMagenta",
-    "darkRed", "darkYellow", "darkGray", "lightGray", "black",
-];
