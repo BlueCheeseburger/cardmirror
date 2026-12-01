@@ -115,12 +115,30 @@ To build locally: `cargo install cargo-packager --locked`, then
   purpose and read-time cap; the engine's progress shows at the bottom and
   the result is one undoable edit.
 
+- Reading view (**Reading view** on the ribbon): Word-style pages of 1 to 3
+  columns depending on the window width, breaking between lines and keeping
+  tags, cites and headings with the line after them. Arrow keys, PgUp/PgDn,
+  Space / Shift+Space, the wheel (one notch = one page) or the edges of the
+  page flip; Home/End jump; Esc leaves. Editing is locked except for the
+  reading-position marker: click where you are and press **Ctrl+Shift+D** for
+  a red `Marked h:mm` (pressing it on a marker removes it; one per card).
+- Linked copies: **File → Insert linked copy from file…** (or from this
+  document) copies the section under a heading and keeps it linked. A header
+  over the copy shows where it's from, whether you've edited it, and whether
+  the source has changed since (checked when the document opens, or with
+  **File → Check linked copies for source changes**); **Refresh**,
+  **Open source** and **Detach** are on the header, and **File → Refresh all
+  linked copies** updates every one. Copies keep the desktop app's format,
+  including its edit and change hashes, so each app reads the other's copies
+  correctly. In .docx they're saved as plain content.
+
 ## Not ported yet
 
 Encrypted .docx, numbering indent options, linked copies / live views,
-collaboration, the card cutter's refine / omissions / bulk tools and
-play-up / play-down flags, quick cards from a file (live re-read), the paged
-Reading view, other AI features and AI providers besides Anthropic, voice
+live views (read in and saved back, but not kept in sync or read-only),
+library-root source paths, collaboration, the card cutter's refine / omissions / bulk tools and
+play-up / play-down flags, quick cards from a file (live re-read), pictures and
+decorations in the Reading view, other AI features and AI providers besides Anthropic, voice
 commands, the multi-pane workspace, keybinding editor, spell check, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

@@ -113,8 +113,17 @@ pub struct App {
     cut_rx: std::sync::mpsc::Receiver<crate::cutter::CutEvent>,
     /// Running cut: (job, tab uid, card, stage).
     cut_running: Option<(u64, u64, crate::cutter::Focused, String)>,
+    /// Linked-copy heading picker.
+    zone_pick: Option<ZonePick>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
+}
+
+struct ZonePick {
+    source: Doc,
+    /// None = this document.
+    path: Option<PathBuf>,
+    filter: String,
 }
 
 #[derive(Default)]
@@ -184,6 +193,7 @@ impl App {
             cut_tx,
             cut_rx,
             cut_running: None,
+            zone_pick: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -280,6 +290,9 @@ impl App {
         self.settings.recent.retain(|p| p != path);
         self.settings.recent.insert(0, path.to_path_buf());
         self.settings.recent.truncate(12);
+        if !self.tabs[self.active].editor.doc.zones.is_empty() {
+            self.check_zones(self.active);
+        }
         self.status = if notice.is_empty() {
             None
         } else {
@@ -849,6 +862,167 @@ impl App {
         }
     }
 
+    fn pick_zone_source(&mut self, ctx: &egui::Context, from_file: bool) {
+        if self.tabs[self.active].path.is_none() && from_file {
+            self.say("Save this document first: a linked copy stores where its source is relative to it.", ctx);
+            return;
+        }
+        if !from_file {
+            let source = self.tabs[self.active].editor.doc.clone();
+            self.zone_pick = Some(ZonePick { source, path: None, filter: String::new() });
+            return;
+        }
+        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror", &["cmir"]).pick_file() else { return };
+        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| parse_native(&b).map_err(|e| e.to_string())) {
+            Ok(f) => self.zone_pick = Some(ZonePick { source: f.doc, path: Some(p), filter: String::new() }),
+            Err(e) => self.say(format!("Couldn't open the source: {e}"), ctx),
+        }
+    }
+
+    /// Read a zone's source: this document, or its .cmir file.
+    fn zone_source(&self, tab: usize, z: &cardmirror_core::Zone) -> Result<(Doc, Option<String>), String> {
+        if z.in_doc() {
+            return Ok((self.tabs[tab].editor.doc.clone(), None));
+        }
+        let path = cardmirror_core::zones::resolve_source(self.tabs[tab].path.as_deref(), z).ok_or("the source file wasn't found")?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        // An open tab's live copy wins over the file on disk.
+        if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path.as_path())) {
+            return Ok((t.editor.doc.clone(), name));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        Ok((parse_native(&bytes).map_err(|e| e.to_string())?.doc, name))
+    }
+
+    /// Divergence / missing-source check for every linked copy in a tab
+    /// (`checkAllZoneDivergence`).
+    fn check_zones(&mut self, tab: usize) {
+        let zones = self.tabs[tab].editor.doc.zones.clone();
+        let mut status = std::collections::HashMap::new();
+        for z in &zones {
+            let st = match self.zone_source(tab, z) {
+                Ok((src, _)) => match src.extract_section(&z.source_heading_id) {
+                    Some((sec, _, _)) => crate::editor::ZoneStatus { diverged: self.tabs[tab].editor.doc.zone_diverged(z.id, &sec), missing: false },
+                    None => crate::editor::ZoneStatus { diverged: false, missing: true },
+                },
+                Err(_) => crate::editor::ZoneStatus { diverged: false, missing: true },
+            };
+            status.insert(z.id, st);
+        }
+        self.tabs[tab].editor.zone_status = status;
+    }
+
+    fn refresh_zone(&mut self, id: u32, ctx: &egui::Context) {
+        let tab = self.active;
+        let Some(z) = self.tabs[tab].editor.doc.zone(id).cloned() else { return };
+        match self.zone_source(tab, &z) {
+            Ok((src, name)) => {
+                if let Err(e) = self.tabs[tab].editor.refresh_zone(id, &src, name.as_deref()) {
+                    self.say(format!("Couldn't refresh: {e}"), ctx);
+                } else {
+                    self.say("Linked copy refreshed. Ctrl+Z to undo.", ctx);
+                }
+            }
+            Err(e) => self.say(format!("Couldn't refresh: {e}"), ctx),
+        }
+    }
+
+    fn refresh_all_zones(&mut self, ctx: &egui::Context) {
+        let ids: Vec<u32> = self.tabs[self.active].editor.doc.zones.iter().map(|z| z.id).collect();
+        let (mut ok, mut failed) = (0, 0);
+        for id in ids {
+            let Some(z) = self.tabs[self.active].editor.doc.zone(id).cloned() else { continue };
+            match self.zone_source(self.active, &z) {
+                Ok((src, name)) if self.tabs[self.active].editor.refresh_zone(id, &src, name.as_deref()).is_ok() => ok += 1,
+                _ => failed += 1,
+            }
+        }
+        self.say(format!("Refreshed {ok} linked cop{}{}", if ok == 1 { "y" } else { "ies" }, if failed > 0 { format!(", {failed} couldn't be refreshed") } else { String::new() }), ctx);
+    }
+
+    fn zone_windows(&mut self, ctx: &egui::Context) {
+        // Header buttons clicked in the editor.
+        if let Some(act) = self.tabs[self.active].editor.zone_action.take() {
+            match act {
+                crate::editor::ZoneAction::Refresh(id) => {
+                    let edited = self.tabs[self.active].editor.doc.zone_edited(id);
+                    self.refresh_zone(id, ctx);
+                    if edited {
+                        self.say("Linked copy refreshed; your local edits were replaced (Ctrl+Z brings them back).", ctx);
+                    }
+                }
+                crate::editor::ZoneAction::Detach(id) => self.tabs[self.active].editor.detach_zone(id),
+                crate::editor::ZoneAction::OpenSource(id) => {
+                    let Some(z) = self.tabs[self.active].editor.doc.zone(id).cloned() else { return };
+                    if z.in_doc() {
+                        let e = &mut self.tabs[self.active].editor;
+                        if let Some(h) = e.doc.paras.iter().position(|p| p.id.as_deref() == Some(z.source_heading_id.as_str())) {
+                            e.jump_to(h);
+                        }
+                    } else if let Some(p) = cardmirror_core::zones::resolve_source(self.tabs[self.active].path.as_deref(), &z) {
+                        self.open_path(&p);
+                        let e = &mut self.tabs[self.active].editor;
+                        if let Some(h) = e.doc.paras.iter().position(|p| p.id.as_deref() == Some(z.source_heading_id.as_str())) {
+                            e.jump_to(h);
+                        }
+                    } else {
+                        self.say("The source file wasn't found.", ctx);
+                    }
+                }
+            }
+        }
+        // Heading picker.
+        let Some(pick) = self.zone_pick.as_mut() else { return };
+        let mut open = true;
+        let mut chosen: Option<String> = None;
+        let title = match &pick.path {
+            Some(p) => format!("Linked copy from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            None => "Linked copy from this document".to_string(),
+        };
+        egui::Window::new(title).default_width(420.0).open(&mut open).show(ctx, |ui| {
+            ui.label("Choose the section to copy. It stays linked: refresh it when the source changes.");
+            ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
+            let f = pick.filter.to_lowercase();
+            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                for it in pick.source.outline() {
+                    if !f.is_empty() && !it.title.to_lowercase().contains(&f) {
+                        continue;
+                    }
+                    let Some(id) = pick.source.paras[it.para].id.clone() else { continue };
+                    ui.horizontal(|ui| {
+                        ui.add_space((it.level as f32 - 1.0) * 14.0);
+                        let t = if it.title.trim().is_empty() { format!("({})", it.kind.label()) } else { it.title.clone() };
+                        if ui.selectable_label(false, t).clicked() {
+                            chosen = Some(id);
+                        }
+                    });
+                }
+            });
+        });
+        if let Some(h) = chosen {
+            let pick = self.zone_pick.take().unwrap();
+            let doc_path = self.tabs[self.active].path.clone();
+            let (sref, abs, name) = match &pick.path {
+                None => (cardmirror_core::SELF_SOURCE_REF.to_string(), String::new(), String::new()),
+                Some(p) => {
+                    let rel = doc_path.as_ref().and_then(|d| cardmirror_core::zones::relative_source_ref(&d.to_string_lossy(), &p.to_string_lossy()));
+                    match rel {
+                        Some(r) => (r, p.to_string_lossy().into_owned(), p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                        None => {
+                            self.say("The source is on another drive, so it can't be linked relative to this document.", ctx);
+                            return;
+                        }
+                    }
+                }
+            };
+            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, &abs, &name) {
+                self.say(format!("Couldn't insert the linked copy: {e}"), ctx);
+            }
+        } else if !open {
+            self.zone_pick = None;
+        }
+    }
+
     fn author(&self) -> (String, String) {
         let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
         let initials = if self.settings.user_initials.trim().is_empty() {
@@ -1139,6 +1313,24 @@ impl App {
                 if ui.button("Manage Quick Cards…").clicked() {
                     ui.close();
                     self.qc_manage = true;
+                }
+                ui.separator();
+                if ui.button("Insert linked copy from file…").clicked() {
+                    ui.close();
+                    self.pick_zone_source(ctx, true);
+                }
+                if ui.button("Insert linked copy from this document…").clicked() {
+                    ui.close();
+                    self.pick_zone_source(ctx, false);
+                }
+                if ui.button("Refresh all linked copies").clicked() {
+                    ui.close();
+                    self.refresh_all_zones(ctx);
+                }
+                if ui.button("Check linked copies for source changes").clicked() {
+                    ui.close();
+                    self.check_zones(self.active);
+                    self.say("Checked linked copies.", ctx);
                 }
                 ui.separator();
                 if ui.button("Insert footnote").clicked() {
@@ -1717,6 +1909,7 @@ impl App {
         self.note_editor(ctx);
         self.quick_card_windows(ctx);
         self.card_cutter(ctx);
+        self.zone_windows(ctx);
         self.close_dialog(ctx);
     }
 

@@ -120,10 +120,37 @@ parity. `rust/README.md` lists what works and what doesn't.
   mid-cut). Not verified with the real engine, which isn't available here.
   Not ported: protected-span masking, genre hints, refine / omissions /
   highlight-down / bulk cuts, play-up / play-down flags, other providers.
+- **Reading view.** Ports `computeReaderLayout` (1–3 columns of 560 px with
+  48 px gaps) and the Word semantics: line-granularity breaks, headings /
+  tags / cites kept with the next line, flips by key, wheel (threshold plus
+  cooldown so a swipe is one flip) and edge lanes, a page indicator. Rows are
+  painted from each paragraph's own layout, clipped to the row, so no second
+  layout engine is needed. Editing is locked except the reading marker,
+  whose toggle (`buildToggleReadingMarkerTransaction`: on a marker, remove;
+  else drop the card's other markers and insert red `Marked h:mm`) lives in
+  the core library. A click between paragraphs snaps to the nearest line
+  (the first version missed those clicks and dropped the marker at the top).
+  Not ported: pictures, Pocket borders and other decorations inside the
+  Reading view, the accessibility text-width cap.
+- **Linked copies.** A paragraph's `zone` names the copy it belongs to;
+  `Doc::zones` keeps the TS `transclusion_ref` attributes verbatim, and
+  `.cmir` reads and writes the node (cards are regrouped inside it). The
+  edit and divergence checks need the same hashes as TS, so
+  `content_hash` / `shape_hash` rebuild ProseMirror's full `toJSON` (every
+  default attribute), then port `stableStringify` and `cyrb53` (UTF-16
+  units, `Math.imul`, base 36). Checked against the TS functions on a
+  varied copy (cards, numbering, cites, highlights, sizes, links, a
+  footnote, an image, a comment, non-ASCII text): identical hashes, and the
+  TS app reads Rust-saved and Rust-refreshed copies as unedited. Section
+  extraction, flattening of nested copies, fresh heading ids, relative
+  source paths and the absolute-path tie-breaker follow the TS code.
+  Not ported: `self_ref` live views stay editable and aren't kept in sync,
+  library-root (`source_ref_base: root`) resolution, re-pick, and the
+  automatic background divergence sweep (it runs on open and on request).
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 28 core tests and 4 app tests (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 31 core tests and 5 app tests (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

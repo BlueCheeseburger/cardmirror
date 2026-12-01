@@ -353,6 +353,8 @@ pub struct Para {
     pub table: Vec<Vec<String>>,
     /// Original ProseMirror JSON of a raw block that came from `.cmir`.
     pub raw_json: Option<String>,
+    /// The linked copy (or live view) this paragraph belongs to, if any.
+    pub zone: Option<u32>,
     /// Card numbering role (Tag / Analytic paragraphs: the card's).
     pub num_role: NumRole,
     /// `numRestart`: on a card, "start the count over here" (default off);
@@ -375,6 +377,7 @@ impl PartialEq for Para {
             && self.table == o.table
             && self.num_role == o.num_role
             && self.num_restart == o.num_restart
+            && self.zone == o.zone
     }
 }
 
@@ -393,6 +396,7 @@ impl Para {
             raw_json: None,
             num_role: NumRole::None,
             num_restart: kind == Kind::Block,
+            zone: None,
             rev: next_rev(),
         };
         if kind.is_heading() {
@@ -564,6 +568,47 @@ impl Thread {
     }
 }
 
+/// A linked copy (`transclusion_ref`) or live view (`self_ref`): a run of
+/// paragraphs mirroring a section of another file or of this document.
+/// Attribute names match the TS node so `.cmir` stays compatible.
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Zone {
+    #[serde(skip)]
+    pub id: u32,
+    /// `self_ref`: a read-only live view of a section of this document.
+    #[serde(skip)]
+    pub live_view: bool,
+    #[serde(default)]
+    pub source_ref: String,
+    #[serde(default = "doc_base")]
+    pub source_ref_base: String,
+    #[serde(default)]
+    pub source_heading_id: String,
+    #[serde(default)]
+    pub source_abs: String,
+    #[serde(default)]
+    pub source_content_hash: String,
+    #[serde(default)]
+    pub source_shape_hash: String,
+    #[serde(default)]
+    pub last_refreshed: f64,
+    #[serde(default)]
+    pub source_label: String,
+}
+
+fn doc_base() -> String {
+    "doc".into()
+}
+
+/// `source_ref` of a linked copy whose source is in this document.
+pub const SELF_SOURCE_REF: &str = " self";
+
+impl Zone {
+    pub fn in_doc(&self) -> bool {
+        self.live_view || self.source_ref == SELF_SOURCE_REF
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
     pub paras: Vec<Para>,
@@ -573,11 +618,12 @@ pub struct Doc {
     /// kept as raw OOXML stay valid when re-emitted.
     pub raw_namespaces: Vec<(String, String)>,
     pub threads: Vec<Thread>,
+    pub zones: Vec<Zone>,
 }
 
 impl Default for Doc {
     fn default() -> Self {
-        Doc { paras: vec![Para::new(Kind::Normal, Vec::new())], doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() }
+        Doc { paras: vec![Para::new(Kind::Normal, Vec::new())], doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new(), zones: Vec::new() }
     }
 }
 
@@ -592,7 +638,7 @@ pub struct OutlineItem {
 
 impl Doc {
     pub fn new(paras: Vec<Para>) -> Self {
-        let mut d = Doc { paras, doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() };
+        let mut d = Doc { paras, doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new(), zones: Vec::new() };
         d.ensure_nonempty();
         d
     }
@@ -713,6 +759,39 @@ impl Doc {
             text.push(' ');
         }
         text.split_whitespace().count()
+    }
+
+    pub fn zone(&self, id: u32) -> Option<&Zone> {
+        self.zones.iter().find(|z| z.id == id)
+    }
+
+    /// Paragraph range of a zone (they're contiguous).
+    pub fn zone_range(&self, id: u32) -> Option<std::ops::Range<usize>> {
+        let a = self.paras.iter().position(|p| p.zone == Some(id))?;
+        let b = self.paras.iter().rposition(|p| p.zone == Some(id))? + 1;
+        Some(a..b)
+    }
+
+    pub fn new_zone_id(&self) -> u32 {
+        self.zones.iter().map(|z| z.id).max().unwrap_or(0) + 1
+    }
+
+    /// Drop zones no paragraph belongs to any more.
+    pub fn prune_zones(&mut self) {
+        let used: Vec<u32> = self.paras.iter().filter_map(|p| p.zone).collect();
+        self.zones.retain(|z| used.contains(&z.id));
+    }
+
+    /// The section under a heading (`extractSection`): a Tag / Analytic's
+    /// whole card; a Pocket / Hat / Block's content without its header line.
+    /// Returns (content, heading text, kind).
+    pub fn extract_section(&self, heading_id: &str) -> Option<(Vec<Para>, String, Kind)> {
+        let h = self.paras.iter().position(|p| p.kind.is_heading() && p.id.as_deref() == Some(heading_id))?;
+        let kind = self.paras[h].kind;
+        let r = self.section_range(h);
+        let from = if matches!(kind, Kind::Tag | Kind::Analytic) { r.start } else { r.start + 1 };
+        let label = self.paras[h].text().trim().to_string();
+        Some((self.paras[from..r.end].to_vec(), if label.is_empty() { kind.label().to_string() } else { label }, kind))
     }
 
     /// Thread ids in order of first appearance in the text.

@@ -92,6 +92,7 @@ impl Doc {
         if at.offset == 0 && len > 0 {
             let mut above = Para::new(p.kind, Vec::new());
             above.indent = p.indent;
+            above.zone = p.zone;
             if p.kind.is_heading() {
                 above.id = Some(new_heading_id());
             }
@@ -106,6 +107,7 @@ impl Doc {
         // "next style" rule.
         let kind = if tail.is_empty() { Kind::Normal } else { p.kind };
         let mut np = Para::new(kind, tail);
+        np.zone = p.zone;
         np.indent = if kind == p.kind { p.indent } else { 0 };
         np.spacing = if p.kind == Kind::Normal { p.spacing.clone() } else { Vec::new() };
         self.paras.insert(at.para + 1, np);

@@ -16,10 +16,28 @@ use eframe::egui::{
 
 use crate::display::Display;
 
+/// What the last check found about a linked copy's source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZoneStatus {
+    pub diverged: bool,
+    pub missing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneAction {
+    Refresh(u32),
+    Detach(u32),
+    OpenSource(u32),
+}
+
+/// Height of a linked copy's header bar, px at zoom 1.
+const ZONE_HEADER: f32 = 24.0;
+
 #[derive(Clone)]
 struct Snapshot {
     paras: Vec<Para>,
     threads: Vec<cardmirror_core::Thread>,
+    zones: Vec<cardmirror_core::Zone>,
     sel: Selection,
 }
 
@@ -37,6 +55,8 @@ struct Layout {
     number: Option<String>,
     /// Chars the number prefix adds before the paragraph's own text.
     prefix: usize,
+    /// First paragraph of a linked copy (has the header above it).
+    zone_start: bool,
     galley: Arc<Galley>,
     /// Space above the text.
     above: f32,
@@ -94,6 +114,10 @@ pub struct Editor {
     viewport_h: f32,
     pub request_focus: bool,
     pub show_comments: bool,
+    /// Linked-copy status from the last source check, by zone id.
+    pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
+    /// A linked-copy header button the app should act on.
+    pub zone_action: Option<ZoneAction>,
     /// Bumped on every edit (and undo/redo): autosave and recovery compare it.
     pub changes: u64,
     counts_cache: std::cell::Cell<(u64, usize, usize)>,
@@ -139,6 +163,8 @@ impl Editor {
             viewport_h: 600.0,
             request_focus: true,
             show_comments: true,
+            zone_status: Default::default(),
+            zone_action: None,
             changes: 0,
             counts_cache: std::cell::Cell::new((u64::MAX, 0, 0)),
             textures: std::collections::HashMap::new(),
@@ -178,7 +204,7 @@ impl Editor {
         let now = Instant::now();
         let merge = matches!(self.last_edit, Some((k, t)) if k == kind && kind != EditKind::Other && now - t < MERGE_WINDOW);
         if !merge {
-            self.undo.push(Snapshot { paras: self.doc.paras.clone(), threads: self.doc.threads.clone(), sel: self.sel });
+            self.undo.push(Snapshot { paras: self.doc.paras.clone(), threads: self.doc.threads.clone(), zones: self.doc.zones.clone(), sel: self.sel });
             if self.undo.len() > MAX_UNDO {
                 self.undo.remove(0);
             }
@@ -194,7 +220,8 @@ impl Editor {
     pub fn undo(&mut self) {
         if let Some(s) = self.undo.pop() {
             let threads = std::mem::replace(&mut self.doc.threads, s.threads);
-            self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, sel: self.sel });
+            let zones = std::mem::replace(&mut self.doc.zones, s.zones);
+            self.redo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, zones, sel: self.sel });
             self.sel = s.sel;
             self.after_history();
         }
@@ -203,7 +230,8 @@ impl Editor {
     pub fn redo(&mut self) {
         if let Some(s) = self.redo.pop() {
             let threads = std::mem::replace(&mut self.doc.threads, s.threads);
-            self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, sel: self.sel });
+            let zones = std::mem::replace(&mut self.doc.zones, s.zones);
+            self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, zones, sel: self.sel });
             self.sel = s.sel;
             self.after_history();
         }
@@ -714,13 +742,16 @@ impl Editor {
                 }
             }
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number);
+            let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs);
             if !fresh {
                 let w = (wrap - indent_px(p, display)).max(80.0);
                 let job = display.layout_job_numbered(p, w, self.read_mode, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
-                let above = if i == 0 { 0.0 } else { display.space_above(p.kind) };
+                let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
+                let above = if i == 0 { 0.0 } else { display.space_above(p.kind) }
+                    + if zone_start { ZONE_HEADER * display.zoom + 6.0 } else { 0.0 };
                 let pad = match p.kind {
                     Kind::Pocket => 12.0 * display.zoom,
                     Kind::Raw => 12.0 * display.zoom,
@@ -728,7 +759,7 @@ impl Editor {
                     _ => 0.0,
                 };
                 let height = above + galley.size().y + pad;
-                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, galley, above, height });
+                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, galley, above, height });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
@@ -928,6 +959,42 @@ impl Editor {
                     }
                     _ => {}
                 }
+                // Linked copy: a bar down the side, a header on its first paragraph.
+                if let Some(zid) = p.zone {
+                    let accent = egui::Color32::from_rgb(0x7A, 0x5C, 0xC8);
+                    let top = origin.y + self.tops[i] + if l.zone_start { l.above - 4.0 } else { 0.0 };
+                    let bot = origin.y + self.tops[i] + l.height;
+                    let bx = origin.x + self.text_left - 14.0;
+                    painter.rect_filled(Rect::from_min_max(Pos2::new(bx, top), Pos2::new(bx + 3.0, bot)), 1.0, accent);
+                    if l.zone_start {
+                        let hy = origin.y + self.tops[i] + l.above - ZONE_HEADER * display.zoom - 6.0;
+                        let hr = Rect::from_min_size(Pos2::new(bx, hy), Vec2::new(page_w + 14.0, ZONE_HEADER * display.zoom));
+                        painter.rect_filled(hr, 4.0, accent.gamma_multiply(0.12));
+                        let z = self.doc.zone(zid).cloned().unwrap_or_default();
+                        let st = self.zone_status.get(&zid).copied().unwrap_or_default();
+                        let mut label = format!("{} {}", if z.live_view { "Live view:" } else if z.in_doc() { "Linked copy (this document):" } else { "Linked copy:" }, z.source_label);
+                        if self.doc.zone_edited(zid) {
+                            label.push_str(" · edited");
+                        }
+                        if st.diverged {
+                            label.push_str(" · source changed");
+                        }
+                        if st.missing {
+                            label.push_str(" · source not found");
+                        }
+                        painter.text(Pos2::new(hr.left() + 10.0, hr.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0 * display.zoom.max(0.8)), accent);
+                        let mut x = hr.right() - 6.0;
+                        for (txt, act) in [("Detach", ZoneAction::Detach(zid)), ("Open source", ZoneAction::OpenSource(zid)), ("Refresh", ZoneAction::Refresh(zid))] {
+                            let w = 12.0 + txt.len() as f32 * 6.5;
+                            let br = Rect::from_min_size(Pos2::new(x - w, hr.top() + 3.0), Vec2::new(w, hr.height() - 6.0));
+                            x -= w + 4.0;
+                            if ui.put(br, egui::Button::new(egui::RichText::new(txt).size(11.0)).small()).clicked() {
+                                self.zone_action = Some(act);
+                            }
+                        }
+                    }
+                }
+                let p = &self.doc.paras[i];
                 // Commented text.
                 if self.show_comments {
                     let mut at = 0usize;
@@ -1125,6 +1192,44 @@ impl Editor {
         }
         self.checkpoint(EditKind::Other);
         crate::cutter::apply_spans(&mut self.doc, f, spans, layers, color)
+    }
+
+    // ---------- linked copies ----------
+
+    pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_abs: &str, source_name: &str) -> Result<(), String> {
+        if self.locked() {
+            return Err("editing is locked".into());
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let now = now_ms();
+        match self.doc.insert_zone(at, source, heading, source_ref, source_abs, source_name, false, now) {
+            Ok(end) => {
+                self.sel = Selection::caret(end);
+                self.moved();
+                Ok(())
+            }
+            Err(e) => {
+                self.undo();
+                Err(e.to_string())
+            }
+        }
+    }
+
+    pub fn refresh_zone(&mut self, id: u32, source: &Doc, source_name: Option<&str>) -> Result<(), String> {
+        self.checkpoint(EditKind::Other);
+        let r = self.doc.refresh_zone(id, source, source_name, now_ms()).map_err(|e| e.to_string());
+        self.sel = Selection::caret(self.doc.clamp(self.sel.head));
+        if r.is_ok() {
+            self.zone_status.insert(id, ZoneStatus::default());
+        }
+        r
+    }
+
+    pub fn detach_zone(&mut self, id: u32) {
+        self.checkpoint(EditKind::Other);
+        self.doc.detach_zone(id);
+        self.zone_status.remove(&id);
     }
 
     // ---------- card numbering ----------
@@ -1793,4 +1898,8 @@ mod reader_tests {
         let (c, w) = reader_layout(1300.0);
         assert_eq!((c, w), (2, ((1300.0 - 96.0 - 48.0) / 2.0_f32).floor()));
     }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }

@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::model::*;
 
@@ -41,12 +41,15 @@ impl std::fmt::Display for NativeError {
 impl std::error::Error for NativeError {}
 
 /// What reading couldn't carry over.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct NativeReport {
     /// Comment threads in the file.
     pub threads: usize,
-    /// Node types skipped (images, footnotes, linked copies, …).
+    /// Node types skipped.
     pub skipped: Vec<String>,
+    /// Linked copies / live views read so far (moved into the Doc).
+    #[doc(hidden)]
+    pub zones: Vec<Zone>,
 }
 
 /// Parsed file: the doc plus envelope fields we carry through untouched.
@@ -89,6 +92,7 @@ pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
     let mut doc = Doc::new(paras);
     doc.doc_id = env.doc_id;
     doc.threads = threads;
+    doc.zones = std::mem::take(&mut report.zones);
     Ok(NativeFile { doc, report })
 }
 
@@ -181,6 +185,22 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
                     _ => NumRole::None,
                 };
                 h.num_restart = a.get("numRestart").and_then(Value::as_bool).unwrap_or(false);
+            }
+        }
+        "transclusion_ref" | "self_ref" => {
+            let start = out.len();
+            for c in &n.content {
+                read_block(c, out, report);
+            }
+            let mut z: Zone = n.attrs.clone().and_then(|a| serde_json::from_value(a).ok()).unwrap_or_default();
+            z.live_view = n.ty == "self_ref";
+            z.id = report.zones.iter().map(|z| z.id).max().unwrap_or(0) + 1;
+            // A zone is live only in its own document: nested zones are plain.
+            for p in &mut out[start..] {
+                p.zone = Some(z.id);
+            }
+            if out.len() > start {
+                report.zones.push(z);
             }
         }
         "table" => {
@@ -451,16 +471,50 @@ enum MarkAttrs<'a> {
 }
 
 fn doc_nodes(doc: &Doc) -> OutNode<'_> {
-    let mut content = Vec::with_capacity(doc.paras.len());
+    let mut content = block_nodes(&doc.paras, &doc.zones, true);
+    if content.is_empty() {
+        content.push(OutNode::Node { ty: "paragraph", attrs: None, content: vec![] });
+    }
+    OutNode::Node { ty: "doc", attrs: None, content }
+}
+
+/// Paragraphs → block nodes: cards regrouped (`assembleDoc`), and runs of
+/// paragraphs in one zone wrapped in their `transclusion_ref` / `self_ref`
+/// when `zones_live` (inside a zone, or for hashing, they're plain).
+fn block_nodes<'a>(ps: &'a [Para], zones: &'a [Zone], zones_live: bool) -> Vec<OutNode<'a>> {
+    let mut content = Vec::with_capacity(ps.len());
     let mut i = 0;
-    let ps = &doc.paras;
     while i < ps.len() {
         let p = &ps[i];
+        if zones_live {
+            if let Some(z) = p.zone.and_then(|id| zones.iter().find(|z| z.id == id)) {
+                let mut end = i + 1;
+                while end < ps.len() && ps[end].zone == p.zone {
+                    end += 1;
+                }
+                let kids = block_nodes(&ps[i..end], zones, false);
+                let ty = if z.live_view { "self_ref" } else { "transclusion_ref" };
+                let attrs = if z.live_view {
+                    serde_json::json!({ "source_heading_id": z.source_heading_id, "source_label": z.source_label })
+                } else {
+                    serde_json::to_value(z).unwrap_or(Value::Null)
+                };
+                content.push(OutNode::Owned(serde_json::json!({ "type": ty, "attrs": attrs, "content": serde_json::to_value(&kids).unwrap_or(Value::Null) })));
+                i = end;
+                continue;
+            }
+        }
         match p.kind {
             Kind::Tag | Kind::Analytic => {
-                let r = doc.card_range(i);
+                let mut end = i + 1;
+                while end < ps.len()
+                    && matches!(ps[end].kind, Kind::Normal | Kind::Undertag | Kind::Raw)
+                    && (!zones_live || ps[end].zone == p.zone)
+                {
+                    end += 1;
+                }
                 let mut kids = vec![para_node(p, if p.kind == Kind::Tag { "tag" } else { "analytic" })];
-                for q in &ps[r.start + 1..r.end] {
+                for q in &ps[i + 1..end] {
                     kids.push(body_node(q));
                 }
                 let ty = if p.kind == Kind::Tag { "card" } else { "analytic_unit" };
@@ -474,7 +528,7 @@ fn doc_nodes(doc: &Doc) -> OutNode<'_> {
                     };
                     content.push(OutNode::Card { ty, attrs: CardAttrs { num_role: role, num_restart: p.num_restart }, content: kids });
                 }
-                i = r.end;
+                i = end;
             }
             _ => {
                 content.push(match p.kind {
@@ -489,10 +543,139 @@ fn doc_nodes(doc: &Doc) -> OutNode<'_> {
             }
         }
     }
-    if content.is_empty() {
-        content.push(OutNode::Node { ty: "paragraph", attrs: None, content: vec![] });
+    content
+}
+
+// ---------- linked-copy hashes (src/editor/transclusion.ts) ----------
+
+/// `contentHash`: of a zone's children as ProseMirror would serialize them
+/// (every attribute, defaults included), so both apps agree on "edited".
+pub fn content_hash(paras: &[Para]) -> String {
+    hash_fragment(paras, false)
+}
+
+/// `idIndependentHash`: the same with heading ids blanked (divergence).
+pub fn shape_hash(paras: &[Para]) -> String {
+    hash_fragment(paras, true)
+}
+
+fn hash_fragment(paras: &[Para], strip_ids: bool) -> String {
+    if paras.is_empty() {
+        return "empty".into();
     }
-    OutNode::Node { ty: "doc", attrs: None, content }
+    let nodes = block_nodes(paras, &[], false);
+    let mut v = serde_json::to_value(&nodes).unwrap_or(Value::Null);
+    fill_defaults(&mut v, strip_ids);
+    to_base36(cyrb53(&stable_stringify(&v)))
+}
+
+/// Give every node and mark the schema's full attribute set, as PM's
+/// `toJSON` does.
+fn fill_defaults(v: &mut Value, strip_ids: bool) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(|x| fill_defaults(x, strip_ids)),
+        Value::Object(o) => {
+            if let Some(ty) = o.get("type").and_then(Value::as_str).map(str::to_string) {
+                // Node and mark names don't overlap in the schema.
+                let defs = node_defaults(&ty).or_else(|| mark_defaults(&ty));
+                if let Some(defs) = defs {
+                    if let Value::Object(d) = defs {
+                        if !d.is_empty() {
+                            let attrs = o.entry("attrs").or_insert_with(|| Value::Object(Map::new()));
+                            if let Value::Object(am) = attrs {
+                                for (k, dv) in d {
+                                    am.entry(k).or_insert(dv);
+                                }
+                                if strip_ids && am.contains_key("id") {
+                                    am.insert("id".into(), Value::String(String::new()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (_, x) in o.iter_mut() {
+                fill_defaults(x, strip_ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn node_defaults(ty: &str) -> Option<Value> {
+    let heading = json!({ "id": null, "starred": false, "indent": 0, "spacing": null });
+    Some(match ty {
+        "pocket" | "hat" | "tag" | "analytic" => heading,
+        "block" => json!({ "id": null, "starred": false, "indent": 0, "spacing": null, "numRestart": true }),
+        "card" | "analytic_unit" => json!({ "numRole": "none", "numRestart": false }),
+        "undertag" | "cite_paragraph" | "card_body" => json!({ "indent": 0, "spacing": null }),
+        "paragraph" => json!({ "alignment": null, "indent": 0, "spacing": null }),
+        "table" => json!({ "rawTblPr": null }),
+        "table_row" | "text" | "doc" => json!({}),
+        "table_cell" | "table_header" => json!({ "colspan": 1, "rowspan": 1, "colwidth": null, "rawTcPr": null }),
+        "image" => json!({ "data": "", "contentType": "image/png", "widthEmu": 0, "heightEmu": 0, "alt": "" }),
+        "footnote" => json!({ "kind": "footnote", "content": [] }),
+        _ => return None,
+    })
+}
+
+fn mark_defaults(ty: &str) -> Option<Value> {
+    Some(match ty {
+        "font_size" => json!({ "halfPoints": 22, "origin": null }),
+        "link" => json!({ "href": "" }),
+        "shading" => json!({ "color": "D2D2D2" }),
+        "highlight" => json!({ "color": "yellow" }),
+        "font_color" => json!({ "color": "000000", "role": null }),
+        "font_family" => json!({ "name": "" }),
+        "comment_range" => json!({ "threadId": "" }),
+        "cite_mark" | "underline_mark" | "underline_direct" | "emphasis_mark" | "undertag_mark" | "analytic_mark"
+        | "pilcrow_marker" | "bold" | "bold_off" | "italic" | "strikethrough" | "superscript" | "subscript" => json!({}),
+        _ => return None,
+    })
+}
+
+/// `stableStringify`: JSON with object keys sorted.
+pub fn stable_stringify(v: &Value) -> String {
+    match v {
+        Value::Array(a) => format!("[{}]", a.iter().map(stable_stringify).collect::<Vec<_>>().join(",")),
+        Value::Object(o) => {
+            let mut keys: Vec<&String> = o.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys.iter().map(|k| format!("{}:{}", serde_json::to_string(k).unwrap(), stable_stringify(&o[*k]))).collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        other => serde_json::to_string(other).unwrap(),
+    }
+}
+
+/// `cyrb53` over UTF-16 code units, as JavaScript computes it.
+pub fn cyrb53(s: &str) -> u64 {
+    let mut h1: u32 = 0xdeadbeef;
+    let mut h2: u32 = 0x41c6ce57;
+    for ch in s.encode_utf16() {
+        let c = ch as u32;
+        h1 = (h1 ^ c).wrapping_mul(2654435761);
+        h2 = (h2 ^ c).wrapping_mul(1597334677);
+    }
+    h1 = (h1 ^ (h1 >> 16)).wrapping_mul(2246822507);
+    h1 ^= (h2 ^ (h2 >> 13)).wrapping_mul(3266489909);
+    h2 = (h2 ^ (h2 >> 16)).wrapping_mul(2246822507);
+    h2 ^= (h1 ^ (h1 >> 13)).wrapping_mul(3266489909);
+    ((h2 & 2097151) as u64) * 4294967296 + h1 as u64
+}
+
+fn to_base36(mut n: u64) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let mut s = Vec::new();
+    while n > 0 {
+        let d = (n % 36) as u8;
+        s.push(if d < 10 { b'0' + d } else { b'a' + d - 10 });
+        n /= 36;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap()
 }
 
 fn body_node(p: &Para) -> OutNode<'_> {
@@ -642,7 +825,9 @@ fn out_marks<'a>(m: &'a Marks) -> Vec<OutMark<'a>> {
 /// Paragraphs as a ProseMirror `Slice.toJSON()` (quick cards store their
 /// content this way): `{content: [...], openStart, openEnd}`.
 pub fn slice_json(paras: &[Para]) -> Value {
-    let doc = Doc { paras: paras.to_vec(), doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new() };
+    let mut ps = paras.to_vec();
+    ps.iter_mut().for_each(|p| p.zone = None);
+    let doc = Doc { paras: ps, doc_id: None, raw_namespaces: Vec::new(), threads: Vec::new(), zones: Vec::new() };
     let mut v = doc_json(&doc);
     let content = v.get_mut("content").map(Value::take).unwrap_or(Value::Array(vec![]));
     json!({ "content": content, "openStart": 0, "openEnd": 0 })

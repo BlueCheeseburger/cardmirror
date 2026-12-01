@@ -6,6 +6,7 @@ pub mod docx_import;
 pub mod edit;
 pub mod model;
 pub mod native;
+pub mod zones;
 
 pub use docx_export::{export_docx, ExportOptions};
 pub use docx_import::{import_docx, ImportReport};

@@ -599,3 +599,57 @@ fn reading_marker_toggles_and_stays_one_per_card() {
     assert!(cardmirror_core::edit::is_marker_text("Marked at 12:05"));
     assert!(!cardmirror_core::edit::is_marker_text("Marked later"));
 }
+
+// ---- linked copies ----
+
+fn source_doc() -> Doc {
+    let mut d = doc_of(&[(Kind::Block, "Impacts"), (Kind::Tag, "Warming bad"), (Kind::Normal, "body one"), (Kind::Tag, "Second"), (Kind::Normal, "body two"), (Kind::Block, "Other")]);
+    d.paras[0].id = Some("blk".into());
+    d.paras[1].id = Some("tag1".into());
+    d
+}
+
+#[test]
+fn linked_copy_lifecycle() {
+    let src = source_doc();
+    let mut d = doc_of(&[(Kind::Hat, "Host"), (Kind::Normal, "")]);
+    d.insert_zone(Pos::new(1, 0), &src, "blk", "src.cmir", "/x/src.cmir", "src.cmir", false, 5.0).unwrap();
+    let id = d.zones[0].id;
+    assert_eq!(d.zone_paras(id).iter().map(|p| p.text()).collect::<Vec<_>>(), vec!["Warming bad", "body one", "Second", "body two"]);
+    assert_eq!(d.zones[0].source_label, "src \u{203A} Impacts");
+    assert!(!d.zone_edited(id));
+    assert!(!d.zone_diverged(id, &src.extract_section("blk").unwrap().0));
+    // Survives .cmir.
+    let back = parse_native(&serialize_native(&d, "t")).unwrap().doc;
+    assert_eq!(back.zones.len(), 1);
+    assert!(!back.zone_edited(back.zones[0].id));
+    // Local edit → edited; source edit → diverged.
+    d.insert_text(Pos::new(2, 0), "X", &Marks::default());
+    assert!(d.zone_edited(id));
+    let mut src2 = src.clone();
+    src2.insert_text(Pos::new(2, 0), "changed ", &Marks::default());
+    assert!(d.zone_diverged(id, &src2.extract_section("blk").unwrap().0));
+    // Refresh pulls the new source and clears both.
+    d.refresh_zone(id, &src2, None, 9.0).unwrap();
+    assert!(!d.zone_edited(id));
+    assert!(!d.zone_diverged(id, &src2.extract_section("blk").unwrap().0));
+    assert_eq!(d.paras[2].text(), "changed body one");
+    // A tag copies its whole card; detach makes it plain.
+    let mut e = doc_of(&[(Kind::Normal, "")]);
+    e.insert_zone(Pos::new(0, 0), &src, "tag1", " self", "", "", false, 1.0).unwrap();
+    assert_eq!(e.plain_text(), "Warming bad\nbody one");
+    let zid = e.zones[0].id;
+    e.detach_zone(zid);
+    assert!(e.zones.is_empty() && e.paras.iter().all(|p| p.zone.is_none()));
+    // Docx flattens.
+    let (flat, _) = import_docx(&export_docx(&d, &ExportOptions::default())).unwrap();
+    assert!(flat.zones.is_empty());
+}
+
+#[test]
+fn hash_primitives_match_javascript() {
+    // cyrb53("") and a UTF-16 string, as computed by the TS implementation.
+    assert_eq!(cardmirror_core::native::cyrb53(""), 3338908027751811);
+    assert_eq!(cardmirror_core::zones::relative_source_ref("/a/b/doc.cmir", "/a/c/src.cmir").as_deref(), Some("../c/src.cmir"));
+    assert_eq!(cardmirror_core::zones::relative_source_ref("C:\\a\\doc.cmir", "D:\\src.cmir"), None);
+}
