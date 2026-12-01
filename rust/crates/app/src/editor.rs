@@ -369,6 +369,18 @@ impl Editor {
         None
     }
 
+    /// Star or unstar a heading in the outline (not a pocket).
+    pub fn toggle_star(&mut self, para: usize) {
+        let Some(p) = self.doc.paras.get(para) else { return };
+        if !p.kind.is_heading() || p.kind == Kind::Pocket {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let p = &mut self.doc.paras[para];
+        p.starred = !p.starred;
+        p.touch();
+    }
+
     // ---------- read times ----------
 
     fn doc_key(&self) -> u64 {

@@ -167,6 +167,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let footnotes = read("word/footnotes.xml").map(|x| parse_notes(&x, read("word/_rels/footnotes.xml.rels").as_deref())).unwrap_or_default();
     let endnotes = read("word/endnotes.xml").map(|x| parse_notes(&x, read("word/_rels/endnotes.xml.rels").as_deref())).unwrap_or_default();
     let comments_ex = read("word/commentsExtended.xml");
+    let custom_props = read("docProps/custom.xml");
     let mut media = HashMap::new();
     let names: Vec<String> = zip.file_names().filter(|n| n.starts_with("word/media/")).map(str::to_string).collect();
     for n in names {
@@ -181,6 +182,15 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let threads = comments.as_deref().map(|c| parse_comments(c, comments_ex.as_deref())).unwrap_or_default();
     let notes = (footnotes, endnotes);
     let mut doc = import_with(&document, styles.as_deref(), rels.as_deref(), &media, threads, notes, &mut report)?;
+    // Stars from the custom properties (`parseStarredChunks` / `applyStarredIds`).
+    if let Some(custom) = custom_props {
+        let ids = starred_ids_from_custom(&custom);
+        for p in &mut doc.paras {
+            if p.kind.is_heading() && p.id.as_deref().is_some_and(|id| ids.iter().any(|x| x == id)) {
+                p.starred = true;
+            }
+        }
+    }
     // Threads with no text left anchoring them are dropped.
     let live: Vec<String> = doc.thread_order();
     doc.threads.retain(|t| live.contains(&t.id));
@@ -1076,4 +1086,19 @@ pub fn highlight_hex(name: &str) -> Option<&'static str> {
         ("white", "FFFFFF"),
     ];
     T.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| *h)
+}
+
+/// The starred heading ids in `docProps/custom.xml`, in property order.
+pub fn starred_ids_from_custom(xml: &str) -> Vec<String> {
+    let Ok(x) = roxmltree::Document::parse(xml) else { return Vec::new() };
+    let mut chunks: Vec<(usize, String)> = Vec::new();
+    for p in x.descendants().filter(|n| n.has_tag_name("property")) {
+        let name = p.attribute("name").unwrap_or("");
+        let Some(rest) = name.strip_prefix("cmirStarred") else { continue };
+        let idx = if rest.is_empty() { 1 } else if let Ok(n) = rest.parse::<usize>() { n } else { continue };
+        let text: String = p.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+        chunks.push((idx, text));
+    }
+    chunks.sort_by_key(|c| c.0);
+    chunks.iter().flat_map(|(_, c)| c.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).collect()
 }

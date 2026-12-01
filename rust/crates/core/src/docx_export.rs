@@ -95,8 +95,21 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
                 put(&format!("word/_rels/{name}.xml.rels"), &r);
             }
         }
+        // Starred headings ride in custom document properties (`starred.ts`).
+        let starred = starred_chunks(doc);
+        let mut top_rels = TOP_LEVEL_RELS_XML.to_string();
+        if !starred.is_empty() {
+            overrides.push_str("  <Override PartName=\"/docProps/custom.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.custom-properties+xml\"/>\n");
+            top_rels = top_rels.replace("</Relationships>", "  <Relationship Id=\"rIdCustom\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties\" Target=\"docProps/custom.xml\"/>\n</Relationships>");
+            let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">");
+            for (i, c) in starred.iter().enumerate() {
+                x.push_str(&format!("<property fmtid=\"{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}\" pid=\"{}\" name=\"{}\"><vt:lpwstr>{}</vt:lpwstr></property>", i + 2, starred_prop_name(i), esc_text(c)));
+            }
+            x.push_str("</Properties>");
+            put("docProps/custom.xml", &x);
+        }
         put("[Content_Types].xml", &CONTENT_TYPES_XML.replace("</Types>", &format!("{overrides}</Types>")));
-        put("_rels/.rels", TOP_LEVEL_RELS_XML);
+        put("_rels/.rels", &top_rels);
         put("word/document.xml", &document_xml);
         put("word/styles.xml", &canonical_styles_xml(&opts.default_font));
         put("word/settings.xml", SETTINGS_XML);
@@ -654,6 +667,33 @@ const CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalo
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
 </Types>"#;
+
+/// `starredPropName`: cmirStarred, cmirStarred2, …
+pub fn starred_prop_name(i: usize) -> String {
+    if i == 0 { "cmirStarred".into() } else { format!("cmirStarred{}", i + 1) }
+}
+
+/// Starred heading ids, comma-joined in chunks of at most 240 chars
+/// (`chunkStarredIds`; Word's dialog caps a value at 255).
+fn starred_chunks(doc: &Doc) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut cur = String::new();
+    for id in doc.paras.iter().filter(|p| p.starred && p.kind.is_heading()).filter_map(|p| p.id.as_deref()).filter(|id| !id.is_empty()) {
+        if !cur.is_empty() && cur.len() + 1 + id.len() > 240 {
+            chunks.push(std::mem::take(&mut cur));
+            cur = id.to_string();
+        } else {
+            if !cur.is_empty() {
+                cur.push(',');
+            }
+            cur.push_str(id);
+        }
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    chunks
+}
 
 const TOP_LEVEL_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

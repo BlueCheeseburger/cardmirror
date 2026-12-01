@@ -114,6 +114,8 @@ pub struct Settings {
     pub user_dictionary: Vec<String>,
     /// Read times and the speech / prep timer.
     pub reading: crate::reading::ReadingSettings,
+    /// Send / Read / Marked / Starred copies.
+    pub presets: PresetSettings,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -181,6 +183,8 @@ pub struct App {
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
     auto_scroll_tab: Option<usize>,
     timer_was_running: bool,
+    /// The folder of the last preset copy, for "Show in folder".
+    last_copy_folder: Option<PathBuf>,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -226,6 +230,77 @@ enum OutlineAct {
     Jump(usize, usize),
     /// Same tab: move; another tab: copy.
     Move { src_tab: usize, from: usize, dst_tab: usize, to: usize },
+    /// Star or unstar a heading (Starred Doc).
+    Star(usize, usize),
+}
+
+/// Which preset copy to save.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Preset {
+    Send,
+    Read,
+    Marked,
+    Starred,
+}
+
+impl Preset {
+    fn name(self) -> &'static str {
+        match self {
+            Preset::Send => "Send doc",
+            Preset::Read => "Read doc",
+            Preset::Marked => "Marked cards",
+            Preset::Starred => "Starred doc",
+        }
+    }
+}
+
+/// Where a preset copy goes and what it looks like (Settings → Files).
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct PresetSettings {
+    /// "Prefix preset saves".
+    pub use_prefix: bool,
+    pub send_prefix: String,
+    pub read_prefix: String,
+    pub marked_prefix: String,
+    pub starred_prefix: String,
+    /// A fixed folder per preset; empty = the source file's folder.
+    pub send_folder: String,
+    pub read_folder: String,
+    pub marked_folder: String,
+    pub starred_folder: String,
+    /// .cmir instead of the default .docx.
+    pub send_cmir: bool,
+    pub read_cmir: bool,
+    pub marked_cmir: bool,
+    pub starred_cmir: bool,
+    /// Remove card numbers instead of freezing them as text.
+    pub send_remove_numbers: bool,
+    pub marked_remove_numbers: bool,
+    pub starred_remove_numbers: bool,
+}
+
+impl Default for PresetSettings {
+    fn default() -> Self {
+        PresetSettings {
+            use_prefix: true,
+            send_prefix: "SEND_".into(),
+            read_prefix: "READ_".into(),
+            marked_prefix: "MARKED_".into(),
+            starred_prefix: "STARRED_".into(),
+            send_folder: String::new(),
+            read_folder: String::new(),
+            marked_folder: String::new(),
+            starred_folder: String::new(),
+            send_cmir: false,
+            read_cmir: false,
+            marked_cmir: false,
+            starred_cmir: false,
+            send_remove_numbers: false,
+            marked_remove_numbers: false,
+            starred_remove_numbers: false,
+        }
+    }
 }
 
 struct ZonePick {
@@ -291,6 +366,7 @@ impl App {
             word_count_open: false,
             auto_scroll_tab: None,
             timer_was_running: false,
+            last_copy_folder: None,
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1631,6 +1707,14 @@ impl App {
         }
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
+        // Before Ctrl+S, which would otherwise take Ctrl+Alt+S too.
+        let cmd_alt = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, k);
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::S))) {
+            self.save_preset(Preset::Send, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::M))) {
+            self.save_preset(Preset::Marked, ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
             self.save(self.active, true, ctx);
         }
@@ -1725,6 +1809,19 @@ impl App {
                         if ui.button(p.display().to_string()).clicked() {
                             ui.close();
                             self.open_path(&p);
+                        }
+                    }
+                });
+                ui.menu_button("Save a copy", |ui| {
+                    for (p, label) in [
+                        (Preset::Send, "Save Send Doc  (Ctrl+Alt+S)"),
+                        (Preset::Read, "Save Read Doc"),
+                        (Preset::Marked, "Save Marked Cards  (Ctrl+Alt+M)"),
+                        (Preset::Starred, "Save Starred Doc"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.save_preset(p, ctx);
                         }
                     }
                 });
@@ -2382,6 +2479,57 @@ impl App {
         }
     }
 
+    /// Save Send Doc / Read Doc / Marked Cards / Starred Doc: the copy goes
+    /// beside the source (or into the preset's fixed folder) with its prefix,
+    /// silently, and a notice says where.
+    fn save_preset(&mut self, p: Preset, ctx: &egui::Context) {
+        use cardmirror_core::export::{self, Numbers};
+        let ps = self.settings.presets.clone();
+        let tab = &self.tabs[self.active];
+        let (prefix, folder, cmir, remove) = match p {
+            Preset::Send => (&ps.send_prefix, &ps.send_folder, ps.send_cmir, ps.send_remove_numbers),
+            Preset::Read => (&ps.read_prefix, &ps.read_folder, ps.read_cmir, false),
+            Preset::Marked => (&ps.marked_prefix, &ps.marked_folder, ps.marked_cmir, ps.marked_remove_numbers),
+            Preset::Starred => (&ps.starred_prefix, &ps.starred_folder, ps.starred_cmir, ps.starred_remove_numbers),
+        };
+        let doc = &tab.editor.doc;
+        match p {
+            Preset::Marked if export::count_marked(doc) == 0 => return self.say("No cards are marked — mark one with Ctrl+Alt+D first.", ctx),
+            Preset::Starred if export::count_starred(doc) == 0 => return self.say("Nothing is starred — right-click a heading in the outline to star it.", ctx),
+            _ => {}
+        }
+        let dir = if !folder.trim().is_empty() {
+            PathBuf::from(folder.trim())
+        } else if let Some(d) = tab.path.as_ref().and_then(|p| p.parent()) {
+            d.to_path_buf()
+        } else {
+            return self.say("Save the document first, or choose a folder for this copy in Settings → Files.", ctx);
+        };
+        let stem = tab.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tab.title.clone());
+        let name = format!("{}{stem}.{}", if ps.use_prefix { prefix.as_str() } else { "" }, if cmir { "cmir" } else { "docx" });
+        let display = self.settings.display.clone();
+        let glyph = |l: &cardmirror_core::NumLabel| display.number_text(l);
+        // Numbers are settled first, on the whole document (`applyNumberingExport`).
+        let mode = if p == Preset::Read { Numbers::Keep } else if remove { Numbers::Remove } else { Numbers::Freeze };
+        let base = export::apply_numbering(doc, mode, &glyph);
+        let out = match p {
+            Preset::Send => export::send_doc(&base, false, false, false),
+            Preset::Read => export::read_doc(&base, true),
+            Preset::Marked => export::marked_doc(&base),
+            Preset::Starred => export::starred_doc(&base),
+        };
+        let bytes = if cmir { serialize_native(&out, APP_VERSION) } else { export_docx(&out, &ExportOptions { default_font: self.settings.export_font.clone() }) };
+        let path = dir.join(&name);
+        match std::fs::write(&path, bytes) {
+            Ok(()) => {
+                let folder_name = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
+                self.last_copy_folder = Some(dir.clone());
+                self.say(format!("{} saved: {name} in {folder_name}", p.name()), ctx);
+            }
+            Err(e) => self.say(format!("Couldn't save the {}: {e}", p.name().to_lowercase()), ctx),
+        }
+    }
+
     /// Start or stop Auto-Scroll in the active document.
     fn toggle_auto_scroll(&mut self, ctx: &egui::Context) {
         let k = self.active;
@@ -2518,6 +2666,9 @@ impl App {
             }
         }
         match act {
+            Some(OutlineAct::Star(ti, p)) => {
+                self.tabs[ti].editor.toggle_star(p);
+            }
             Some(OutlineAct::Jump(ti, p)) => {
                 let uid = self.tabs[ti].uid;
                 self.focus_uid(uid);
@@ -2568,6 +2719,10 @@ impl App {
                     Kind::Analytic => RichText::new(title).italics(),
                     _ => RichText::new(title).small(),
                 };
+                // Starred headings get a tinted row.
+                if ed.doc.paras[it.para].starred {
+                    ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(0xF2, 0xB7, 0x05, 60));
+                }
                 let r = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                         ui.add(egui::Button::selectable(current == Some(it.para), text).truncate().sense(egui::Sense::click_and_drag()))
@@ -2576,6 +2731,15 @@ impl App {
                     .on_hover_text("Click to jump; drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
                 if r.clicked() {
                     act = Some(OutlineAct::Jump(ti, it.para));
+                }
+                if it.kind != Kind::Pocket {
+                    let starred = ed.doc.paras[it.para].starred;
+                    r.context_menu(|ui| {
+                        if ui.button(if starred { "Unstar" } else { "Star" }).on_hover_text("Starred headings are what Save Starred Doc keeps").clicked() {
+                            act = Some(OutlineAct::Star(ti, it.para));
+                            ui.close();
+                        }
+                    });
                 }
                 if r.dragged() {
                     r.dnd_set_drag_payload((ti, it.para));
@@ -2675,6 +2839,13 @@ impl App {
                 if now < *until {
                     ui.separator();
                     ui.label(msg);
+                    if msg.contains(" saved: ") {
+                        if let Some(dir) = self.last_copy_folder.clone() {
+                            if ui.small_button("Show in folder").clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+                            }
+                        }
+                    }
                     if *until == f64::MAX && ui.small_button("×").clicked() {
                         self.status = None;
                     }
@@ -2840,6 +3011,47 @@ impl App {
             });
             ui.separator();
             crate::reading::settings_ui(ui, &mut self.settings.reading);
+            ui.separator();
+            ui.heading("Files");
+            let ps = &mut self.settings.presets;
+            ui.checkbox(&mut ps.use_prefix, "Prefix preset saves");
+            egui::Grid::new("presets").show(ui, |ui| {
+                for h in ["Copy", "Prefix", "Folder (blank: beside the file)", ".cmir", "Card numbers"] {
+                    ui.label(RichText::new(h).small());
+                }
+                ui.end_row();
+                let rows: [(&str, &mut String, &mut String, &mut bool, Option<&mut bool>); 4] = [
+                    ("Send Doc", &mut ps.send_prefix, &mut ps.send_folder, &mut ps.send_cmir, Some(&mut ps.send_remove_numbers)),
+                    ("Read Doc", &mut ps.read_prefix, &mut ps.read_folder, &mut ps.read_cmir, None),
+                    ("Marked Cards", &mut ps.marked_prefix, &mut ps.marked_folder, &mut ps.marked_cmir, Some(&mut ps.marked_remove_numbers)),
+                    ("Starred Doc", &mut ps.starred_prefix, &mut ps.starred_folder, &mut ps.starred_cmir, Some(&mut ps.starred_remove_numbers)),
+                ];
+                for (label, prefix, folder, cmir, remove) in rows {
+                    ui.label(label);
+                    ui.add(egui::TextEdit::singleline(prefix).desired_width(80.0));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(folder).desired_width(200.0));
+                        if ui.small_button("Browse…").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                *folder = d.display().to_string();
+                            }
+                        }
+                    });
+                    ui.checkbox(cmir, "");
+                    match remove {
+                        Some(r) => {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(r, false, "Freeze as text");
+                                ui.selectable_value(r, true, "Remove");
+                            });
+                        }
+                        None => {
+                            ui.label(RichText::new("kept").small().weak());
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
             ui.separator();
             ui.heading("Collaboration");
             ui.horizontal(|ui| {

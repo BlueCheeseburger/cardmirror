@@ -373,10 +373,31 @@ parity. `rust/README.md` lists what works and what doesn't.
   pane takes focus. Checked in the GUI: the scroll advanced at the sampled
   ~14 px/s, ▶ raised 200 to 220 wpm, Stop and the ribbon state. Not
   verified: the Reading view page turns and following the bar in the GUI.
+- **Preset copies.** `core::export` ports `transformForExport` (Send:
+  analytics, undertags and comments dropped; Read: `applyReadModeTransform`
+  with `readKeptMarks` and the bold-cite rule, body text of a card flowing
+  as one paragraph; Marked: `extractMarkedCards`; Starred:
+  `extractStarred` with the ancestor headings written once) and
+  `applyNumberingExport` (numbers settled on the whole document first, as
+  the TS does, so a copy keeps the numbers it had). The TS tree's
+  top-level items are rebuilt from the flat paragraph list (heading, card /
+  analytic unit, loose paragraph). Stars are a new `Para::starred`, written
+  as the `starred` heading attribute in .cmir and as `cmirStarred`,
+  `cmirStarred2`, … custom properties (240-char chunks) in .docx.
+  **Checked against the TS:** `examples/export_tools.rs` wrote a fixture
+  (numbered cards, a sub card, an analytic, an undertag, markers, a bold
+  cite, two stars) and the five copies; the real `transformForExport` /
+  `applyNumberingExport` gave identical paragraphs, types and marks for
+  Send, Read, Marked, Starred and number removal, and TS `fromDocxFull`
+  read the stars from the Rust .docx. In the GUI: starring from the outline,
+  Ctrl+Alt+S and Ctrl+Alt+M writing `SEND_` / `MARKED_` copies with the
+  notice and **Show in folder** (found and fixed: Ctrl+S was catching
+  Ctrl+Alt+S). Not ported: the Save As dialog's preset choices and Custom
+  Save (Save As redesign is group 3), and baking the unread red.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 74 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 78 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

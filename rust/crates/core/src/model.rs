@@ -364,6 +364,8 @@ pub struct Para {
     /// `numRestart`: on a card, "start the count over here" (default off);
     /// on a Block, false = "continue the count through" (default restart).
     pub num_restart: bool,
+    /// Starred in the outline (hat / block / tag / analytic headings).
+    pub starred: bool,
     /// Changes whenever the paragraph changes. Not part of equality.
     pub rev: u64,
 }
@@ -382,6 +384,7 @@ impl PartialEq for Para {
             && self.num_role == o.num_role
             && self.num_restart == o.num_restart
             && self.zone == o.zone
+            && self.starred == o.starred
     }
 }
 
@@ -400,6 +403,7 @@ impl Para {
             raw_json: None,
             num_role: NumRole::None,
             num_restart: kind == Kind::Block,
+            starred: false,
             zone: None,
             rev: next_rev(),
         };

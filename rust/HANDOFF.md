@@ -38,6 +38,7 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   spell.rs         spellbook over src/editor/dict (en.aff/en.dic/debate.dic)
   readtime.rs      read-aloud counts, readers, CountTable (Left, posAtReadSeconds)
   timer.rs         speech/prep timer state, typed times, pace verdict
+  export.rs        Send / Read / Marked / Starred copies, numbering freeze
 rust/crates/app/src/reading.rs  readouts, Word Count dialog, timer panel, settings
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
@@ -48,7 +49,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 43 core-lib + 17 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 47 core-lib + 17 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -99,9 +100,10 @@ spellcheck suggestions are spellbook's, not nspell's).
 **Group 2 in progress.** Done: read-time readouts (readers, lay, Doc /
 Card / Left, Word Count), the timer (profiles, prep, stopwatch, flash,
 pop-out window, blue pace bar, pace line), "Marked at", Mark Card,
-Auto-Scroll (+ speed card, following the pace bar, page turns).
-Next: Marked Doc /
-Starred Doc (stars in the outline) / Send Doc, the dropzone, printing.
+Auto-Scroll (+ speed card, following the pace bar, page turns), stars in
+the outline and the Send / Read / Marked / Starred copies (File → Save a
+copy). Next: send-to-speech's Alt+` append and its notice with Undo, the
+dropzone (Ctrl+`), printing.
 Checked with `examples/read_counts.rs` + a temporary tsx script.
 
 ## After group 1 (agreed order)

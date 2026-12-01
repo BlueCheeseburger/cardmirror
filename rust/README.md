@@ -252,6 +252,17 @@ To build locally: `cargo install cargo-packager --locked`, then
   shows the pace with ◀ / ▶ (Shift for 50 wpm) and Stop. **Settings → Timer
   → Start and pause Auto-Scroll with the timer** links it to the speech
   clock.
+- Copies to share (**File → Save a copy**): **Save Send Doc** (Ctrl+Alt+S:
+  no comments, analytics or undertags), **Save Read Doc** (what read mode
+  shows: headings, cites, highlighted text), **Save Marked Cards**
+  (Ctrl+Alt+M: only cards with a reading marker) and **Save Starred Doc**
+  (what you starred in the outline, with the pocket, hat and block headings
+  above it). They save next to the file with `SEND_`, `READ_`, `MARKED_` or
+  `STARRED_` in front, or into a folder you choose, as .docx or .cmir
+  (**Settings → Files**). Card numbers are frozen into the text (or removed)
+  so dropping cards doesn't renumber the rest. Right-click a heading in the
+  outline for **Star** / **Unstar**; stars are saved in .cmir and, as a
+  hidden property, in .docx, and the desktop app reads both.
 - Reading markers say "Marked at 2:15" while the speech clock runs; in read
   mode Space and Enter drop one too. **Ctrl+Alt+D** (Mark Card) marks the
   whole card at the end of its text, or unmarks it.
@@ -280,7 +291,8 @@ other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
 check in the Reading view, the timer's beeps, keyboard commands for the
-timer, the Marked / Starred / Send docs, the dropzone and
+timer, the Save As dialog's preset choices and Custom Save (the copies are
+File menu commands for now), the unread-red-after-marker bake, the dropzone and
 printing (in progress), the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

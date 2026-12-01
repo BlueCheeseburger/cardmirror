@@ -251,6 +251,7 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
             if let Some(id) = a.get("id").and_then(Value::as_str) {
                 p.id = Some(id.to_string());
             }
+            p.starred = a.get("starred").and_then(Value::as_bool).unwrap_or(false);
         }
         p.indent = a.get("indent").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u32;
         if let Some(sp) = a.get("spacing").and_then(Value::as_object) {
@@ -431,6 +432,8 @@ pub struct ImageAttrs<'a> {
 pub struct OutAttrs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<std::borrow::Cow<'a, str>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    starred: bool,
     #[serde(skip_serializing_if = "is_zero")]
     indent: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -725,6 +728,7 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
             None => std::borrow::Cow::Owned(new_heading_id()),
         });
     }
+    a.starred = p.kind.is_heading() && p.starred;
     a.indent = p.indent;
     if !p.spacing.is_empty() {
         a.spacing = Some(p.spacing.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect());
@@ -735,7 +739,7 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
     if p.kind == Kind::Block && !p.num_restart {
         a.num_restart = Some(false);
     }
-    let has_attrs = a.id.is_some() || a.indent > 0 || a.spacing.is_some() || a.alignment.is_some() || a.num_restart.is_some();
+    let has_attrs = a.id.is_some() || a.starred || a.indent > 0 || a.spacing.is_some() || a.alignment.is_some() || a.num_restart.is_some();
     let content = p
         .runs
         .iter()
