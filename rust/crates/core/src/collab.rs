@@ -1,0 +1,618 @@
+//! Collaboration document mapping: the ProseMirror ↔ Loro layout of
+//! `loro-prosemirror` 0.4.3 as patched by CardMirror
+//! (`patches/loro-prosemirror+0.4.3.patch`), on ProseMirror node JSON.
+//!
+//! Layout: root map `doc`; every node is a map
+//! `{nodeName, attributes: map (non-null attrs), children: list}`; each run
+//! of text nodes inside a node is one `LoroText` whose rich-text attributes
+//! are `{markName: markAttrs}`. Children lists are movable lists when the
+//! room's root uses one (every room made by a 1.0+ build), plain lists
+//! otherwise; new containers follow the root.
+
+#![allow(deprecated)] // getOrCreateContainer: the same call loro-prosemirror makes, for identical structure
+use loro::{
+    Container, ContainerTrait, ExpandType, LoroDoc, LoroList, LoroMap, LoroMovableList, LoroText, LoroValue, StyleConfig,
+    StyleConfigMap, TextDelta, ValueOrContainer,
+};
+use serde_json::{json, Map, Value};
+
+use crate::model::Doc;
+
+pub const ROOT_DOC_KEY: &str = "doc";
+
+/// Mark expand behaviour from ProseMirror `inclusive` (`configTextStyle`).
+pub fn config_text_style(doc: &LoroDoc) {
+    let mut m = StyleConfigMap::new();
+    for name in [
+        "font_size", "cite_mark", "underline_mark", "underline_direct", "emphasis_mark", "undertag_mark", "analytic_mark",
+        "pilcrow_marker", "bold", "bold_off", "italic", "strikethrough", "superscript", "subscript", "link", "shading",
+        "highlight", "font_color", "font_family", "comment_range",
+    ] {
+        let expand = if matches!(name, "pilcrow_marker" | "link" | "comment_range") { ExpandType::None } else { ExpandType::After };
+        m.insert(name.into(), StyleConfig { expand });
+    }
+    doc.config_text_style(m);
+}
+
+/// The document as ProseMirror JSON with every attribute (what PM's
+/// `toJSON` gives), ready to reconcile into Loro.
+pub fn pm_doc_json(doc: &Doc) -> Value {
+    let mut v = crate::native::doc_json(doc);
+    crate::native::fill_defaults_pub(&mut v);
+    v
+}
+
+/// ProseMirror doc JSON back to a [`Doc`] (threads and zones aren't part of it).
+pub fn doc_from_pm_json(v: &Value) -> Doc {
+    let paras = crate::native::paras_from_slice_json(v);
+    Doc::new(paras)
+}
+
+// ---------- children list: plain or movable ----------
+
+#[derive(Clone)]
+enum Kids {
+    List(LoroList),
+    Mov(LoroMovableList),
+}
+
+impl Kids {
+    fn len(&self) -> usize {
+        match self {
+            Kids::List(l) => l.len(),
+            Kids::Mov(l) => l.len(),
+        }
+    }
+    fn get(&self, i: usize) -> Option<ValueOrContainer> {
+        match self {
+            Kids::List(l) => l.get(i),
+            Kids::Mov(l) => l.get(i),
+        }
+    }
+    fn delete(&self, i: usize, n: usize) {
+        let _ = match self {
+            Kids::List(l) => l.delete(i, n),
+            Kids::Mov(l) => l.delete(i, n),
+        };
+    }
+    fn insert_container<C: ContainerTrait>(&self, i: usize, c: C) -> C {
+        match self {
+            Kids::List(l) => l.insert_container(i, c).expect("insert"),
+            Kids::Mov(l) => l.insert_container(i, c).expect("insert"),
+        }
+    }
+    fn container(&self, i: usize) -> Option<Container> {
+        match self.get(i)? {
+            ValueOrContainer::Container(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+fn kids_of(map: &LoroMap, movable: bool) -> Kids {
+    match map.get("children") {
+        Some(ValueOrContainer::Container(Container::MovableList(l))) => Kids::Mov(l),
+        Some(ValueOrContainer::Container(Container::List(l))) => Kids::List(l),
+        _ => {
+            if movable {
+                Kids::Mov(map.get_or_create_container("children", LoroMovableList::new()).expect("children"))
+            } else {
+                Kids::List(map.get_or_create_container("children", LoroList::new()).expect("children"))
+            }
+        }
+    }
+}
+
+fn attrs_of(map: &LoroMap) -> LoroMap {
+    map.get_or_create_container("attributes", LoroMap::new()).expect("attributes")
+}
+
+/// Whether the room uses movable lists (decided by the root's children).
+fn room_movable(doc: &LoroDoc, default: bool) -> bool {
+    match doc.get_map(ROOT_DOC_KEY).get("children") {
+        Some(ValueOrContainer::Container(Container::MovableList(_))) => true,
+        Some(ValueOrContainer::Container(Container::List(_))) => false,
+        _ => default,
+    }
+}
+
+// ---------- JSON ↔ LoroValue ----------
+
+fn to_loro(v: &Value) -> LoroValue {
+    match v {
+        Value::Null => LoroValue::Null,
+        Value::Bool(b) => LoroValue::Bool(*b),
+        // JavaScript numbers are doubles; write them the way loro-wasm does.
+        Value::Number(n) => LoroValue::Double(n.as_f64().unwrap_or(0.0)),
+        Value::String(s) => LoroValue::String(s.clone().into()),
+        Value::Array(a) => LoroValue::List(a.iter().map(to_loro).collect::<Vec<_>>().into()),
+        Value::Object(o) => LoroValue::Map(o.iter().map(|(k, v)| (k.clone(), to_loro(v))).collect::<std::collections::HashMap<_, _>>().into()),
+    }
+}
+
+fn from_loro(v: &LoroValue) -> Value {
+    match v {
+        LoroValue::Null => Value::Null,
+        LoroValue::Bool(b) => Value::Bool(*b),
+        LoroValue::Double(d) => {
+            // Integral doubles come back as integers (PM attrs like halfPoints).
+            if d.fract() == 0.0 && d.abs() < 9.0e15 { json!(*d as i64) } else { json!(*d) }
+        }
+        LoroValue::I64(i) => json!(*i),
+        LoroValue::String(s) => Value::String(s.to_string()),
+        LoroValue::List(l) => Value::Array(l.iter().map(from_loro).collect()),
+        LoroValue::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), from_loro(v))).collect()),
+        LoroValue::Binary(_) | LoroValue::Container(_) => Value::Null,
+    }
+}
+
+// ---------- Loro → PM JSON (createNodeFromLoroObj) ----------
+
+/// Read the whole document from Loro as ProseMirror doc JSON. None until
+/// the root has been seeded.
+pub fn read_doc(doc: &LoroDoc) -> Option<Value> {
+    let root = doc.get_map(ROOT_DOC_KEY);
+    root.get("nodeName")?;
+    map_to_json(&root).into_iter().next()
+}
+
+fn map_to_json(map: &LoroMap) -> Vec<Value> {
+    let name = match map.get("nodeName") {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(),
+        _ => return vec![],
+    };
+    let attrs = match map.get("attributes") {
+        Some(ValueOrContainer::Container(Container::Map(m))) => from_loro(&m.get_deep_value()),
+        _ => json!({}),
+    };
+    let mut content = Vec::new();
+    if let Some(kids) = match map.get("children") {
+        Some(ValueOrContainer::Container(Container::MovableList(l))) => Some(Kids::Mov(l)),
+        Some(ValueOrContainer::Container(Container::List(l))) => Some(Kids::List(l)),
+        _ => None,
+    } {
+        for i in 0..kids.len() {
+            match kids.container(i) {
+                Some(Container::Map(m)) => content.extend(map_to_json(&m)),
+                Some(Container::Text(t)) => content.extend(text_to_json(&t)),
+                _ => {}
+            }
+        }
+    }
+    let mut node = Map::new();
+    node.insert("type".into(), json!(name));
+    if attrs.as_object().is_some_and(|o| !o.is_empty()) {
+        node.insert("attrs".into(), attrs);
+    }
+    // CardMirror's heal: a card / analytic unit that lost its head keeps its
+    // bodies under a synthesized head instead of being dropped.
+    let head = match name.as_str() {
+        "card" => Some("tag"),
+        "analytic_unit" => Some("analytic"),
+        _ => None,
+    };
+    if let Some(h) = head {
+        if content.is_empty() {
+            return vec![];
+        }
+        if content[0]["type"] != h {
+            content.insert(0, json!({ "type": h, "attrs": { "id": format!("crdt-heal-{}", map.id()) } }));
+        }
+    }
+    if !content.is_empty() {
+        node.insert("content".into(), Value::Array(content));
+    }
+    vec![Value::Object(node)]
+}
+
+fn text_to_json(t: &LoroText) -> Vec<Value> {
+    let mut out = Vec::new();
+    for d in t.to_delta() {
+        if let TextDelta::Insert { insert, attributes } = d {
+            if insert.is_empty() {
+                continue;
+            }
+            let mut marks: Vec<Value> = Vec::new();
+            for (name, val) in attributes.unwrap_or_default() {
+                if val == LoroValue::Null {
+                    continue;
+                }
+                let attrs = match from_loro(&val) {
+                    Value::Object(o) if !o.is_empty() => Some(Value::Object(o)),
+                    _ => None,
+                };
+                marks.push(match attrs {
+                    Some(a) => json!({ "type": name, "attrs": a }),
+                    None => json!({ "type": name }),
+                });
+            }
+            let mut node = json!({ "type": "text", "text": insert });
+            if !marks.is_empty() {
+                node["marks"] = Value::Array(marks);
+            }
+            out.push(node);
+        }
+    }
+    out
+}
+
+// ---------- PM JSON → Loro (updateLoroToPmState / updateLoroMap) ----------
+
+/// A node's children grouped as loro-prosemirror does: consecutive text
+/// nodes form one group (one LoroText), every other node stands alone.
+enum Child<'a> {
+    Text(Vec<&'a Value>),
+    Node(&'a Value),
+}
+
+fn normalize(node: &Value) -> Vec<Child<'_>> {
+    let mut out: Vec<Child> = Vec::new();
+    for c in node.get("content").and_then(Value::as_array).into_iter().flatten() {
+        if c["type"] == "text" {
+            match out.last_mut() {
+                Some(Child::Text(v)) => v.push(c),
+                _ => out.push(Child::Text(vec![c])),
+            }
+        } else {
+            out.push(Child::Node(c));
+        }
+    }
+    out
+}
+
+fn node_attrs(node: &Value) -> Map<String, Value> {
+    node.get("attrs").and_then(Value::as_object).cloned().unwrap_or_default()
+}
+
+fn marks_to_attrs(n: &Value) -> Vec<(String, LoroValue)> {
+    n.get("marks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let name = m["type"].as_str().unwrap_or("").to_string();
+            let attrs = m.get("attrs").cloned().unwrap_or_else(|| json!({}));
+            (name, to_loro(&attrs))
+        })
+        .collect()
+}
+
+/// Bring the Loro document in line with `pm` (a full-attribute PM doc JSON),
+/// creating the root on first use. Commits.
+pub fn update_doc(doc: &LoroDoc, pm: &Value) {
+    let root = doc.get_map(ROOT_DOC_KEY);
+    let movable = room_movable(doc, true);
+    if root.get("nodeName").is_none() {
+        let _ = root.insert("nodeName", pm["type"].as_str().unwrap_or("doc"));
+    }
+    update_map(&root, pm, movable);
+    doc.commit();
+}
+
+fn eq_attrs(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    let ka: Vec<&String> = a.iter().filter(|(_, v)| !v.is_null()).map(|(k, _)| k).collect();
+    let kb = b.iter().filter(|(_, v)| !v.is_null()).count();
+    ka.len() == kb && ka.iter().all(|k| a.get(*k) == b.get(*k) || num_eq(a.get(*k), b.get(*k)))
+}
+
+fn num_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a.and_then(Value::as_f64), b.and_then(Value::as_f64)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn eq_text(t: &LoroText, nodes: &[&Value]) -> bool {
+    let delta: Vec<(String, Vec<(String, Value)>)> = t
+        .to_delta()
+        .into_iter()
+        .filter_map(|d| match d {
+            TextDelta::Insert { insert, attributes } => Some((
+                insert,
+                attributes.unwrap_or_default().into_iter().filter(|(_, v)| *v != LoroValue::Null).map(|(k, v)| (k, from_loro(&v))).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    delta.len() == nodes.len()
+        && delta.iter().zip(nodes).all(|((ins, attrs), n)| {
+            let marks = n.get("marks").and_then(Value::as_array).cloned().unwrap_or_default();
+            ins == n["text"].as_str().unwrap_or("")
+                && attrs.len() == marks.len()
+                && marks.iter().all(|m| {
+                    let name = m["type"].as_str().unwrap_or("");
+                    let want = m.get("attrs").and_then(Value::as_object).cloned().unwrap_or_default();
+                    attrs.iter().find(|(k, _)| k == name).and_then(|(_, v)| v.as_object()).is_some_and(|have| eq_attrs(have, &want))
+                })
+        })
+}
+
+fn eq_obj(c: &Container, child: &Child) -> bool {
+    match (c, child) {
+        (Container::Map(m), Child::Node(n)) => {
+            if !name_eq(m, n) {
+                return false;
+            }
+            let have = match m.get("attributes") {
+                Some(ValueOrContainer::Container(Container::Map(a))) => from_loro(&a.get_deep_value()).as_object().cloned().unwrap_or_default(),
+                _ => Map::new(),
+            };
+            if !eq_attrs(&have, &node_attrs(n)) {
+                return false;
+            }
+            let kids = kids_of_ro(m);
+            let want = normalize(n);
+            kids.as_ref().map_or(0, Kids::len) == want.len()
+                && want.iter().enumerate().all(|(i, w)| kids.as_ref().and_then(|k| k.container(i)).is_some_and(|c| eq_obj(&c, w)))
+        }
+        (Container::Text(t), Child::Text(nodes)) => eq_text(t, nodes),
+        _ => false,
+    }
+}
+
+fn kids_of_ro(map: &LoroMap) -> Option<Kids> {
+    match map.get("children") {
+        Some(ValueOrContainer::Container(Container::MovableList(l))) => Some(Kids::Mov(l)),
+        Some(ValueOrContainer::Container(Container::List(l))) => Some(Kids::List(l)),
+        _ => None,
+    }
+}
+
+fn name_eq(m: &LoroMap, n: &Value) -> bool {
+    matches!(m.get("nodeName"), Some(ValueOrContainer::Value(LoroValue::String(s))) if Some(s.as_str()) == n["type"].as_str())
+}
+
+fn update_map(map: &LoroMap, node: &Value, movable: bool) {
+    // Attributes: set changed non-null values, delete the rest.
+    let attrs = attrs_of(map);
+    let want = node_attrs(node);
+    let mut stale: Vec<String> = attrs.keys().map(|k| k.to_string()).collect();
+    for (k, v) in &want {
+        stale.retain(|s| s != k);
+        if v.is_null() {
+            let _ = attrs.delete(k);
+            continue;
+        }
+        let cur = attrs.get(k).and_then(|c| match c {
+            ValueOrContainer::Value(v) => Some(from_loro(&v)),
+            _ => None,
+        });
+        if cur.as_ref() != Some(v) && !num_eq(cur.as_ref(), Some(v)) {
+            let _ = attrs.insert(k, to_loro(v));
+        }
+    }
+    for k in stale {
+        let _ = attrs.delete(&k);
+    }
+    update_children(map, node, movable);
+}
+
+fn update_children(map: &LoroMap, node: &Value, movable: bool) {
+    let kids = kids_of(map, movable);
+    let want = normalize(node);
+    let (ll, nl) = (kids.len(), want.len());
+    let min = ll.min(nl);
+    let (mut left, mut right) = (0usize, 0usize);
+    while left < min {
+        match kids.container(left) {
+            Some(c) if eq_obj(&c, &want[left]) => left += 1,
+            _ => break,
+        }
+    }
+    while left + right < min {
+        match kids.container(ll - right - 1) {
+            Some(c) if eq_obj(&c, &want[nl - right - 1]) => right += 1,
+            _ => break,
+        }
+    }
+    while ll - left - right > 0 && nl - left - right > 0 {
+        let lc = kids.container(left);
+        let rc = kids.container(ll - right - 1);
+        match (&lc, &want[left]) {
+            (Some(Container::Text(t)), Child::Text(nodes)) => {
+                if !eq_text(t, nodes) {
+                    update_text(t, nodes);
+                }
+                left += 1;
+            }
+            _ => {
+                let update_left = matches!((&lc, &want[left]), (Some(Container::Map(m)), Child::Node(n)) if name_eq(m, n));
+                let mut update_right = matches!((&rc, &want[nl - right - 1]), (Some(Container::Map(m)), Child::Node(n)) if name_eq(m, n));
+                let mut update_left = update_left;
+                if update_left && update_right {
+                    let lf = equality_factor(lc.as_ref().unwrap(), &want[left]);
+                    let rf = equality_factor(rc.as_ref().unwrap(), &want[nl - right - 1]);
+                    if lf < rf {
+                        update_left = false;
+                    } else {
+                        update_right = false;
+                    }
+                }
+                if update_left {
+                    if let (Some(Container::Map(m)), Child::Node(n)) = (&lc, &want[left]) {
+                        update_map(m, n, movable);
+                    }
+                    left += 1;
+                } else if update_right {
+                    if let (Some(Container::Map(m)), Child::Node(n)) = (&rc, &want[nl - right - 1]) {
+                        update_map(m, n, movable);
+                    }
+                    right += 1;
+                } else {
+                    kids.delete(left, 1);
+                    create_child(&kids, left, &want[left], movable);
+                    left += 1;
+                }
+            }
+        }
+    }
+    let del = ll.saturating_sub(left + right);
+    if ll == 1 && nl == 0 {
+        if let Some(Container::Text(t)) = kids.container(0) {
+            let n = t.len_unicode();
+            let _ = t.delete(0, n);
+            return;
+        }
+    }
+    if del > 0 {
+        kids.delete(left, del);
+    }
+    if left + right < nl {
+        for (i, w) in want[left..nl - right].iter().enumerate() {
+            create_child(&kids, left + i, w, movable);
+        }
+    }
+}
+
+/// `computeChildEqualityFactor` (without the PM-node cache).
+fn equality_factor(c: &Container, child: &Child) -> usize {
+    let (Container::Map(m), Child::Node(n)) = (c, child) else { return 0 };
+    let Some(kids) = kids_of_ro(m) else { return 0 };
+    let want = normalize(n);
+    let (ll, nl) = (kids.len(), want.len());
+    let min = ll.min(nl);
+    let (mut l, mut r) = (0, 0);
+    while l < min && kids.container(l).is_some_and(|c| eq_obj(&c, &want[l])) {
+        l += 1;
+    }
+    while l + r < min && kids.container(ll - r - 1).is_some_and(|c| eq_obj(&c, &want[nl - r - 1])) {
+        r += 1;
+    }
+    l + r
+}
+
+fn create_child(kids: &Kids, pos: usize, child: &Child, movable: bool) {
+    match child {
+        Child::Text(nodes) => {
+            let t = kids.insert_container(pos, LoroText::new());
+            let delta: Vec<TextDelta> = nodes
+                .iter()
+                .map(|n| TextDelta::Insert {
+                    insert: n["text"].as_str().unwrap_or("").to_string(),
+                    attributes: {
+                        let a = marks_to_attrs(n);
+                        if a.is_empty() { None } else { Some(a.into_iter().collect()) }
+                    },
+                })
+                .collect();
+            let _ = t.apply_delta(&delta);
+        }
+        Child::Node(n) => {
+            let m = kids.insert_container(pos, LoroMap::new());
+            let _ = m.insert("nodeName", n["type"].as_str().unwrap_or(""));
+            let attrs = attrs_of(&m);
+            for (k, v) in node_attrs(n) {
+                if !v.is_null() {
+                    let _ = attrs.insert(&k, to_loro(&v));
+                }
+            }
+            let ck = kids_of(&m, movable);
+            for (i, c) in normalize(n).iter().enumerate() {
+                create_child(&ck, i, c, movable);
+            }
+        }
+    }
+}
+
+/// `updateLoroText`: a minimal text diff, then marks re-applied over the
+/// whole run (old mark keys cleared with null).
+fn update_text(t: &LoroText, nodes: &[&Value]) {
+    let old: Vec<char> = t.to_string().chars().collect();
+    let new_text: String = nodes.iter().map(|n| n["text"].as_str().unwrap_or("")).collect();
+    let new: Vec<char> = new_text.chars().collect();
+    let mut pre = 0;
+    while pre < old.len() && pre < new.len() && old[pre] == new[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while suf < old.len() - pre && suf < new.len() - pre && old[old.len() - 1 - suf] == new[new.len() - 1 - suf] {
+        suf += 1;
+    }
+    let remove = old.len() - pre - suf;
+    let insert: String = new[pre..new.len() - suf].iter().collect();
+    if remove > 0 {
+        let _ = t.delete(pre, remove);
+    }
+    if !insert.is_empty() {
+        let _ = t.insert(pre, &insert);
+    }
+    let mut old_keys: Vec<String> = Vec::new();
+    for d in t.to_delta() {
+        if let TextDelta::Insert { attributes: Some(a), .. } = d {
+            for k in a.keys() {
+                if !old_keys.contains(k) {
+                    old_keys.push(k.clone());
+                }
+            }
+        }
+    }
+    let delta: Vec<TextDelta> = nodes
+        .iter()
+        .map(|n| {
+            let mut attrs: std::collections::HashMap<String, LoroValue> = old_keys.iter().map(|k| (k.clone(), LoroValue::Null)).collect();
+            for (k, v) in marks_to_attrs(n) {
+                attrs.insert(k, v);
+            }
+            TextDelta::Retain { retain: n["text"].as_str().unwrap_or("").chars().count(), attributes: Some(attrs.into_iter().collect()) }
+        })
+        .collect();
+    let _ = t.apply_delta(&delta);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::*;
+
+    fn sample() -> Doc {
+        let mut d = Doc::new(vec![
+            Para::text_para(Kind::Pocket, "1AC"),
+            Para::text_para(Kind::Tag, "Warming bad"),
+            Para::new(Kind::Normal, vec![Run::new("Smith 24", Marks { evidence: Some(Evidence::Cite), ..Default::default() })]),
+            Para::new(Kind::Normal, vec![Run::plain("plain "), Run::new("read", Marks { highlight: Some("cyan".into()), evidence: Some(Evidence::Underline), ..Default::default() })]),
+        ]);
+        d.paras[1].num_role = NumRole::Number;
+        d
+    }
+
+    #[test]
+    fn round_trips_through_loro() {
+        let d = sample();
+        let ldoc = LoroDoc::new();
+        config_text_style(&ldoc);
+        let pm = pm_doc_json(&d);
+        update_doc(&ldoc, &pm);
+        let back = read_doc(&ldoc).unwrap();
+        assert_eq!(doc_from_pm_json(&back).paras, d.paras);
+        // A second identical update writes nothing.
+        let v = ldoc.oplog_vv();
+        update_doc(&ldoc, &pm);
+        assert_eq!(ldoc.oplog_vv(), v);
+    }
+
+    #[test]
+    fn concurrent_edits_merge() {
+        let d = sample();
+        let a = LoroDoc::new();
+        config_text_style(&a);
+        update_doc(&a, &pm_doc_json(&d));
+        let b = LoroDoc::new();
+        config_text_style(&b);
+        b.import(&a.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+        // A edits the tag, B edits the body, concurrently.
+        let mut da = doc_from_pm_json(&read_doc(&a).unwrap());
+        da.insert_text(crate::edit::Pos::new(1, 0), "Big ", &Marks::default());
+        update_doc(&a, &pm_doc_json(&da));
+        let mut db = doc_from_pm_json(&read_doc(&b).unwrap());
+        db.insert_text(crate::edit::Pos::new(3, 0), "very ", &Marks::default());
+        update_doc(&b, &pm_doc_json(&db));
+        a.import(&b.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        b.import(&a.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        let ra = doc_from_pm_json(&read_doc(&a).unwrap());
+        let rb = doc_from_pm_json(&read_doc(&b).unwrap());
+        assert_eq!(ra.plain_text(), rb.plain_text());
+        assert_eq!(ra.paras[1].text(), "Big Warming bad");
+        assert_eq!(ra.paras[3].text(), "very plain read");
+        assert_eq!(ra.paras[3].runs.last().unwrap().marks.highlight.as_deref(), Some("cyan"));
+    }
+}

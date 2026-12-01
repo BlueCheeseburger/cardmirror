@@ -569,6 +569,11 @@ fn hash_fragment(paras: &[Para], strip_ids: bool) -> String {
     to_base36(cyrb53(&stable_stringify(&v)))
 }
 
+/// Fill in every schema default attribute (PM `toJSON` shape) in place.
+pub fn fill_defaults_pub(v: &mut Value) {
+    fill_defaults(v, false);
+}
+
 /// Give every node and mark the schema's full attribute set, as PM's
 /// `toJSON` does.
 fn fill_defaults(v: &mut Value, strip_ids: bool) {

@@ -1213,6 +1213,26 @@ impl Editor {
         self.moved();
     }
 
+    /// Take the merged document from a co-editing session. The cursor keeps
+    /// its paragraph and offset (clamped); local undo history is cleared,
+    /// since it no longer describes this document.
+    pub fn apply_remote(&mut self, remote: Doc) {
+        let mut d = remote;
+        d.threads = std::mem::take(&mut self.doc.threads);
+        d.doc_id = self.doc.doc_id.take();
+        d.raw_namespaces = std::mem::take(&mut self.doc.raw_namespaces);
+        for p in &mut d.paras {
+            p.touch();
+        }
+        self.doc = d;
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        self.undo.clear();
+        self.redo.clear();
+        self.last_edit = None;
+        self.dirty = true;
+    }
+
     // ---------- linked copies ----------
 
     pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_abs: &str, source_name: &str) -> Result<(), String> {

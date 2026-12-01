@@ -40,11 +40,14 @@ pub struct Tab {
     last_change: f64,
     saving: bool,
     recovery_changes: u64,
+    /// Co-editing session this document is in.
+    pub collab: Option<crate::collab::Handle>,
+    collab_last_send: f64,
 }
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0 }
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0 }
     }
 }
 
@@ -72,6 +75,9 @@ pub struct Settings {
     pub autosave_default: bool,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
+    /// Collaboration relay (Settings → Collaboration).
+    pub relay_url: String,
+    pub relay_token: String,
     /// Card cutter (off by default, like the TS app).
     pub card_cutter_enabled: bool,
     pub card_cutter_engine_path: String,
@@ -122,6 +128,9 @@ pub struct App {
     slot_of: std::collections::HashMap<u64, usize>,
     slot_active: [Option<u64>; 3],
     focused_slot: usize,
+    /// Join dialog text (code or link), and whether the share dialog is open.
+    collab_join: Option<String>,
+    collab_share_open: bool,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -170,6 +179,9 @@ impl App {
         if settings.export_font.is_empty() {
             settings.export_font = "Calibri".into();
         }
+        if settings.relay_url.is_empty() {
+            settings.relay_url = "https://scouting-assistant.up.railway.app/relay".into();
+        }
         if settings.card_cutter_emphasis.is_empty() {
             settings.card_cutter_emphasis = "voice".into();
         }
@@ -210,6 +222,8 @@ impl App {
             slot_of: Default::default(),
             slot_active: [None; 3],
             focused_slot: 0,
+            collab_join: None,
+            collab_share_open: false,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -1187,6 +1201,142 @@ impl App {
         }
     }
 
+    // ---------- co-editing ----------
+
+    fn relay(&self, token_override: Option<&str>) -> crate::collab::Relay {
+        crate::collab::Relay::new(&self.settings.relay_url, token_override.unwrap_or(&self.settings.relay_token))
+    }
+
+    fn start_session(&mut self, ctx: &egui::Context) {
+        if self.settings.relay_token.trim().is_empty() {
+            self.say("Set the relay URL and token in Settings → Collaboration to start a session.", ctx);
+            return;
+        }
+        let tab = &self.tabs[self.active];
+        let pm = cardmirror_core::collab::pm_doc_json(&tab.editor.doc);
+        match crate::collab::host(self.relay(None), pm, tab.editor.changes, ctx.clone()) {
+            Ok(h) => {
+                self.tabs[self.active].collab = Some(h);
+                self.collab_share_open = true;
+            }
+            Err(e) => self.status = Some((format!("Couldn't start a session: {e}"), f64::MAX)),
+        }
+    }
+
+    fn join_session(&mut self, input: &str, ctx: &egui::Context) {
+        let Some(code) = crate::collab::decode(input) else {
+            self.say("That isn't a CardMirror session code or join link.", ctx);
+            return;
+        };
+        let relay = self.relay(code.guest_pass.as_deref());
+        match crate::collab::join(relay, &code, ctx.clone()) {
+            Ok((h, pm)) => {
+                let doc = cardmirror_core::collab::doc_from_pm_json(&pm);
+                let id = self.fresh_id();
+                let uid = self.next_id;
+                let mut ed = Editor::new(doc, id);
+                ed.read_mode = code.view;
+                let mut t = Tab::new(ed, None, Format::Docx, "Shared session".into(), uid, false);
+                t.collab = Some(h);
+                self.tabs.push(t);
+                self.active = self.tabs.len() - 1;
+                self.say(if code.view { "Joined as a spectator (read-only)." } else { "Joined the session." }, ctx);
+            }
+            Err(e) => self.status = Some((format!("Couldn't join: {e}"), f64::MAX)),
+        }
+    }
+
+    fn leave_session(&mut self, tab: usize, end_room: bool) {
+        if let Some(h) = self.tabs[tab].collab.take() {
+            let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room });
+        }
+    }
+
+    /// Stream local edits out (at most every 300 ms) and take merged remote
+    /// documents in while the user isn't mid-edit.
+    fn collab_sync(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let mut notices = Vec::new();
+        for t in &mut self.tabs {
+            let Some(h) = t.collab.as_mut() else { continue };
+            let mut ended = None;
+            while let Ok(m) = h.rx.try_recv() {
+                match m {
+                    crate::collab::FromWorker::Remote(n, pm) => {
+                        if n == t.editor.changes {
+                            t.editor.apply_remote(cardmirror_core::collab::doc_from_pm_json(&pm));
+                        } else {
+                            // We typed since; the next send merges and comes back.
+                            h.sent = u64::MAX;
+                        }
+                    }
+                    crate::collab::FromWorker::Status(s) => h.status = s,
+                    crate::collab::FromWorker::Error(e) => notices.push(e),
+                    crate::collab::FromWorker::Ended(e) => ended = Some(e),
+                }
+            }
+            if let Some(e) = ended {
+                t.collab = None;
+                notices.push(format!("The session ended: {e}"));
+                continue;
+            }
+            if t.editor.changes != h.sent && now - t.collab_last_send > 0.3 {
+                h.sent = t.editor.changes;
+                t.collab_last_send = now;
+                let _ = h.tx.send(crate::collab::ToWorker::Local(t.editor.changes, cardmirror_core::collab::pm_doc_json(&t.editor.doc)));
+            }
+        }
+        if let Some(n) = notices.pop() {
+            self.status = Some((n, f64::MAX));
+        }
+        if self.tabs.iter().any(|t| t.collab.is_some()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    fn collab_windows(&mut self, ctx: &egui::Context) {
+        if let Some(input) = self.collab_join.as_mut() {
+            let mut open = true;
+            let mut go = false;
+            egui::Window::new("Join a session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+                ui.label("Paste the session code or join link you were sent:");
+                let r = ui.add(egui::TextEdit::singleline(input).desired_width(420.0));
+                go = ui.button("Join").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+            });
+            if go {
+                let s = input.clone();
+                self.collab_join = None;
+                self.join_session(&s, ctx);
+            } else if !open {
+                self.collab_join = None;
+            }
+        }
+        if self.collab_share_open {
+            let Some(h) = self.tabs[self.active].collab.as_ref() else {
+                self.collab_share_open = false;
+                return;
+            };
+            let (code, link) = (h.share_code.clone(), h.join_link.clone());
+            let mut open = true;
+            egui::Window::new("Invite to this session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+                ui.label("Send this link (or the code) to the people you're working with. Anyone with it can edit, so share it privately.");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut link.as_str()).desired_width(380.0));
+                    if ui.button("Copy link").clicked() {
+                        ui.ctx().copy_text(link.clone());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut code.as_str()).desired_width(380.0));
+                    if ui.button("Copy code").clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                });
+            });
+            self.collab_share_open = open;
+        }
+    }
+
     fn author(&self) -> (String, String) {
         let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
         let initials = if self.settings.user_initials.trim().is_empty() {
@@ -1519,6 +1669,28 @@ impl App {
                 if ui.button("Close tab  (Ctrl+W)").clicked() {
                     ui.close();
                     self.request_close_tab(self.active);
+                }
+            });
+            ui.menu_button("Collaborate", |ui| {
+                let in_session = self.tabs[self.active].collab.is_some();
+                if !in_session && ui.button("Start a session…").clicked() {
+                    ui.close();
+                    self.start_session(ctx);
+                }
+                if ui.button("Join a session…").clicked() {
+                    ui.close();
+                    self.collab_join = Some(String::new());
+                }
+                if in_session {
+                    if ui.button("Invite…").clicked() {
+                        ui.close();
+                        self.collab_share_open = true;
+                    }
+                    let host = self.tabs[self.active].collab.as_ref().is_some_and(|h| h.host);
+                    if ui.button(if host { "End session" } else { "Leave session" }).clicked() {
+                        ui.close();
+                        self.leave_session(self.active, host);
+                    }
                 }
             });
             ui.separator();
@@ -1860,6 +2032,10 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("Reading view").strong());
             }
+            if let Some(h) = &self.tabs[self.active].collab {
+                ui.separator();
+                ui.label(RichText::new(format!("Shared session: {}", h.status)).strong());
+            }
             ui.separator();
             let tab = &mut self.tabs[self.active];
             let tip = if tab.path.is_some() {
@@ -1946,6 +2122,17 @@ impl App {
             ui.heading("Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
+            ui.separator();
+            ui.heading("Collaboration");
+            ui.horizontal(|ui| {
+                ui.label("Relay URL");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.relay_url).desired_width(300.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Relay token");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.relay_token).password(true).desired_width(300.0));
+            });
+            ui.label(RichText::new("Needed to start a session. Joining with an invite link works without one.").small().weak());
             ui.separator();
             ui.heading("Card cutter");
             ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");
@@ -2088,6 +2275,7 @@ impl App {
             self.sync_slots();
         }
         self.background_saves(ctx);
+        self.collab_sync(ctx);
         self.recovery_dialog(ctx);
         let title = format!("{} — CardMirror", self.tabs[self.active].label());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -2129,6 +2317,7 @@ impl App {
         self.quick_card_windows(ctx);
         self.card_cutter(ctx);
         self.zone_windows(ctx);
+        self.collab_windows(ctx);
         self.close_dialog(ctx);
     }
 

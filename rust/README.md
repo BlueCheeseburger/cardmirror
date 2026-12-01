@@ -140,11 +140,25 @@ To build locally: `cargo install cargo-packager --locked`, then
   outline shows one section per pane; dragging a heading onto another pane's
   outline copies that section there.
 
+- Co-editing (**Collaborate** menu): **Start a session…** shares the
+  current document and shows an invite link and code; **Join a session…**
+  takes a code or link and opens the shared document in a new tab; edits
+  flow both ways, and **Leave** / **End session** stop it. Sessions are
+  end-to-end encrypted and use the same relay, encryption, share codes and
+  document format as the desktop app, so the two apps can be in one session
+  together. Starting a session needs a relay URL and token
+  (**Settings → Collaboration**; the bundled `relay/` server works);
+  joining with an invite link doesn't. A view-only (`cmview1`) code joins
+  read-only.
+
 ## Not ported yet
 
 Encrypted .docx, numbering indent options, linked copies / live views,
 live views (read in and saved back, but not kept in sync or read-only),
-library-root source paths, collaboration, the card cutter's refine / omissions / bulk tools and
+library-root source paths, collaboration's live cursors and presence,
+shared comment threads, collaborative undo, live streaming (it polls once a
+second), snapshot compaction, signed-in relay accounts, rejoin and history
+recovery, the card cutter's refine / omissions / bulk tools and
 play-up / play-down flags, quick cards from a file (live re-read), pictures and
 decorations in the Reading view, other AI features and AI providers besides Anthropic, voice
 commands, the workspace's wide-scroll layout, dragging selected text between panes,

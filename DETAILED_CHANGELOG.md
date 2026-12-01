@@ -156,10 +156,38 @@ parity. `rust/README.md` lists what works and what doesn't.
   (cross-pane drag = copy), within one pane it moves. Not ported: the
   wide-scroll three-pane layout, dragging editor text between panes,
   multiple windows and move-to-window, per-pane disk-change badges.
+- **Co-editing.** Interop needs three things to match. (1) Crypto and codes:
+  AES-256-GCM `iv ‖ ct` blobs, `cmshare1/2` / `cmview1` codes and
+  `cardmirror.app/#join=…&pass=…` links (`collab-crypto.ts`, `join-link.ts`).
+  (2) Relay protocol (`relay/server.py`, `room-client.ts`): room creation,
+  octet-stream update posts, `?after=` catch-up with optional snapshot,
+  seed as the first update, `X-CardMirror-Version` header (sent as the
+  desktop release whose protocol this is, 1.18.0). (3) Document layout:
+  `core::collab` ports the patched loro-prosemirror mapping (root map
+  `doc`, `{nodeName, attributes, children}` maps, one `LoroText` per text
+  run with `{mark: attrs}` styles, movable-list children for 1.0+ rooms,
+  the card head heal) and its reconcile algorithm (prefix/suffix child
+  matching, equality factor, text diff + mark reapply), with
+  `configTextStyle`'s expand rules. Numbers are written as doubles, as
+  loro-wasm does, and integral doubles read back as integers.
+  Verified: Rust↔Rust round trip and concurrent-edit merge; a TS
+  (loro-prosemirror, patched) room read by Rust, Rust's update read by TS
+  with `doc.check()`, concurrent TS + Rust edits converging identically;
+  and over a real local relay (Postgres + `relay/server.py`), a TS peer
+  using the desktop crypto joined a Rust-hosted room, decrypted it and its
+  edit reached the Rust host. Sync model: a worker thread owns the
+  LoroDoc; the UI sends the whole document when it changes and takes the
+  merged document back only when no newer local edit exists (else it
+  re-sends and waits), so remote changes land during pauses in typing.
+  Not ported: SSE streaming (1 s polling instead), presence and cursors,
+  comment-thread sync, collaborative undo (local undo is cleared on a
+  remote change), snapshot compaction, guest-pass minting (signed-in
+  accounts), rejoin, history recovery, the leader repair pass and
+  invariant heals beyond the card-head one.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 31 core tests and 5 app tests (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 33 core tests and 8 app tests (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
