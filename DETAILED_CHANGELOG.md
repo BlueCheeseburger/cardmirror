@@ -12,6 +12,16 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Search Everything: paste a file path, press Enter, it opens
+
+Requested as hidden: no hint, no result row. On Enter, if the bar holds what looks like a path (`looksLikePastedPath`: a slash or backslash, a `.cmir` / `.docx` / `.cmir-journal` ending, no line break, after dropping one pair of `'`, `"` or curly quotes), the palette asks main (`host:resolve-pasted-path`) for the file and opens it through the usual `openFilePath`, so the "already open" question, recents and the pane chooser all apply. Ordinary searches ("1NC.docx", "f cap") never reach main.
+
+Main (`apps/desktop/src/pasted-path.ts`, pure and tested per platform) tries, in order: a full path as given (POSIX, `C:\`, `\\server`, `~/`), then the text under each Dropbox folder: info.json's personal and business paths, `~/Dropbox`, and on macOS each `~/Library/CloudStorage/Dropbox*` mount. A Dropbox path is what this fork's **Copy Dropbox file path** writes (`/Neg/1NC.docx`, relative to the Dropbox folder); a leading slash is optional and either slash works. On Windows, `/Neg/1NC.docx` is only tried as a Dropbox path.
+
+Read scope (read-scope.ts) is kept: a path main can already read is served; any other only when the unquoted text equals what the clipboard holds right now (the user just pasted it), and it is then granted like a picked file. Without that, the IPC would let a renderer open any file by name. A candidate that fails both is never stat'ed, so the IPC can't probe which files exist. Consequence: a path typed by hand (not pasted) outside the file-search folders and recent files doesn't open.
+
+Not verified: the desktop app (real clipboard, real Dropbox folders on macOS and Windows).
+
 ### "Already open" question: Go to it / Open a second view
 
 Opening a file that was already open used to refuse: a copy in this window was focused (three-pane) or nothing happened (single-pane) with an "is already open" toast, and a copy in another window was brought forward by main as a side effect of `host:open-path-check`. Now every open path asks first (`already-open-prompt.ts`, built on `promptForChoice`, which gains a greyed-out choice with a tooltip reason): **Go to it** (the default, Enter), **Open a second view**, **Cancel**. A second view is upstream's New Window (`LinkedViews` in three-pane, the doc-host `RemoteWindow` in single-pane), so the two views are one document and cannot save over each other.

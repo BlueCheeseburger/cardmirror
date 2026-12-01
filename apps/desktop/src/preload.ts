@@ -659,6 +659,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('host:already-open-prompt', listener);
     return () => ipcRenderer.removeListener('host:already-open-prompt', listener);
   },
+  /** A file path pasted into Search Everything → the file it names, or
+   *  null (see `host:resolve-pasted-path`). */
+  resolvePastedPath: (text: string) =>
+    ipcRenderer.invoke('host:resolve-pasted-path', text) as Promise<string | null>,
   /** Cloud-sync provider for a path (null = local folder). */
   cloudProvider: (path: string) =>
     ipcRenderer.invoke('host:cloud-provider', path) as Promise<

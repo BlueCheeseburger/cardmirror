@@ -1227,6 +1227,15 @@ you *browse* that whole source.
 Searching **version** (or "about this install") shows the running app
 version, and Enter jumps to the About this install section of Settings.
 
+**Paste a file path (fork, desktop).** Paste the path of a `.docx`, `.cmir`
+or `.cmir-journal` file into the bar and press **Enter**, and the file opens,
+just as picking it in file search does. The bar shows no hint or row for
+this. It takes a full path (`/Users/me/Dropbox/Neg/1NC.docx`,
+`C:\Users\me\Dropbox\Neg\1NC.docx`, `~/Dropbox/Neg/1NC.docx`) or a Dropbox
+path, the part after the Dropbox folder that **Copy Dropbox file path**
+gives (`/Neg/1NC.docx`), with or without `'` or `"` around it. When no
+such file can be found, a message says so and the bar stays open.
+
 Results show 50 at a time. When there are more, the last row says so —
 click **show more** (or just keep arrowing down past the end) to reveal
 the next fifty. When a result's name or folder path is too long to fit

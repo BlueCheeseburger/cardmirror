@@ -76,6 +76,7 @@ import { getHost, getElectronHost, isWindowsHost } from './host/index.js';
 import type { WindowListEntry } from './host/electron-host.js';
 import { namesSpeechDoc, renderDocNames, renderWindowPills, windowPillKinds, type WindowPillKind } from './window-pills.js';
 import { showToast } from './toast.js';
+import { looksLikePastedPath, pathFileName, unquotePastedPath } from './pasted-path.js';
 import { confirmDialog } from './text-prompt.js';
 import { showConfirm } from './confirm-dialog.js';
 import {
@@ -1621,6 +1622,24 @@ class QuickCardSearchUI {
 
   private onResize = (): void => this.reposition();
 
+  /** Enter on a pasted file path (full, `~/…`, or Dropbox-relative,
+   *  quoted or not): main finds the file and checks it may be read; the
+   *  bar closes and it opens like any file-search pick. Not found: a toast,
+   *  and the bar stays as it is. */
+  private async openPastedPath(text: string): Promise<void> {
+    const token = this.asyncToken;
+    const found = await getElectronHost()?.resolvePastedPath(text);
+    // Closed (or the query changed under a new search) meanwhile.
+    if (token !== this.asyncToken || !this.root) return;
+    if (!found) {
+      showToast(`Couldn\u2019t find "${pathFileName(unquotePastedPath(text))}".`);
+      return;
+    }
+    recordUsage(found);
+    this.close();
+    this.openFilePath(found, pathFileName(found));
+  }
+
   close(): void {
     if (!this.root) return;
     document.removeEventListener('keydown', this.onDocKey);
@@ -1776,6 +1795,18 @@ class QuickCardSearchUI {
         // listener, which would otherwise catch this very Enter and
         // instantly dismiss itself.
         e.stopPropagation();
+        // A pasted file path opens that file (hidden: no hint, no row).
+        // Not while the bar is only picking a file and a header in it.
+        if (
+          !this.inFile &&
+          !this.transcludeMode &&
+          this.pickHeader == null &&
+          looksLikePastedPath(this.input.value) &&
+          getElectronHost()
+        ) {
+          void this.openPastedPath(this.input.value);
+          break;
+        }
         this.activateSelected(e.altKey, e.metaKey || e.ctrlKey);
         break;
       case 'Tab':

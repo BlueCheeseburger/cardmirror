@@ -518,6 +518,9 @@ interface ElectronAPI {
    *  view of the document. `delivered: false` when no other window owns
    *  it (or an older preload lacks the channel). */
   actOnPathOwner?(path: string, action: 'focus' | 'second-view'): Promise<{ delivered: boolean }>;
+  /** A file path pasted into Search Everything → the file it names
+   *  (absolute, readable), or null. */
+  resolvePastedPath?(text: string): Promise<string | null>;
   /** Another window's "already open" choice for `path`, which this
    *  window has: show the document ('focus') or open a second view. */
   onPathOwnerAct?(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void;
@@ -1542,6 +1545,11 @@ export class ElectronHost implements Host {
   async actOnPathOwner(path: string, action: 'focus' | 'second-view'): Promise<{ delivered: boolean }> {
     const fn = api().actOnPathOwner;
     return typeof fn === 'function' ? await fn(path, action) : { delivered: false };
+  }
+
+  async resolvePastedPath(text: string): Promise<string | null> {
+    const fn = api().resolvePastedPath;
+    return typeof fn === 'function' ? await fn(text) : null;
   }
 
   onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void {

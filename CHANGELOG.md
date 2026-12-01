@@ -12,6 +12,8 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
+- **Paste a file path into Search Everything to open it.** Paste the full path of a `.docx` or `.cmir` file, or its Dropbox path (the part after your Dropbox folder, as **Copy Dropbox file path** gives it), and press **Enter**. Quotes around the path are fine. Desktop app only.
+
 - **Opening a document that's already open now asks what you want.** Instead of jumping to the open copy (or just saying it's already open), CardMirror asks: **Go to it** takes you to the open copy, bringing it to the top of its pane's stack, and **Open a second view** shows the same document a second time, the way **New Window** does. A second view isn't a copy: type in either and both change, and there is still one file to save. In three panes you pick the pane for the view; in a single-pane window it opens in a window of its own. It works when the copy is in another window too: that window comes forward and opens the view there. **Enter** goes to it and **Esc** cancels. Picking several files at once asks about each one that's already open.
 
 ### Fixed

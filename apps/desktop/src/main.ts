@@ -103,7 +103,8 @@ import {
   type DiskState,
   type ClaimResult,
 } from './doc-writes.js';
-import { detectCloudProvider, detectCloudRelativePath, type CloudProvider } from './cloud-roots.js';
+import { detectCloudProvider, detectCloudRelativePath, listDropboxRoots, type CloudProvider } from './cloud-roots.js';
+import { resolvePastedPath } from './pasted-path.js';
 import { createDiskWatch } from './disk-watch.js';
 import * as os from 'node:os';
 import {
@@ -1455,6 +1456,26 @@ ipcMain.handle('host:read-file-at-path', async (_event, filePath: string) => {
   } catch {
     return null;
   }
+});
+
+// A file path pasted into Search Everything: the file it names, or null.
+// Read scope still holds (see `resolvePastedPath`): a path not already
+// readable is served only when it is what the clipboard holds right now.
+ipcMain.handle('host:resolve-pasted-path', async (_event, text: unknown): Promise<string | null> => {
+  if (typeof text !== 'string') return null;
+  return resolvePastedPath(text, {
+    env: { platform: process.platform, home: os.homedir(), dropboxRoots: await listDropboxRoots() },
+    clipboardText: clipboard.readText(),
+    isReadAllowed,
+    isFile: async (p) => {
+      try {
+        return (await fs.stat(p)).isFile();
+      } catch {
+        return false;
+      }
+    },
+    grant: grantReadPath,
+  });
 });
 
 // stat a file (mtime + size) for the recovery-save staleness check. Null
