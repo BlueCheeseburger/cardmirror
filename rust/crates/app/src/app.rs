@@ -1075,6 +1075,9 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::M))) {
             self.new_comment(ctx);
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::D))) {
+            self.tabs[self.active].editor.toggle_reading_marker();
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::R))) {
             let e = &mut self.tabs[self.active].editor;
             e.read_mode = !e.read_mode;
@@ -1254,6 +1257,10 @@ impl App {
                 self.settings.hide_comments = !self.settings.hide_comments;
             }
             let e = &mut self.tabs[self.active].editor;
+            let rv = e.reader_view;
+            if ui.selectable_label(rv, "Reading view").on_hover_text("Paged columns for reading aloud: arrows, PgUp/PgDn, Space or the wheel flip pages; Esc leaves").clicked() {
+                e.toggle_reader_view();
+            }
             let read = e.read_mode;
             if ui.selectable_label(read, "Read mode").on_hover_text("Ctrl+Shift+R: lock editing and dim text that isn't highlighted").clicked() {
                 e.read_mode = !read;
@@ -1446,6 +1453,10 @@ impl App {
             if e.read_mode {
                 ui.separator();
                 ui.label(RichText::new("Read mode").strong());
+            }
+            if e.reader_view {
+                ui.separator();
+                ui.label(RichText::new("Reading view").strong());
             }
             ui.separator();
             let tab = &mut self.tabs[self.active];

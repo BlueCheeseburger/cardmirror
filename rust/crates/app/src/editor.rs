@@ -75,6 +75,15 @@ pub struct Editor {
     pub find_matches: Vec<(Pos, Pos)>,
     pub find_current: Option<usize>,
     pub read_mode: bool,
+    /// Paged Reading view (session-only, per document).
+    pub reader_view: bool,
+    /// Current page in the Reading view.
+    pub reader_page: usize,
+    reader_wheel: f32,
+    reader_last_flip: f64,
+    /// Rows placed by the last Reading view layout: (para, row, column, y).
+    reader_rows: Vec<(usize, usize, usize, f32)>,
+    reader_pages: usize,
     pub dirty: bool,
     pub id: Id,
     /// Paragraph index at the top of the viewport (for the outline).
@@ -115,6 +124,12 @@ impl Editor {
             find_matches: Vec::new(),
             find_current: None,
             read_mode: false,
+            reader_view: false,
+            reader_page: 0,
+            reader_wheel: 0.0,
+            reader_last_flip: 0.0,
+            reader_rows: Vec::new(),
+            reader_pages: 1,
             dirty: false,
             id,
             top_para: 0,
@@ -140,6 +155,21 @@ impl Editor {
         let (w, r) = (self.doc.word_count(), self.doc.highlighted_word_count());
         self.counts_cache.set((key, w, r));
         (w, r)
+    }
+
+    /// Editing is off in read mode and in the Reading view (markers excepted).
+    pub fn locked(&self) -> bool {
+        self.read_mode || self.reader_view
+    }
+
+    /// Ctrl+Shift+D: the reading-position marker. Allowed while locked.
+    pub fn toggle_reading_marker(&mut self) {
+        self.checkpoint(EditKind::Other);
+        let label = format!("Marked {}", chrono::Local::now().format("%-I:%M"));
+        let p = self.doc.toggle_reading_marker(self.sel.head, &label);
+        self.sel = Selection::caret(p);
+        self.typing_marks = None;
+        self.scroll_to_cursor = true;
     }
 
     // ---------- history ----------
@@ -200,7 +230,7 @@ impl Editor {
     }
 
     pub fn insert_text(&mut self, text: &str) {
-        if self.read_mode || text.is_empty() {
+        if self.locked() || text.is_empty() {
             return;
         }
         self.checkpoint(if text.contains('\n') { EditKind::Other } else { EditKind::Typing });
@@ -213,7 +243,7 @@ impl Editor {
     }
 
     pub fn enter(&mut self, soft: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         if soft {
@@ -228,7 +258,7 @@ impl Editor {
     }
 
     pub fn backspace(&mut self, word: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         self.checkpoint(EditKind::Deleting);
@@ -253,7 +283,7 @@ impl Editor {
     }
 
     pub fn delete_forward(&mut self, word: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         self.checkpoint(EditKind::Deleting);
@@ -285,7 +315,7 @@ impl Editor {
 
     pub fn cut(&mut self) -> Option<RichClipboard> {
         let c = self.copy()?;
-        if self.read_mode {
+        if self.locked() {
             return Some(c);
         }
         self.checkpoint(EditKind::Other);
@@ -297,7 +327,7 @@ impl Editor {
     /// Paste. Uses the rich copy when the system clipboard still holds the
     /// text we put there.
     pub fn paste(&mut self, text: &str, rich: Option<&RichClipboard>) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let norm = |s: &str| s.replace("\r\n", "\n");
@@ -315,7 +345,7 @@ impl Editor {
 
     /// Paste as plain text in the surrounding formatting (F2).
     pub fn paste_plain(&mut self, text: &str) {
-        if self.read_mode || text.is_empty() {
+        if self.locked() || text.is_empty() {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -339,7 +369,7 @@ impl Editor {
     /// Toggle a mark over the selection (or word). `has` tests for it, `set`
     /// turns it on or off.
     pub fn toggle_mark(&mut self, has: impl Fn(&Marks) -> bool, set: impl Fn(&mut Marks, bool)) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         if self.sel.is_empty() {
@@ -362,7 +392,7 @@ impl Editor {
     /// Apply a named evidence style (F8 cite / F9 underline / F10 emphasis)
     /// to the selection or the word at the cursor.
     pub fn toggle_evidence(&mut self, e: Evidence) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let (a, b) = self.target_range();
@@ -382,7 +412,7 @@ impl Editor {
     }
 
     pub fn toggle_highlight(&mut self, color: &str) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let (a, b) = self.target_range();
@@ -397,7 +427,7 @@ impl Editor {
 
     /// F12: clear formatting (keeps highlighting unless `strip_highlight`).
     pub fn clear_formatting(&mut self, strip_highlight: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let (a, b) = if self.sel.is_empty() {
@@ -416,7 +446,7 @@ impl Editor {
     /// F4–F7 and friends: set paragraph kind; pressing it again on a
     /// paragraph that already has that kind turns it back into Normal.
     pub fn set_kind(&mut self, kind: Kind) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let (a, b) = (self.sel.from(), self.sel.to());
@@ -428,7 +458,7 @@ impl Editor {
     /// F3 condense: join the selected paragraphs (or the current card's
     /// body) into one paragraph.
     pub fn condense(&mut self) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         let (a, b) = if self.sel.from().para != self.sel.to().para {
@@ -481,7 +511,7 @@ impl Editor {
     }
 
     pub fn indent(&mut self, out: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -761,6 +791,10 @@ impl Editor {
     // ---------- the widget ----------
 
     pub fn ui(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
+        if self.reader_view {
+            self.reader_ui(ui, display, clipboard);
+            return;
+        }
         let pal = display.palette();
         let avail = ui.available_width();
         let page_w = (display.page_width * display.zoom).min(avail - 32.0).max(200.0);
@@ -1043,7 +1077,7 @@ impl Editor {
 
     /// Insert an empty footnote (or endnote) at the cursor and open it for editing.
     pub fn insert_note(&mut self, endnote: bool) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -1057,7 +1091,7 @@ impl Editor {
 
     /// Insert paragraphs at the cursor (quick cards), replacing a selection.
     pub fn insert_paras(&mut self, paras: &[Para]) {
-        if self.read_mode || paras.is_empty() {
+        if self.locked() || paras.is_empty() {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -1115,7 +1149,7 @@ impl Editor {
     /// blocks a range spans (else its cards), or the cursor's block / card.
     /// Normalised to the non-default state: blocks "continue", cards "restart".
     pub fn toggle_num_restart(&mut self) -> bool {
-        if self.read_mode {
+        if self.locked() {
             return false;
         }
         let (a, b) = (self.sel.from().para, self.sel.to().para);
@@ -1275,7 +1309,7 @@ impl Editor {
 
     /// Insert a picture at the cursor.
     pub fn insert_image(&mut self, img: cardmirror_core::Image) {
-        if self.read_mode {
+        if self.locked() {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -1520,4 +1554,243 @@ fn roman(mut n: u32) -> String {
         }
     }
     s
+}
+
+// ---------- paged Reading view (src/editor/reader-view.ts) ----------
+
+pub const READER_GAP: f32 = 48.0;
+pub const READER_EDGE_W: f32 = 48.0;
+pub const READER_IDEAL_COL: f32 = 560.0;
+pub const READER_MIN_COL: f32 = 280.0;
+
+/// `computeReaderLayout`: as many ideal-width columns as fit, 1..3,
+/// sharing the pane. Returns (count, column width).
+pub fn reader_layout(pane_w: f32) -> (usize, f32) {
+    let usable = (pane_w - READER_GAP * 2.0).max(READER_MIN_COL);
+    let count = (((usable + READER_GAP) / (READER_IDEAL_COL + READER_GAP)).floor() as usize).clamp(1, 3);
+    let col_w = ((usable - READER_GAP * (count as f32 - 1.0)) / count as f32).floor();
+    (count, col_w)
+}
+
+/// Kinds kept on the same column as the first line after them.
+fn keep_with_next(p: &Para) -> bool {
+    matches!(p.kind, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag | Kind::Analytic) || (p.kind == Kind::Normal && p.has_cite())
+}
+
+impl Editor {
+    pub fn toggle_reader_view(&mut self) {
+        self.reader_view = !self.reader_view;
+        // Land on the page holding the cursor (resolved after layout).
+        self.reader_page = usize::MAX;
+        if !self.reader_view {
+            self.scroll_to_cursor = true;
+        }
+    }
+
+    fn reader_ui(&mut self, ui: &mut Ui, display: &Display, _clipboard: &mut RichClipboard) {
+        let pal = display.palette();
+        let rect = ui.available_rect_before_wrap();
+        let (count, col_w) = reader_layout(rect.width());
+        self.wrap = col_w;
+        self.ensure_layouts(ui, display, col_w);
+        let top_margin = 28.0;
+        let col_h = (rect.height() - top_margin * 2.0 - 18.0).max(120.0);
+
+        // ---- paginate: line-level breaks, headings kept with what follows ----
+        let mut rows: Vec<(usize, usize, usize, f32)> = Vec::new();
+        let (mut col, mut y) = (0usize, 0f32);
+        let n = self.doc.paras.len();
+        for i in 0..n {
+            let l = self.layouts[i].as_ref().unwrap();
+            let g = l.galley.clone();
+            let above = if y > 0.0 { l.above } else { 0.0 };
+            if keep_with_next(&self.doc.paras[i]) && y > 0.0 {
+                let own: f32 = g.rows.iter().map(|r| r.size.y).sum::<f32>() + above;
+                let next_first = (i + 1 < n)
+                    .then(|| self.layouts[i + 1].as_ref().unwrap())
+                    .map(|nl| nl.above + nl.galley.rows.first().map_or(0.0, |r| r.size.y))
+                    .unwrap_or(0.0);
+                if y + own + next_first > col_h {
+                    col += 1;
+                    y = 0.0;
+                }
+            }
+            y += if y > 0.0 { l.above } else { 0.0 };
+            for (r, row) in g.rows.iter().enumerate() {
+                let h = row.size.y;
+                if y + h > col_h && y > 0.0 {
+                    col += 1;
+                    y = 0.0;
+                }
+                rows.push((i, r, col, y));
+                y += h;
+            }
+        }
+        let pages = col / count + 1;
+        self.reader_pages = pages;
+        if self.reader_page == usize::MAX {
+            let cp = self.sel.head.para;
+            self.reader_page = rows.iter().find(|r| r.0 >= cp).map_or(0, |r| r.2 / count);
+        }
+        self.reader_page = self.reader_page.min(pages - 1);
+        self.reader_rows = rows;
+
+        let (_, area) = ui.allocate_space(rect.size());
+        let resp = ui.interact(area, self.id, Sense::click());
+        if resp.clicked() || self.request_focus {
+            ui.memory_mut(|m| m.request_focus(self.id));
+            self.request_focus = false;
+        }
+        let total_w = count as f32 * col_w + (count as f32 - 1.0) * READER_GAP;
+        let left = area.center().x - total_w / 2.0;
+        let top = area.top() + top_margin;
+        let col_x = |c: usize, page: usize| left + (c - page * count) as f32 * (col_w + READER_GAP);
+
+        // ---- input: flips, edge zones, wheel, caret for markers ----
+        let now = ui.input(|i| i.time);
+        let mut flip: i64 = 0;
+        if let Some(pt) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+            if pt.x < area.left() + READER_EDGE_W {
+                flip = -1;
+            } else if pt.x > area.right() - READER_EDGE_W {
+                flip = 1;
+            } else {
+                if let Some(p) = self.reader_hit(pt, display, |c| col_x(c, self.reader_page), top, count) {
+                    self.sel = Selection::caret(p);
+                }
+            }
+        }
+        if resp.hovered() {
+            let dy = ui.input(|i| i.raw_scroll_delta.y);
+            self.reader_wheel += dy;
+            // One wheel detent (or a whole swipe) = one flip, with a cooldown.
+            if self.reader_wheel.abs() > 40.0 && now - self.reader_last_flip > 0.25 {
+                flip = if self.reader_wheel < 0.0 { 1 } else { -1 };
+                self.reader_wheel = 0.0;
+            }
+        }
+        if ui.memory(|m| m.has_focus(self.id)) {
+            let events = ui.input(|i| i.events.clone());
+            for ev in events {
+                if let Event::Key { key, pressed: true, modifiers, .. } = ev {
+                    match key {
+                        Key::ArrowRight | Key::PageDown => flip = 1,
+                        Key::ArrowLeft | Key::PageUp => flip = -1,
+                        Key::Space => flip = if modifiers.shift { -1 } else { 1 },
+                        Key::Home => self.reader_page = 0,
+                        Key::End => self.reader_page = pages - 1,
+                        Key::Z if modifiers.command => self.undo(),
+                        Key::Escape => self.toggle_reader_view(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if flip != 0 {
+            self.reader_last_flip = now;
+            self.reader_page = (self.reader_page as i64 + flip).clamp(0, pages as i64 - 1) as usize;
+        }
+
+        // ---- paint the current page ----
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, pal.page);
+        let page = self.reader_page;
+        for &(i, r, c, y) in &self.reader_rows {
+            if c / count != page {
+                continue;
+            }
+            let l = self.layouts[i].as_ref().unwrap();
+            let g = &l.galley;
+            let row = &g.rows[r];
+            let ind = indent_px(&self.doc.paras[i], display);
+            let shift = match g.job.halign {
+                egui::Align::Center => (col_w - ind) / 2.0,
+                egui::Align::Max => col_w - ind,
+                _ => 0.0,
+            };
+            let x = col_x(c, page) + ind + shift;
+            let origin = Pos2::new(x, top + y - row.pos.y);
+            let band = Rect::from_min_size(Pos2::new(col_x(c, page) - 4.0, top + y), Vec2::new(col_w + 8.0, row.size.y));
+            painter.with_clip_rect(band).galley(origin, g.clone(), pal.text);
+            // Caret, so a marker lands where you clicked.
+            if i == self.sel.head.para && ui.memory(|m| m.has_focus(self.id)) {
+                let cr = g.pos_from_cursor(CCursor::new(self.sel.head.offset + l.prefix));
+                if (cr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {
+                    let cr = cr.translate(origin.to_vec2());
+                    painter.line_segment([cr.left_top(), cr.left_bottom()], Stroke::new(1.5_f32, pal.cursor));
+                }
+            }
+        }
+        // Page indicator and edge hints.
+        painter.text(
+            Pos2::new(area.center().x, area.bottom() - 14.0),
+            egui::Align2::CENTER_CENTER,
+            format!("Page {} of {}", page + 1, pages),
+            egui::FontId::proportional(12.0),
+            pal.muted,
+        );
+        if let Some(hp) = resp.hover_pos() {
+            for (lane, glyph, enabled) in [
+                (Rect::from_min_max(area.min, Pos2::new(area.left() + READER_EDGE_W, area.bottom())), "<", page > 0),
+                (Rect::from_min_max(Pos2::new(area.right() - READER_EDGE_W, area.top()), area.max), ">", page + 1 < pages),
+            ] {
+                if enabled && lane.contains(hp) {
+                    painter.rect_filled(lane, 0.0, pal.selection.gamma_multiply(0.3));
+                    painter.text(lane.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(28.0), pal.muted);
+                }
+            }
+        }
+    }
+
+    /// Position under a click in the Reading view: the nearest line in the
+    /// clicked column (clicks between paragraphs still place the caret).
+    fn reader_hit(&self, pt: Pos2, display: &Display, col_x: impl Fn(usize) -> f32, top: f32, count: usize) -> Option<Pos> {
+        let page = self.reader_page;
+        let mut best: Option<(f32, usize, usize, usize, f32)> = None;
+        for &(i, r, c, y) in &self.reader_rows {
+            if c / count != page {
+                continue;
+            }
+            let x0 = col_x(c);
+            if pt.x < x0 - READER_GAP / 2.0 || pt.x > x0 + self.wrap + READER_GAP / 2.0 {
+                continue;
+            }
+            let h = self.layouts[i].as_ref()?.galley.rows[r].size.y;
+            let (t, b) = (top + y, top + y + h);
+            let d = if pt.y < t { t - pt.y } else if pt.y > b { pt.y - b } else { 0.0 };
+            if best.is_none_or(|bb| d < bb.0) {
+                best = Some((d, i, r, c, y));
+            }
+        }
+        let (_, i, r, c, y) = best?;
+        let l = self.layouts[i].as_ref()?;
+        let row = &l.galley.rows[r];
+        let x0 = col_x(c);
+        let ind = indent_px(&self.doc.paras[i], display);
+        let shift = match l.galley.job.halign {
+            egui::Align::Center => (self.wrap - ind) / 2.0,
+            egui::Align::Max => self.wrap - ind,
+            _ => 0.0,
+        };
+        let dy = (pt.y - top - y).clamp(0.0, row.size.y - 1.0);
+        let local = Vec2::new(pt.x - (x0 + ind + shift), row.pos.y + dy);
+        let cc = l.galley.cursor_from_pos(local);
+        Some(Pos::new(i, cc.index.saturating_sub(l.prefix).min(self.doc.paras[i].len())))
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::reader_layout;
+
+    #[test]
+    fn column_plan_matches_the_ts_layout() {
+        // computeReaderLayout(paneW, 0): 1..3 columns of ~560px with 48px gaps.
+        assert_eq!(reader_layout(700.0).0, 1);
+        assert_eq!(reader_layout(1300.0).0, 2);
+        assert_eq!(reader_layout(2200.0).0, 3);
+        assert_eq!(reader_layout(5000.0).0, 3);
+        let (c, w) = reader_layout(1300.0);
+        assert_eq!((c, w), (2, ((1300.0 - 96.0 - 48.0) / 2.0_f32).floor()));
+    }
 }

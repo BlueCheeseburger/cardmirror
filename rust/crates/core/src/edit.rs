@@ -304,6 +304,48 @@ impl Doc {
         Pos::new(last, self.paras[last].len())
     }
 
+    /// Reading-position marker toggle (`buildToggleReadingMarkerTransaction`):
+    /// on a marker, remove it; otherwise remove the other markers in this
+    /// card (or paragraph) and insert a red `label` at the cursor. Returns
+    /// the new cursor.
+    pub fn toggle_reading_marker(&mut self, at: Pos, label: &str) -> Pos {
+        let at = self.clamp(at);
+        if let Some((a, b)) = marker_run_at(&self.paras[at.para], at.offset) {
+            return self.delete(Pos::new(at.para, a), Pos::new(at.para, b));
+        }
+        // The card around the cursor, else just its paragraph.
+        let mut h = at.para;
+        while h > 0 && matches!(self.paras[h].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+            h -= 1;
+        }
+        let scope = if matches!(self.paras[h].kind, Kind::Tag | Kind::Analytic) { self.card_range(h) } else { at.para..at.para + 1 };
+        let mut cursor = at;
+        for i in scope.rev() {
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            let mut off = 0;
+            for r in &self.paras[i].runs {
+                let n = r.text.chars().count();
+                if is_marker_run(r) {
+                    runs.push((off, off + n));
+                }
+                off += n;
+            }
+            for (a, b) in runs.into_iter().rev() {
+                self.delete(Pos::new(i, a), Pos::new(i, b));
+                if i == cursor.para && cursor.offset >= b {
+                    cursor.offset -= b - a;
+                }
+            }
+        }
+        let marks = Marks { color: Some(READING_MARKER_COLOR.into()), ..Default::default() };
+        let p = &mut self.paras[cursor.para];
+        let k = p.split_at(cursor.offset);
+        p.runs.insert(k, Run::new(label, marks));
+        // Keep the marker its own run even next to other red text.
+        p.normalize();
+        Pos::new(cursor.para, cursor.offset + label.chars().count())
+    }
+
     /// Apply `f` to the marks of every run in `[from, to)`.
     pub fn apply_marks(&mut self, from: Pos, to: Pos, f: impl Fn(&mut Marks)) {
         let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
@@ -465,6 +507,34 @@ impl Doc {
         }
         out
     }
+}
+
+/// Word's red for reading-position markers.
+pub const READING_MARKER_COLOR: &str = "FF0000";
+
+/// A run is a reading marker when it's red and reads `Marked h:mm` or
+/// `Marked at m:ss` (`READING_MARKER_TEXT_RE`).
+pub fn is_marker_run(r: &Run) -> bool {
+    r.marks.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(READING_MARKER_COLOR)) && is_marker_text(&r.text)
+}
+
+pub fn is_marker_text(t: &str) -> bool {
+    let Some(rest) = t.strip_prefix("Marked ") else { return false };
+    let rest = rest.strip_prefix("at ").unwrap_or(rest);
+    let Some((h, m)) = rest.split_once(':') else { return false };
+    (1..=2).contains(&h.len()) && h.chars().all(|c| c.is_ascii_digit()) && m.len() == 2 && m.chars().all(|c| c.is_ascii_digit())
+}
+
+fn marker_run_at(p: &Para, offset: usize) -> Option<(usize, usize)> {
+    let mut off = 0;
+    for r in &p.runs {
+        let n = r.text.chars().count();
+        if offset >= off && offset <= off + n && is_marker_run(r) {
+            return Some((off, off + n));
+        }
+        off += n;
+    }
+    None
 }
 
 /// Lowercase keeping a 1:1 char mapping so offsets stay valid.

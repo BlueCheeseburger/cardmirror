@@ -582,3 +582,20 @@ fn insert_blocks_never_merges() {
     d.insert_blocks(Pos::new(0, 0), &card);
     assert_eq!(d.plain_text(), "T\nb");
 }
+
+#[test]
+fn reading_marker_toggles_and_stays_one_per_card() {
+    let mut d = doc_of(&[(Kind::Tag, "T"), (Kind::Normal, "one two three"), (Kind::Normal, "four")]);
+    let p = d.toggle_reading_marker(Pos::new(1, 4), "Marked 3:07");
+    assert_eq!(d.paras[1].text(), "one Marked 3:07two three");
+    assert_eq!(p, Pos::new(1, 15));
+    // A second marker elsewhere in the card replaces the first.
+    d.toggle_reading_marker(Pos::new(2, 4), "Marked 3:09");
+    assert_eq!(d.paras[1].text(), "one two three");
+    assert_eq!(d.paras[2].text(), "fourMarked 3:09");
+    // Toggling on the marker removes it.
+    d.toggle_reading_marker(Pos::new(2, 6), "Marked 3:10");
+    assert_eq!(d.paras[2].text(), "four");
+    assert!(cardmirror_core::edit::is_marker_text("Marked at 12:05"));
+    assert!(!cardmirror_core::edit::is_marker_text("Marked later"));
+}
