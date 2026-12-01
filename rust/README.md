@@ -65,8 +65,10 @@ To build locally: `cargo install cargo-packager --locked`, then
   Ctrl+F11 highlight with white, Ctrl+Shift+F11 background color, F12 Clear (Shift+F12 also strips
   highlighting). Ctrl+B / Ctrl+I / Ctrl+U.
 - Tabs for several documents; mark one as the speech doc (right-click its
-  tab) and send the card or section at the cursor to it with the backtick
-  key.
+  tab) and send the card, section or selection at the cursor to it with the
+  backtick key (at the speech doc's cursor, between cards) or Alt+backtick
+  (at its end). A notice names what was sent, with **Undo** while the
+  speech doc is unchanged since.
 - Outline panel with a level filter; click to jump, drag a heading onto
   another to move its section.
 - Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
@@ -78,7 +80,7 @@ To build locally: `cargo install cargo-packager --locked`, then
   inline, saved back; insert with File → Insert picture… or by dropping an
   image file on the window.
 - Comments: imported and saved with Word's comments and replies (and
-  resolved state); a sidebar to read, add (Ctrl+Alt+M), reply, edit
+  resolved state); a sidebar to read, add (**Comment** on the ribbon), reply, edit
   (double-click), resolve and delete; commented text is tinted. Your name
   and initials are in Settings.
 - Footnotes and endnotes: kept through .docx and .cmir, numbered in
@@ -252,6 +254,13 @@ To build locally: `cargo install cargo-packager --locked`, then
   shows the pace with ◀ / ▶ (Shift for 50 wpm) and Stop. **Settings → Timer
   → Start and pause Auto-Scroll with the timer** links it to the speech
   clock.
+- Dropzone (**Settings → Files → Show the dropzone**, off by default):
+  Ctrl+backtick parks the card, section or selection at the cursor (a
+  section with blocks comes apart into one item per block). **Dropzone** in
+  the bottom bar opens the shelf: click an item to insert it at the cursor,
+  **Preview** shows it full size, read-only, with **Read mode** and **Copy to
+  clipboard**; **×** removes one and **Clear** all. The shelf lasts until
+  you quit.
 - Copies to share (**File → Save a copy**): **Save Send Doc** (Ctrl+Alt+S:
   no comments, analytics or undertags), **Save Read Doc** (what read mode
   shows: headings, cites, highlighted text), **Save Marked Cards**
@@ -293,7 +302,7 @@ Select Similar Formatting and the right-click "select every instance"
 check in the Reading view, the timer's beeps, keyboard commands for the
 timer, the Save As dialog's preset choices and Custom Save (the copies are
 File menu commands for now), the unread-red-after-marker bake, the dropzone and
-printing (in progress), the
+printing, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

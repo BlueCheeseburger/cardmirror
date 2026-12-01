@@ -380,7 +380,7 @@ pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
         }
         ui.end_row();
         for (k, r) in rs.readers.iter_mut().enumerate() {
-            ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(120.0));
+            ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(120.0).clip_text(false));
             ui.add(egui::DragValue::new(&mut r.wpm).range(1.0..=1000.0));
             opt(ui, &mut r.tag_wpm, "same");
             opt(ui, &mut r.lay_wpm, "—");

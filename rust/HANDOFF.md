@@ -40,6 +40,7 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   timer.rs         speech/prep timer state, typed times, pace verdict
   export.rs        Send / Read / Marked / Starred copies, numbering freeze
 rust/crates/app/src/reading.rs  readouts, Word Count dialog, timer panel, settings
+rust/crates/app/src/dropzone.rs the dropzone shelf and preview
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
@@ -49,7 +50,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 47 core-lib + 17 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 47 core-lib + 19 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -102,8 +103,8 @@ Card / Left, Word Count), the timer (profiles, prep, stopwatch, flash,
 pop-out window, blue pace bar, pace line), "Marked at", Mark Card,
 Auto-Scroll (+ speed card, following the pace bar, page turns), stars in
 the outline and the Send / Read / Marked / Starred copies (File → Save a
-copy). Next: send-to-speech's Alt+` append and its notice with Undo, the
-dropzone (Ctrl+`), printing.
+copy), send to speech at the end + Undo notice, the dropzone (Ctrl+`).
+Next: printing (MANUAL.md §8 "Printing"; Ctrl+Alt+P).
 Checked with `examples/read_counts.rs` + a temporary tsx script.
 
 ## After group 1 (agreed order)

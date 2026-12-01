@@ -394,10 +394,25 @@ parity. `rust/README.md` lists what works and what doesn't.
   notice and **Show in folder** (found and fixed: Ctrl+S was catching
   Ctrl+Alt+S). Not ported: the Save As dialog's preset choices and Custom
   Save (Save As redesign is group 3), and baking the unread red.
+- **Send to speech, dropzone.** Send now follows `insertSpeechSlice`:
+  Alt+` appends at the end (filling a blank last line); at the cursor a
+  blank loose line is filled, otherwise content holding a heading lands
+  between cards at the nearer edge of the cursor's card instead of splitting
+  it (the old code inserted after the cursor's paragraph, inside the card).
+  The notice ("Sent to speech doc: <first text> · at cursor") has Undo while
+  the speech doc's change count is unchanged. Ctrl+Alt+M, which the Rust
+  app had used for New comment, is Save Marked Cards as in the desktop app
+  (whose Add Comment has no default key); the ribbon's Comment button
+  stays. The dropzone ports `splitSendSlice` (pieces by heading rank),
+  `deriveDropzoneLabel` and the type chips; the preview is a read-only
+  editor (a new `read_only` flag in `locked()`). Session-only, as the
+  desktop shelf clears on quit. In the GUI: parking, the shelf and the
+  preview. Not ported: dragging from the shelf, the Send / Receive pills
+  beside it.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 78 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 78 core tests and 19 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

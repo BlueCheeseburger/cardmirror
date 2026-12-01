@@ -116,6 +116,8 @@ pub struct Settings {
     pub reading: crate::reading::ReadingSettings,
     /// Send / Read / Marked / Starred copies.
     pub presets: PresetSettings,
+    /// Show the dropzone pill (off by default, as in the desktop app).
+    pub show_dropzone: bool,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -185,6 +187,9 @@ pub struct App {
     timer_was_running: bool,
     /// The folder of the last preset copy, for "Show in folder".
     last_copy_folder: Option<PathBuf>,
+    /// The last send to the speech doc: (its tab, its change count after).
+    sent_undo: Option<(u64, u64)>,
+    dropzone: crate::dropzone::Dropzone,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -367,6 +372,8 @@ impl App {
             auto_scroll_tab: None,
             timer_was_running: false,
             last_copy_folder: None,
+            sent_undo: None,
+            dropzone: Default::default(),
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1558,7 +1565,7 @@ impl App {
         let current = self.tabs[self.active].editor.thread_at_cursor();
         let threads: Vec<cardmirror_core::Thread> = self.tabs[self.active].editor.doc.live_threads().into_iter().cloned().collect();
         if threads.is_empty() {
-            ui.label(RichText::new("No comments. Select text and press Comment (Ctrl+Alt+M).").weak());
+            ui.label(RichText::new("No comments. Select text and press Comment on the ribbon.").weak());
         }
         enum Act {
             Select(String),
@@ -1671,6 +1678,13 @@ impl App {
     }
 
     fn send_to_speech(&mut self, ctx: &egui::Context) {
+        self.send_to_speech_at(false, ctx);
+    }
+
+    /// Send the card / section / selection to the speech doc: at its cursor
+    /// (` ), or at its end (Alt+` ). A notice names what was sent and offers
+    /// Undo while the speech doc is unchanged since.
+    fn send_to_speech_at(&mut self, at_end: bool, ctx: &egui::Context) {
         let Some(s) = self.speech else {
             self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
             return;
@@ -1684,10 +1698,39 @@ impl App {
             self.say("Put the cursor in a card or section to send it.", ctx);
             return;
         }
-        let n = unit.len();
-        self.tabs[s].editor.append_paras(&unit);
-        let name = self.tabs[s].title.clone();
-        self.say(format!("Sent {n} paragraph(s) to {name}"), ctx);
+        // `describeSentSlice`: the first text, cut at 48 chars.
+        let first = unit.iter().map(|p| p.text().split_whitespace().collect::<Vec<_>>().join(" ")).find(|t| !t.is_empty()).unwrap_or_default();
+        let first = if first.chars().count() > 48 { format!("{}…", first.chars().take(47).collect::<String>().trim_end()) } else { first };
+        self.tabs[s].editor.send_paras(&unit, at_end);
+        self.sent_undo = Some((self.tabs[s].uid, self.tabs[s].editor.changes));
+        self.say(format!("Sent to speech doc: {first} · {}", if at_end { "at end" } else { "at cursor" }), ctx);
+    }
+
+    /// Ctrl+` : park the card / section / selection on the dropzone shelf.
+    fn send_to_dropzone(&mut self, ctx: &egui::Context) {
+        if !self.settings.show_dropzone {
+            self.say("Turn on the dropzone in Settings → Files first.", ctx);
+            return;
+        }
+        let unit = self.tabs[self.active].editor.current_unit();
+        if unit.is_empty() {
+            self.say("Put the cursor in a card or section to park it.", ctx);
+            return;
+        }
+        let n = self.dropzone.add(&unit);
+        self.say(format!("Parked {n} item{} in the dropzone.", if n == 1 { "" } else { "s" }), ctx);
+    }
+
+    /// The notice's Undo: take the send back if the speech doc hasn't changed since.
+    fn undo_send(&mut self, ctx: &egui::Context) {
+        let Some((uid, changes)) = self.sent_undo.take() else { return };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.uid == uid) else { return };
+        if t.editor.changes == changes {
+            t.editor.undo();
+            self.say("Send undone.", ctx);
+        } else {
+            self.say("The speech doc has changed since — use its own Undo.", ctx);
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -1747,14 +1790,17 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num0))) {
             self.settings.display.zoom = 1.0;
         }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Backtick))) {
+            self.send_to_dropzone(ctx);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::ALT, Key::Backtick))) {
+            self.send_to_speech_at(true, ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::Backtick))) {
             self.send_to_speech(ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space))) {
             self.open_qc_search();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::M))) {
-            self.new_comment(ctx);
         }
         for (mods, mode) in [
             (Modifiers::COMMAND, crate::editor::ShrinkMode::Cycle),
@@ -2012,7 +2058,7 @@ impl App {
                 self.settings.display.show_numbering = !shown;
             }
             ui.separator();
-            if b(ui, "Comment", "Ctrl+Alt+M: comment on the selection") {
+            if b(ui, "Comment", "Comment on the selection") {
                 self.new_comment(ctx);
             }
             if ui.selectable_label(!self.settings.hide_comments, "Comments").on_hover_text("Show the comments sidebar").clicked() {
@@ -2804,6 +2850,13 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         ui.horizontal(|ui| {
+            if self.settings.show_dropzone {
+                let n = self.dropzone.items.len();
+                let label = if n == 0 { "Dropzone".to_string() } else { format!("Dropzone ({n})") };
+                if ui.selectable_label(self.dropzone.open, label).on_hover_text("The shelf of parked cards (Ctrl+` parks the card at the cursor)").clicked() {
+                    self.dropzone.open = !self.dropzone.open;
+                }
+            }
             if ui.small_button("Σ").on_hover_text("Word count and every reader's read time").clicked() {
                 self.word_count_open = true;
             }
@@ -2839,6 +2892,14 @@ impl App {
                 if now < *until {
                     ui.separator();
                     ui.label(msg);
+                    let mut undo_send = false;
+                    if msg.starts_with("Sent to speech doc:") && self.sent_undo.is_some() && ui.small_button("Undo").clicked() {
+                        undo_send = true;
+                    }
+                    if undo_send {
+                        self.undo_send(ui.ctx());
+                        return;
+                    }
                     if msg.contains(" saved: ") {
                         if let Some(dir) = self.last_copy_folder.clone() {
                             if ui.small_button("Show in folder").clicked() {
@@ -3013,6 +3074,7 @@ impl App {
             crate::reading::settings_ui(ui, &mut self.settings.reading);
             ui.separator();
             ui.heading("Files");
+            ui.checkbox(&mut self.settings.show_dropzone, "Show the dropzone (Ctrl+` parks the card at the cursor)");
             let ps = &mut self.settings.presets;
             ui.checkbox(&mut ps.use_prefix, "Prefix preset saves");
             egui::Grid::new("presets").show(ui, |ui| {
@@ -3028,7 +3090,7 @@ impl App {
                 ];
                 for (label, prefix, folder, cmir, remove) in rows {
                     ui.label(label);
-                    ui.add(egui::TextEdit::singleline(prefix).desired_width(80.0));
+                    ui.add(egui::TextEdit::singleline(prefix).desired_width(90.0).clip_text(false));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(folder).desired_width(200.0));
                         if ui.small_button("Browse…").clicked() {
@@ -3291,6 +3353,21 @@ impl App {
             }
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
+        if self.settings.show_dropzone && self.dropzone.open {
+            egui::TopBottomPanel::bottom("dropzone").resizable(true).max_height(240.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(paras) = self.dropzone.shelf_ui(ui) {
+                        self.tabs[self.active].editor.send_paras(&paras, false);
+                    }
+                });
+            });
+        }
+        let display = self.settings.display.clone();
+        if let Some(c) = self.dropzone.preview_ui(ctx, &display) {
+            ctx.copy_text(c.text.clone());
+            self.clipboard = c;
+            self.say("Copied.", ctx);
+        }
         if self.find_open {
             egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
         }

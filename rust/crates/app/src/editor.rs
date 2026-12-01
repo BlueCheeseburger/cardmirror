@@ -252,6 +252,8 @@ pub struct Editor {
     pub pace_pos: Option<(Pos, bool)>,
     /// Auto-Scroll, while it runs.
     pub auto_scroll: Option<AutoScroll>,
+    /// A view that never edits (the dropzone preview).
+    pub read_only: bool,
     /// Scroll offset seen last frame.
     last_scroll_top: f32,
     /// Linked-copy status from the last source check, by zone id.
@@ -333,6 +335,7 @@ impl Editor {
             pace_shown_y: None,
             pace_pos: None,
             auto_scroll: None,
+            read_only: false,
             last_scroll_top: 0.0,
             autocorrect: Default::default(),
             ac_undo: None,
@@ -345,7 +348,7 @@ impl Editor {
 
     /// Editing is off in read mode and in the Reading view (markers excepted).
     pub fn locked(&self) -> bool {
-        self.read_mode || self.reader_view
+        self.read_mode || self.reader_view || self.read_only
     }
 
     /// Ctrl+Shift+D: the reading-position marker. Allowed while locked.
@@ -578,6 +581,9 @@ impl Editor {
     }
 
     pub fn toggle_reading_marker(&mut self) {
+        if self.read_only {
+            return;
+        }
         self.checkpoint(EditKind::Other);
         let label = self.marker_text();
         let p = self.doc.toggle_reading_marker(self.sel.head, &label);
@@ -1522,31 +1528,48 @@ impl Editor {
     }
 
     /// Insert whole paragraphs after the cursor's paragraph (send to speech).
-    pub fn append_paras(&mut self, paras: &[Para]) {
+    /// Send-to-speech placement (`insertSpeechSlice`): at the end (a blank
+    /// last line is filled), or at the cursor, where a blank body line is
+    /// filled and otherwise the paragraphs land between cards, at the
+    /// nearer edge of the card the cursor is in, never splitting it.
+    pub fn send_paras(&mut self, paras: &[Para], at_end: bool) {
         if paras.is_empty() {
             return;
         }
         self.checkpoint(EditKind::Other);
-        let at = self.sel.head.para;
-        // An empty trailing paragraph is replaced instead of left behind.
-        let replace = self.doc.paras[at].is_empty() && self.doc.paras[at].kind == Kind::Normal;
         let mut items: Vec<Para> = paras.to_vec();
         for p in &mut items {
             if p.kind.is_heading() {
                 p.id = Some(cardmirror_core::new_heading_id());
             }
+            p.zone = None;
             p.touch();
         }
-        let n = items.len();
-        let insert_at = if replace { at } else { at + 1 };
+        let blank = |d: &Doc, i: usize| d.paras[i].kind == Kind::Normal && d.paras[i].is_empty();
+        let last = self.doc.paras.len() - 1;
+        let (at, replace) = if at_end {
+            if blank(&self.doc, last) { (last, true) } else { (last + 1, false) }
+        } else {
+            let h = self.sel.head;
+            let has_heading = items.iter().any(|p| p.kind.is_heading());
+            if self.sel.is_empty() && blank(&self.doc, h.para) && cardmirror_core::cites::card_head(&self.doc, h.para).is_none() {
+                (h.para, true)
+            } else if let Some(head) = cardmirror_core::cites::card_head(&self.doc, h.para).filter(|_| has_heading) {
+                let r = self.doc.card_range(head);
+                (if h.para - head < r.end - h.para { head } else { r.end }, false)
+            } else {
+                (h.para + 1, false)
+            }
+        };
         if replace {
             self.doc.paras.remove(at);
         }
+        let n = items.len();
         for (k, p) in items.into_iter().enumerate() {
-            self.doc.paras.insert(insert_at + k, p);
+            self.doc.paras.insert(at + k, p);
         }
-        let last = insert_at + n - 1;
-        self.sel = Selection::caret(Pos::new(last, self.doc.paras[last].len()));
+        let end = at + n - 1;
+        self.sel = Selection::caret(Pos::new(end, self.doc.paras[end].len()));
         self.scroll_to_cursor = true;
     }
 
@@ -3220,6 +3243,20 @@ mod color_tool_tests {
         e.undo();
         e.insert_text("y");
         assert!(!e.offers_rehighlight());
+    }
+
+    #[test]
+    fn send_lands_between_cards_or_at_the_end() {
+        let mut e = card();
+        let sent = vec![Para::text_para(Kind::Tag, "Sent"), Para::text_para(Kind::Normal, "s")];
+        e.sel = Selection::caret(Pos::new(2, 2)); // late in the first card
+        e.send_paras(&sent, false);
+        assert_eq!(e.doc.paras[3].text(), "Sent", "after the card, not inside it");
+        e.sel = Selection::caret(Pos::new(0, 0));
+        e.send_paras(&sent, true);
+        assert_eq!(e.doc.paras.last().unwrap().text(), "s");
+        e.undo();
+        assert_eq!(e.doc.paras.last().unwrap().text(), "body");
     }
 
     #[test]
