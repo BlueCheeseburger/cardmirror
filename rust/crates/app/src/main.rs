@@ -9,6 +9,7 @@ mod dropzone;
 mod editor;
 mod fonts;
 mod persist;
+mod print;
 mod cutter;
 mod quick_cards;
 mod reading;

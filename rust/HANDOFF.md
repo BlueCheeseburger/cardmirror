@@ -41,6 +41,7 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   export.rs        Send / Read / Marked / Starred copies, numbering freeze
 rust/crates/app/src/reading.rs  readouts, Word Count dialog, timer panel, settings
 rust/crates/app/src/dropzone.rs the dropzone shelf and preview
+rust/crates/app/src/print.rs    the print page (opened in the browser)
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
@@ -50,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 47 core-lib + 19 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 47 core-lib + 20 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -98,14 +99,16 @@ needs multi-range selection; paintbrush; acronym variants; Emphasis +
 Background; "Highlight underlined text only"; HTML copies to other apps;
 spellcheck suggestions are spellbook's, not nspell's).
 
-**Group 2 in progress.** Done: read-time readouts (readers, lay, Doc /
-Card / Left, Word Count), the timer (profiles, prep, stopwatch, flash,
-pop-out window, blue pace bar, pace line), "Marked at", Mark Card,
-Auto-Scroll (+ speed card, following the pace bar, page turns), stars in
-the outline and the Send / Read / Marked / Starred copies (File → Save a
-copy), send to speech at the end + Undo notice, the dropzone (Ctrl+`).
-Next: printing (MANUAL.md §8 "Printing"; Ctrl+Alt+P).
-Checked with `examples/read_counts.rs` + a temporary tsx script.
+**Group 2 — reading in a round: done.** Read-time readouts, the timer
+(+ pop-out, pace bar, pace line), "Marked at", Mark Card, Auto-Scroll,
+stars and the Send / Read / Marked / Starred copies, send to speech at the
+end + Undo, the dropzone, Print (an HTML page opened in the browser).
+Checked with `examples/read_counts.rs`, `examples/export_tools.rs` and
+temporary tsx scripts, and in the GUI. Leftovers: timer beeps and keyboard
+transport, the Save As dialog's preset choices (group 3), printing without
+the browser.
+
+**Next: group 3** (below), starting with stylepox cleaning.
 
 ## After group 1 (agreed order)
 

@@ -1752,6 +1752,9 @@ impl App {
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
         // Before Ctrl+S, which would otherwise take Ctrl+Alt+S too.
         let cmd_alt = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, k);
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::P))) {
+            self.print_doc(ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::S))) {
             self.save_preset(Preset::Send, ctx);
         }
@@ -1858,6 +1861,10 @@ impl App {
                         }
                     }
                 });
+                if ui.button("Print…  (Ctrl+Alt+P)").clicked() {
+                    ui.close();
+                    self.print_doc(ctx);
+                }
                 ui.menu_button("Save a copy", |ui| {
                     for (p, label) in [
                         (Preset::Send, "Save Send Doc  (Ctrl+Alt+S)"),
@@ -2573,6 +2580,26 @@ impl App {
                 self.say(format!("{} saved: {name} in {folder_name}", p.name()), ctx);
             }
             Err(e) => self.say(format!("Couldn't save the {}: {e}", p.name().to_lowercase()), ctx),
+        }
+    }
+
+    /// Print… (Ctrl+Alt+P): the document (or what read mode shows) as a
+    /// print page opened in the default browser, which shows the print dialog.
+    fn print_doc(&mut self, ctx: &egui::Context) {
+        let tab = &self.tabs[self.active];
+        let doc = if tab.editor.read_mode { cardmirror_core::export::read_doc(&tab.editor.doc, true) } else { tab.editor.doc.clone() };
+        let Some(html) = crate::print::print_html(&doc, &self.settings.display, &tab.title) else {
+            let msg = if tab.editor.read_mode { "Read mode is hiding everything, so there's nothing to print." } else { "There's nothing to print." };
+            return self.say(msg, ctx);
+        };
+        let safe: String = tab.title.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+        let path = std::env::temp_dir().join(format!("cardmirror-print-{safe}.html"));
+        match std::fs::write(&path, html) {
+            Ok(()) => {
+                ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", path.display())));
+                self.say("Opening the print preview in your browser…", ctx);
+            }
+            Err(e) => self.say(format!("Couldn't prepare the print page: {e}"), ctx),
         }
     }
 

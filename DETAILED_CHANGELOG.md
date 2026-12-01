@@ -409,10 +409,24 @@ parity. `rust/README.md` lists what works and what doesn't.
   desktop shelf clears on quit. In the GUI: parking, the shelf and the
   preview. Not ported: dragging from the shelf, the Send / Receive pills
   beside it.
+- **Print.** The desktop app prints a clone of the rendered document
+  (HTML) through Electron's print dialog. The Rust app writes an HTML page
+  of the document (the display's sizes, highlight / shading / font colors,
+  underline, emphasis box, card numbers, pictures as data URIs; cards in a
+  `break-inside: avoid` block, headings `break-after: avoid`, light
+  colors, `print-color-adjust: exact` so highlights aren't dropped) to the
+  temp folder and opens it in the default browser, which prints it on
+  load. Read mode prints `read_doc`; an empty result gives the TS notice.
+  Checked by rendering the sample's page to PDF in headless Chromium:
+  5 Letter pages, page breaks only between cards, highlights and emphasis
+  boxes present (the first render had no highlights, which the color-adjust
+  rule fixed). Rejected: a PDF writer crate (larger, and the desktop app's
+  behavior is "the system print dialog", which the browser provides).
+  Not ported: printing without leaving the app.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 78 core tests and 19 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 78 core tests and 20 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

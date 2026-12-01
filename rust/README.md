@@ -261,6 +261,12 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Preview** shows it full size, read-only, with **Read mode** and **Copy to
   clipboard**; **×** removes one and **Clear** all. The shelf lasts until
   you quit.
+- **File → Print…** (Ctrl+Alt+P): the document as it looks on screen, in
+  light colors, with highlights, underlines, emphasis boxes and card
+  numbers; a card that fits on a page isn't split, and headings stay with
+  what follows. In read mode it prints what read mode shows. It opens as a
+  page in your browser, which shows your computer's print dialog (printer,
+  Save as PDF, pages).
 - Copies to share (**File → Save a copy**): **Save Send Doc** (Ctrl+Alt+S:
   no comments, analytics or undertags), **Save Read Doc** (what read mode
   shows: headings, cites, highlighted text), **Save Marked Cards**
@@ -300,7 +306,7 @@ other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
 check in the Reading view, the timer's beeps, keyboard commands for the
-timer, the Save As dialog's preset choices and Custom Save (the copies are
+timer, printing straight to the print dialog without the browser, the Save As dialog's preset choices and Custom Save (the copies are
 File menu commands for now), the unread-red-after-marker bake, the dropzone and
 printing, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
