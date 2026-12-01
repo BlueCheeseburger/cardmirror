@@ -1636,8 +1636,21 @@ writing in another.
   you can undo. Single-pane New Window needs the desktop app; on the
   web, use the three-pane workspace.
 
-Opening the same file a second time still focuses the copy that is
-already open; New Window is how you get a second view on purpose.
+**Opening a file that is already open (Fork).** CardMirror asks what you
+want instead of opening a second copy:
+
+- **Go to it** (Enter) takes you to the open copy: its pane gets focus and
+  the document comes to the top of its stack, or its window comes forward.
+- **Open a second view** does what New Window does: in three-pane you pick
+  the pane; in single-pane it opens a window of its own. If the copy is in
+  another window, that window comes forward and opens the view there.
+- **Cancel** (Esc) does nothing.
+
+Picking several files at once asks about each one that is already open;
+a second view goes into the pane you chose for the batch. Clicking the
+document behind the Home screen in Recents just takes you back to it.
+**Open a second view** is greyed out for a document in a co-editing
+session, and in a single-pane window on the web.
 
 ### Moving content between panes
 
@@ -3147,7 +3160,7 @@ more documents gets the grouped workspace entry. On
 desktop you can also **drag a `.docx`, `.cmir`, or `.cmir-journal`** from your
 file manager onto any CardMirror window — the editor, the navigation pane, or the
 home screen — to open it, exactly like File → Open (including the unsaved-changes
-prompt, and focusing a copy that's already open). Other file types are ignored,
+prompt, and asking about a copy that's already open). Other file types are ignored,
 and dragging cards around inside the editor is unaffected.
 
 **Opening several files at once.** On the desktop app the Open dialog

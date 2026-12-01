@@ -10,6 +10,10 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ## Unreleased
 
+### Added
+
+- **Opening a document that's already open now asks what you want.** Instead of jumping to the open copy (or just saying it's already open), CardMirror asks: **Go to it** takes you to the open copy, bringing it to the top of its pane's stack, and **Open a second view** shows the same document a second time, the way **New Window** does. A second view isn't a copy: type in either and both change, and there is still one file to save. In three panes you pick the pane for the view; in a single-pane window it opens in a window of its own. It works when the copy is in another window too: that window comes forward and opens the view there. **Enter** goes to it and **Esc** cancels. Picking several files at once asks about each one that's already open.
+
 ### Fixed
 
 - **The "which slot?" chooser has its spacing back.** Since 1.18.0-bcb.1 the chooser that asks where to open a document (**Open … into…**, **New document in…**) lost its padding, so the title, slot buttons and **Cancel** sat against its edges. It looks as before again, and dragging a document over a pane no longer adds an extra blue overlay.

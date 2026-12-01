@@ -57,6 +57,7 @@ import { PMD_READ_MODE_TOGGLE } from './read-mode-plugin.js';
 import { NUMBERING_REFRESH, numberingDisplaySig } from './numbering-plugin.js';
 import { getHost, getElectronHost, isSameOpenHandle, type OpenedFile } from './host/index.js';
 import { isFileOpenInAnotherWindow } from './window-coordination.js';
+import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { commentsKey, loadThreads, type Thread } from './comments-plugin.js';
 import { LinkedViews, isFromHost, type ViewPort } from './doc-views.js';
 import { DocumentHost } from './document-host.js';
@@ -3310,6 +3311,13 @@ class MultiPaneShell {
   async openNewView(): Promise<void> {
     const rec = this.focusedSlot?.visible;
     if (!rec) return;
+    await this.openViewOf(rec);
+  }
+
+  /** Open another view of `rec`'s document in `into`, or in a pane the
+   *  user picks when `into` is absent. Shared by New Window and the
+   *  "already open" choice. */
+  private async openViewOf(rec: DocRecord, into?: SlotId): Promise<void> {
     if (collabCopresenceFor(rec.host.uid) != null) {
       void alertDialog(
         'New Window is not available for a document in a co-editing session yet. ' +
@@ -3318,7 +3326,7 @@ class MultiPaneShell {
       );
       return;
     }
-    const target = await this.promptForSlot(`a new view of ${rec.host.displayName}`);
+    const target = into ?? (await this.promptForSlot(`a new view of ${rec.host.displayName}`));
     // (The prompt only offers "New window" when asked to; never here.)
     if (!target || target === 'new-window') return;
     // The record may have been closed while the prompt was up.
@@ -4021,23 +4029,18 @@ class MultiPaneShell {
     if (opened.length === 1) {
       const file = opened[0]!;
       // Cross-window duplicate-open guard. Runs BEFORE the within-window
-      // check so a duplicate held by another window jumps focus there
-      // (Electron) or is refused (web) rather than landing on this
-      // window's existing copy if any.
-      if (file.handle != null && (await isFileOpenInAnotherWindow(file.handle))) {
-        showToast(`"${file.name}" is already open in another window.`);
-        return;
-      }
-      if (await this.surfaceDuplicateIfOpen(file)) return;
+      // check so a duplicate held by another window is asked about there
+      // (Electron: Go to it / Open a second view) or refused (web) rather
+      // than landing on this window's existing copy if any.
+      if (await resolveOpenElsewhere(file.handle, file.name)) return;
+      // The user named this slot, so a second view goes straight there.
+      if (await this.surfaceDuplicateIfOpen(file, target)) return;
       await this.loadOpenedIntoSlot(file, target);
       return;
     }
     const fresh: OpenedFile[] = [];
     for (const file of opened) {
-      if (file.handle != null && (await isFileOpenInAnotherWindow(file.handle))) {
-        showToast(`"${file.name}" is already open in another window.`);
-        continue;
-      }
+      if (await resolveOpenElsewhere(file.handle, file.name)) continue;
       fresh.push(file);
     }
     await this.loadBatchIntoSlot(fresh, target);
@@ -4105,10 +4108,9 @@ class MultiPaneShell {
   private async loadBatchIntoSlot(files: OpenedFile[], target: SlotId): Promise<void> {
     const damaged: OpenedFile[] = [];
     for (const file of files) {
-      if (await this.findOpenRecordByHandle(file.handle ?? null)) {
-        showToast(`"${file.name}" is already open.`);
-        continue;
-      }
+      // Each file already open here gets its own question; a second
+      // view lands in the batch's slot like the files around it.
+      if (await this.surfaceDuplicateIfOpen(file, target)) continue;
       try {
         await this.loadOpenedIntoSlot(file, target);
       } catch (err) {
@@ -4228,16 +4230,58 @@ class MultiPaneShell {
   }
 
   /** Duplicate-open guard: if `opened` is already loaded in the
-   *  workspace, focus + show the existing copy, toast the user,
-   *  and return true so the caller can short-circuit. The shell
-   *  doesn't currently support having multiple copies of the same
-   *  doc open. */
-  private async surfaceDuplicateIfOpen(opened: OpenedFile): Promise<boolean> {
+   *  workspace, ask "Go to it / Open a second view" (`resolveDuplicate`)
+   *  and return true so the caller doesn't load a second copy. Never two
+   *  copies of one file: a second view is the same document. */
+  private async surfaceDuplicateIfOpen(opened: OpenedFile, into?: SlotId): Promise<boolean> {
     const existing = await this.findOpenRecordByHandle(opened.handle ?? null);
     if (!existing) return false;
-    existing.slot.showRecord(existing.record);
-    this.focusSlot(existing.slot);
-    showToast(`"${opened.name}" is already open.`);
+    await this.resolveDuplicate(existing.record, opened.name, into);
+    return true;
+  }
+
+  /** The "already open" question for a document in this window, and its
+   *  answer: Go to it focuses the open copy's pane (bringing it to the
+   *  top of its stack); Open a second view opens one in `into`, or in a
+   *  pane the user picks. Cancel does nothing. */
+  private async resolveDuplicate(record: DocRecord, name: string, into?: SlotId): Promise<void> {
+    const choice = await askAlreadyOpen({
+      name,
+      secondViewUnavailable: collabCopresenceFor(record.host.uid) != null ? SECOND_VIEW_COLLAB_REASON : null,
+    });
+    // The open copy may have been closed while the question was up.
+    if (!choice || !record.owner.stack.includes(record)) return;
+    if (choice === 'second-view') {
+      await this.openViewOf(record, into);
+      return;
+    }
+    record.owner.showRecord(record);
+    this.focusSlot(record.owner);
+  }
+
+  /** Another window's "already open" choice for `path` (main routed it
+   *  here because this window has the file and brought the window
+   *  forward): 'focus' shows the document in its pane, 'second-view'
+   *  asks which pane for a new view. False when it isn't open here. */
+  async actOnOpenPath(path: string, action: 'focus' | 'second-view'): Promise<boolean> {
+    const existing = await this.findOpenRecordByHandle(path);
+    if (!existing) return false;
+    if (action === 'second-view') {
+      await this.openViewOf(existing.record);
+    } else {
+      existing.slot.showRecord(existing.record);
+      this.focusSlot(existing.slot);
+    }
+    return true;
+  }
+
+  /** The OS asked to open `path`, which this window has (main brought
+   *  the window forward): the "already open" question here. False when
+   *  the file isn't open here. */
+  async promptAlreadyOpenAtPath(path: string): Promise<boolean> {
+    const existing = await this.findOpenRecordByHandle(path);
+    if (!existing) return false;
+    await this.resolveDuplicate(existing.record, existing.record.host.displayName);
     return true;
   }
 
@@ -5416,6 +5460,8 @@ export function mountMultiPaneShell(): void {
     toggleReaderView: () => shell!.toggleFocusedReaderView(),
     toggleAutosave: () => shell!.toggleFocusedAutosave(),
     newView: () => shell!.openNewView(),
+    actOnOpenPath: (path, action) => shell!.actOnOpenPath(path, action),
+    promptAlreadyOpenAtPath: (path) => shell!.promptAlreadyOpenAtPath(path),
     focusedHasLinkedViews: () => shell!.focusedHasLinkedViews(),
     speechViewsFor: (uid) => shell!.speechViewsFor(uid),
     zoomFocusedBy: (delta) => shell!.zoomFocusedBy(delta),

@@ -651,7 +651,8 @@ async function openExternalFiles(paths: readonly string[]): Promise<void> {
     // double-clicks arrive here and must run the same check, or a file
     // already open in another window opens a second, conflicting copy
     // (whichever copy closes first then releases the shared claim).
-    if (focusExistingOwner(filePath)) continue;
+    // The owner asks "Go to it / Open a second view" itself.
+    if (promptExistingOwner(filePath)) continue;
     if (!fresh.includes(filePath)) fresh.push(filePath);
   }
   if (fresh.length === 0) return;
@@ -2914,23 +2915,40 @@ function canonicalOpenPath(p: string): string {
  *  get the SAME duplicate-open guard the in-app Open dialog does.
  *  `excludeWinId` lets a caller treat "already owned by me" as "free." */
 function focusExistingOwner(p: string, excludeWinId?: number): boolean {
+  const ownerWin = liveOwnerOf(p, excludeWinId);
+  if (!ownerWin) return false;
+  if (ownerWin.isMinimized()) ownerWin.restore();
+  ownerWin.focus();
+  return true;
+}
+
+/** The live window (other than `excludeWinId`) that owns `p`, or null.
+ *  A stale entry (owner window gone) is cleaned up on the way. */
+function liveOwnerOf(p: string, excludeWinId?: number): BrowserWindow | null {
   const norm = canonicalOpenPath(p);
   const ownerId = openPathOwners.get(norm);
-  if (ownerId === undefined || ownerId === excludeWinId) return false;
+  if (ownerId === undefined || ownerId === excludeWinId) return null;
   const ownerWin = BrowserWindow.fromId(ownerId);
   if (!ownerWin || ownerWin.isDestroyed()) {
     openPathOwners.delete(norm);
     windowOpenPaths.get(ownerId)?.delete(norm);
-    return false;
+    return null;
   }
   // A window with Compare documents up shows the tool, not the editor under
   // it, so focusing it would never reach the document. Treat the file as free:
   // it opens in an editor of its own, and takes over the path claim (the
   // compare window's later release is a no-op, since it no longer owns it).
-  if (takenOverWindows.has(ownerId)) return false;
-  if (ownerWin.isMinimized()) ownerWin.restore();
-  ownerWin.focus();
-  return true;
+  if (takenOverWindows.has(ownerId)) return null;
+  return ownerWin;
+}
+
+/** OS-open of a file another window already has: bring that window
+ *  forward and have it ask "Go to it / Open a second view". True when a
+ *  live owner took the file. */
+function promptExistingOwner(p: string): boolean {
+  const ownerWin = liveOwnerOf(p);
+  if (!ownerWin) return false;
+  return handOffToWindow(ownerWin, 'host:already-open-prompt', { path: p });
 }
 
 /** Broadcast the current speech state to every window's renderer.
@@ -3293,13 +3311,30 @@ ipcMain.handle('host:quick-cards-clear', async () => {
 // registration happens through `host:open-path-register` once
 // the doc has actually mounted (the centralized
 // `setCurrentDocHandle` helper in the renderer wires that up).
-ipcMain.handle('host:open-path-check', async (event, p: string) => {
+ipcMain.handle('host:open-path-check', async (event, p: string, opts?: { focus?: boolean }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || typeof p !== 'string' || !p) return { takenByOther: false };
+  // `focus: false` only asks: the caller shows "already open" choices
+  // first and acts through `host:act-on-path-owner`.
+  if (opts?.focus === false) return { takenByOther: liveOwnerOf(p, win.id) !== null };
   // Focus the owning window (and clean up a stale entry) via the same
   // helper the OS-open path uses; `win.id` is excluded so "already
   // owned by me" reads as free.
   return { takenByOther: focusExistingOwner(p, win.id) };
+});
+
+// The "already open" choice made in another window: bring the owner of
+// `p` forward and have it show the document ('focus') or open a second
+// view of it ('second-view') (its pane chooser in three-pane, a new window in
+// single-pane). False when no other live window owns `p` any more.
+ipcMain.handle('host:act-on-path-owner', async (event, p: string, action: 'focus' | 'second-view') => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || typeof p !== 'string' || !p) return { delivered: false };
+  const ownerWin = liveOwnerOf(p, win.id);
+  if (!ownerWin) return { delivered: false };
+  // Either way the owner comes forward and is told which document: 'focus'
+  // brings it to the top of its pane's stack, 'second-view' opens the view.
+  return { delivered: handOffToWindow(ownerWin, 'host:path-owner-act', { path: p, action }) };
 });
 
 // "Show in context" cross-window focus: if another window owns `p`,
