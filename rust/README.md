@@ -60,7 +60,7 @@ To build locally: `cargo install cargo-packager --locked`, then
   word movement, Enter/Shift+Enter, Backspace/Delete, Tab indent, undo/redo,
   copy/cut/paste (formatting kept between CardMirror tabs; F2 pastes plain
   text).
-- Verbatim keys: F3 condense, F4 Pocket, F5 Hat, F6 Block, F7 Tag,
+- Verbatim keys: F3 condense (below), F4 Pocket, F5 Hat, F6 Block, F7 Tag,
   Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight
   (color picker on the ribbon), F12 Clear (Shift+F12 also strips
   highlighting). Ctrl+B / Ctrl+I / Ctrl+U.
@@ -151,9 +151,40 @@ To build locally: `cargo install cargo-packager --locked`, then
   joining with an invite link doesn't. A view-only (`cmview1`) code joins
   read-only.
 
+- Smart paste: pasting from Word keeps the debate structure (tags, cites,
+  underline, emphasis, highlight) by Verbatim style names, or by look
+  (bold 26 / 22 / 16 pt underlined headings, bold 13 pt cites) when the
+  names are missing. Pasting from a web page, Google Docs or Word text with
+  no debate structure keeps bold, italic, underline, strikethrough,
+  super/subscript and links in plain paragraphs. F2 still pastes plain text.
+- Shrink: **Ctrl+8** (or **Shrink** on the ribbon) makes the unread text of
+  the card at the cursor (or the selection) smaller, one step a press:
+  8, 7, 6, 5, 4 pt, then back to normal. **Ctrl+Alt+8** is Smart Shrink
+  (5 pt for paragraphs with nothing underlined, 8 pt between the marked
+  words of the rest); **Ctrl+Shift+8** regrows it. Cite lines, underlined
+  and emphasized text are never shrunk, and omission notes such as
+  `[Table Omitted]` stay full size (turn that off in **Settings → Editing**).
+- Condense (F3): with **paragraph integrity** on (the **¶ Integrity**
+  button on the ribbon, or **Settings → Editing**), F3 only tidies spaces,
+  tabs and line breaks in the card's paragraphs and removes empty ones;
+  with it off, F3 merges the card's body paragraphs into one, marking each
+  old break with a small 6 pt pilcrow (or a space, in Settings). **Alt+F3**
+  merges with spaces, **Ctrl+Alt+F3** with pilcrows, **Ctrl+Alt+Shift+F3**
+  splits a paragraph back apart at its pilcrows, and **Shift+F3** cycles the
+  selection through lowercase, UPPERCASE and Title Case. **Condense w/
+  warning** merges the selected paragraphs between `[PARAGRAPH INTEGRITY
+  PAUSES]` and `[PARAGRAPH INTEGRITY RESUMES]` lines (bracket style in
+  Settings). Tags, cites and undertags are never merged.
+- Typing aids (all off by default; **Settings → Typing aids**): smart
+  quotes (with `'24` curled as an apostrophe), a custom dash (`---` or `--`
+  becomes an em or en dash, spaced or not, with an optional second rule),
+  your own autocorrect list, auto-capitalizing sentences in tags and
+  analytics, and turning typed URLs into links. Backspace right after one
+  of them fires puts back what you typed.
+
 ## Not ported yet
 
-Encrypted .docx, numbering indent options, linked copies / live views,
+Encrypted .docx, numbering indent options,
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a
@@ -162,7 +193,9 @@ recovery, the card cutter's refine / omissions / bulk tools and
 play-up / play-down flags, quick cards from a file (live re-read), pictures and
 decorations in the Reading view, other AI features and AI providers besides Anthropic, voice
 commands, the workspace's wide-scroll layout, dragging selected text between panes,
-several windows / move to window, keybinding editor, spell check, the
+several windows / move to window, keybinding editor, Shrink to N pt and
+your own Shrink protection rules, Condense's strict / demolish heading modes,
+the citation and color tools, spell check, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

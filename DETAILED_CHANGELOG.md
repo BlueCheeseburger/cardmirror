@@ -184,10 +184,55 @@ parity. `rust/README.md` lists what works and what doesn't.
   remote change), snapshot compaction, guest-pass minting (signed-in
   accounts), rejoin, history recovery, the leader repair pass and
   invariant heals beyond the card-head one.
+- **Smart paste.** `core::html_paste` ports `src/import/html-paste.ts`
+  and the dialect routing of `editor/paste-dialect.ts`. Word HTML is
+  classified the TS way: style names first (class tokens and
+  `mso-style-name`s resolved through the Verbatim vocabulary), then visuals
+  (bold 26 / 22 / 16 pt underlined headings; a paragraph whose first text is
+  bold 13 pt is a cite line). Word HTML with no debate structure, and any
+  other HTML, goes through the generic converter, which keeps only what
+  ProseMirror's default paste would (bold, italic, underline, strike,
+  super/subscript, links). Parsing uses `scraper` (html5ever). The editor
+  asks the system clipboard for HTML through `arboard` only when the
+  clipboard isn't one of CardMirror's own copies. Verified with unit tests
+  and an app test that reads `text/html` from the X clipboard (served by
+  `xclip`); not verified with real Word or browser clipboards on macOS or
+  Windows.
+- **Shrink / Smart Shrink / Regrow.** `core::shrink` ports `shrinkText`,
+  `smartShrinkText` and `regrowText`: scope (body paragraphs of the card at
+  the cursor or the selection, never a cite line), exemptions (underline,
+  direct underline, emphasis), the 8 → 7 → 6 → 5 → 4 → normal cycle keyed
+  off the smallest eligible size, and `BUILTIN_PROTECTED_REGEXES` (omission,
+  integrity, footnote, alt-text and translation notes in all six bracket
+  styles), forced back to normal size while protection is on. The user's own
+  protection rules (`compile_protections`) are in the library but have no
+  Settings UI yet. Not ported: Shrink to N pt with warning lines.
+- **Condense family and the pilcrow mark.** `core::condense` ports
+  `src/editor/condense.ts`: `cleanTextblockContent` for integrity mode
+  (invisibles dropped, tabs / odd spaces / breaks folded, runs collapsed,
+  empty body paragraphs removed), `condenseMerge` with heading mode
+  "respect" (only consecutive body paragraphs merge), merge with spaces or
+  6 pt pilcrows, Condense with warning (one card's selected body paragraphs
+  between `PARAGRAPH INTEGRITY PAUSES / RESUMES` lines in the chosen
+  brackets), Uncondense (split at pilcrows) and Toggle case
+  (lower → UPPER → Title → lower, mixed goes to lower). The pilcrow is a new
+  `Marks::pilcrow` flag so Uncondense finds only pilcrows Condense wrote,
+  not typed ¶ characters; it round-trips through `.cmir` as the TS mark and
+  through `.docx` as a 6 pt run. Not ported: the per-heading-mode options
+  besides "respect".
+- **Typing aids.** `core::autocorrect` ports `autocorrect.ts`,
+  `smart-quotes-plugin.ts`, `custom-dash-plugin.ts`,
+  `custom-autocorrect-plugin.ts`, `auto-capitalize-plugin.ts` and
+  `autolink.ts` as pure functions over the paragraph text before the
+  cursor; each returns a replacement and the text to restore. The editor
+  applies it and keeps one pending revert, so only the very next Backspace
+  undoes the aid (as in the TS plugins). Defaults match the TS settings:
+  everything off, `'24` curling on, `---` → em dash. The settings are the
+  Rust app's own; they aren't read from the desktop app's settings.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 33 core tests and 8 app tests (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 46 core tests and 11 app tests (also smart paste, shrink, condense and the typing aids) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
