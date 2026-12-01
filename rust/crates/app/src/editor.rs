@@ -16,6 +16,13 @@ use eframe::egui::{
 
 use crate::display::Display;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShrinkMode {
+    Cycle,
+    Smart,
+    Regrow,
+}
+
 /// What the last check found about a linked copy's source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZoneStatus {
@@ -1291,6 +1298,29 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         self.doc.detach_zone(id);
         self.zone_status.remove(&id);
+    }
+
+    /// Shrink (cycle), Smart Shrink or Regrow on the card / selection.
+    /// Returns a message when nothing could be done.
+    pub fn shrink(&mut self, mode: ShrinkMode, normal_pt: f32, protect: bool) -> Option<&'static str> {
+        if self.locked() {
+            return None;
+        }
+        let pats = protect.then(|| cardmirror_core::shrink::compile_protections(&[]));
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let mut probe = self.doc.clone();
+        let ok = match mode {
+            ShrinkMode::Cycle => probe.shrink(a, b, normal_pt, pats.as_deref(), false),
+            ShrinkMode::Regrow => probe.shrink(a, b, normal_pt, pats.as_deref(), true),
+            ShrinkMode::Smart => probe.smart_shrink(a, b, normal_pt, pats.as_deref()),
+        };
+        if !ok {
+            let p = &self.doc.paras[self.sel.head.para];
+            return Some(if p.kind == Kind::Normal && p.has_cite() { "This paragraph is a cite line — shrink works on body text" } else { "Nothing to shrink here" });
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras = probe.paras;
+        None
     }
 
     // ---------- card numbering ----------

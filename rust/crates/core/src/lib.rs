@@ -8,6 +8,7 @@ pub mod edit;
 pub mod html_paste;
 pub mod model;
 pub mod native;
+pub mod shrink;
 pub mod zones;
 
 pub use docx_export::{export_docx, ExportOptions};

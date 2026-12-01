@@ -15,6 +15,7 @@ base64 = "0.22"
 loro = "1.19"
 scraper = "0.20"
 ego-tree = "0.6"
+regex = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

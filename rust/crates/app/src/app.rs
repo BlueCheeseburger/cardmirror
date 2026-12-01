@@ -73,6 +73,8 @@ pub struct Settings {
     pub hide_comments: bool,
     /// Autosave starts on for newly opened documents.
     pub autosave_default: bool,
+    /// Shrink leaves omission notes and integrity markers full size.
+    pub shrink_unprotected: bool,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
     /// Collaboration relay (Settings → Collaboration).
@@ -1563,6 +1565,19 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::M))) {
             self.new_comment(ctx);
         }
+        for (mods, mode) in [
+            (Modifiers::COMMAND, crate::editor::ShrinkMode::Cycle),
+            (Modifiers::COMMAND | Modifiers::ALT, crate::editor::ShrinkMode::Smart),
+            (Modifiers::COMMAND | Modifiers::SHIFT, crate::editor::ShrinkMode::Regrow),
+        ] {
+            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, Key::Num8))) {
+                let normal = self.settings.display.body_pt;
+                let protect = !self.settings.shrink_unprotected;
+                if let Some(msg) = self.tabs[self.active].editor.shrink(mode, normal, protect) {
+                    self.say(msg, ctx);
+                }
+            }
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::D))) {
             self.tabs[self.active].editor.toggle_reading_marker();
         }
@@ -1739,6 +1754,16 @@ impl App {
             if b(ui, "Condense", "F3: join paragraphs") {
                 e.condense();
             }
+            let normal = self.settings.display.body_pt;
+            let protect = !self.settings.shrink_unprotected;
+            let mut shrink_msg = None;
+            if b(ui, "Shrink", "Ctrl+8: cycle unread text smaller (Ctrl+Alt+8 Smart Shrink, Ctrl+Shift+8 Regrow)") {
+                shrink_msg = e.shrink(crate::editor::ShrinkMode::Cycle, normal, protect);
+            }
+            if let Some(m) = shrink_msg {
+                self.say(m, ctx);
+            }
+            let e = &mut self.tabs[self.active].editor;
             ui.separator();
             if b(ui, "Undo", "Ctrl+Z") {
                 e.undo();
@@ -2121,6 +2146,10 @@ impl App {
             ui.separator();
             ui.heading("Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
+            let mut protect = !self.settings.shrink_unprotected;
+            if ui.checkbox(&mut protect, "Shrink leaves omission notes ([Table Omitted] …) full size").changed() {
+                self.settings.shrink_unprotected = !protect;
+            }
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
             ui.heading("Collaboration");
