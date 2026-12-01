@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 47 core-lib + 20 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 54 core-lib + 25 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -108,54 +108,27 @@ temporary tsx scripts, and in the GUI. Leftovers: timer beeps and keyboard
 transport, the Save As dialog's preset choices (group 3), printing without
 the browser.
 
-## Current work: group 3 — files (just started, nothing written yet)
+## Current work: group 3 — files
 
-**State at handoff:** everything is committed and pushed
-(`0eceeb8`, Print); Rust CI was green for it. No uncommitted work.
+**Stylepox cleaning: done.** `core/src/style_clean/` (`xml.rs` editable
+XML tree over a roxmltree parse, `ooxml.rs` the python-docx shim, `mod.rs`
+the pipeline) and `app/src/clean.rs` (File → Clean .docx files…). Checked
+against the TS `cleanDocumentBytes` on 1,800 generated .docx files: every
+output part is the same XML tree. To re-run that check: a tsx script that
+builds random docs with `Docx.empty()` + custom document/styles XML and
+runs `cleanDocumentBytes` (jsdom `DOMParser` / `XMLSerializer` on
+globalThis), writing `in-N.docx`, `ts-N.docx` and a `manifest.json` of
+protected names; then `cargo run -p cardmirror-core --example
+style_clean_files -- <dir>` writes `rs-N.docx`; compare the parts with
+Python's ElementTree (tag, sorted attrs, text, tail, children).
 
-**Stylepox cleaning (first item).** Findings from reading the TS, so you
-don't have to re-derive them:
-- UI: `src/editor/clean-ui.ts` (815 lines; the Home screen's **Clean**:
-  file or folder, recursive, destination or beside the original,
-  `cleaned_` prefix toggle, overwrite-in-place needs typing
-  "I accept the risk", progress bar, **Protected styles** gear: names,
-  case-insensitive, or picked from an uploaded template's styles).
-  MANUAL.md §16 "Cleaning .docx styles ("stylepox")" describes it.
-- Engine: `src/ooxml/style-clean/` (1,437 lines): `style-cleaner.ts`
-  (`cleanDocumentBytes`: normalizeRequiredStyleNames → inject canonical
-  styles if Style13ptBold / StyleUnderline / Emphasis are missing →
-  `remapLegacyStyles` (legacy-remap.ts; mixedMode = required styles were
-  present) → protected closure (basedOn + link) → normalizeStyleDefinitions
-  → attemptTextConversion: heading detection by outline level + bold/size,
-  Analytic by style name, removal of unmapped character styles, the
-  run-level pass (Title → Underline, borders → Emphasis, cite rules after a
-  heading, bold+underline → Emphasis if the section has underline, etc.),
-  sweeps (highlighted plain → Underline, ≤7pt size cleared on styled runs),
-  clear font names and paragraph spacing/ind/jc, unwrap hyperlinks →
-  processDocumentStyles (keep only `COMBINED_STYLE_MAP` + protected) →
-  `fixDanglingStyleRefs`), `ooxml-doc.ts` (a python-docx-like shim over the
-  XML DOM: Paragraph / Run / styles with realBold / realUnderline /
-  clearFormatting modes 'always' | 'conditional' | 'skip'),
-  `template-styles.ts` (`COMBINED_STYLE_MAP`), `style-fixup.ts`.
-- It edits raw OOXML and writes it back, so the Rust port needs a mutable
-  XML tree. roxmltree (in use) is read-only; add a writable one
-  (`xmltree` or quick-xml events) in core, e.g. `core/src/style_clean/`.
-  Port it as a faithful line-by-line translation of those files, then
-  differential-test: run TS `cleanDocumentBytes` and the Rust port on the
-  same .docx files (make fixtures with Word-ish junk styles, legacy
-  `Tags`/`Cards`/`Cites`/`Block Headings`, `!!` names, direct bold /
-  underline / highlight) and compare the resulting document.xml paragraphs
-  (style ids + text) and styles.xml style ids.
-- App side: Rust has no Home screen; put **Clean .docx files…** in the File
-  menu with the same options window.
-
-Then the rest of group 3, in order: compare/merge (MANUAL §16 "Comparing
-two documents"), version history (§16), damaged / encrypted .docx (§16
-"Damaged files", "Password-protected Word files"), the Save As dialog
-redesign (§16 "Save As": the As-Is / Send / Read / Marked / Starred /
-Custom choices — the transforms already exist in `core/src/export.rs`,
-saved-folders list, format), disk-change detection (§16 "Saving"), Search
-Everything (§5).
+Next, in order: compare/merge (MANUAL §16 "Comparing two documents"),
+version history (§16), damaged / encrypted .docx (§16 "Damaged files",
+"Password-protected Word files"; `src/ooxml/decrypt-docx.ts`, `aes.ts`,
+`sha512.ts`), the Save As dialog redesign (§16 "Save As": the As-Is / Send
+/ Read / Marked / Starred / Custom choices — the transforms already exist
+in `core/src/export.rs`, saved-folders list, format), disk-change
+detection (§16 "Saving"), Search Everything (§5).
 
 ## After group 1 (agreed order)
 

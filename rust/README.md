@@ -267,6 +267,17 @@ To build locally: `cargo install cargo-packager --locked`, then
   what follows. In read mode it prints what read mode shows. It opens as a
   page in your browser, which shows your computer's print dialog (printer,
   Save as PDF, pages).
+- **File → Clean .docx files…** (the desktop app's Home-screen **Clean**,
+  "stylepox" cleaning): pick one .docx or a folder (every .docx under it,
+  skipping Word lock files). The formatting is converted to the Verbatim
+  styles (bold cite lines to Cite, underline to Underline, bold underline
+  and boxed text to Emphasis, headings by outline level and size, legacy
+  Tags / Cards / Cites / Block Headings styles remapped), junk styles are
+  removed and hyperlinks unwrapped. It writes `cleaned_` copies next to the
+  originals or into a folder you choose; with the prefix off and no other
+  folder it overwrites the originals, only after you type "I accept the
+  risk". **Protected styles** (names, case-insensitive, typed or picked from
+  a template .docx) are never removed or reassigned.
 - Copies to share (**File → Save a copy**): **Save Send Doc** (Ctrl+Alt+S:
   no comments, analytics or undertags), **Save Read Doc** (what read mode
   shows: headings, cites, highlighted text), **Save Marked Cards**

@@ -118,6 +118,8 @@ pub struct Settings {
     pub presets: PresetSettings,
     /// Show the dropzone pill (off by default, as in the desktop app).
     pub show_dropzone: bool,
+    /// Clean's protected styles (`cleanProtectedStyles`).
+    pub clean_protected_styles: Vec<String>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -190,6 +192,7 @@ pub struct App {
     /// The last send to the speech doc: (its tab, its change count after).
     sent_undo: Option<(u64, u64)>,
     dropzone: crate::dropzone::Dropzone,
+    clean: crate::clean::CleanUi,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -374,6 +377,7 @@ impl App {
             last_copy_folder: None,
             sent_undo: None,
             dropzone: Default::default(),
+            clean: Default::default(),
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1861,6 +1865,10 @@ impl App {
                         }
                     }
                 });
+                if ui.button("Clean .docx files…").on_hover_text("Clean a .docx's styles to the Verbatim standard").clicked() {
+                    ui.close();
+                    self.clean.open = true;
+                }
                 if ui.button("Print…  (Ctrl+Alt+P)").clicked() {
                     ui.close();
                     self.print_doc(ctx);
@@ -3435,6 +3443,7 @@ impl App {
         self.card_cutter(ctx);
         self.zone_windows(ctx);
         self.collab_windows(ctx);
+        self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.close_dialog(ctx);
     }
 

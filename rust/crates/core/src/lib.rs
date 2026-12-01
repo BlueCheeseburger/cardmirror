@@ -17,6 +17,7 @@ pub mod native;
 pub mod readtime;
 pub mod shrink;
 pub mod spell;
+pub mod style_clean;
 pub mod timer;
 pub mod zones;
 

@@ -423,10 +423,42 @@ parity. `rust/README.md` lists what works and what doesn't.
   rule fixed). Rejected: a PDF writer crate (larger, and the desktop app's
   behavior is "the system print dialog", which the browser provides).
   Not ported: printing without leaving the app.
+- **Stylepox cleaning (File → Clean .docx files…).** A line-by-line port
+  of `src/ooxml/style-clean/` into `core/src/style_clean/`: `ooxml.rs` is
+  the python-docx shim (`ooxml-doc.ts`: direct tri-state bold / underline,
+  BabelFish UI names, default paragraph and character styles, the
+  get-or-add rPr side effect of the "real bold" checks), `mod.rs` the
+  pipeline (`style-cleaner.ts`, `legacy-remap.ts`, `style-fixup.ts`,
+  `COMBINED_STYLE_MAP`). It edits raw OOXML, and roxmltree is read-only, so
+  `xml.rs` is a small owned tree built from a roxmltree parse that keeps the
+  source's raw text, prefixes, comments and prolog and writes them back;
+  untouched zip entries are copied raw. The legacy vocabulary is the
+  importer's (`legacy_role` made crate-visible) rather than a second copy.
+  Kept on purpose, as in the TS: the number-sequence branch of the
+  entirely-bold rule clears every run with no cite style. The UI is a File
+  menu window since the Rust app has no Home screen: file or folder
+  (`list-files-recursive`'s skips: `~$`, `._`, `__MACOSX`), destination,
+  the `cleaned_` toggle, the typed "I accept the risk" gate for in-place
+  overwrites (case- and spacing-insensitive), progress by runs, and the
+  Protected styles editor with Add from template; the list is saved in
+  settings. Work runs on a thread. **Checked** against the TS
+  `cleanDocumentBytes` on 1,800 generated .docx files (two seeds: Verbatim
+  styles under their own and `!!` names, aliases, legacy styles, junk
+  paragraph / character styles, Title / border / bold character styles,
+  Analytic names, protected styles with basedOn / link chains, direct
+  bold / underline / size / highlight / border / fonts / spacing, nested
+  hyperlinks, tables): every output part is the same XML tree as the TS
+  output. The first run found one difference (an outline-0 to 2 paragraph
+  that fails the size test still falls through to the Analytic name check
+  in the TS), fixed. In the GUI: the window, the protected-styles editor.
+  **Not verified:** a run through the native file pickers in the GUI (the
+  worker is covered by a test that cleans a folder), files made by Word
+  itself (none in the repo), and the web edition's single-file flow (not
+  applicable).
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 78 core tests and 20 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 85 core tests and 25 app tests (also stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

@@ -103,7 +103,7 @@ impl LegacyPlan {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum LegacyRole {
+pub(crate) enum LegacyRole {
     Tag,
     Heading,
     Cite,
@@ -113,7 +113,7 @@ enum LegacyRole {
 }
 
 /// `legacyRole` in `src/ooxml/legacy-styles.ts`: by UI name, then styleId.
-fn legacy_role(name: Option<&str>, id: Option<&str>) -> Option<LegacyRole> {
+pub(crate) fn legacy_role(name: Option<&str>, id: Option<&str>) -> Option<LegacyRole> {
     use LegacyRole::*;
     if let Some(n) = name {
         let r = match n.to_lowercase().as_str() {
@@ -143,7 +143,7 @@ fn legacy_role(name: Option<&str>, id: Option<&str>) -> Option<LegacyRole> {
     }
 }
 
-fn is_unambiguous_legacy(name: Option<&str>, id: Option<&str>) -> bool {
+pub(crate) fn is_unambiguous_legacy(name: Option<&str>, id: Option<&str>) -> bool {
     legacy_role(name, id).is_some()
         && !name.is_some_and(|n| matches!(n.to_lowercase().as_str(), "heading 1" | "heading 2" | "heading 3" | "heading 4"))
 }
