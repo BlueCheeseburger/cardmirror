@@ -70,6 +70,8 @@ pub struct Settings {
     pub hide_comments: bool,
     /// Autosave starts on for newly opened documents.
     pub autosave_default: bool,
+    /// Three-pane workspace (`multiDocWorkspace`).
+    pub workspace: bool,
     /// Card cutter (off by default, like the TS app).
     pub card_cutter_enabled: bool,
     pub card_cutter_engine_path: String,
@@ -115,8 +117,19 @@ pub struct App {
     cut_running: Option<(u64, u64, crate::cutter::Focused, String)>,
     /// Linked-copy heading picker.
     zone_pick: Option<ZonePick>,
+    /// Workspace: which of the three slots each tab (by uid) lives in, the
+    /// document showing in each slot, and the focused slot.
+    slot_of: std::collections::HashMap<u64, usize>,
+    slot_active: [Option<u64>; 3],
+    focused_slot: usize,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
+}
+
+enum OutlineAct {
+    Jump(usize, usize),
+    /// Same tab: move; another tab: copy.
+    Move { src_tab: usize, from: usize, dst_tab: usize, to: usize },
 }
 
 struct ZonePick {
@@ -194,6 +207,9 @@ impl App {
             cut_rx,
             cut_running: None,
             zone_pick: None,
+            slot_of: Default::default(),
+            slot_active: [None; 3],
+            focused_slot: 0,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -1023,6 +1039,154 @@ impl App {
         }
     }
 
+    // ---------- multi-pane workspace (src/editor/multi-pane-shell.ts) ----------
+
+    /// Keep slot bookkeeping consistent: every tab has a slot (new ones go to
+    /// the focused slot), each slot shows one of its own documents, and the
+    /// active tab is the focused slot's document.
+    fn sync_slots(&mut self) {
+        let live: Vec<u64> = self.tabs.iter().map(|t| t.uid).collect();
+        self.slot_of.retain(|u, _| live.contains(u));
+        let active_uid = self.tabs[self.active].uid;
+        for t in &self.tabs {
+            self.slot_of.entry(t.uid).or_insert(self.focused_slot);
+        }
+        // Whatever became active (opened, recovered, picked) shows in its slot.
+        let s = self.slot_of[&active_uid];
+        self.slot_active[s] = Some(active_uid);
+        self.focused_slot = s;
+        for slot in 0..3 {
+            let ok = self.slot_active[slot].is_some_and(|u| self.slot_of.get(&u) == Some(&slot));
+            if !ok {
+                self.slot_active[slot] = self.tabs.iter().rev().find(|t| self.slot_of.get(&t.uid) == Some(&slot)).map(|t| t.uid);
+            }
+        }
+    }
+
+    fn tab_index(&self, uid: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.uid == uid)
+    }
+
+    fn focus_uid(&mut self, uid: u64) {
+        if let Some(i) = self.tab_index(uid) {
+            self.active = i;
+            let s = self.slot_of.get(&uid).copied().unwrap_or(self.focused_slot);
+            self.focused_slot = s;
+            self.slot_active[s] = Some(uid);
+        }
+    }
+
+    /// Slots that hold at least one document, in order.
+    fn active_slots(&self) -> Vec<usize> {
+        (0..3).filter(|s| self.slot_active[*s].is_some()).collect()
+    }
+
+    fn workspace_panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let slots = self.active_slots();
+        let n = slots.len().max(1);
+        let display = self.settings.display.clone();
+        let total_w = ui.available_width();
+        let h = ui.available_height();
+        let gap = 6.0;
+        let pane_w = (total_w - gap * (n as f32 - 1.0)) / n as f32;
+        let top = ui.min_rect().top();
+        let left = ui.min_rect().left();
+        let mut focus: Option<u64> = None;
+        let mut move_to: Option<(u64, usize)> = None;
+        let mut close: Option<u64> = None;
+        let mut open_in: Option<usize> = None;
+        for (k, &slot) in slots.iter().enumerate() {
+            let rect = egui::Rect::from_min_size(egui::pos2(left + k as f32 * (pane_w + gap), top), egui::vec2(pane_w, h));
+            let focused = slot == self.focused_slot;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", slot)));
+            let stroke = if focused { egui::Stroke::new(2.0_f32, child.visuals().selection.bg_fill) } else { egui::Stroke::new(1.0_f32, child.visuals().widgets.noninteractive.bg_stroke.color) };
+            child.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+            // Title chips: the slot's stack of documents.
+            let stack: Vec<u64> = self.tabs.iter().filter(|t| self.slot_of.get(&t.uid) == Some(&slot)).map(|t| t.uid).collect();
+            child.horizontal_wrapped(|ui| {
+                ui.add_space(4.0);
+                for uid in &stack {
+                    let Some(i) = self.tab_index(*uid) else { continue };
+                    let on = self.slot_active[slot] == Some(*uid);
+                    let r = ui.selectable_label(on, self.tabs[i].label());
+                    if r.clicked() {
+                        focus = Some(*uid);
+                    }
+                    r.context_menu(|ui| {
+                        for (s2, name) in [(0usize, "pane 1"), (1, "pane 2"), (2, "pane 3")] {
+                            if s2 != slot && ui.button(format!("Move to {name}")).clicked() {
+                                move_to = Some((*uid, s2));
+                                ui.close();
+                            }
+                        }
+                        if ui.button("Close").clicked() {
+                            close = Some(*uid);
+                            ui.close();
+                        }
+                    });
+                }
+                if let Some(uid) = self.slot_active[slot] {
+                    if slot > 0 && ui.small_button("<").on_hover_text("Move this document to the pane on the left").clicked() {
+                        move_to = Some((uid, slot - 1));
+                    }
+                    if slot < 2 && ui.small_button(">").on_hover_text("Move this document to the pane on the right").clicked() {
+                        move_to = Some((uid, slot + 1));
+                    }
+                }
+            });
+            // Editor, then a footer with the word count and an Open button.
+            let footer_h = 22.0;
+            let avail = child.available_rect_before_wrap();
+            let ed_rect = egui::Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - footer_h));
+            if let Some(i) = self.slot_active[slot].and_then(|u| self.tab_index(u)) {
+                let page = display.palette().page;
+                child.painter().rect_filled(ed_rect, 0.0, page);
+                let mut ed_ui = child.new_child(egui::UiBuilder::new().max_rect(ed_rect).id_salt(("pane-ed", slot)));
+                ed_ui.set_clip_rect(ed_rect);
+                let tab = &mut self.tabs[i];
+                tab.editor.show_comments = !self.settings.hide_comments;
+                tab.editor.ui(&mut ed_ui, &display, &mut self.clipboard);
+                if ed_ui.memory(|m| m.has_focus(tab.editor.id)) && !focused {
+                    focus = Some(tab.uid);
+                }
+                let (w, r) = tab.editor.counts();
+                let fr = egui::Rect::from_min_max(egui::pos2(avail.min.x, avail.max.y - footer_h), avail.max);
+                let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(fr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                f_ui.add_space(6.0);
+                f_ui.label(RichText::new(format!("{w} words · {r} highlighted")).small().weak());
+                f_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Open…").on_hover_text("Open a file in this pane").clicked() {
+                        open_in = Some(slot);
+                    }
+                });
+            }
+        }
+        if let Some(uid) = focus {
+            self.focus_uid(uid);
+        }
+        if let Some((uid, to)) = move_to {
+            self.slot_of.insert(uid, to);
+            self.slot_active[to] = Some(uid);
+            self.focus_uid(uid);
+            self.sync_slots();
+        }
+        if let Some(uid) = close {
+            if let Some(i) = self.tab_index(uid) {
+                self.request_close_tab(i);
+            }
+        }
+        if let Some(slot) = open_in {
+            self.focused_slot = slot;
+            let before = self.tabs.len();
+            self.open_dialog();
+            // New tabs land in the pane whose Open was used.
+            for t in &self.tabs[before..] {
+                self.slot_of.insert(t.uid, slot);
+            }
+            let _ = ctx;
+        }
+    }
+
     fn author(&self) -> (String, String) {
         let name = if self.settings.user_name.trim().is_empty() { "CardMirror user".to_string() } else { self.settings.user_name.trim().to_string() };
         let initials = if self.settings.user_initials.trim().is_empty() {
@@ -1457,6 +1621,9 @@ impl App {
             if ui.selectable_label(read, "Read mode").on_hover_text("Ctrl+Shift+R: lock editing and dim text that isn't highlighted").clicked() {
                 e.read_mode = !read;
             }
+            if ui.selectable_label(self.settings.workspace, "Panes").on_hover_text("Three-pane workspace: up to three documents side by side").clicked() {
+                self.settings.workspace = !self.settings.workspace;
+            }
             if ui.selectable_label(self.settings.show_outline, "Outline").clicked() {
                 self.settings.show_outline = !self.settings.show_outline;
             }
@@ -1526,14 +1693,62 @@ impl App {
             });
         });
         ui.separator();
-        let ed = &mut self.tabs[self.active].editor;
+        // One section per pane in the workspace; drag between sections copies.
+        let sections: Vec<usize> = if self.settings.workspace {
+            self.active_slots().iter().filter_map(|s| self.slot_active[*s].and_then(|u| self.tab_index(u))).collect()
+        } else {
+            vec![self.active]
+        };
+        let n = sections.len().max(1);
+        let each_h = (ui.available_height() / n as f32).max(80.0);
+        let mut act: Option<OutlineAct> = None;
+        for &ti in &sections {
+            if n > 1 {
+                let focused = ti == self.active;
+                let t = RichText::new(self.tabs[ti].label()).small().strong();
+                if ui.selectable_label(focused, t).clicked() {
+                    let uid = self.tabs[ti].uid;
+                    self.focus_uid(uid);
+                }
+            }
+            let h = if n > 1 { each_h - 26.0 } else { ui.available_height() };
+            ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
+                if let Some(a) = self.outline_section(ui, ti, max) {
+                    act = Some(a);
+                }
+            });
+            if n > 1 {
+                ui.separator();
+            }
+        }
+        match act {
+            Some(OutlineAct::Jump(ti, p)) => {
+                let uid = self.tabs[ti].uid;
+                self.focus_uid(uid);
+                self.tabs[ti].editor.jump_to(p);
+            }
+            Some(OutlineAct::Move { src_tab, from, dst_tab, to }) if src_tab == dst_tab => {
+                self.tabs[src_tab].editor.move_section(from, to);
+            }
+            Some(OutlineAct::Move { src_tab, from, dst_tab, to }) => {
+                let doc = &self.tabs[src_tab].editor.doc;
+                let r = doc.section_range(from);
+                let paras = doc.paras[r].to_vec();
+                self.tabs[dst_tab].editor.insert_blocks_before(to, &paras);
+            }
+            None => {}
+        }
+    }
+
+    /// One document's outline (virtualized rows).
+    fn outline_section(&mut self, ui: &mut egui::Ui, ti: usize, max: u8) -> Option<OutlineAct> {
+        let ed = &self.tabs[ti].editor;
         let items: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
         let current = ed.current_heading();
-        let mut jump = None;
-        let mut moved: Option<(usize, usize)> = None;
+        let mut act = None;
         let row_h = 21.0;
         // Only the visible rows are built, so a 5,000-card file costs nothing extra.
-        egui::ScrollArea::vertical().id_salt("outline").auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
+        egui::ScrollArea::vertical().id_salt(("outline", self.tabs[ti].uid)).auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
             let (_, area) = ui.allocate_space(egui::vec2(w, row_h * items.len() as f32));
             let first = (vp.min.y / row_h).floor().max(0.0) as usize;
@@ -1562,24 +1777,19 @@ impl App {
                         ui.add(egui::Button::selectable(current == Some(it.para), text).truncate().sense(egui::Sense::click_and_drag()))
                     })
                     .inner
-                    .on_hover_text("Click to jump; drag onto another heading to move this section before it");
+                    .on_hover_text("Click to jump; drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
                 if r.clicked() {
-                    jump = Some(it.para);
+                    act = Some(OutlineAct::Jump(ti, it.para));
                 }
                 if r.dragged() {
-                    r.dnd_set_drag_payload(it.para);
+                    r.dnd_set_drag_payload((ti, it.para));
                 }
-                if let Some(src) = r.dnd_release_payload::<usize>() {
-                    moved = Some((*src, it.para));
+                if let Some(src) = r.dnd_release_payload::<(usize, usize)>() {
+                    act = Some(OutlineAct::Move { src_tab: src.0, from: src.1, dst_tab: ti, to: it.para });
                 }
             }
         });
-        if let Some(p) = jump {
-            ed.jump_to(p);
-        }
-        if let Some((from, to)) = moved {
-            ed.move_section(from, to);
-        }
+        act
     }
 
     fn find_bar(&mut self, ui: &mut egui::Ui) {
@@ -1874,6 +2084,9 @@ impl App {
         }
 
         self.shortcuts(ctx);
+        if self.settings.workspace {
+            self.sync_slots();
+        }
         self.background_saves(ctx);
         self.recovery_dialog(ctx);
         let title = format!("{} — CardMirror", self.tabs[self.active].label());
@@ -1883,7 +2096,9 @@ impl App {
             ui.add_space(2.0);
             self.ribbon(ui, ctx);
             ui.add_space(2.0);
-            self.tab_bar(ui);
+            if !self.settings.workspace {
+                self.tab_bar(ui);
+            }
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
         if self.find_open {
@@ -1898,11 +2113,15 @@ impl App {
             egui::SidePanel::left("outline").default_width(260.0).resizable(true).show(ctx, |ui| self.outline(ui));
         }
         let page = self.settings.display.palette().page;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
-            let display = self.settings.display.clone();
-            let tab = &mut self.tabs[self.active];
-            tab.editor.ui(ui, &display, &mut self.clipboard);
-        });
+        if self.settings.workspace {
+            egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx));
+        } else {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
+                let display = self.settings.display.clone();
+                let tab = &mut self.tabs[self.active];
+                tab.editor.ui(ui, &display, &mut self.clipboard);
+            });
+        }
         if self.show_settings {
             self.settings_window(ctx);
         }

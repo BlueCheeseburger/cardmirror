@@ -147,6 +147,15 @@ parity. `rust/README.md` lists what works and what doesn't.
   Not ported: `self_ref` live views stay editable and aren't kept in sync,
   library-root (`source_ref_base: root`) resolution, re-pick, and the
   automatic background divergence sweep (it runs on open and on request).
+- **Multi-pane workspace.** Three slots, each a stack of documents, laid out
+  1 / 50-50 / thirds by how many hold a document (`multi-pane-shell.ts`).
+  Every tab belongs to a slot; focus follows the pane whose editor has
+  keyboard focus, and the existing ribbon / status / save / comments code
+  keeps working because it already targets the active tab. Outline
+  sections per pane; a drop on another pane's section copies the section
+  (cross-pane drag = copy), within one pane it moves. Not ported: the
+  wide-scroll three-pane layout, dragging editor text between panes,
+  multiple windows and move-to-window, per-pane disk-change badges.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 

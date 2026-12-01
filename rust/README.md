@@ -132,6 +132,14 @@ To build locally: `cargo install cargo-packager --locked`, then
   including its edit and change hashes, so each app reads the other's copies
   correctly. In .docx they're saved as plain content.
 
+- Three-pane workspace (**Panes** on the ribbon): up to three documents
+  side by side, each pane holding a stack of documents with title chips to
+  switch between them, a footer with its word count and an **Open…** button.
+  The pane you click is the one the ribbon, status bar and Save act on.
+  **<** / **>** (or right-click a chip) move a document between panes. The
+  outline shows one section per pane; dragging a heading onto another pane's
+  outline copies that section there.
+
 ## Not ported yet
 
 Encrypted .docx, numbering indent options, linked copies / live views,
@@ -139,7 +147,8 @@ live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration, the card cutter's refine / omissions / bulk tools and
 play-up / play-down flags, quick cards from a file (live re-read), pictures and
 decorations in the Reading view, other AI features and AI providers besides Anthropic, voice
-commands, the multi-pane workspace, keybinding editor, spell check, the
+commands, the workspace's wide-scroll layout, dragging selected text between panes,
+several windows / move to window, keybinding editor, spell check, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

@@ -1194,6 +1194,25 @@ impl Editor {
         crate::cutter::apply_spans(&mut self.doc, f, spans, layers, color)
     }
 
+    /// Insert whole paragraphs before paragraph `before` (a section dragged
+    /// in from another pane's outline: cross-pane drag copies).
+    pub fn insert_blocks_before(&mut self, before: usize, paras: &[Para]) {
+        if self.locked() || paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let mut items = paras.to_vec();
+        items.iter_mut().for_each(|p| p.zone = None);
+        let at = Pos::new(before.min(self.doc.paras.len() - 1), 0);
+        let end = if before >= self.doc.paras.len() {
+            self.doc.insert_blocks(self.doc.end(), &items)
+        } else {
+            self.doc.insert_blocks(at, &items)
+        };
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
     // ---------- linked copies ----------
 
     pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_abs: &str, source_name: &str) -> Result<(), String> {
