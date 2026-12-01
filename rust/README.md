@@ -317,6 +317,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   folder it overwrites the originals, only after you type "I accept the
   risk". **Protected styles** (names, case-insensitive, typed or picked from
   a template .docx) are never removed or reassigned.
+- **Save As** (Ctrl+Shift+S, and the first Save of a new document) is a
+  set of choices; nothing is written until **Save As** or Enter. **Name**
+  (characters a file system can't take, like `/`, become a hyphen), what
+  to **Save**: **As-Is**, **Send Doc**, **Read Doc**, **Marked Doc** (with
+  how many cards are marked), **Starred Doc** (how many are starred) or
+  **Custom Save** (comments, analytics, undertags, freeze or remove card
+  numbers), picked with 1–6 or Alt+1–6 while typing the name; **Save in a
+  previously saved location** (the folders you've saved into, five recent
+  plus any you pin with ☆; a taken name saves as "name (1)"); and
+  **Format**. As-Is (or Custom with everything) saves the document under the
+  new name and the document moves to that file, with an id of its own;
+  anything less writes a copy and leaves the document as it was. The
+  notice says where it went, with **Show in folder**.
 - Copies to share (**File → Save a copy**): **Save Send Doc** (Ctrl+Alt+S:
   no comments, analytics or undertags), **Save Read Doc** (what read mode
   shows: headings, cites, highlighted text), **Save Marked Cards**
@@ -356,8 +369,7 @@ other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
 check in the Reading view, the timer's beeps, keyboard commands for the
-timer, printing straight to the print dialog without the browser, the Save As dialog's preset choices and Custom Save (the copies are
-File menu commands for now), the unread-red-after-marker bake, the dropzone and
+timer, printing straight to the print dialog without the browser, Custom Save's private notes and AI comments boxes (this app has neither layer yet), the unread-red-after-marker bake, the dropzone and
 printing, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

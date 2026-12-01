@@ -522,6 +522,35 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **Save As dialog.** `app/src/save_as.rs` ports `save-as-ui.ts` and
+  `save-locations-store.ts`: Name (`sanitizeFilename`, including the DOS
+  device names), the six modes with their descriptions and counts, Custom
+  Save's boxes (freeze and remove exclusive), the remembered folders (five
+  unpinned, pinned ones kept and on top, open/closed remembered, all in
+  settings instead of localStorage), Format (switching swaps the
+  extension), keys 1–6 / Alt+1–6. `isFullSave` decides between the
+  document saved under a new name (it adopts the file and gets a fresh id,
+  as `forkDocId`) and a copy (written without an id; the document's file,
+  dirty state and id unchanged), with the preset prefixes and the Settings
+  → Files card-number choices the silent copies use; Marked and Starred
+  copies drop comments as the TS dialog's options do (`send_doc` with only
+  comments off, since the Rust `marked_doc` / `starred_doc` keep them). A
+  folder save of a taken name writes "name (1)" (`numberIfExists`), unless
+  it is the document's own file. Ctrl+Shift+S, File → Save As… and the
+  first Save of an untitled document open it; the close-confirmation's
+  Save keeps the plain file dialog, since that flow needs an answer at
+  once. Not ported: the private notes and AI comments boxes (no such
+  layers here), the unread-red bake for preset copies. **Found in the GUI
+  and fixed:** Alt+digit also typed the digit into the name (the text
+  arrived a frame after the key, by when the frame's Alt state was already
+  released); modifiers are now read from each key event and the matching
+  character is dropped even a frame later. Checked in the GUI: the layout,
+  Alt+1/2/3/5 and a bare 6 (the document behind untouched), a Send Doc into
+  a remembered folder (`SEND_1AC.docx`, no id), an As-Is into a folder that
+  already had `1AC.docx` (`1AC (1).docx`, the tab moved to it, new id), the
+  notice with Show in folder. **Not verified:** the system file dialog
+  route (no portal in the test container: it returns nothing, and nothing
+  is written).
 - **Password-protected Word files.** `core/src/decrypt.rs` ports
   `decrypt-docx.ts`: the compound-file reader (FAT / mini-FAT, the header's
   109 DIFAT entries), the Agile descriptor (roxmltree instead of
@@ -569,7 +598,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 105 core tests and 27 app tests (also encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 105 core tests and 32 app tests (also the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

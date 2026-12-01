@@ -122,6 +122,8 @@ pub struct Settings {
     pub clean_protected_styles: Vec<String>,
     /// Keep version history (Settings → Files).
     pub history: crate::history::HistorySettings,
+    /// Save As: folders saved into, and whether that list is open.
+    pub save_locations: crate::save_as::SaveLocations,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -196,6 +198,9 @@ pub struct App {
     dropzone: crate::dropzone::Dropzone,
     clean: crate::clean::CleanUi,
     password_prompt: Option<crate::damaged::PasswordPrompt>,
+    save_as: Option<crate::save_as::SaveAsDialog>,
+    /// The tab the Save As dialog is for.
+    save_as_uid: Option<u64>,
     damaged: Option<crate::damaged::DamagedOffer>,
     compare: crate::compare::CompareUi,
     snapshots: crate::history::Snapshotter,
@@ -389,6 +394,8 @@ impl App {
             dropzone: Default::default(),
             clean: Default::default(),
             password_prompt: None,
+            save_as: None,
+            save_as_uid: None,
             damaged: None,
             compare: Default::default(),
             snapshots: Default::default(),
@@ -589,6 +596,107 @@ impl App {
                 }
             }
         };
+        self.save_to(idx, path, ctx)
+    }
+
+    /// Save, or (for Save As and a document that has no file yet) open the
+    /// Save As dialog.
+    fn request_save(&mut self, idx: usize, save_as: bool, _ctx: &egui::Context) {
+        if !save_as && self.tabs[idx].path.is_some() {
+            self.save(idx, false, _ctx);
+            return;
+        }
+        let tab = &self.tabs[idx];
+        let doc = &tab.editor.doc;
+        self.save_as = Some(crate::save_as::SaveAsDialog::new(
+            tab.uid,
+            &tab.title,
+            tab.format,
+            cardmirror_core::export::count_marked(doc),
+            cardmirror_core::export::count_starred(doc),
+        ));
+    }
+
+    /// Carry out what the Save As dialog decided.
+    fn perform_save_as(&mut self, c: crate::save_as::Choice, ctx: &egui::Context) {
+        use crate::save_as::{unique_path, Mode, Numbering};
+        use cardmirror_core::export::{self, Numbers};
+        let Some(idx) = self.tabs.iter().position(|t| Some(t.uid) == self.save_as_uid) else { return };
+        let tab = &self.tabs[idx];
+        let doc = &tab.editor.doc;
+        match c.mode {
+            Mode::Marked if export::count_marked(doc) == 0 => return self.say("No cards are marked — mark one with Ctrl+Alt+D first.", ctx),
+            Mode::Starred if export::count_starred(doc) == 0 => return self.say("Nothing is starred — right-click a heading in the outline to star it.", ctx),
+            _ => {}
+        }
+        // Where: a remembered folder (a taken name gets " (1)"), else the file dialog.
+        let target = match &c.dest_dir {
+            Some(d) => {
+                let own = d.join(&c.filename);
+                if tab.path.as_deref() == Some(own.as_path()) { own } else { unique_path(d, &c.filename) }
+            }
+            None => {
+                let (label, ext) = if c.format == Format::Cmir { ("CardMirror document", "cmir") } else { ("Word document", "docx") };
+                let mut d = rfd::FileDialog::new().add_filter(label, &[ext]).set_file_name(&c.filename);
+                if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()) {
+                    d = d.set_directory(dir);
+                }
+                match d.save_file() {
+                    Some(p) if p.extension().is_none() => p.with_extension(ext),
+                    Some(p) => p,
+                    None => return,
+                }
+            }
+        };
+        let folder = target.parent().map(Path::to_path_buf).unwrap_or_default();
+        let folder_name = folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+        let file_name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if c.is_full_save() {
+            // The document saved under a new name is a new document: it adopts
+            // the file, and gets its own id (the original keeps its own).
+            self.tabs[idx].editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
+            if !self.save_to(idx, target, ctx) {
+                return;
+            }
+        } else {
+            // A copy made from the document: the document itself (its file,
+            // dirty state, id) is untouched, and the copy carries no id.
+            let display = self.settings.display.clone();
+            let glyph = |l: &cardmirror_core::NumLabel| display.number_text(l);
+            let mode = match c.numbering {
+                Numbering::Keep => Numbers::Keep,
+                Numbering::Freeze => Numbers::Freeze,
+                Numbering::Remove => Numbers::Remove,
+            };
+            let base = export::apply_numbering(doc, mode, &glyph);
+            let mut out = match c.mode {
+                Mode::Read => export::read_doc(&base, true),
+                Mode::Marked => export::marked_doc(&base),
+                Mode::Starred => export::starred_doc(&base),
+                _ => export::send_doc(&base, c.comments, c.analytics, c.undertags),
+            };
+            if matches!(c.mode, Mode::Marked | Mode::Starred) && !c.comments {
+                out = export::send_doc(&out, false, true, true);
+            }
+            let out = cardmirror_core::Doc { doc_id: None, ..out };
+            let bytes = if c.format == Format::Cmir {
+                serialize_native(&out, APP_VERSION)
+            } else {
+                export_docx(&out, &ExportOptions { default_font: self.settings.export_font.clone() })
+            };
+            if let Err(e) = crate::persist::write_atomic(&target, &bytes) {
+                self.status = Some((format!("Couldn't save: {e}"), f64::MAX));
+                return;
+            }
+        }
+        self.settings.save_locations.record(&folder.to_string_lossy());
+        self.last_copy_folder = Some(folder);
+        self.say(format!("Saved to {folder_name}: {file_name}"), ctx);
+    }
+
+    /// Write tab `idx` to `path` (in the format its extension says) and
+    /// make that its file.
+    fn save_to(&mut self, idx: usize, path: PathBuf, ctx: &egui::Context) -> bool {
         let format = Format::of(&path);
         let tab = &mut self.tabs[idx];
         // The document's identity (version history, Learn) is minted on the
@@ -1811,10 +1919,10 @@ impl App {
             self.save_preset(Preset::Marked, ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
-            self.save(self.active, true, ctx);
+            self.request_save(self.active, true, ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::S))) {
-            self.save(self.active, false, ctx);
+            self.request_save(self.active, false, ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
             self.open_dialog();
@@ -1946,11 +2054,11 @@ impl App {
                 ui.separator();
                 if ui.button("Save  (Ctrl+S)").clicked() {
                     ui.close();
-                    self.save(self.active, false, ctx);
+                    self.request_save(self.active, false, ctx);
                 }
                 if ui.button("Save As…  (Ctrl+Shift+S)").clicked() {
                     ui.close();
-                    self.save(self.active, true, ctx);
+                    self.request_save(self.active, true, ctx);
                 }
                 ui.separator();
                 if ui.button("Add Quick Card…").clicked() {
@@ -2994,7 +3102,7 @@ impl App {
                         self.undo_send(ui.ctx());
                         return;
                     }
-                    if msg.contains(" saved: ") {
+                    if msg.contains(" saved: ") || msg.starts_with("Saved to ") {
                         if let Some(dir) = self.last_copy_folder.clone() {
                             if ui.small_button("Show in folder").clicked() {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
@@ -3519,6 +3627,17 @@ impl App {
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.open_guards(ctx);
+        if let Some(d) = &mut self.save_as {
+            match d.ui(ctx, &self.settings.presets, &mut self.settings.save_locations) {
+                crate::save_as::Outcome::Open => {}
+                crate::save_as::Outcome::Cancel => self.save_as = None,
+                crate::save_as::Outcome::Save(choice) => {
+                    self.save_as_uid = Some(d.tab_uid);
+                    self.save_as = None;
+                    self.perform_save_as(choice, ctx);
+                }
+            }
+        }
         if self.versions.is_open() {
             let display = self.settings.display.clone();
             if let Some((title, doc)) = self.versions.ui(ctx, &display) {
