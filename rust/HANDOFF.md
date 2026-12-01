@@ -33,6 +33,9 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   html_paste.rs    smart paste; shrink.rs; condense.rs; autocorrect.rs
   cites.rs         Copy Previous Cite, Extract Card, matching cite, Create Reference
   colors.rs        Lock / Standardize / convert highlight, pens, Unhighlight stash
+  cleanup.rs       analytics→tags, URLs/links, Extract Undertag, formatting gaps
+                   (manual + automatic bridge), Repair Paragraph matches
+  spell.rs         spellbook over src/editor/dict (en.aff/en.dic/debate.dic)
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
@@ -42,7 +45,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (31 core + 29 core-lib + 14 app as of handoff).
+Tests: `cd rust && cargo test` (31 core + 36 core-lib + 17 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -76,23 +79,19 @@ Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 - Example binaries in `crates/core/examples/` generate fixtures (sample,
   bench, numbered, zone_files, notes_sample, loro_interop, inspect, kinds…).
 
-## Current work: "group 1 — cutting cards"
+## Group 1 — cutting cards: done
 
-Done: smart paste, Shrink family, condense family, typing aids (docs
-written), and the citation and color tools (Copy Previous Cite, Extract
-Card, Copy All Cards With Matching Cite, Create Reference, Lock
-Highlighting, Unhighlight/Rehighlight Card, Standardize (+ exception),
-highlight ↔ background, background / font color pickers with "no color"
-pens; Card and Doc menus on the ribbon; checked against the TS commands with
-`examples/cite_tools.rs` + a temporary tsx script, 12 scenarios identical).
+Smart paste, Shrink family, condense family, typing aids, citation and
+color tools, cleanup commands (Doc menu → Cleanup), Repair Paragraph
+Integrity, automatic gap bridging, spellcheck. Each was checked against the
+TS with a fixture example in `crates/core/examples/` (`cite_tools.rs`,
+`cleanup_tools.rs`) and a temporary tsx script (delete it afterwards).
+Leftovers in this area are under README's "Not ported yet" (Select Similar
+needs multi-range selection; paintbrush; acronym variants; Emphasis +
+Background; "Highlight underlined text only"; HTML copies to other apps;
+spellcheck suggestions are spellbook's, not nspell's).
 
-Left in group 1: document cleanup and paragraph-integrity repair (MANUAL.md
-§3 "Document and card cleanup", "Repair paragraph integrity"), then **spell
-check** (TS uses nspell + a Hunspell dictionary; a Rust option is the
-`spellbook` crate with the same .dic/.aff). Smaller leftovers in the color
-area are listed under README's "Not ported yet" (paintbrush, acronym
-variants, Emphasis + Background, "Highlight underlined text only", HTML
-copies to other apps).
+**Next: group 2** (below), starting with the speech/prep timer.
 
 ## After group 1 (agreed order)
 

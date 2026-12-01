@@ -127,6 +127,21 @@ impl Display {
     }
 
     /// Space above a paragraph, px.
+    /// A run's effective size in points, for the formatting-gap size rule
+    /// (`effectivePtForNode`): its own size, else the style's.
+    pub fn run_pt(&self, kind: Kind, m: &Marks) -> f32 {
+        if let Some(hp) = m.size {
+            return hp as f32 / 2.0;
+        }
+        if m.pilcrow {
+            return 6.0;
+        }
+        match m.evidence {
+            Some(Evidence::Cite) if kind == Kind::Normal => self.cite_pt,
+            _ => self.kind_pt(kind),
+        }
+    }
+
     pub fn space_above(&self, kind: Kind) -> f32 {
         self.zoom
             * match kind {

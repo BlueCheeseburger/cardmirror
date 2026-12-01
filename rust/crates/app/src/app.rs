@@ -2,6 +2,7 @@
 //! dialogs, settings.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cardmirror_core::{export_docx, import_docx, parse_native, serialize_native, Doc, Evidence, ExportOptions, Kind};
 use eframe::egui::{self, Color32, Id, Key, KeyboardShortcut, Modifiers, RichText};
@@ -101,6 +102,16 @@ pub struct Settings {
     pub ai_model: String,
     /// Citation and color tools.
     pub colors: ColorSettings,
+    /// Settings → Editing: automatic gap bridging off, and whitespace-only gaps.
+    pub gap_bridge_off: bool,
+    pub gap_whitespace_only: bool,
+    /// Extract Undertag wraps the excerpt in quotes.
+    pub undertag_quotes: bool,
+    /// Editor spellcheck (off by default), checking names too (off: names skipped).
+    pub spellcheck: bool,
+    pub spell_check_names: bool,
+    /// The personal dictionary.
+    pub user_dictionary: Vec<String>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -157,6 +168,13 @@ pub struct App {
     settings: Settings,
     clipboard: RichClipboard,
     find_open: bool,
+    /// The spellchecker, built the first time spellcheck is on.
+    speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
+    /// Add Hyperlink dialog: (tab, request, text, address).
+    link_dialog: Option<(usize, crate::editor::LinkRequest, String, String)>,
+    /// Repair Paragraph Integrity's phrase box.
+    repair_text: String,
+    repair_focus: bool,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -260,6 +278,10 @@ impl App {
             settings,
             clipboard: RichClipboard::default(),
             find_open: false,
+            speller: None,
+            link_dialog: None,
+            repair_text: String::new(),
+            repair_focus: false,
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -1583,6 +1605,20 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.settings.spellcheck && self.speller.is_none() {
+            self.speller = Some(Arc::new(std::sync::Mutex::new(cardmirror_core::spell::Speller::new(&self.settings.user_dictionary))));
+        }
+        if self.tabs[self.active].editor.repair.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.tabs[self.active].editor.repair_close();
+                self.repair_text.clear();
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z))) {
+                self.tabs[self.active].editor.repair_undo();
+                self.repair_text.clear();
+                self.repair_focus = true;
+            }
+        }
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
@@ -2103,6 +2139,10 @@ impl App {
             }
             ui.separator();
             ui.label(RichText::new("Excerpt").small().weak());
+            if ui.button("Extract Undertag").clicked() {
+                say = e.extract_undertag().map(Into::into);
+                ui.close();
+            }
             if ui.button("Create Reference").clicked() {
                 match e.create_reference(&opts, normal) {
                     Some(c) => {
@@ -2157,10 +2197,48 @@ impl App {
     /// The Doc menu: Standardize Highlighting / Background (with exception).
     fn doc_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut said = None;
+        let mut said_s: Option<String> = None;
         ui.menu_button("Doc", |ui| {
             let c = self.settings.colors.clone();
             let e = &mut self.tabs[self.active].editor;
             let scope = if e.sel.is_empty() { "document" } else { "selection" };
+            ui.label(RichText::new(format!("Cleanup (whole {scope})")).small().weak());
+            if ui.button("Convert Analytics to Tags").clicked() {
+                said_s = e.analytics_to_tags(false).map(Into::into);
+                ui.close();
+            }
+            if ui.button("Convert Cited Analytics to Tags").clicked() {
+                said_s = e.analytics_to_tags(true).map(Into::into);
+                ui.close();
+            }
+            if ui.button("Fix Formatting Gaps").clicked() {
+                let d = self.settings.display.clone();
+                said_s = e.fix_formatting_gaps(&|m| d.run_pt(Kind::Normal, m)).map(Into::into);
+                ui.close();
+            }
+            if ui.button("Repair Paragraph Integrity…").clicked() {
+                match e.repair_open() {
+                    Ok(()) => {
+                        self.repair_text.clear();
+                        self.repair_focus = true;
+                    }
+                    Err(m) => said_s = Some(m.into()),
+                }
+                ui.close();
+            }
+            if ui.button("Remove Hyperlinks").clicked() {
+                said_s = e.remove_links().map(Into::into);
+                ui.close();
+            }
+            if ui.button("Link URLs").clicked() {
+                said_s = Some(e.link_urls());
+                ui.close();
+            }
+            if ui.button("Add / Remove Hyperlink  (Ctrl+K)").clicked() {
+                said_s = e.toggle_link().map(Into::into);
+                ui.close();
+            }
+            ui.separator();
             ui.label(RichText::new(format!("Standardize (whole {scope})")).small().weak());
             let mut run = |e: &mut crate::editor::Editor, shading: bool, except: Option<&str>| {
                 if !e.standardize(shading, except) {
@@ -2193,6 +2271,96 @@ impl App {
         });
         if let Some(m) = said {
             self.say(m, ctx);
+        }
+        if let Some(m) = said_s {
+            self.say(m, ctx);
+        }
+    }
+
+    /// The Repair Paragraph Integrity bar: type a phrase that starts a
+    /// paragraph; Enter breaks before a single match, Ctrl-Enter also marks
+    /// it for indent; Ctrl+Z undoes the last step; Esc applies and exits.
+    fn repair_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (count, hint) = {
+            let r = self.tabs[self.active].editor.repair.as_ref().unwrap();
+            (r.matches.len(), r.hint.clone())
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Repair Paragraph Integrity").strong());
+            let te = ui.add(egui::TextEdit::singleline(&mut self.repair_text).hint_text("Type a phrase that starts a paragraph…").desired_width(320.0));
+            if self.repair_focus {
+                te.request_focus();
+                self.repair_focus = false;
+            }
+            if te.changed() {
+                let q = self.repair_text.clone();
+                self.tabs[self.active].editor.repair_query(&q);
+            }
+            // The modifiers come from the key event itself: a quick Ctrl+Enter
+            // can be released before the frame that handles it.
+            let enter = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } => Some(modifiers.command),
+                    _ => None,
+                })
+            });
+            if let Some(designate) = enter.filter(|_| te.has_focus() || te.lost_focus()) {
+                if self.tabs[self.active].editor.repair_confirm(designate) {
+                    self.repair_text.clear();
+                }
+                self.repair_focus = true;
+            }
+            if count == 1 && !self.repair_text.trim().is_empty() {
+                ui.label(RichText::new("✔").strong().color(Color32::from_rgb(0x2E, 0xA0, 0x43)));
+            }
+            ui.label(RichText::new(hint).small());
+            if ui.button("Done").on_hover_text("Esc: apply indents and exit").clicked() {
+                self.tabs[self.active].editor.repair_close();
+                self.repair_text.clear();
+            }
+        });
+        let _ = ctx;
+    }
+
+    /// Ctrl+K on text with no link: ask for the text to show and the address.
+    fn link_dialog_ui(&mut self, ctx: &egui::Context) {
+        if self.link_dialog.is_none() {
+            if let Some(req) = self.tabs[self.active].editor.link_request.take() {
+                let (t, h) = (req.text.clone(), req.href.clone());
+                self.link_dialog = Some((self.active, req, t, h));
+            }
+        }
+        let Some((_, _, text, href)) = self.link_dialog.as_mut() else { return };
+        let mut done: Option<bool> = None;
+        egui::Window::new("Add Hyperlink").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
+            egui::Grid::new("link-grid").num_columns(2).show(ui, |ui| {
+                ui.label("Text to show");
+                ui.add(egui::TextEdit::singleline(text).desired_width(320.0));
+                ui.end_row();
+                ui.label("Link to");
+                let r = ui.add(egui::TextEdit::singleline(href).hint_text("https://…").desired_width(320.0));
+                if href.is_empty() && !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    done = Some(true);
+                }
+                ui.end_row();
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!href.trim().is_empty(), egui::Button::new("OK")).clicked() {
+                    done = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    done = Some(false);
+                }
+            });
+        });
+        if let Some(ok) = done {
+            let (tab, req, text, href) = self.link_dialog.take().unwrap();
+            if ok && tab < self.tabs.len() {
+                self.tabs[tab].editor.apply_link(&req, &text, &href);
+            }
         }
     }
 
@@ -2532,6 +2700,21 @@ impl App {
                 self.settings.shrink_unprotected = !protect;
             }
             ui.checkbox(&mut self.settings.colors.cite_nearest_only, "Copy Previous Cite copies only the nearest cite");
+            let mut bridge = !self.settings.gap_bridge_off;
+            if ui.checkbox(&mut bridge, "Bridge formatting across gaps automatically").changed() {
+                self.settings.gap_bridge_off = !bridge;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Gaps that bridge:");
+                ui.selectable_value(&mut self.settings.gap_whitespace_only, false, "whitespace and punctuation");
+                ui.selectable_value(&mut self.settings.gap_whitespace_only, true, "whitespace only");
+            });
+            ui.checkbox(&mut self.settings.undertag_quotes, "Extract Undertag: wrap in quotes");
+            ui.checkbox(&mut self.settings.spellcheck, "Editor spellcheck");
+            let mut skip = !self.settings.spell_check_names;
+            if ui.add_enabled(self.settings.spellcheck, egui::Checkbox::new(&mut skip, "Spellcheck: skip names and capitalized words")).changed() {
+                self.settings.spell_check_names = !skip;
+            }
             self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
@@ -2753,6 +2936,16 @@ impl App {
             t.editor.highlight_pen = (!self.settings.colors.no_highlight).then(|| self.settings.display.highlight.clone());
             t.editor.shading_pen = self.settings.colors.shading.clone();
             t.editor.cite_nearest_only = self.settings.colors.cite_nearest_only;
+            t.editor.gap_bridge = !self.settings.gap_bridge_off;
+            t.editor.gap_class = if self.settings.gap_whitespace_only { cardmirror_core::cleanup::GapClass::Whitespace } else { cardmirror_core::cleanup::GapClass::Both };
+            t.editor.undertag_quotes = self.settings.undertag_quotes;
+            t.editor.spell_skip_names = !self.settings.spell_check_names;
+            t.editor.spell = if self.settings.spellcheck { self.speller.clone() } else { None };
+            for w in t.editor.spell_added.drain(..) {
+                if !self.settings.user_dictionary.contains(&w) {
+                    self.settings.user_dictionary.push(w);
+                }
+            }
             t.editor.use_pilcrows = !self.settings.no_pilcrows;
             t.editor.warning_open = open.into();
             t.editor.warning_close = close.into();
@@ -2781,6 +2974,10 @@ impl App {
         if self.find_open {
             egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
         }
+        if self.tabs[self.active].editor.repair.is_some() {
+            egui::TopBottomPanel::top("repair").show(ctx, |ui| self.repair_bar(ui, ctx));
+        }
+        self.link_dialog_ui(ctx);
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some();
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
         if !self.settings.hide_comments && has_comments {

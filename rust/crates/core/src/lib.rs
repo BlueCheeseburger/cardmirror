@@ -3,6 +3,7 @@
 
 pub mod autocorrect;
 pub mod cites;
+pub mod cleanup;
 pub mod colors;
 pub mod collab;
 pub mod condense;
@@ -13,6 +14,7 @@ pub mod html_paste;
 pub mod model;
 pub mod native;
 pub mod shrink;
+pub mod spell;
 pub mod zones;
 
 pub use docx_export::{export_docx, ExportOptions};

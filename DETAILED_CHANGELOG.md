@@ -276,10 +276,63 @@ parity. `rust/README.md` lists what works and what doesn't.
   Alt+F8 and Alt+Shift+F8. Not ported: Format Cite (AI), Emphasis +
   Background Color, paintbrush mode, acronym variants, "Highlight
   underlined text only", rich HTML copies for other apps.
+- **Cleanup commands.** `core::cleanup` ports `analyticsToTagsCommand`
+  (selection or document; the heading keeps id and marks; numbering is
+  dropped because the TS builds a fresh card), `removeHyperlinks`,
+  `findUrls` / `linkUrlsInRange` (the typing aid's URL linking now uses the
+  same detector through `address_before`, replacing its own heuristic; one
+  visible change: an address followed by a quote is no longer linked, as in
+  the TS), `extractUndertag` (Tag cards only; after the last undertag) and
+  `detectLinkHref` for the Ctrl+K dialog (`toggleOrCreateLink`: unlink at
+  the cursor / in the selection, else prompt; unchanged text keeps its
+  formatting, edited text replaces the selection).
+- **Formatting gaps.** Fix Formatting Gaps ports `fixFormattingGaps` (gap
+  class allowlist, bookend rule, structural paragraphs skipped, size from
+  the smaller effective bookend). The automatic bridge ports `withGapFix` →
+  `expandToAdjacentBookends`, edge-only gaps, `gapModRange`,
+  `gapStripRange` and `applyFullGapTarget`; the editor runs it after F8 /
+  F9 / F10 (named family) and the highlight / background pens and swatches
+  (named family untouched), over the trimmed target range. The JS regex's
+  lookahead is a manual scan here (the `regex` crate has none). Size
+  bridging is wired but unused, since the Rust app has no font-size
+  commands yet.
+- **Repair Paragraph Integrity.** `repair_matches` ports
+  `findBodyMatches` (body, cite and undertag paragraphs, `normalizeForMatch`
+  folding with its index map). The editor keeps the workflow state: the card
+  by heading id, designated paragraphs as indices shifted on each split
+  (the TS maps positions), a per-session action stack so Ctrl+Z undoes only
+  the workflow's own steps, and the indents applied on Esc as one undo
+  step. The bar reads Enter's modifiers from the key event, since a quick
+  Ctrl+Enter is released before the frame that handles it (found in the
+  GUI check: Ctrl-Enter split but didn't mark).
+- **Spellcheck.** `core::spell` loads the TS app's own `en.aff`, `en.dic`
+  and `debate.dic` (included from `src/editor/dict`, not copied) into
+  `spellbook` (a Rust Hunspell; builds in about 8 ms in release). The word
+  rule, the possessive trim, the short-word / ALL-CAPS skips and
+  `looksLikeName` are ported. The editor checks only painted paragraphs,
+  cached by paragraph revision and dictionary generation. The personal
+  dictionary is a settings field instead of the desktop app's localStorage
+  key, so the two apps don't share it yet.
+  **Checked against the TS:** `examples/cleanup_tools.rs` plus a temporary
+  `tsx` script ran 11 document scenarios (Fix Formatting Gaps in both gap
+  classes, both analytics conversions, Extract Undertag, Link URLs, and the
+  real `applyUnderline` / `applyEmphasis` / `applyHighlight` with their
+  automatic bridge, including a selected trailing space and a selected
+  period) and every line of MANUAL.md, README.md and FORK_FEATURES.md (4,764
+  lines, about 50,000 words) through `misspelledRangesIn` with nspell,
+  `findUrls`, `detectLinkHref` and `findBodyMatches`: all identical.
+  **Differs:** suggestions. Of 173 distinct flagged words, nspell's first
+  suggestion was spellbook's first for 45 and among its seven for 87;
+  spellbook also offers split words ("auto save", "git hub").
+  Checked in the GUI: squiggles, the right-click menu replacing a word,
+  the Repair bar (box, green match, split, Ctrl-Enter marking, indent on
+  Esc) and the Ctrl+K dialog. Rejected for now: Select Similar Formatting,
+  which needs the TS's multi-range ("shadow") selection the Rust editor
+  doesn't have.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 60 core tests and 14 app tests (also smart paste, shrink, condense, the typing aids and the citation and color tools) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 67 core tests and 17 app tests (also smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

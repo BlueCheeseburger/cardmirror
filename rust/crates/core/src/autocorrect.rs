@@ -267,27 +267,10 @@ fn adapt_case(typed: &str, from: &str, to: &str) -> Option<String> {
 }
 
 /// A URL that just ended at the cursor (on a space or Enter):
-/// (start, end) chars, without trailing punctuation.
+/// (start, end) chars, without trailing punctuation. The detection is
+/// Link URLs' own (`addressBefore` / `findUrls`).
 pub fn url_before(before: &str) -> Option<(usize, usize, String)> {
-    let b: Vec<char> = before.chars().collect();
-    let mut s = b.len();
-    while s > 0 && !b[s - 1].is_whitespace() {
-        s -= 1;
-    }
-    let mut e = b.len();
-    while e > s && ".,;:!?)]}\"'\u{2019}\u{201d}".contains(b[e - 1]) {
-        e -= 1;
-    }
-    let word: String = b[s..e].iter().collect();
-    let lower = word.to_lowercase();
-    let href = if lower.starts_with("http://") || lower.starts_with("https://") {
-        word.clone()
-    } else if lower.starts_with("www.") && word.len() > 4 {
-        format!("https://{word}")
-    } else {
-        return None;
-    };
-    (word.len() > 8).then_some((s, e, href))
+    crate::cleanup::address_before(before)
 }
 
 #[cfg(test)]

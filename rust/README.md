@@ -203,6 +203,29 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- Doc menu → Cleanup: **Convert Analytics to Tags**, **Convert Cited
+  Analytics to Tags** (only analytics with a cite), **Fix Formatting
+  Gaps**, **Remove Hyperlinks**, **Link URLs** (the selection, or the whole
+  document), **Add / Remove Hyperlink** (Ctrl+K: removes the link at the
+  cursor or in the selection, otherwise asks for the text and address,
+  prefilled when the selection already looks like an address), and
+  **Repair Paragraph Integrity…**: a bar opens and a green box marks the
+  card; type a phrase that starts a paragraph, and once exactly one match is
+  left (green), Enter breaks before it and Ctrl-Enter also marks the new
+  paragraph to be indented when you leave (Esc). Ctrl+Z undoes the last
+  break while the bar is open.
+- Card menu → **Extract Undertag** copies the selection into a new undertag
+  below the tag (optionally in quotes).
+- Formatting bridges small gaps automatically: underlining, emphasizing,
+  citing or highlighting a word next to an already-formatted one also formats
+  the space or punctuation between them (body text only). Turn it off, or
+  limit it to spaces, in **Settings → Editing**.
+- Spellcheck (**Settings → Editing → Editor spellcheck**, off by default):
+  red wavy underlines, the same dictionary as the desktop app including its
+  ~1,100 debate terms, names and capitalized words skipped (on by default),
+  and a right-click menu with suggestions, **Add to Dictionary** (kept
+  between sessions) and **Ignore** (this session). No underlines in read
+  mode.
 - **Settings → Editing**: Copy Previous Cite nearest-only, default colors,
   the standardize exceptions, and the Create Reference options (heading,
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
@@ -225,7 +248,9 @@ Format Cite (AI), Emphasis + Background Color, the highlighter paintbrush
 mode, the acronym highlight variants, "Highlight underlined text only",
 the "distinguish background from highlighting" cue, rich (HTML) copies to
 other apps (Create Reference and other copies reach Word as plain text),
-spell check, the
+Select Similar Formatting and the right-click "select every instance"
+(both need multi-range selection), the Shrink All and Text size items, spell
+check in the Reading view, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed

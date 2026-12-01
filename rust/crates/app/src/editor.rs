@@ -90,6 +90,32 @@ pub struct RichClipboard {
     pub paras: Vec<Para>,
 }
 
+/// A pending Add Hyperlink: the trimmed selection and what to prefill.
+#[derive(Clone, Debug)]
+pub struct LinkRequest {
+    pub from: Pos,
+    pub to: Pos,
+    pub text: String,
+    pub href: String,
+}
+
+/// Repair Paragraph Integrity's state (`RepairParagraphState`).
+#[derive(Clone, Debug, Default)]
+pub struct Repair {
+    /// The card, by its heading id.
+    pub head_id: String,
+    pub query: String,
+    /// (para, from, to) occurrences of the query in the card's body.
+    pub matches: Vec<(usize, usize, usize)>,
+    /// Paragraphs to indent on exit.
+    pub designated: Vec<usize>,
+    /// This session's actions, newest last: (split at para, designated).
+    actions: Vec<(Option<usize>, bool)>,
+    pub hint: String,
+}
+
+const REPAIR_HINT: &str = "Narrow to one match, then Enter to break before it — Ctrl-Enter also indents it. Esc to exit.";
+
 pub struct Editor {
     pub doc: Doc,
     pub sel: Selection,
@@ -151,6 +177,24 @@ pub struct Editor {
     /// What Unhighlight Card removed, with the undo depth right after it;
     /// dropped once that unhighlight leaves the undo history.
     hl_stash: Vec<(cardmirror_core::colors::HighlightStash, usize)>,
+    /// Bridge formatting across the gaps at a format command's edges.
+    pub gap_bridge: bool,
+    pub gap_class: cardmirror_core::cleanup::GapClass,
+    /// Extract Undertag wraps the excerpt in quotes.
+    pub undertag_quotes: bool,
+    /// Ctrl+K on text with no link: the app asks for the text and address.
+    pub link_request: Option<LinkRequest>,
+    /// Repair Paragraph Integrity, while its bar is open.
+    pub repair: Option<Repair>,
+    /// The spellchecker, while spellcheck is on (shared by every tab).
+    pub spell: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
+    pub spell_skip_names: bool,
+    /// Misspellings per paragraph: (rev, dictionary generation, skip names, ranges).
+    spell_cache: Vec<Option<(u64, u64, bool, Vec<(usize, usize)>)>>,
+    /// The flagged word under the last right-click: (para, from, to, word, suggestions).
+    spell_hit: Option<(usize, usize, usize, String, Vec<String>)>,
+    /// Words added to the dictionary, for the app to save.
+    pub spell_added: Vec<String>,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -210,6 +254,16 @@ impl Editor {
             shading_pen: Some(cardmirror_core::colors::LOCKED_GRAY.into()),
             cite_nearest_only: true,
             hl_stash: Vec::new(),
+            gap_bridge: true,
+            gap_class: cardmirror_core::cleanup::GapClass::Both,
+            undertag_quotes: false,
+            link_request: None,
+            repair: None,
+            spell: None,
+            spell_skip_names: true,
+            spell_cache: Vec::new(),
+            spell_hit: None,
+            spell_added: Vec::new(),
             autocorrect: Default::default(),
             ac_undo: None,
             zone_status: Default::default(),
@@ -572,6 +626,19 @@ impl Editor {
             }
             m.evidence = if on { Some(e) } else { None };
         });
+        self.bridge(a, b, true);
+    }
+
+    /// The automatic gap bridge after a format command on `[a, b)`
+    /// (`withGapFix`), over the range with its trailing space trimmed.
+    fn bridge(&mut self, a: Pos, b: Pos, named: bool) {
+        if !self.gap_bridge {
+            return;
+        }
+        let (a, b) = cardmirror_core::colors::trim_trailing(&self.doc, a, b);
+        if a < b {
+            self.doc.bridge_gaps(&[(a, b)], named, self.gap_class, None);
+        }
     }
 
     /// F11 / the Highlight button: repaint with `color`, or strip when the
@@ -596,6 +663,7 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         let c = color.map(str::to_string);
         self.doc.apply_marks(a, b, |m| m.highlight = if on { c.clone() } else { None });
+        self.bridge(a, b, false);
     }
 
     // ---------- citation and color tools ----------
@@ -691,7 +759,11 @@ impl Editor {
     /// Ctrl+Shift+F11 / the Background button.
     pub fn toggle_shading(&mut self) -> bool {
         let pen = self.shading_pen.clone();
-        self.color_edit(|d, a, b| d.toggle_shading(a, b, pen.as_deref()))
+        let ok = self.color_edit(|d, a, b| d.toggle_shading(a, b, pen.as_deref()));
+        if ok {
+            self.bridge(self.sel.from(), self.sel.to(), false);
+        }
+        ok
     }
 
     pub fn set_font_color(&mut self, color: Option<&str>) -> bool {
@@ -708,7 +780,295 @@ impl Editor {
             let c = color.map(|c| if shading { c.to_uppercase() } else { c.to_string() });
             d.apply_marks(a, b, |m| if shading { m.shading = c.clone() } else { m.highlight = c.clone() });
             true
-        })
+        }) && {
+            self.bridge(self.sel.from(), self.sel.to(), false);
+            true
+        }
+    }
+
+    // ---------- document and card cleanup ----------
+
+    /// Convert (Cited) Analytics to Tags.
+    pub fn analytics_to_tags(&mut self, cited_only: bool) -> Option<&'static str> {
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let ok = self.color_edit(|d, _, _| d.analytics_to_tags(a, b, cited_only) > 0);
+        (!ok).then_some(if cited_only { "No analytics with a cite to convert" } else { "No analytics to convert" })
+    }
+
+    pub fn remove_links(&mut self) -> Option<&'static str> {
+        (!self.color_edit(|d, a, b| d.remove_links(a, b))).then_some("No hyperlinks to remove")
+    }
+
+    /// Link URLs: the notice the TS app shows.
+    pub fn link_urls(&mut self) -> String {
+        let mut n = 0;
+        self.color_edit(|d, a, b| {
+            n = d.link_urls(a, b);
+            n > 0
+        });
+        if n == 0 { "No unlinked URLs found.".into() } else { format!("Linked {n} URL{}.", if n == 1 { "" } else { "s" }) }
+    }
+
+    pub fn fix_formatting_gaps(&mut self, pt: &dyn Fn(&Marks) -> f32) -> Option<&'static str> {
+        let class = self.gap_class;
+        (!self.color_edit(|d, a, b| d.fix_formatting_gaps(a, b, class, pt))).then_some("No formatting gaps to fix")
+    }
+
+    pub fn extract_undertag(&mut self) -> Option<&'static str> {
+        if self.locked() {
+            return None;
+        }
+        let mut d = self.doc.clone();
+        let Some(p) = d.extract_undertag(self.sel.from(), self.sel.to(), self.undertag_quotes) else {
+            return Some("Select text inside a card to extract an undertag");
+        };
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        self.sel = Selection::caret(p);
+        self.moved();
+        None
+    }
+
+    /// The link run around `p`: the char after it, else the one before.
+    fn link_run(&self, p: Pos) -> Option<(usize, usize, String)> {
+        let para = &self.doc.paras[p.para];
+        let links: Vec<Option<String>> = para.runs.iter().flat_map(|r| std::iter::repeat_n(r.marks.link.clone(), r.text.chars().count())).collect();
+        let at = if links.get(p.offset).is_some_and(|l| l.is_some()) {
+            p.offset
+        } else if p.offset > 0 && links.get(p.offset - 1).is_some_and(|l| l.is_some()) {
+            p.offset - 1
+        } else {
+            return None;
+        };
+        let href = links[at].clone()?;
+        let (mut a, mut b) = (at, at + 1);
+        while a > 0 && links[a - 1].as_deref() == Some(href.as_str()) {
+            a -= 1;
+        }
+        while b < links.len() && links[b].as_deref() == Some(href.as_str()) {
+            b += 1;
+        }
+        Some((a, b, href))
+    }
+
+    /// Ctrl+K (`toggleOrCreateLink`): unlink the link at the cursor or in
+    /// the selection; otherwise ask the app for text and address.
+    pub fn toggle_link(&mut self) -> Option<&'static str> {
+        if self.locked() {
+            return None;
+        }
+        if self.sel.is_empty() {
+            let Some((a, b, _)) = self.link_run(self.sel.head) else {
+                return Some("Select text to add a hyperlink, or place the cursor in an existing link to remove it.");
+            };
+            let k = self.sel.head.para;
+            self.checkpoint(EditKind::Other);
+            self.doc.apply_marks(Pos::new(k, a), Pos::new(k, b), |m| m.link = None);
+            return None;
+        }
+        let (from, to) = (self.sel.from(), self.sel.to());
+        if self.doc.slice(from, to).iter().any(|p| p.runs.iter().any(|r| r.marks.link.is_some())) {
+            self.checkpoint(EditKind::Other);
+            self.doc.apply_marks(from, to, |m| m.link = None);
+            return None;
+        }
+        let raw = self.doc.text_in(from, to).replace('\n', " ");
+        let text = raw.trim().to_string();
+        if text.is_empty() {
+            return Some("Select some text to add a hyperlink.");
+        }
+        let lead = raw.chars().count() - raw.trim_start().chars().count();
+        let trail = raw.chars().count() - raw.trim_end().chars().count();
+        let a = if lead > 0 && from.offset + lead <= self.doc.paras[from.para].len() { Pos::new(from.para, from.offset + lead) } else { from };
+        let b = if trail > 0 && to.offset >= trail { Pos::new(to.para, to.offset - trail) } else { to };
+        let href = cardmirror_core::cleanup::detect_link_href(&text).unwrap_or_default();
+        self.link_request = Some(LinkRequest { from: a, to: b, text, href });
+        None
+    }
+
+    /// Finish Add Hyperlink: unchanged text keeps its formatting; new
+    /// text replaces the selection.
+    pub fn apply_link(&mut self, req: &LinkRequest, text: &str, href: &str) {
+        let href = href.trim().to_string();
+        if href.is_empty() || self.locked() {
+            return;
+        }
+        let text = text.trim();
+        self.checkpoint(EditKind::Other);
+        if text == req.text || text.is_empty() {
+            self.doc.apply_marks(req.from, req.to, |m| m.link = Some(href.clone()));
+        } else {
+            let mut marks = self.doc.paras[req.from.para].marks_at(req.from.offset + 1);
+            marks.link = Some(href.clone());
+            let a = self.doc.delete(req.from, req.to);
+            let end = self.doc.insert_text(a, text, &marks);
+            self.sel = Selection::caret(end);
+        }
+    }
+
+    // ---------- Repair Paragraph Integrity ----------
+
+    fn repair_head(&self) -> Option<usize> {
+        let r = self.repair.as_ref()?;
+        self.doc.paras.iter().position(|p| p.id.as_deref() == Some(r.head_id.as_str()))
+    }
+
+    /// Open the workflow on the card at the cursor.
+    pub fn repair_open(&mut self) -> Result<(), &'static str> {
+        let h = cardmirror_core::cites::card_head(&self.doc, self.sel.head.para).ok_or("Put the cursor in a card first.")?;
+        let id = self.doc.paras[h].id.clone().ok_or("Put the cursor in a card first.")?;
+        self.repair = Some(Repair { head_id: id, hint: REPAIR_HINT.into(), ..Default::default() });
+        Ok(())
+    }
+
+    fn repair_rescan(&mut self) {
+        let Some(h) = self.repair_head() else {
+            self.repair = None;
+            return;
+        };
+        let r = self.repair.as_mut().unwrap();
+        r.matches = cardmirror_core::cleanup::repair_matches(&self.doc, h, &r.query);
+    }
+
+    /// The phrase changed.
+    pub fn repair_query(&mut self, q: &str) {
+        let Some(r) = self.repair.as_mut() else { return };
+        r.query = q.to_string();
+        self.repair_rescan();
+        let Some(r) = self.repair.as_mut() else { return };
+        r.hint = match r.matches.len() {
+            _ if r.query.trim().is_empty() => REPAIR_HINT.into(),
+            0 => "No match in this card.".into(),
+            1 => "One match — Enter to break before it, or Ctrl-Enter to break and indent.".into(),
+            n => format!("{n} matches — keep typing to narrow to one."),
+        };
+        if let Some(&(k, a, _)) = r.matches.first().filter(|_| r.matches.len() == 1) {
+            self.sel = Selection::caret(Pos::new(k, a));
+            self.scroll_to_cursor = true;
+        }
+    }
+
+    fn repair_note(&self) -> String {
+        let n = self.repair.as_ref().map_or(0, |r| r.designated.len());
+        if n == 0 { String::new() } else { format!(" ({n} paragraph{} marked to indent on exit)", if n == 1 { "" } else { "s" }) }
+    }
+
+    /// Enter (or Ctrl-Enter: also mark for indent) on a single match.
+    /// True when something happened.
+    pub fn repair_confirm(&mut self, designate: bool) -> bool {
+        let Some(r) = self.repair.as_ref() else { return false };
+        if r.matches.len() != 1 || self.locked() {
+            return false;
+        }
+        let (k, a, _) = r.matches[0];
+        let hint;
+        if a == 0 {
+            if !designate {
+                return false;
+            }
+            let r = self.repair.as_mut().unwrap();
+            r.designated.push(k);
+            r.actions.push((None, true));
+            hint = format!("Marked for indent — it already starts a line.{} Esc to apply and exit.", self.repair_note());
+        } else {
+            self.checkpoint(EditKind::Other);
+            self.doc.split_para(Pos::new(k, a));
+            self.sel = Selection::caret(Pos::new(k + 1, 0));
+            self.scroll_to_cursor = true;
+            let r = self.repair.as_mut().unwrap();
+            for d in &mut r.designated {
+                if *d > k {
+                    *d += 1;
+                }
+            }
+            if designate {
+                r.designated.push(k + 1);
+            }
+            r.actions.push((Some(k), designate));
+            let note = self.repair_note();
+            hint = if designate {
+                format!("Paragraph break added and marked for indent.{note} Esc to apply and exit.")
+            } else {
+                format!("Paragraph break added.{note} Type the next phrase, or Esc to exit.")
+            };
+        }
+        let r = self.repair.as_mut().unwrap();
+        r.query.clear();
+        r.matches.clear();
+        r.hint = hint;
+        true
+    }
+
+    /// Ctrl+Z while the bar is open: reverse this session's last action only.
+    pub fn repair_undo(&mut self) {
+        let Some(r) = self.repair.as_mut() else { return };
+        let Some((split, designate)) = r.actions.pop() else { return };
+        if designate {
+            r.designated.pop();
+        }
+        if let Some(k) = split {
+            for d in &mut r.designated {
+                if *d > k {
+                    *d -= 1;
+                }
+            }
+            self.undo();
+        }
+        let note = self.repair_note();
+        let r = self.repair.as_mut().unwrap();
+        r.query.clear();
+        r.matches.clear();
+        r.hint = format!("{}{note} Type the next phrase, or Esc to exit.", if split.is_none() { "Removed the last indent mark." } else { "Undid the last paragraph break." });
+    }
+
+    /// Esc: indent the marked paragraphs (one undo step) and close.
+    pub fn repair_close(&mut self) {
+        let Some(r) = self.repair.take() else { return };
+        let h = self.doc.paras.iter().position(|p| p.id.as_deref() == Some(r.head_id.as_str()));
+        let Some(h) = h else { return };
+        let range = self.doc.card_range(h);
+        let mut ds: Vec<usize> = r.designated.into_iter().filter(|d| range.contains(d) && *d != h).collect();
+        ds.sort_unstable();
+        ds.dedup();
+        if ds.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        for d in ds {
+            let p = &mut self.doc.paras[d];
+            p.indent += 720;
+            p.touch();
+        }
+    }
+
+    // ---------- spellcheck ----------
+
+    /// Misspelled ranges of paragraph `i`, from the cache when current.
+    fn misspellings(&mut self, i: usize) -> Vec<(usize, usize)> {
+        let Some(sp) = self.spell.clone() else { return Vec::new() };
+        self.spell_cache.resize_with(self.doc.paras.len(), || None);
+        let mut sp = sp.lock().unwrap();
+        let key = (self.doc.paras[i].rev, sp.generation, self.spell_skip_names);
+        if let Some((r, g, s, v)) = &self.spell_cache[i] {
+            if (*r, *g, *s) == key {
+                return v.clone();
+            }
+        }
+        let mut check = |w: &str| sp.is_correct(w);
+        let v = cardmirror_core::spell::misspelled(&self.doc.paras[i], &mut check, self.spell_skip_names);
+        self.spell_cache[i] = Some((key.0, key.1, key.2, v.clone()));
+        v
+    }
+
+    fn replace_word(&mut self, k: usize, a: usize, b: usize, with: &str) {
+        if self.locked() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let marks = self.doc.paras[k].marks_at(a + 1);
+        let at = self.doc.delete(Pos::new(k, a), Pos::new(k, b));
+        let end = self.doc.insert_text(at, with, &marks);
+        self.sel = Selection::caret(end);
     }
 
     fn selected_cards(&self) -> Vec<usize> {
@@ -1201,6 +1561,55 @@ impl Editor {
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
             }
+            // Right-click on a flagged word: suggestions, Add to Dictionary, Ignore.
+            if resp.secondary_clicked() {
+                self.spell_hit = None;
+                if let Some(pointer) = resp.interact_pointer_pos() {
+                    let p = self.pos_from_point((pointer - origin).to_pos2(), display);
+                    if self.spell.is_some() && !self.read_mode {
+                        if let Some(&(a, b)) = self.misspellings(p.para).iter().find(|(a, b)| *a <= p.offset && p.offset <= *b) {
+                            let word: String = self.doc.paras[p.para].text().chars().skip(a).take(b - a).collect();
+                            let word = cardmirror_core::spell::fold_apostrophes(&word);
+                            let sugg = self.spell.as_ref().unwrap().lock().unwrap().suggest(&word);
+                            self.spell_hit = Some((p.para, a, b, word, sugg));
+                        }
+                    }
+                }
+            }
+            if self.spell_hit.is_some() {
+                resp.context_menu(|ui| {
+                    let Some((k, a, b, word, sugg)) = self.spell_hit.clone() else {
+                        ui.close();
+                        return;
+                    };
+                    if sugg.is_empty() {
+                        ui.add_enabled(false, egui::Button::new("No suggestions"));
+                    }
+                    for s in &sugg {
+                        if ui.button(s).clicked() {
+                            self.replace_word(k, a, b, s);
+                            self.spell_hit = None;
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Add to Dictionary").clicked() {
+                        if let Some(sp) = &self.spell {
+                            sp.lock().unwrap().add(&word);
+                        }
+                        self.spell_added.push(word.clone());
+                        self.spell_hit = None;
+                        ui.close();
+                    }
+                    if ui.button("Ignore").clicked() {
+                        if let Some(sp) = &self.spell {
+                            sp.lock().unwrap().ignore(&word);
+                        }
+                        self.spell_hit = None;
+                        ui.close();
+                    }
+                });
+            }
 
             // ---- keyboard ----
             if has_focus {
@@ -1209,6 +1618,24 @@ impl Editor {
 
             // Layout may be stale after edits; refresh before painting.
             self.ensure_layouts(ui, display, wrap);
+            if self.repair.is_some() {
+                self.repair_rescan();
+            }
+            let repair_green = egui::Color32::from_rgb(0x2E, 0xA0, 0x43);
+            if let Some(h) = self.repair_head() {
+                // A green box around the card being repaired.
+                let end = self.doc.card_range(h).end;
+                let (top, bot) = (self.tops[h], self.tops.get(end).copied().unwrap_or(total_h));
+                let r = Rect::from_min_max(Pos2::new(self.text_left - 8.0, top - 2.0), Pos2::new(self.text_left + wrap + 8.0, bot + 2.0)).translate(origin.to_vec2());
+                painter.rect_stroke(r, 4.0, Stroke::new(2.0_f32, repair_green), egui::StrokeKind::Outside);
+                // Paragraphs marked to indent on exit: a thick bar in the margin.
+                for &d in &self.repair.as_ref().unwrap().designated {
+                    if d + 1 < self.tops.len() {
+                        let bar = Rect::from_min_max(Pos2::new(self.text_left - 16.0, self.tops[d]), Pos2::new(self.text_left - 11.0, self.tops[d + 1])).translate(origin.to_vec2());
+                        painter.rect_filled(bar, 1.0, repair_green);
+                    }
+                }
+            }
 
             // ---- paint ----
             let vis_top = viewport.min.y;
@@ -1287,6 +1714,7 @@ impl Editor {
                         }
                     }
                 }
+                let miss = if self.spell.is_some() && !self.read_mode { self.misspellings(i) } else { Vec::new() };
                 let p = &self.doc.paras[i];
                 // Commented text.
                 if self.show_comments {
@@ -1303,6 +1731,18 @@ impl Editor {
                         at += n;
                     }
                 }
+                // Repair Paragraph Integrity matches, green (stronger when single).
+                if let Some(r) = &self.repair {
+                    let single = r.matches.len() == 1;
+                    for &(k, a, b) in &r.matches {
+                        if k == i {
+                            let c = egui::Color32::from_rgba_unmultiplied(0x2E, 0xA0, 0x43, if single { 140 } else { 70 });
+                            for rr in range_rects(&g, a + pre, b + pre) {
+                                painter.rect_filled(rr.translate(o.to_vec2()), 2.0, c);
+                            }
+                        }
+                    }
+                }
                 // Find matches.
                 for (k, (a, b)) in self.find_matches.iter().enumerate() {
                     if a.para == i {
@@ -1313,6 +1753,26 @@ impl Editor {
                     }
                 }
                 painter.galley(o, g.clone(), pal.text);
+                // Misspellings: a red wavy underline (none in read mode).
+                {
+                    for &(a, b) in &miss {
+                        for rr in range_rects(&g, a + pre, b + pre) {
+                            let rr = rr.translate(o.to_vec2());
+                            let (y, step) = (rr.bottom() - 1.0, 2.5 * display.zoom.max(0.8));
+                            let mut pts = Vec::new();
+                            let mut x = rr.left();
+                            let mut up = true;
+                            while x <= rr.right() {
+                                pts.push(Pos2::new(x, if up { y - step / 2.0 } else { y + step / 2.0 }));
+                                x += step;
+                                up = !up;
+                            }
+                            if pts.len() > 1 {
+                                painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, egui::Color32::from_rgb(0xE0, 0x30, 0x30))));
+                            }
+                        }
+                    }
+                }
                 // Pictures, in the boxes the layout reserved for them.
                 let mut ci = 0usize;
                 let imgs: Vec<(usize, Arc<cardmirror_core::Image>)> = p
@@ -1929,6 +2389,7 @@ impl Editor {
                 }
             }
             Key::I if m.command => self.toggle_mark(|m| m.italic, |m, on| m.italic = on),
+            Key::K if m.command && !m.shift && !m.alt => self.last_message = self.toggle_link(),
             Key::U if m.command => self.toggle_evidence(Evidence::Underline),
             Key::F3 => {
                 let mode = match (m.command, m.alt, m.shift) {
@@ -2438,5 +2899,77 @@ mod color_tool_tests {
         };
         assert_eq!(msg, "Copied 1 card with this cite.");
         assert_eq!(c.paras.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use cardmirror_core::{Kind, Para, Run};
+
+    fn card(body: &str) -> Editor {
+        let doc = Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::text_para(Kind::Normal, body), Para::text_para(Kind::Tag, "Next")]);
+        Editor::new(doc, egui::Id::new("t"))
+    }
+
+    #[test]
+    fn repair_splits_marks_undoes_and_indents_on_exit() {
+        let mut e = card("First part. Second part. Third part.");
+        e.sel = Selection::caret(Pos::new(1, 2));
+        e.repair_open().unwrap();
+        e.repair_query("part");
+        assert_eq!(e.repair.as_ref().unwrap().matches.len(), 3);
+        assert!(!e.repair_confirm(false), "needs exactly one match");
+        e.repair_query("second");
+        assert!(e.repair_confirm(true));
+        assert_eq!(e.doc.paras[2].text(), "Second part. Third part.");
+        assert_eq!(e.repair.as_ref().unwrap().designated, vec![2]);
+        e.repair_query("Third");
+        assert!(e.repair_confirm(false));
+        assert_eq!(e.doc.paras[3].text(), "Third part.");
+        e.repair_undo();
+        assert_eq!(e.doc.paras[2].text(), "Second part. Third part.");
+        e.repair_query("Third");
+        e.repair_confirm(false);
+        e.repair_close();
+        assert!(e.repair.is_none());
+        assert_eq!((e.doc.paras[1].indent, e.doc.paras[2].indent, e.doc.paras[3].indent), (0, 720, 0), "only the final extent is indented");
+        // Not in a card.
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, "x")]), egui::Id::new("t"));
+        assert!(e.repair_open().is_err());
+    }
+
+    #[test]
+    fn ctrl_k_unlinks_or_asks() {
+        let mut e = card("see the site now");
+        e.sel = Selection { anchor: Pos::new(1, 4), head: Pos::new(1, 13) };
+        assert_eq!(e.toggle_link(), None);
+        let req = e.link_request.take().unwrap();
+        assert_eq!((req.text.as_str(), req.from, req.to), ("the site", Pos::new(1, 4), Pos::new(1, 12)), "trailing space trimmed out");
+        e.apply_link(&req, "the site", "https://x.org");
+        assert!(e.doc.paras[1].runs.iter().any(|r| r.text == "the site" && r.marks.link.is_some()));
+        e.sel = Selection::caret(Pos::new(1, 6));
+        assert_eq!(e.toggle_link(), None);
+        assert!(e.doc.paras[1].runs.iter().all(|r| r.marks.link.is_none()));
+        e.sel = Selection::caret(Pos::new(1, 1));
+        assert!(e.toggle_link().is_some(), "no link at the cursor");
+        let mut e = card("nytimes.com");
+        e.sel = Selection { anchor: Pos::new(1, 0), head: Pos::new(1, 11) };
+        e.toggle_link();
+        assert_eq!(e.link_request.unwrap().href, "https://nytimes.com");
+    }
+
+    #[test]
+    fn underline_bridges_to_an_underlined_neighbor() {
+        let ul = Marks { evidence: Some(Evidence::Underline), ..Default::default() };
+        let mut e = Editor::new(Doc::new(vec![Para::new(Kind::Normal, vec![Run::new("aa", ul), Run::plain(" bb")])]), egui::Id::new("t"));
+        e.sel = Selection { anchor: Pos::new(0, 3), head: Pos::new(0, 5) };
+        e.toggle_evidence(Evidence::Underline);
+        assert_eq!(e.doc.paras[0].runs.len(), 1, "the space between is underlined too");
+        let mut e2 = Editor::new(Doc::new(vec![Para::new(Kind::Normal, vec![Run::new("aa", Marks { evidence: Some(Evidence::Underline), ..Default::default() }), Run::plain(" bb")])]), egui::Id::new("t"));
+        e2.gap_bridge = false;
+        e2.sel = Selection { anchor: Pos::new(0, 3), head: Pos::new(0, 5) };
+        e2.toggle_evidence(Evidence::Underline);
+        assert_eq!(e2.doc.paras[0].runs.len(), 3);
     }
 }
