@@ -81,6 +81,12 @@ pub struct Settings {
     pub no_pilcrows: bool,
     /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
     pub warning_delim: String,
+    /// Typing aids.
+    pub autocorrect: cardmirror_core::autocorrect::Config,
+    #[serde(skip)]
+    pub ac_new_from: String,
+    #[serde(skip)]
+    pub ac_new_to: String,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
     /// Collaboration relay (Settings → Collaboration).
@@ -2188,6 +2194,58 @@ impl App {
             }
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
+            ui.heading("Typing aids");
+            let ac = &mut self.settings.autocorrect;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut ac.smart_quotes, "Smart quotes");
+                ui.add_enabled(ac.smart_quotes, egui::Checkbox::new(&mut ac.quote_years, "Curl '24 as an apostrophe"));
+            });
+            ui.checkbox(&mut ac.auto_capitalize, "Auto-capitalize sentences in tags and analytics");
+            ui.checkbox(&mut ac.link_urls, "Link URLs as you type");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut ac.custom_dash, "Custom dash:");
+                for t in ["---", "--"] {
+                    ui.selectable_value(&mut ac.dash_trigger, t.to_string(), t);
+                }
+                ui.label("→");
+                for (k, l) in [("em", "—"), ("em-spaced", " — "), ("en", "–"), ("en-spaced", " – ")] {
+                    ui.selectable_value(&mut ac.dash_style, k.to_string(), l);
+                }
+            });
+            ui.horizontal(|ui| {
+                let other = if ac.dash_trigger == "---" { "--" } else { "---" };
+                ui.add_enabled(ac.custom_dash, egui::Checkbox::new(&mut ac.dash_other, format!("Also {other} →")));
+                for (k, l) in [("em", "—"), ("em-spaced", " — "), ("en", "–"), ("en-spaced", " – ")] {
+                    ui.selectable_value(&mut ac.dash_other_style, k.to_string(), l);
+                }
+            });
+            ui.checkbox(&mut ac.custom_autocorrect, "Custom autocorrect (replace text as you type):");
+            let mut remove = None;
+            for (k, (f, t)) in ac.entries.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{f} → {t}"));
+                    if ui.small_button("×").clicked() {
+                        remove = Some(k);
+                    }
+                });
+            }
+            if let Some(k) = remove {
+                ac.entries.remove(k);
+            }
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.settings.ac_new_from).hint_text("type").desired_width(80.0));
+                ui.label("→");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.ac_new_to).hint_text("becomes").desired_width(140.0));
+                let f = self.settings.ac_new_from.trim().to_string();
+                let dup = self.settings.autocorrect.entries.iter().any(|(x, _)| *x == f);
+                if ui.add_enabled(!f.is_empty() && !dup, egui::Button::new("Add")).clicked() {
+                    let t = self.settings.ac_new_to.clone();
+                    self.settings.autocorrect.entries.push((f, t));
+                    self.settings.ac_new_from.clear();
+                    self.settings.ac_new_to.clear();
+                }
+            });
+            ui.separator();
             ui.heading("Collaboration");
             ui.horizontal(|ui| {
                 ui.label("Relay URL");
@@ -2354,6 +2412,7 @@ impl App {
             t.editor.use_pilcrows = !self.settings.no_pilcrows;
             t.editor.warning_open = open.into();
             t.editor.warning_close = close.into();
+            t.editor.autocorrect = self.settings.autocorrect.clone();
             if let Some(m) = t.editor.last_message.take() {
                 msg = Some(m);
             }

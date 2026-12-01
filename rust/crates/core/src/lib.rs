@@ -1,6 +1,7 @@
 //! CardMirror core: the document model, editing operations, and the
 //! `.docx` / `.cmir` file formats. No UI code lives here.
 
+pub mod autocorrect;
 pub mod collab;
 pub mod condense;
 pub mod docx_export;

@@ -137,6 +137,10 @@ pub struct Editor {
     pub use_pilcrows: bool,
     pub warning_open: String,
     pub warning_close: String,
+    /// Typing-aid settings, set by the app.
+    pub autocorrect: cardmirror_core::autocorrect::Config,
+    /// Last typing-aid fix: (para, from, inserted chars, text to restore).
+    ac_undo: Option<(usize, usize, usize, String)>,
     /// A notice from a key command for the status bar.
     pub last_message: Option<&'static str>,
     /// Linked-copy status from the last source check, by zone id.
@@ -194,6 +198,8 @@ impl Editor {
             warning_open: "[".into(),
             warning_close: "]".into(),
             last_message: None,
+            autocorrect: Default::default(),
+            ac_undo: None,
             zone_status: Default::default(),
             zone_action: None,
             changes: 0,
@@ -406,6 +412,68 @@ impl Editor {
                     Some(paras) => self.paste_paras(&paras),
                     None => self.paste_plain(text),
                 }
+            }
+        }
+    }
+
+    /// Typed text, through the typing aids (smart quotes, dashes, custom
+    /// autocorrect, auto-capitalize, URL links).
+    pub fn type_text(&mut self, t: &str) {
+        let pending = self.ac_undo.take();
+        if self.locked() || !self.sel.is_empty() {
+            self.insert_text(t);
+            return;
+        }
+        let h = self.sel.head;
+        let p = &self.doc.paras[h.para];
+        let before: String = p.text().chars().take(h.offset).collect();
+        let in_heading = matches!(p.kind, Kind::Tag | Kind::Analytic);
+        drop(pending);
+        if t == " " {
+            self.autolink_before_cursor();
+        }
+        match cardmirror_core::autocorrect::on_type(&self.autocorrect, &before, t, in_heading) {
+            Some(fix) => {
+                self.checkpoint(EditKind::Other);
+                let marks = self.typing_marks.take().unwrap_or_else(|| self.doc.paras[h.para].marks_at(h.offset));
+                let from = Pos::new(h.para, fix.from);
+                self.doc.delete(from, h);
+                let end = self.doc.insert_text(from, &fix.insert, &marks);
+                self.sel = Selection::caret(end);
+                self.ac_undo = Some((h.para, fix.from, fix.insert.chars().count(), fix.revert));
+                self.moved();
+            }
+            None => self.insert_text(t),
+        }
+    }
+
+    /// Backspace right after a typing aid fired restores what was typed.
+    fn revert_autocorrect(&mut self) -> bool {
+        let Some((para, from, len, revert)) = self.ac_undo.take() else { return false };
+        if !self.sel.is_empty() || self.sel.head != Pos::new(para, from + len) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        let marks = self.doc.paras[para].marks_at(from + 1);
+        self.doc.delete(Pos::new(para, from), Pos::new(para, from + len));
+        let end = self.doc.insert_text(Pos::new(para, from), &revert, &marks);
+        self.sel = Selection::caret(end);
+        self.moved();
+        true
+    }
+
+    /// "Link URLs as you type": a URL just before the cursor gets a link.
+    fn autolink_before_cursor(&mut self) {
+        if !self.autocorrect.link_urls || !self.sel.is_empty() || self.locked() {
+            return;
+        }
+        let h = self.sel.head;
+        let before: String = self.doc.paras[h.para].text().chars().take(h.offset).collect();
+        if let Some((a, b, href)) = cardmirror_core::autocorrect::url_before(&before) {
+            let already = self.doc.all_marks(Pos::new(h.para, a), Pos::new(h.para, b), |m| m.link.is_some());
+            if !already {
+                self.checkpoint(EditKind::Other);
+                self.doc.apply_marks(Pos::new(h.para, a), Pos::new(h.para, b), |m| m.link = Some(href.clone()));
             }
         }
     }
@@ -1558,7 +1626,7 @@ impl Editor {
             match ev {
                 Event::Text(t) => {
                     if !t.chars().all(|c| c.is_control()) {
-                        self.insert_text(&t);
+                        self.type_text(&t);
                     }
                 }
                 Event::Ime(egui::ImeEvent::Commit(t)) => self.insert_text(&t),
@@ -1585,6 +1653,10 @@ impl Editor {
     }
 
     fn key(&mut self, key: Key, m: Modifiers, ui: &Ui, display: &Display) {
+        // Only the very next Backspace can undo a typing aid.
+        if key != Key::Backspace {
+            self.ac_undo = None;
+        }
         let extend = m.shift;
         let word = m.command || m.alt;
         let set_head = |s: &mut Self, p: Pos| {
@@ -1644,9 +1716,16 @@ impl Editor {
                 set_head(self, p);
                 self.goal_x = None;
             }
-            Key::Backspace => self.backspace(word),
+            Key::Backspace => {
+                if !self.revert_autocorrect() {
+                    self.backspace(word);
+                }
+            }
             Key::Delete => self.delete_forward(word),
-            Key::Enter => self.enter(m.shift),
+            Key::Enter => {
+                self.autolink_before_cursor();
+                self.enter(m.shift);
+            }
             Key::Tab => self.indent(m.shift),
             Key::Escape => {
                 self.find_matches.clear();
@@ -2055,5 +2134,42 @@ mod paste_tests {
         assert!(e.doc.paras[1].has_cite());
         e.undo();
         assert_eq!(e.doc.plain_text(), "");
+    }
+}
+
+#[cfg(test)]
+mod autocorrect_tests {
+    use super::*;
+    use cardmirror_core::{Kind, Para};
+
+    #[test]
+    fn typing_aids_fire_and_backspace_restores() {
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Tag, "")]), egui::Id::new("t"));
+        e.autocorrect.smart_quotes = true;
+        e.autocorrect.custom_dash = true;
+        e.autocorrect.auto_capitalize = true;
+        e.autocorrect.link_urls = true;
+        for c in "warming".chars() {
+            e.type_text(&c.to_string());
+        }
+        e.type_text(" ");
+        assert_eq!(e.doc.paras[0].text(), "Warming ");
+        assert!(e.revert_autocorrect());
+        assert_eq!(e.doc.paras[0].text(), "warming ");
+        for c in "a--".chars() {
+            e.type_text(&c.to_string());
+        }
+        e.type_text("-");
+        assert!(e.doc.paras[0].text().ends_with("a\u{2014}"));
+        assert!(e.revert_autocorrect());
+        assert!(e.doc.paras[0].text().ends_with("a---"));
+        e.type_text(" ");
+        e.type_text("\"");
+        assert!(e.doc.paras[0].text().ends_with("\u{201c}"));
+        for c in " https://x.org".chars() {
+            e.type_text(&c.to_string());
+        }
+        e.type_text(" ");
+        assert!(e.doc.paras[0].runs.iter().any(|r| r.text == "https://x.org" && r.marks.link.as_deref() == Some("https://x.org")));
     }
 }
