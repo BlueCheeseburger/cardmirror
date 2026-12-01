@@ -195,6 +195,8 @@ pub struct App {
     sent_undo: Option<(u64, u64)>,
     dropzone: crate::dropzone::Dropzone,
     clean: crate::clean::CleanUi,
+    password_prompt: Option<crate::damaged::PasswordPrompt>,
+    damaged: Option<crate::damaged::DamagedOffer>,
     compare: crate::compare::CompareUi,
     snapshots: crate::history::Snapshotter,
     versions: crate::history::VersionUi,
@@ -386,6 +388,8 @@ impl App {
             sent_undo: None,
             dropzone: Default::default(),
             clean: Default::default(),
+            password_prompt: None,
+            damaged: None,
             compare: Default::default(),
             snapshots: Default::default(),
             versions: Default::default(),
@@ -468,14 +472,26 @@ impl App {
             }
         };
         let format = Format::of(path);
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // A password-protected Word file (or an old binary Office file) is an
+        // OLE compound file, not a zip.
+        if let Some(kind) = cardmirror_core::decrypt::classify(&bytes) {
+            match kind {
+                Ok(()) => self.password_prompt = Some(crate::damaged::PasswordPrompt::new(path.to_path_buf(), bytes)),
+                Err(msg) => self.status = Some((format!("Couldn't open {title}: {msg}"), f64::MAX)),
+            }
+            return;
+        }
         let (doc, notice) = match format {
             Format::Cmir => match parse_native(&bytes) {
                 Ok(f) => {
-                    let mut notes = Vec::new();
-                    if !f.report.skipped.is_empty() {
-                        notes.push(format!("not shown yet: {}", f.report.skipped.join(", ")));
+                    // Content the reader couldn't place would be lost by saving
+                    // onto this file: offer a repaired copy instead.
+                    if !f.report.dropped.is_empty() {
+                        self.damaged = Some(crate::damaged::DamagedOffer::new(title, f.doc, f.report.dropped));
+                        return;
                     }
-                    (f.doc, notes.join("; "))
+                    (f.doc, String::new())
                 }
                 Err(e) => {
                     self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
@@ -502,6 +518,11 @@ impl App {
                 }
             },
         };
+        self.open_doc(path, format, doc, notice);
+    }
+
+    /// Open a read document in a tab for `path` (the end of `open_path`).
+    fn open_doc(&mut self, path: &Path, format: Format, doc: cardmirror_core::Doc, notice: String) {
         // Replace a pristine untitled tab instead of stacking a new one.
         let reuse = self.tabs.len() == 1
             && self.tabs[0].path.is_none()
@@ -3497,6 +3518,7 @@ impl App {
         self.collab_windows(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
+        self.open_guards(ctx);
         if self.versions.is_open() {
             let display = self.settings.display.clone();
             if let Some((title, doc)) = self.versions.ui(ctx, &display) {
@@ -3509,6 +3531,49 @@ impl App {
             }
         }
         self.close_dialog(ctx);
+    }
+
+    /// The password prompt and the damaged-file Repair offer.
+    fn open_guards(&mut self, ctx: &egui::Context) {
+        use crate::damaged::*;
+        if let Some(p) = &mut self.password_prompt {
+            match password_ui(ctx, p) {
+                PasswordAction::None => {}
+                PasswordAction::Cancel => self.password_prompt = None,
+                PasswordAction::Opened(pkg) => {
+                    let path = self.password_prompt.take().unwrap().path;
+                    match import_docx(&pkg) {
+                        // It opens onto its own file; saving writes it unencrypted.
+                        Ok((doc, _)) => self.open_doc(&path, Format::Docx, doc, String::new()),
+                        Err(e) => self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX)),
+                    }
+                }
+            }
+        }
+        if let Some(d) = &mut self.damaged {
+            match damaged_ui(ctx, d) {
+                DamagedAction::None => {}
+                DamagedAction::Cancel => self.damaged = None,
+                DamagedAction::OpenRepaired => {
+                    let d = self.damaged.take().unwrap();
+                    let title = d.repaired_name();
+                    let id = self.fresh_id();
+                    let uid = self.next_id;
+                    let mut ed = Editor::new(d.doc, id);
+                    ed.dirty = true;
+                    // No path: the first save asks where, so the damaged original stays as it is.
+                    let tab = Tab::new(ed, None, Format::Cmir, title, uid, false);
+                    // Replace a pristine untitled tab, as opening a file does.
+                    if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].editor.dirty && self.tabs[0].editor.doc.plain_text().is_empty() {
+                        self.tabs[0] = tab;
+                        self.active = 0;
+                    } else {
+                        self.tabs.push(tab);
+                        self.active = self.tabs.len() - 1;
+                    }
+                }
+            }
+        }
     }
 
     fn note_editor(&mut self, ctx: &egui::Context) {

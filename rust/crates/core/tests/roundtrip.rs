@@ -227,6 +227,62 @@ fn docx_carries_the_doc_id_in_custom_properties() {
     assert!(read_docx_part(&plain, "docProps/custom.xml").is_none());
 }
 
+fn cmir_json(doc: &str) -> Vec<u8> {
+    format!(r#"{{"format":"cardmirror-doc","formatVersion":1,"doc":{doc}}}"#).into_bytes()
+}
+
+#[test]
+fn cmir_reader_refuses_empty_and_incomplete_files_with_the_ts_messages() {
+    let msg = |b: &[u8]| parse_native(b).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(msg(b"").starts_with("This file is empty or hasn’t finished downloading."));
+    assert_eq!(msg(br#"{"format":"cardmirror-doc","formatVersion":1}"#), "CardMirror file is missing its doc field.");
+    assert_eq!(msg(br#"{"format":"cardmirror-doc","doc":{"type":"doc","content":[]}}"#), "CardMirror file is missing formatVersion.");
+    assert_eq!(msg(br#"{"format":"other","formatVersion":1,"doc":{"type":"doc"}}"#), "Not a CardMirror file: missing or unrecognized format identifier (other).");
+    assert!(msg(b"{not json").starts_with("Not a CardMirror file: failed to parse JSON ("));
+    assert!(msg(br#"{"format":"cardmirror-doc","formatVersion":9,"doc":{"type":"doc"}}"#).contains("newer than this build supports (max 1)"));
+}
+
+#[test]
+fn cmir_reader_lists_what_it_leaves_out_and_reads_reading_markers() {
+    let bytes = cmir_json(
+        r#"{"type":"doc","content":[
+          {"type":"paragraph","content":[{"type":"text","text":"keep"},{"type":"reading_marker","attrs":{"time":"7:32"}}]},
+          {"type":"mystery_box","content":[{"type":"paragraph","content":[{"type":"text","text":"lost   words here"}]}]},
+          {"type":"paragraph","content":[{"type":"text","text":"x"},{"type":"sparkle"}]}
+        ]}"#,
+    );
+    let f = parse_native(&bytes).unwrap();
+    let texts: Vec<String> = f.doc.paras.iter().map(|p| p.text()).collect();
+    assert_eq!(texts, vec!["keepMarked 7:32", "x"]);
+    assert!(cardmirror_core::edit::is_marker_run(&f.doc.paras[0].runs[1]));
+    let dropped: Vec<(String, String)> = f.report.dropped.iter().map(|d| (d.ty.clone(), d.text_preview.clone())).collect();
+    assert_eq!(dropped, vec![("mystery_box".to_string(), "lost words here".to_string()), ("sparkle".to_string(), String::new())]);
+}
+
+#[test]
+fn cmir_reader_stamps_missing_and_duplicate_heading_ids_once() {
+    let bytes = cmir_json(
+        r#"{"type":"doc","content":[
+          {"type":"block","attrs":{"id":"same"},"content":[{"type":"text","text":"A"}]},
+          {"type":"block","attrs":{"id":"same"},"content":[{"type":"text","text":"B"}]},
+          {"type":"hat","attrs":{"id":""},"content":[{"type":"text","text":"C"}]},
+          {"type":"hat","content":[{"type":"text","text":"D"}]}
+        ]}"#,
+    );
+    let f = parse_native(&bytes).unwrap();
+    let ids: Vec<Option<String>> = f.doc.paras.iter().map(|p| p.id.clone()).collect();
+    assert_eq!(ids[0].as_deref(), Some("same"));
+    assert!(ids[1].is_some() && ids[1] != ids[0]);
+    assert!(ids[2].as_deref().is_some_and(|i| !i.is_empty()));
+    assert!(ids[3].is_some());
+    // The duplicate and the empty id (an id-less heading gets one on reading anyway).
+    assert_eq!(f.report.ids_repaired, 2, "{ids:?}");
+    // Saving and reading again keeps them (no new id per save).
+    let again = parse_native(&serialize_native(&f.doc, "t")).unwrap();
+    assert_eq!(again.doc.paras.iter().map(|p| p.id.clone()).collect::<Vec<_>>(), ids);
+    assert_eq!(again.report.ids_repaired, 0);
+}
+
 #[test]
 fn raw_table_round_trips_verbatim() {
     let doc = format!(

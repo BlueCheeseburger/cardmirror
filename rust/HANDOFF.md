@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (33 core + 66 core-lib + 27 app as of handoff).
+Tests: `cd rust && cargo test` (36 core + 69 core-lib + 27 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -136,9 +136,12 @@ on Linux; seed it by copying `.cmir` files named
 `{unixMs}-{12 hex}-{manual|auto}.cmir` into `{docId}/` to test the
 dialog. Not ported: the "close" trigger, the shared-session branch.
 
-Next, in order: damaged / encrypted .docx (§16 "Damaged files",
-"Password-protected Word files"; `src/ooxml/decrypt-docx.ts`, `aes.ts`,
-`sha512.ts`), the Save As dialog redesign (§16 "Save As": the As-Is / Send
+**Damaged / encrypted files: done.** `core/src/decrypt.rs` (+ the password
+modal in `app/src/damaged.rs`); the .cmir reader's `report.dropped` drives
+the Repair offer (same file). Test files: `tests/ooxml/fixtures/agile-encrypted.docx`
+(password "password").
+
+Next, in order: the Save As dialog redesign (§16 "Save As": the As-Is / Send
 / Read / Marked / Starred / Custom choices — the transforms already exist
 in `core/src/export.rs`, saved-folders list, format), disk-change
 detection (§16 "Saving"), Search Everything (§5).

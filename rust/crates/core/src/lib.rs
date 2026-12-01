@@ -7,6 +7,7 @@ pub mod cleanup;
 pub mod colors;
 pub mod collab;
 pub mod condense;
+pub mod decrypt;
 pub mod doc_diff;
 pub mod docx_export;
 pub mod docx_import;

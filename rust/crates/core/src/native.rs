@@ -21,19 +21,33 @@ pub const FORMAT_VERSION: u64 = 1;
 
 #[derive(Debug)]
 pub enum NativeError {
+    /// Zero bytes: usually a cloud "online only" placeholder.
+    Empty,
     Gzip(String),
     Json(String),
-    NotCardMirror,
+    /// The `format` identifier is missing or someone else's.
+    NotCardMirror(String),
+    MissingVersion,
     TooNew(u64),
+    MissingDoc,
 }
 
 impl std::fmt::Display for NativeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            NativeError::Empty => write!(
+                f,
+                "This file is empty or hasn’t finished downloading. If it lives in Dropbox or iCloud Drive, it may be set to “online only” — make it available offline (in Finder, right-click → Make available offline / Download Now), then open it again."
+            ),
             NativeError::Gzip(e) => write!(f, "the .cmir file is damaged (gzip: {e})"),
-            NativeError::Json(e) => write!(f, "the .cmir file is damaged (JSON: {e})"),
-            NativeError::NotCardMirror => write!(f, "not a CardMirror document"),
-            NativeError::TooNew(v) => write!(f, "this .cmir was saved by a newer CardMirror (format {v})"),
+            NativeError::Json(e) => write!(f, "Not a CardMirror file: failed to parse JSON ({e})."),
+            NativeError::NotCardMirror(fmt) => write!(f, "Not a CardMirror file: missing or unrecognized format identifier ({fmt})."),
+            NativeError::MissingVersion => write!(f, "CardMirror file is missing formatVersion."),
+            NativeError::TooNew(v) => write!(
+                f,
+                "CardMirror file uses formatVersion {v}, which is newer than this build supports (max {FORMAT_VERSION}). Update CardMirror to read this file."
+            ),
+            NativeError::MissingDoc => write!(f, "CardMirror file is missing its doc field."),
         }
     }
 }
@@ -47,9 +61,22 @@ pub struct NativeReport {
     pub threads: usize,
     /// Node types skipped.
     pub skipped: Vec<String>,
+    /// Every element reading left out, with the start of its text: what
+    /// saving this file back would lose (the Repair offer lists them).
+    pub dropped: Vec<Dropped>,
+    /// Headings that had no id or a duplicate one and got a fresh id.
+    pub ids_repaired: usize,
     /// Linked copies / live views read so far (moved into the Doc).
     #[doc(hidden)]
     pub zones: Vec<Zone>,
+}
+
+/// One element left out on reading (`DroppedNode` in `schema/salvage.ts`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dropped {
+    pub ty: String,
+    /// First ~80 chars of its text; empty when it held none.
+    pub text_preview: String,
 }
 
 /// Parsed file: the doc plus envelope fields we carry through untouched.
@@ -59,6 +86,9 @@ pub struct NativeFile {
 }
 
 pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
+    if bytes.is_empty() {
+        return Err(NativeError::Empty);
+    }
     let text = if bytes.starts_with(&[0x1F, 0x8B]) {
         let mut s = String::new();
         flate2::read::GzDecoder::new(bytes).read_to_string(&mut s).map_err(|e| NativeError::Gzip(e.to_string()))?;
@@ -68,11 +98,14 @@ pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
     };
     let env: InEnvelope = serde_json::from_str(&text).map_err(|e| NativeError::Json(e.to_string()))?;
     if env.format.as_deref() != Some(FORMAT_ID) {
-        return Err(NativeError::NotCardMirror);
+        return Err(NativeError::NotCardMirror(env.format.as_deref().unwrap_or("undefined").to_string()));
     }
-    let ver = env.format_version.unwrap_or(1);
+    let Some(ver) = env.format_version else { return Err(NativeError::MissingVersion) };
     if ver > FORMAT_VERSION {
         return Err(NativeError::TooNew(ver));
+    }
+    if env.doc.is_none() {
+        return Err(NativeError::MissingDoc);
     }
     let mut report = NativeReport::default();
     let mut paras = Vec::new();
@@ -89,6 +122,21 @@ pub fn parse_native(bytes: &[u8]) -> Result<NativeFile, NativeError> {
         })
         .unwrap_or_default();
     report.threads = threads.len();
+    // `stampMissingHeadingIds` + `dedupeHeadingIds`: a heading with no id
+    // already got one from `Para::new`; an empty id gets one here, and a
+    // repeated id is re-minted on its later occurrences (first wins).
+    let mut seen = std::collections::HashSet::new();
+    for p in paras.iter_mut().filter(|p| p.kind.is_heading()) {
+        match &p.id {
+            Some(id) if !id.is_empty() && seen.insert(id.clone()) => {}
+            _ => {
+                let id = new_heading_id();
+                seen.insert(id.clone());
+                p.id = Some(id);
+                report.ids_repaired += 1;
+            }
+        }
+    }
     let mut doc = Doc::new(paras);
     doc.doc_id = env.doc_id;
     doc.threads = threads;
@@ -154,6 +202,24 @@ fn note_skipped(report: &mut NativeReport, ty: &str) {
     if !report.skipped.iter().any(|s| s == ty) {
         report.skipped.push(ty.to_string());
     }
+}
+
+fn text_of(n: &InNode, out: &mut String) {
+    if let Some(t) = &n.text {
+        out.push_str(t);
+    }
+    for c in &n.content {
+        text_of(c, out);
+    }
+}
+
+/// Record a node left out on reading, with its text preview.
+fn note_dropped(report: &mut NativeReport, n: &InNode) {
+    note_skipped(report, &n.ty);
+    let mut t = String::new();
+    text_of(n, &mut t);
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    report.dropped.push(Dropped { ty: n.ty.to_string(), text_preview: t.chars().take(80).collect() });
 }
 
 fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
@@ -223,7 +289,7 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
             let raw = serde_json::to_string(n).ok();
             out.push(Para::table(None, raw, cells));
         }
-        other => note_skipped(report, other),
+        _ => note_dropped(report, n),
     }
 }
 
@@ -240,9 +306,17 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
             }
             "image" => match read_image(c.attrs.as_ref()) {
                 Some(img) => runs.push(Run::image(img, read_marks(&c.marks))),
-                None => note_skipped(report, "image"),
+                None => note_dropped(report, c),
             },
-            other => note_skipped(report, other),
+            // The (dormant) atom form of a reading marker reads as the red
+            // `Marked h:mm` run it stands for, as the TS exporter writes it.
+            "reading_marker" => {
+                let time = c.attrs.as_ref().and_then(|a| a.get("time")).and_then(Value::as_str).unwrap_or("");
+                let mut marks = read_marks(&c.marks);
+                marks.color = Some(crate::edit::READING_MARKER_COLOR.into());
+                runs.push(Run::new(format!("Marked {time}"), marks));
+            }
+            _ => note_dropped(report, c),
         }
     }
     let mut p = Para::new(kind, runs);

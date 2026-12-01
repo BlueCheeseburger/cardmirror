@@ -267,6 +267,17 @@ To build locally: `cargo install cargo-packager --locked`, then
   what follows. In read mode it prints what read mode shows. It opens as a
   page in your browser, which shows your computer's print dialog (printer,
   Save as PDF, pages).
+- Password-protected Word files: opening one asks for the password (a wrong
+  one says **Incorrect password.** and lets you try again) and opens it;
+  saving writes a normal, unencrypted file. Modern Word encryption only;
+  older schemes and binary .doc files say what to do instead.
+- Damaged .cmir files: an empty file (a cloud "online only" placeholder)
+  or one missing its parts says so. A file with content this app can't
+  place doesn't open onto itself (saving would lose that content): it
+  offers **Repair**, lists what would be removed with its text, and opens
+  an unsaved "(repaired)" copy, leaving the original untouched. Headings
+  with repeated ids get fresh ones on opening, and a reading marker saved
+  in the desktop app's newer form reads as its red `Marked h:mm`.
 - Version history (**Settings → Files → Keep version history**: Off,
   Standard (default: 30 days, 500 MB), Extended (90 days, 2 GB) or Custom
   caps; with the disk use shown and **Clear version history**). Every Save
@@ -327,7 +338,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Encrypted .docx, numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Standard (older) Office encryption, numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

@@ -522,6 +522,45 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **Password-protected Word files.** `core/src/decrypt.rs` ports
+  `decrypt-docx.ts`: the compound-file reader (FAT / mini-FAT, the header's
+  109 DIFAT entries), the Agile descriptor (roxmltree instead of
+  fast-xml-parser; any element named `encryptedKey` that carries
+  `encryptedKeyValue`), key derivation with the spin count, the verifier
+  check before the package decrypt, and the 4096-byte segments. SHA-512 is
+  hand-written (FIPS vectors in the tests); AES-CBC uses the `aes` crate,
+  already in the lockfile through the app's `aes-gcm`, so no new crate.
+  Standard encryption and binary Office files are refused with the TS
+  messages (`classify` = `officeEncryption`). The app asks for the password
+  in a modal, keeps it open on **Incorrect password.**, and opens the file
+  onto its own path (saving writes it unencrypted, as the TS does).
+  Checked: the repo's real Word fixture (`agile-encrypted.docx`, password
+  "password") decrypts to a .docx whose text is "lol", a wrong password is
+  refused, both in a test and in the GUI.
+- **Damaged .cmir files.** The TS refuses a .cmir that fails the schema
+  check and offers `parseNativeSalvage`'s repaired copy. The Rust reader
+  flattens into paragraphs and never fails that way: it leaves out what it
+  can't place. That made a quiet data-loss path (the file opened onto its
+  own path, and the next save or autosave wrote it back without the left-out
+  content), so the reader now records each left-out element with an
+  80-character text preview (`Dropped`, like `DroppedNode`), and a file
+  with any gets the TS's two-step offer ("… is damaged and can’t be opened
+  as-is." → **Repair** → "Repairing removes N damaged elements:" with the
+  previews → **Open repaired copy**), opening an unsaved "(repaired)" copy
+  with no path. Also from `parseNative`: the empty-file (online-only
+  placeholder) message, and refusing a file with no `doc` or no
+  `formatVersion` (the Rust reader had defaulted both, so a file missing
+  its doc opened empty and could be saved over), with the TS's wording for
+  those and for unknown formats, bad JSON and newer versions;
+  `dedupeHeadingIds` (and empty ids) on reading. The dormant
+  `reading_marker` atom, which the Rust reader had dropped, now reads as the
+  red `Marked h:mm` run the TS exporter writes for it. Checked: 121 .cmir
+  files written by the TS (the 120 converted fixtures and the desktop
+  template) open with nothing left out and no id repaired, so ordinary files
+  never see the offer; tests for each message, the drop list, the marker
+  and the id repair; in the GUI the offer, the list and the repaired copy
+  (original file unchanged). Not ported: the save-time heal tripwire (the
+  writer regroups the flat list, so it can't write an invalid tree).
 - **Importer fix found by the Compare check:** a paragraph in a legacy
   cite / card style (Cites, Cards, …) that also has an outline level and
   heading formatting is promoted to a tag or heading again, as in the TS
@@ -530,7 +569,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 99 core tests and 27 app tests (also version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 105 core tests and 27 app tests (also encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
