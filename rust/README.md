@@ -317,6 +317,22 @@ To build locally: `cargo install cargo-packager --locked`, then
   folder it overwrites the originals, only after you type "I accept the
   risk". **Protected styles** (names, case-insensitive, typed or picked from
   a template .docx) are never removed or reassigned.
+- **Search Everything** (Ctrl+Shift+Space, or **Search** in the bottom bar):
+  one box over your quick cards, the cards in your files, the dropzone,
+  commands, settings and files. With no prefix it blends them; a letter and
+  a space narrows it: **e** (or **q**) your cards (quick cards, then the
+  taglines of the cards in your files: every word in the tag, the cite as a
+  weaker match, a card in several files shown once from the newest with
+  `+N`), **d** the dropzone, **c** commands (with their keys), **s**
+  settings (opens Settings at that section), **f** files by name, **/**
+  browse your search folders (**/c** this document's folder). Enter
+  inserts a card at the cursor and keeps the box open (Alt+Enter: at the end
+  of the document), runs a command, or opens a file; right-click a card to
+  read it first; Tab opens a card's file. 50 results at a time, **Show
+  more** for the rest. Folders, exclusions and formats are under **Settings
+  → Files → File search**; the files are read in the background, newest
+  first, and remembered between runs (only changed files are read again;
+  at most 600,000 taglines).
 - Files changed on disk while open (by another program, or a teammate
   through Dropbox): with no unsaved edits the new version simply appears
   (cursor, scroll and undo stay; it waits while read mode or the timer
@@ -364,7 +380,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

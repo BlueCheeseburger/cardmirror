@@ -18,6 +18,7 @@ pub mod html_paste;
 pub mod model;
 pub mod native;
 pub mod readtime;
+pub mod search;
 pub mod shrink;
 pub mod spell;
 pub mod style_clean;

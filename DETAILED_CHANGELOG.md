@@ -522,6 +522,41 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **Search Everything.** `core/src/search.rs` ports the matcher and file
+  ranking of `file-search.ts` (`matchTier`, `searchFiles`, `isPathExcluded`
+  with deeper search folders winning over an exclusion), `tagline-search.ts`
+  (`extractTaglines` with `collectCiteText`'s cite rule, `searchTaglines`
+  with the newest-file dedup and `+N`, `findTaglineEntry`), and the folder
+  walk of `file-index-core.ts` (`.cmir` / `.docx`, no `~$` files, the
+  formats choice). `app/src/file_index.rs` is the crawl of
+  `tagline-index-core.ts` on one worker thread: list, then taglines newest
+  first, cached per path by modified time in `cmir-tagline-index.json`,
+  progress published as it goes, the 600,000 cap, a generation counter so a
+  changed scope restarts it, and a re-list when the palette opens after a
+  minute. `app/src/palette.rs` is the box: blended results (quick cards,
+  file cards, commands, settings, files, dropzone, a version row), the
+  prefixes `e` / `e q` / `q` / `d` / `c` / `s` / `f` / `/` / `/c` (with
+  `e g`, `e a` and `w` answering that they aren't in this edition), 50 rows
+  and Show more, Enter / Alt+Enter / Tab / right-click preview, the bar
+  kept open and focused after an insert. Commands are a list that calls
+  the same methods as the buttons; settings jump to their Settings section
+  (`settings_jump` scrolls to the heading). The old Quick Cards window,
+  with its tag filter, stays as a command. Settings → Files → File search
+  holds the folders, exclusions, formats and the alphabetical tie-break,
+  with the index status. **Checked:** tests for the tiers, file ranking,
+  exclusions, tagline extraction / dedup and the folder walk; tagline
+  extraction against the TS `extractTaglines` on the 120 random .docx
+  fixtures: 116 identical, the other 4 have cite runs inside a table in a
+  card (TS walks table cells; the Rust model keeps tables as raw XML); in the
+  GUI with a small library (an excluded subfolder left out): card search,
+  `f`, `c`, `/` browsing into folders, a settings jump, a card inserted with
+  its formatting while the box stayed open, the preview. **Found in the GUI
+  and fixed:** the query box lost focus as soon as results appeared (egui
+  gave it a new id when rows were added above it; it now has a fixed id),
+  the window's fixed height cut the list to three rows, and Enter left the
+  box unfocused after an insert. **Not ported:** Logos, author search, the
+  in-file dive, folder priorities, the windows source. **Not verified:** a
+  large real library (indexing time and memory).
 - **Disk-change detection.** `app/src/disk.rs` ports the pieces of
   `disk-conflict.ts`, `disk-watch.ts` and `doc-writes.ts` that apply to one
   window: a per-tab baseline (size, modified time, SHA-256 of the bytes)
@@ -636,7 +671,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 105 core tests and 35 app tests (also disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 110 core tests and 35 app tests (also Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

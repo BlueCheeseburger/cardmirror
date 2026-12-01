@@ -1,0 +1,568 @@
+//! Search Everything (Ctrl+Shift+Space; `quick-card-search-ui.ts`): one box
+//! over quick cards, the cards in your files, the dropzone, commands,
+//! settings and files. No prefix blends them; a one-letter prefix and a
+//! space narrows to one source (`e` / `q` my cards, `d` dropzone, `c`
+//! commands, `s` settings, `f` files, `/` browse the search folders).
+//! Results show 50 at a time.
+
+use std::path::{Path, PathBuf};
+
+use cardmirror_core::search::{self, FileEntry, TaglineRow};
+use cardmirror_core::{Doc, Para};
+use eframe::egui::{self, Color32, Key, RichText};
+
+use crate::display::Display;
+use crate::editor::{Editor, RichClipboard};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    SaveSend,
+    SaveRead,
+    SaveMarked,
+    SaveStarred,
+    Print,
+    Reload,
+    Recover,
+    Compare,
+    Clean,
+    CloseTab,
+    Settings,
+    AddQuickCard,
+    QuickCards,
+    ManageQuickCards,
+    InsertFootnote,
+    InsertEndnote,
+    LinkedCopyFromFile,
+    RefreshLinkedCopies,
+    ReadMode,
+    ReadingView,
+    Timer,
+    AutoScroll,
+    SendToSpeech,
+    Find,
+    Outline,
+    Panes,
+    DarkMode,
+    CardNumbering,
+    Comments,
+    Dropzone,
+    MarkCard,
+    CopyPreviousCite,
+    ExtractCard,
+    ExtractUndertag,
+    LockHighlighting,
+    ConvertAnalytics,
+    FixFormattingGaps,
+    RemoveHyperlinks,
+    LinkUrls,
+    RebuildIndex,
+}
+
+/// (command, label, shortcut, extra search words).
+pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
+    (Cmd::New, "New Document", "Ctrl+N", "blank"),
+    (Cmd::Open, "Open…", "Ctrl+O", "file"),
+    (Cmd::Save, "Save", "Ctrl+S", ""),
+    (Cmd::SaveAs, "Save As…", "Ctrl+Shift+S", "copy format"),
+    (Cmd::SaveSend, "Save Send Doc", "Ctrl+Alt+S", "send"),
+    (Cmd::SaveRead, "Save Read Doc", "", ""),
+    (Cmd::SaveMarked, "Save Marked Cards", "Ctrl+Alt+M", "marked"),
+    (Cmd::SaveStarred, "Save Starred Doc", "", "stars"),
+    (Cmd::Print, "Print…", "Ctrl+Alt+P", "pdf"),
+    (Cmd::Reload, "Reload From Disk", "Ctrl+R", "refresh revert"),
+    (Cmd::Recover, "Recover Previous Version", "", "history versions backup"),
+    (Cmd::Compare, "Compare Documents", "", "diff merge"),
+    (Cmd::Clean, "Clean .docx Files", "", "stylepox styles"),
+    (Cmd::CloseTab, "Close Tab", "Ctrl+W", ""),
+    (Cmd::Settings, "Settings", "", "preferences options"),
+    (Cmd::AddQuickCard, "Add Quick Card", "", ""),
+    (Cmd::QuickCards, "Quick Cards (with tags)", "", "search"),
+    (Cmd::ManageQuickCards, "Manage Quick Cards", "", ""),
+    (Cmd::InsertFootnote, "Insert Footnote", "", "note"),
+    (Cmd::InsertEndnote, "Insert Endnote", "", "note"),
+    (Cmd::LinkedCopyFromFile, "Insert Linked Copy from a File", "", "transclusion"),
+    (Cmd::RefreshLinkedCopies, "Refresh All Linked Copies", "", "transclusion"),
+    (Cmd::ReadMode, "Read Mode", "Ctrl+Shift+R", "dim"),
+    (Cmd::ReadingView, "Reading View", "", "paged columns"),
+    (Cmd::Timer, "Timer", "", "speech prep clock"),
+    (Cmd::AutoScroll, "Auto-Scroll", "", "teleprompter"),
+    (Cmd::SendToSpeech, "Send to Speech", "Alt+`", "speech doc"),
+    (Cmd::Find, "Find and Replace", "Ctrl+F", "search"),
+    (Cmd::Outline, "Show / Hide Outline", "", "navigation"),
+    (Cmd::Panes, "Three-Pane Workspace", "", "slots"),
+    (Cmd::DarkMode, "Dark Mode", "", "theme light"),
+    (Cmd::CardNumbering, "Show Card Numbering", "", "numbers"),
+    (Cmd::Comments, "Show Comments", "", "sidebar"),
+    (Cmd::Dropzone, "Dropzone Shelf", "", "parked"),
+    (Cmd::MarkCard, "Mark Card", "Ctrl+Alt+D", "reading marker"),
+    (Cmd::CopyPreviousCite, "Copy Previous Cite", "Alt+F8", ""),
+    (Cmd::ExtractCard, "Extract Card", "Alt+Shift+F8", ""),
+    (Cmd::ExtractUndertag, "Extract Undertag", "", ""),
+    (Cmd::LockHighlighting, "Lock Highlighting", "", ""),
+    (Cmd::ConvertAnalytics, "Convert Analytics to Tags", "", ""),
+    (Cmd::FixFormattingGaps, "Fix Formatting Gaps", "", ""),
+    (Cmd::RemoveHyperlinks, "Remove Hyperlinks", "", "links"),
+    (Cmd::LinkUrls, "Link URLs", "", "links"),
+    (Cmd::RebuildIndex, "Rebuild File Search Index", "", "refresh files cards"),
+];
+
+/// (setting, its Settings section). Picking one opens Settings at the section.
+pub const SETTINGS: &[(&str, &str)] = &[
+    ("Appearance", "Appearance"),
+    ("Font sizes", "Appearance"),
+    ("Read mode dims text that isn't highlighted", "Appearance"),
+    ("Show card numbering", "Appearance"),
+    ("Name and initials on comments", "Appearance"),
+    ("Editing", "Editing"),
+    ("Clear (F12) also strips highlighting", "Editing"),
+    ("Paragraph integrity", "Editing"),
+    ("Pilcrows when F3 merges", "Editing"),
+    ("Copy Previous Cite copies only the nearest cite", "Editing"),
+    ("Bridge formatting across gaps automatically", "Editing"),
+    ("Editor spellcheck", "Editing"),
+    ("Turn autosave on for documents I open", "Editing"),
+    ("Typing aids: smart quotes, dashes, autocorrect", "Editing"),
+    ("Read times", "Read times"),
+    ("Readers and speaking speeds", "Read times"),
+    ("Timer", "Timer"),
+    ("Files", "Files"),
+    ("File search folders", "Files"),
+    ("Show changes saved by someone else", "Files"),
+    ("Keep version history", "Files"),
+    ("Show the dropzone", "Files"),
+    ("Preset saves: Send / Read / Marked / Starred", "Files"),
+    ("Collaboration relay", "Collaboration"),
+    ("Card cutter", "Card cutter"),
+];
+
+#[derive(Clone, Debug)]
+enum Row {
+    Quick(usize),
+    FileCard(TaglineRow),
+    Dropzone(u64),
+    Command(Cmd),
+    Setting(&'static str, &'static str),
+    File(FileEntry),
+    Folder(PathBuf),
+    Note(String),
+}
+
+/// What the app should do with a pick.
+pub enum Action {
+    None,
+    Close,
+    /// Insert these paragraphs (at the cursor, or the end of the document).
+    Insert { paras: Vec<Para>, at_end: bool },
+    Run(Cmd),
+    OpenSettings(&'static str),
+    OpenFile(PathBuf),
+}
+
+pub struct Sources<'a> {
+    pub quick: &'a [crate::quick_cards::QuickCard],
+    pub dropzone: Option<&'a crate::dropzone::Dropzone>,
+    pub index: &'a crate::file_index::FileIndex,
+    pub alphabetical: bool,
+    /// The active document's folder (`/c`).
+    pub doc_dir: Option<PathBuf>,
+}
+
+#[derive(Default)]
+pub struct Palette {
+    pub open: bool,
+    pub query: String,
+    selected: usize,
+    shown: usize,
+    focus: bool,
+    preview: Option<(String, Editor, Vec<Para>)>,
+    /// `/` browsing: the folder being shown (None: the search folders).
+    browse_dir: Option<PathBuf>,
+}
+
+const PAGE: usize = 50;
+
+fn load_file_card(r: &TaglineRow) -> Result<Vec<Para>, String> {
+    let bytes = std::fs::read(&r.path).map_err(|e| e.to_string())?;
+    let doc: Doc = if r.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+        cardmirror_core::import_docx(&bytes).map_err(|e| e.to_string())?.0
+    } else {
+        cardmirror_core::parse_native(&bytes).map_err(|e| e.to_string())?.doc
+    };
+    let range = search::find_card(&doc, r.ord, &r.text).ok_or("that card is no longer in the file")?;
+    Ok(doc.paras[range].to_vec())
+}
+
+impl Palette {
+    pub fn show(&mut self) {
+        self.open = true;
+        self.query.clear();
+        self.browse_dir = None;
+        self.focus = true;
+        self.selected = 0;
+        self.shown = PAGE;
+    }
+
+    fn rows(&self, src: &Sources) -> (Vec<Row>, Option<String>) {
+        let q = self.query.trim_start();
+        let (prefix, rest) = match q.split_once(' ') {
+            Some((p, r)) if p.len() == 1 || p == "/c" => (p, r.trim()),
+            _ if q.len() == 1 || q.starts_with('/') => (q, ""),
+            _ => ("", q.trim()),
+        };
+        let data = src.index.data.lock().ok();
+        let status = data.as_ref().map(|d| d.status).unwrap_or_default();
+        let index_note = if data.as_ref().is_some_and(|d| d.scope.roots.is_empty()) {
+            Some("Add folders under Settings → Files → File search to search your files and the cards in them.".to_string())
+        } else if status.running {
+            Some(format!("Indexing cards in your files… {} of {} files", status.indexed, status.files))
+        } else if status.capped {
+            Some("The card index is full; the oldest files are left out.".to_string())
+        } else {
+            None
+        };
+        let quick = |query: &str| -> Vec<Row> {
+            crate::quick_cards::search(src.quick, query, &[]).into_iter().map(|r| Row::Quick(r.index)).collect()
+        };
+        let file_cards = |query: &str, limit: usize| -> Vec<Row> {
+            data.as_ref().map(|d| search::search_taglines(&d.taglines, query, limit).0).unwrap_or_default().into_iter().map(Row::FileCard).collect()
+        };
+        let dz = |query: &str| -> Vec<Row> {
+            let Some(d) = src.dropzone else { return Vec::new() };
+            let items: Vec<(u64, String)> = d.items.iter().map(|i| (i.id, i.label.to_lowercase())).collect();
+            search::rank(&items, query, |i| i.1.clone(), |_| String::new(), |_, _| std::cmp::Ordering::Equal).into_iter().map(|(id, _)| Row::Dropzone(id)).collect()
+        };
+        let cmds = |query: &str| -> Vec<Row> {
+            let items: Vec<usize> = (0..COMMANDS.len()).collect();
+            search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect()
+        };
+        let sets = |query: &str| -> Vec<Row> {
+            let items: Vec<usize> = (0..SETTINGS.len()).collect();
+            search::rank(&items, query, |&i| SETTINGS[i].0.to_lowercase(), |&i| SETTINGS[i].1.to_lowercase(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Setting(SETTINGS[i].0, SETTINGS[i].1)).collect()
+        };
+        let files = |query: &str| -> Vec<Row> {
+            data.as_ref().map(|d| search::search_files(&d.files, query, src.alphabetical)).unwrap_or_default().into_iter().map(Row::File).collect()
+        };
+        let mut note = None;
+        let rows = match prefix {
+            "e" | "q" => {
+                if rest.is_empty() {
+                    note = Some(if prefix == "e" {
+                        "Searching all evidence. Add a letter to narrow your search · q my cards".to_string()
+                    } else {
+                        "Type to search your quick cards and the cards in your files.".to_string()
+                    });
+                    Vec::new()
+                } else if let Some(r) = rest.strip_prefix("g ").or((rest == "g").then_some("")) {
+                    let _ = r;
+                    note = Some("Searching Logos isn't in this edition yet.".into());
+                    Vec::new()
+                } else if let Some(r) = rest.strip_prefix("a ").or((rest == "a").then_some("")) {
+                    let _ = r;
+                    note = Some("Author search isn't in this edition yet.".into());
+                    Vec::new()
+                } else {
+                    let r = rest.strip_prefix("q ").unwrap_or(rest);
+                    let mut v = quick(r);
+                    v.extend(file_cards(r, 500));
+                    v
+                }
+            }
+            "d" => {
+                if src.dropzone.is_none() {
+                    note = Some("Turn on the dropzone in Settings → Files.".into());
+                }
+                dz(rest)
+            }
+            "c" => cmds(rest),
+            "s" => sets(rest),
+            "f" => files(rest),
+            "w" => {
+                note = Some("This edition has one window.".into());
+                Vec::new()
+            }
+            p if p.starts_with('/') => {
+                let roots: Vec<PathBuf> = data.as_ref().map(|d| d.scope.roots.iter().map(PathBuf::from).collect()).unwrap_or_default();
+                let dir = self.browse_dir.clone().or_else(|| if p == "/c" { src.doc_dir.clone() } else { None });
+                let filter = if p == "/c" { rest.to_string() } else { format!("{}{}", p.trim_start_matches('/'), if rest.is_empty() { String::new() } else { format!(" {rest}") }) };
+                if p == "/c" && src.doc_dir.is_none() && self.browse_dir.is_none() {
+                    note = Some("This document hasn't been saved, so it has no folder.".into());
+                }
+                browse(&roots, dir.as_deref(), filter.trim())
+            }
+            _ => {
+                if rest.is_empty() {
+                    note = Some("Type to search everything · e cards · d dropzone · c commands · s settings · f files · / folders".into());
+                    Vec::new()
+                } else {
+                    let mut v = quick(rest);
+                    v.truncate(8);
+                    v.extend(file_cards(rest, 8));
+                    let mut c = cmds(rest);
+                    c.truncate(8);
+                    v.extend(c);
+                    let mut s = sets(rest);
+                    s.truncate(5);
+                    v.extend(s);
+                    let mut f = files(rest);
+                    f.truncate(10);
+                    v.extend(f);
+                    let mut d = dz(rest);
+                    d.truncate(5);
+                    v.extend(d);
+                    if rest.to_lowercase().contains("version") {
+                        v.insert(0, Row::Note(format!("CardMirror Native {}", crate::app::APP_VERSION)));
+                    }
+                    v
+                }
+            }
+        };
+        (rows, note.or(index_note))
+    }
+
+    pub fn ui(&mut self, ctx: &egui::Context, src: &Sources, display: &Display) -> Action {
+        if !self.open {
+            return Action::None;
+        }
+        if let Some(a) = self.preview_ui(ctx, display) {
+            return a;
+        }
+        let (rows, note) = self.rows(src);
+        let n = rows.len();
+        let mut action = Action::None;
+        let (down, up, enter, alt, tab, esc) = ctx.input(|i| {
+            (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.modifiers.alt, i.key_pressed(Key::Tab), i.key_pressed(Key::Escape))
+        });
+        if esc {
+            self.open = false;
+            return Action::Close;
+        }
+        if down && self.selected + 1 < n {
+            self.selected += 1;
+            if self.selected >= self.shown {
+                self.shown += PAGE;
+            }
+        }
+        if up && self.selected > 0 {
+            self.selected -= 1;
+        }
+        let mut pick: Option<(usize, bool)> = None;
+        let mut preview: Option<usize> = None;
+        let mut open_file: Option<usize> = None;
+        let width = (ctx.screen_rect().width() - 32.0).min(640.0);
+        egui::Window::new("Search Everything")
+            .title_bar(false)
+            .resizable(false)
+            .min_width(width)
+            .max_width(width)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+            .show(ctx, |ui| {
+                let shown = n.min(self.shown);
+                egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.55).show(ui, |ui| {
+                    for (k, row) in rows.iter().enumerate().take(shown) {
+                        let sel = k == self.selected;
+                        let (badge, title, detail) = describe(row, src);
+                        let resp = ui
+                            .horizontal(|ui| {
+                                ui.set_width(width - 24.0);
+                                ui.label(RichText::new(badge).small().monospace().color(Color32::GRAY));
+                                let r = ui.selectable_label(sel, RichText::new(&title).strong());
+                                if !detail.is_empty() {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.add(egui::Label::new(RichText::new(&detail).small().weak()).truncate()).on_hover_text(&detail);
+                                    });
+                                }
+                                r
+                            })
+                            .inner;
+                        if sel && (up || down) {
+                            resp.scroll_to_me(None);
+                        }
+                        if resp.clicked() {
+                            pick = Some((k, false));
+                        }
+                        if resp.secondary_clicked() {
+                            preview = Some(k);
+                        }
+                    }
+                    if n > shown && ui.link(format!("Show more ({} more)", n - shown)).clicked() {
+                        self.shown += PAGE;
+                    }
+                });
+                if let Some(t) = &note {
+                    ui.label(RichText::new(t).small().weak());
+                }
+                // A fixed id: rows appearing above it must not make it a new widget (and drop focus).
+                let r = ui.add(egui::TextEdit::singleline(&mut self.query).id(egui::Id::new("palette-query")).hint_text("Search everything…").desired_width(f32::INFINITY));
+                if self.focus {
+                    r.request_focus();
+                    self.focus = false;
+                }
+                if r.changed() {
+                    self.selected = 0;
+                    self.shown = PAGE;
+                    if !self.query.starts_with('/') {
+                        self.browse_dir = None;
+                    }
+                }
+                ui.label(RichText::new("Enter picks · Alt+Enter inserts at the end · right-click a card to preview · Tab opens a card's file · Esc closes").small().weak());
+            });
+        if enter && n > 0 {
+            pick = Some((self.selected.min(n - 1), alt));
+        }
+        if tab && n > 0 {
+            open_file = Some(self.selected.min(n - 1));
+        }
+        if let Some(k) = preview {
+            if let Some((title, paras)) = card_paras(&rows[k], src) {
+                let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
+                e.read_only = true;
+                e.request_focus = false;
+                self.preview = Some((title, e, paras));
+            }
+        }
+        if let Some(k) = open_file {
+            if let Row::FileCard(r) = &rows[k] {
+                self.open = false;
+                return Action::OpenFile(r.path.clone());
+            }
+        }
+        if let Some((k, at_end)) = pick {
+            action = match &rows[k] {
+                Row::Quick(_) | Row::Dropzone(_) | Row::FileCard(_) => match card_paras(&rows[k], src) {
+                    // Cards go in and the bar stays open (and typing-ready) for the next one.
+                    Some((_, paras)) => {
+                        self.focus = true;
+                        Action::Insert { paras, at_end }
+                    }
+                    None => Action::None,
+                },
+                Row::Command(c) => {
+                    self.open = false;
+                    Action::Run(*c)
+                }
+                Row::Setting(_, section) => {
+                    self.open = false;
+                    Action::OpenSettings(section)
+                }
+                Row::File(f) => {
+                    self.open = false;
+                    Action::OpenFile(f.path.clone())
+                }
+                Row::Folder(p) => {
+                    if p.is_dir() {
+                        self.browse_dir = Some(p.clone());
+                        self.query = "/".into();
+                        self.selected = 0;
+                        self.focus = true;
+                        Action::None
+                    } else {
+                        self.open = false;
+                        Action::OpenFile(p.clone())
+                    }
+                }
+                Row::Note(_) => {
+                    self.open = false;
+                    Action::OpenSettings("Appearance")
+                }
+            };
+        }
+        action
+    }
+
+    fn preview_ui(&mut self, ctx: &egui::Context, display: &Display) -> Option<Action> {
+        let (title, _, _) = self.preview.as_ref()?;
+        let title = title.clone();
+        let mut close = false;
+        let mut insert = false;
+        egui::Window::new(format!("Preview: {}", title.chars().take(70).collect::<String>())).collapsible(false).default_size([720.0, 520.0]).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                insert = ui.button("Insert at cursor").clicked();
+                close = ui.button("Close").clicked();
+            });
+            ui.separator();
+            let e = &mut self.preview.as_mut().unwrap().1;
+            let mut scratch = RichClipboard::default();
+            e.ui(ui, display, &mut scratch);
+        });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        if insert {
+            let paras = self.preview.take().unwrap().2;
+            return Some(Action::Insert { paras, at_end: false });
+        }
+        if close {
+            self.preview = None;
+            self.focus = true;
+        }
+        Some(Action::None)
+    }
+}
+
+fn card_paras(row: &Row, src: &Sources) -> Option<(String, Vec<Para>)> {
+    match row {
+        Row::Quick(i) => src.quick.get(*i).map(|c| (c.name.clone(), c.paras())),
+        Row::Dropzone(id) => src.dropzone?.items.iter().find(|i| i.id == *id).map(|i| (i.label.clone(), i.paras.clone())),
+        Row::FileCard(r) => load_file_card(r).ok().map(|p| (r.text.clone(), p)),
+        _ => None,
+    }
+}
+
+fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
+    match row {
+        Row::Quick(i) => {
+            let c = &src.quick[*i];
+            ("QUICK", c.name.clone(), c.tags.join(", "))
+        }
+        Row::FileCard(r) => {
+            let mut d = r.name.clone();
+            if r.also_in > 0 {
+                d = format!("{d} +{}", r.also_in);
+            }
+            let t = if r.cite.is_empty() { r.text.clone() } else { format!("{} — {}", r.text, r.cite) };
+            ("CARD ", t, d)
+        }
+        Row::Dropzone(id) => ("DROP ", src.dropzone.and_then(|d| d.items.iter().find(|i| i.id == *id)).map(|i| i.label.clone()).unwrap_or_default(), String::new()),
+        Row::Command(c) => {
+            let (_, label, keys, _) = COMMANDS.iter().find(|x| x.0 == *c).unwrap();
+            ("CMD  ", label.to_string(), keys.to_string())
+        }
+        Row::Setting(l, s) => ("SET  ", l.to_string(), format!("Settings → {s}")),
+        Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),
+        Row::Folder(p) => (if p.is_dir() { "DIR  " } else { "FILE " }, p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()), String::new()),
+        Row::Note(t) => ("     ", t.clone(), "About this install".into()),
+    }
+}
+
+/// `/` browsing: the search folders, or the folder being shown (its
+/// folders first, then .docx / .cmir files), filtered by what's typed.
+fn browse(roots: &[PathBuf], dir: Option<&Path>, filter: &str) -> Vec<Row> {
+    let f = filter.to_lowercase();
+    let keep = |p: &Path| f.is_empty() || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&f));
+    let Some(dir) = dir else {
+        return roots.iter().filter(|r| keep(r)).map(|r| Row::Folder(r.clone())).collect();
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut v: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            !n.starts_with('.') && !n.starts_with("~$") && (p.is_dir() || n.ends_with(".docx") || n.ends_with(".cmir")) && keep(p)
+        })
+        .collect();
+    v.sort_by_key(|p| (!p.is_dir(), p.file_name().map(|n| n.to_string_lossy().to_lowercase())));
+    let mut rows: Vec<Row> = Vec::new();
+    // Up one level, while still inside a search folder.
+    if let Some(parent) = dir.parent() {
+        if f.is_empty() && roots.iter().any(|r| parent.starts_with(r)) {
+            rows.push(Row::Folder(parent.to_path_buf()));
+        }
+    }
+    rows.extend(v.into_iter().map(Row::Folder));
+    rows
+}

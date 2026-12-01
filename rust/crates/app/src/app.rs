@@ -131,6 +131,10 @@ pub struct Settings {
     /// Settings → Files → "Show changes saved by someone else" turned OFF
     /// (stored negated so the default, on, needs no migration).
     pub no_auto_apply_disk: bool,
+    /// Settings → Files → File search: folders, exclusions, formats.
+    pub file_search: cardmirror_core::search::Scope,
+    /// File results tie-break alphabetically instead of newest first.
+    pub file_search_alphabetical: bool,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -210,6 +214,10 @@ pub struct App {
     save_as_uid: Option<u64>,
     /// The changed-on-disk / conflicted-copy choices, for this tab.
     disk_prompt: Option<u64>,
+    palette: crate::palette::Palette,
+    file_index: crate::file_index::FileIndex,
+    /// Open Settings scrolled to this section.
+    settings_jump: Option<&'static str>,
     /// Reload From Disk over unsaved edits: waiting for the go-ahead (tab uid).
     confirm_reload: Option<u64>,
     damaged: Option<crate::damaged::DamagedOffer>,
@@ -408,6 +416,9 @@ impl App {
             save_as: None,
             save_as_uid: None,
             disk_prompt: None,
+            palette: Default::default(),
+            file_index: Default::default(),
+            settings_jump: None,
             confirm_reload: None,
             damaged: None,
             compare: Default::default(),
@@ -1087,6 +1098,8 @@ impl App {
     fn background_saves(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         self.watch_disk(now);
+        let scope = self.settings.file_search.clone();
+        self.file_index.ensure(&scope, now, false, ctx);
         while let Ok(r) = self.jobs.rx.try_recv() {
             let Some(tab) = self.tabs.iter_mut().find(|t| t.uid == r.tab_uid) else { continue };
             if let Some((p, base, copy)) = r.saved {
@@ -2279,7 +2292,7 @@ impl App {
             self.send_to_speech(ctx);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space))) {
-            self.open_qc_search();
+            self.open_palette(ctx);
         }
         for (mods, mode) in [
             (Modifiers::COMMAND, crate::editor::ShrinkMode::Cycle),
@@ -2391,7 +2404,11 @@ impl App {
                     ui.close();
                     self.open_qc_add(ctx);
                 }
-                if ui.button("Search Quick Cards  (Ctrl+Shift+Space)").clicked() {
+                if ui.button("Search Everything  (Ctrl+Shift+Space)").clicked() {
+                    ui.close();
+                    self.open_palette(ctx);
+                }
+                if ui.button("Search Quick Cards (with tags)").clicked() {
                     ui.close();
                     self.open_qc_search();
                 }
@@ -3407,6 +3424,11 @@ impl App {
                 ui.label(RichText::new(format!("Shared session: {}", h.status)).strong());
             }
             ui.separator();
+            if ui.button("Search").on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_palette(&ctx);
+            }
+            ui.separator();
             let tab = &mut self.tabs[self.active];
             let tip = if tab.path.is_some() {
                 "Save this document automatically 5 seconds after you stop typing"
@@ -3475,9 +3497,19 @@ impl App {
         let mut open = self.show_settings;
         let mut refont = false;
         let max_h = ctx.screen_rect().height() - 60.0;
+        // Opened from Search Everything: scroll to that section.
+        let jump = self.settings_jump.take();
+        let head = |ui: &mut egui::Ui, name: &str| {
+            let r = ui.heading(name);
+            if jump == Some(name) {
+                r.scroll_to_me(Some(egui::Align::TOP));
+            }
+        };
+        let mut pick_root = false;
+        let mut pick_exclusion = false;
         egui::Window::new("Settings").open(&mut open).resizable(false).vscroll(true).max_height(max_h).show(ctx, |ui| {
             let d = &mut self.settings.display;
-            ui.heading("Appearance");
+            head(ui, "Appearance");
             ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
             ui.add(egui::Slider::new(&mut d.page_width, 500.0..=1400.0).text("Text width (px)"));
             ui.add(egui::Slider::new(&mut d.pocket_pt, 12.0..=40.0).text("Pocket size (pt)"));
@@ -3518,7 +3550,7 @@ impl App {
             });
             ui.label(RichText::new(format!("Using: {}", self.font_family.as_deref().unwrap_or("built-in font"))).small());
             ui.separator();
-            ui.heading("You");
+            head(ui, "You");
             ui.horizontal(|ui| {
                 ui.label("Name on comments");
                 ui.text_edit_singleline(&mut self.settings.user_name);
@@ -3528,7 +3560,7 @@ impl App {
                 ui.add(egui::TextEdit::singleline(&mut self.settings.user_initials).desired_width(60.0));
             });
             ui.separator();
-            ui.heading("Editing");
+            head(ui, "Editing");
             ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
             let mut integ = !self.settings.integrity_off;
             if ui.checkbox(&mut integ, "Paragraph integrity: F3 only cleans up whitespace").changed() {
@@ -3570,7 +3602,7 @@ impl App {
             self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
-            ui.heading("Typing aids");
+            head(ui, "Typing aids");
             let ac = &mut self.settings.autocorrect;
             ui.horizontal(|ui| {
                 ui.checkbox(&mut ac.smart_quotes, "Smart quotes");
@@ -3622,9 +3654,67 @@ impl App {
                 }
             });
             ui.separator();
+            if matches!(jump, Some("Read times") | Some("Timer")) {
+                ui.label("").scroll_to_me(Some(egui::Align::TOP));
+            }
             crate::reading::settings_ui(ui, &mut self.settings.reading);
             ui.separator();
-            ui.heading("Files");
+            head(ui, "Files");
+            ui.label(RichText::new("File search").strong());
+            ui.weak("Folders Search Everything looks in for files (f) and for the cards inside them (e). Read in the background, newest first.");
+            {
+                let fs = &mut self.settings.file_search;
+                let mut remove = None;
+                for (i, r) in fs.roots.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(r);
+                        if ui.small_button("✖").on_hover_text("Stop searching this folder").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    fs.roots.remove(i);
+                }
+                let mut remove = None;
+                for (i, r) in fs.exclusions.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Excluded: {r}"));
+                        if ui.small_button("✖").on_hover_text("Search this folder again").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    fs.exclusions.remove(i);
+                }
+                ui.horizontal(|ui| {
+                    pick_root = ui.button("Add folder…").clicked();
+                    pick_exclusion = ui.add_enabled(!fs.roots.is_empty(), egui::Button::new("Exclude a folder…")).clicked();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Formats:");
+                    for (v, l) in [("both", "Both"), ("cmir", ".cmir only"), ("docx", ".docx only")] {
+                        let on = fs.formats == v || (v == "both" && fs.formats.is_empty());
+                        if ui.radio(on, l).clicked() {
+                            fs.formats = v.into();
+                        }
+                    }
+                });
+                ui.checkbox(&mut self.settings.file_search_alphabetical, "Order equally good file matches alphabetically (not newest first)");
+                if let Ok(d) = self.file_index.data.lock() {
+                    let s = d.status;
+                    if !d.scope.roots.is_empty() {
+                        let cards: usize = d.taglines.iter().map(|t| t.record.tags.len()).sum();
+                        ui.weak(if s.running {
+                            format!("Indexing… {} of {} files", s.indexed, s.files)
+                        } else {
+                            format!("{} files, {} cards indexed{}", s.files, cardmirror_core::readtime::format_number(cards), if s.capped { " (full: the oldest files are left out)" } else { "" })
+                        });
+                    }
+                }
+            }
+            ui.add_space(6.0);
             let mut auto = !self.settings.no_auto_apply_disk;
             if ui
                 .checkbox(&mut auto, "Show changes saved by someone else")
@@ -3676,7 +3766,7 @@ impl App {
                 }
             });
             ui.separator();
-            ui.heading("Collaboration");
+            head(ui, "Collaboration");
             ui.horizontal(|ui| {
                 ui.label("Relay URL");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.relay_url).desired_width(300.0));
@@ -3687,7 +3777,7 @@ impl App {
             });
             ui.label(RichText::new("Needed to start a session. Joining with an invite link works without one.").small().weak());
             ui.separator();
-            ui.heading("Card cutter");
+            head(ui, "Card cutter");
             ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");
             if self.settings.card_cutter_enabled {
                 ui.horizontal(|ui| {
@@ -3726,6 +3816,22 @@ impl App {
                 refont = true;
             }
         });
+        if pick_root {
+            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to search").pick_folder() {
+                let d = d.to_string_lossy().into_owned();
+                if !self.settings.file_search.roots.contains(&d) {
+                    self.settings.file_search.roots.push(d);
+                }
+            }
+        }
+        if pick_exclusion {
+            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to leave out").pick_folder() {
+                let d = d.to_string_lossy().into_owned();
+                if !self.settings.file_search.exclusions.contains(&d) {
+                    self.settings.file_search.exclusions.push(d);
+                }
+            }
+        }
         self.show_settings = open;
         if refont {
             let loaded = fonts::load(self.settings.display.font.as_deref());
@@ -3984,6 +4090,7 @@ impl App {
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.open_guards(ctx);
+        self.palette_frame(ctx);
         self.disk_prompt_window(ctx);
         self.confirm_reload_window(ctx);
         if let Some(d) = &mut self.save_as {
@@ -4009,6 +4116,140 @@ impl App {
             }
         }
         self.close_dialog(ctx);
+    }
+
+    fn open_palette(&mut self, ctx: &egui::Context) {
+        self.qc.refresh();
+        let scope = self.settings.file_search.clone();
+        let now = ctx.input(|i| i.time);
+        self.file_index.ensure(&scope, now, true, ctx);
+        self.palette.show();
+    }
+
+    /// Search Everything: draw it and act on a pick.
+    fn palette_frame(&mut self, ctx: &egui::Context) {
+        use crate::palette::{Action, Sources};
+        if !self.palette.open {
+            return;
+        }
+        let display = self.settings.display.clone();
+        let doc_dir = self.tabs[self.active].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let src = Sources {
+            quick: &self.qc.cards,
+            dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
+            index: &self.file_index,
+            alphabetical: self.settings.file_search_alphabetical,
+            doc_dir,
+        };
+        match self.palette.ui(ctx, &src, &display) {
+            Action::None | Action::Close => {}
+            Action::Insert { paras, at_end } => {
+                let e = &mut self.tabs[self.active].editor;
+                if at_end {
+                    let last = e.doc.paras.len() - 1;
+                    let end = cardmirror_core::Pos::new(last, e.doc.paras[last].len());
+                    e.sel = cardmirror_core::Selection::caret(end);
+                }
+                e.insert_paras(&paras);
+            }
+            Action::Run(c) => self.run_cmd(c, ctx),
+            Action::OpenSettings(section) => {
+                self.show_settings = true;
+                self.settings_jump = Some(section);
+            }
+            Action::OpenFile(p) => self.open_path(&p),
+        }
+    }
+
+    /// A command picked in Search Everything: what its button or key does.
+    fn run_cmd(&mut self, c: crate::palette::Cmd, ctx: &egui::Context) {
+        use crate::palette::Cmd::*;
+        let a = self.active;
+        let mut say: Option<String> = None;
+        match c {
+            New => self.new_tab(),
+            Open => self.open_dialog(),
+            Save => self.request_save(a, false, ctx),
+            SaveAs => self.request_save(a, true, ctx),
+            SaveSend => self.save_preset(Preset::Send, ctx),
+            SaveRead => self.save_preset(Preset::Read, ctx),
+            SaveMarked => self.save_preset(Preset::Marked, ctx),
+            SaveStarred => self.save_preset(Preset::Starred, ctx),
+            Print => self.print_doc(ctx),
+            Reload => self.reload_from_disk_cmd(ctx),
+            Recover => {
+                let (doc, title) = (self.tabs[a].editor.doc.clone(), self.tabs[a].title.clone());
+                if let Err(m) = self.versions.open(&doc, &title, ctx) {
+                    say = Some(m);
+                }
+            }
+            Compare => self.compare.open = true,
+            Clean => self.clean.open = true,
+            CloseTab => self.request_close_tab(a),
+            Settings => self.show_settings = true,
+            AddQuickCard => self.open_qc_add(ctx),
+            QuickCards => self.open_qc_search(),
+            ManageQuickCards => self.qc_manage = true,
+            InsertFootnote => self.tabs[a].editor.insert_note(false),
+            InsertEndnote => self.tabs[a].editor.insert_note(true),
+            LinkedCopyFromFile => self.pick_zone_source(ctx, true),
+            RefreshLinkedCopies => self.refresh_all_zones(ctx),
+            ReadMode => {
+                let e = &mut self.tabs[a].editor;
+                e.read_mode = !e.read_mode;
+            }
+            ReadingView => self.tabs[a].editor.toggle_reader_view(),
+            Timer => {
+                let v = self.settings.reading.timer.visible;
+                self.settings.reading.timer.set_visible(!v, crate::reading::now_ms());
+            }
+            AutoScroll => self.toggle_auto_scroll(ctx),
+            SendToSpeech => self.send_to_speech(ctx),
+            Find => {
+                self.find_open = true;
+                self.focus_find = true;
+            }
+            Outline => self.settings.show_outline = !self.settings.show_outline,
+            Panes => self.settings.workspace = !self.settings.workspace,
+            DarkMode => {
+                let dark = !self.settings.display.dark;
+                self.settings.display.dark = dark;
+                apply_theme(ctx, dark);
+            }
+            CardNumbering => self.settings.display.show_numbering = !self.settings.display.show_numbering,
+            Comments => self.settings.hide_comments = !self.settings.hide_comments,
+            Dropzone => {
+                if self.settings.show_dropzone {
+                    self.dropzone.open = !self.dropzone.open;
+                } else {
+                    say = Some("Turn on the dropzone in Settings → Files first.".into());
+                }
+            }
+            MarkCard => say = self.tabs[a].editor.mark_card().map(Into::into),
+            CopyPreviousCite => say = self.tabs[a].editor.copy_previous_cite().map(Into::into),
+            ExtractCard => say = Some(self.tabs[a].editor.extract_card().into()),
+            ExtractUndertag => say = self.tabs[a].editor.extract_undertag().map(Into::into),
+            LockHighlighting => {
+                if !self.tabs[a].editor.lock_highlighting() {
+                    say = Some("Nothing highlighted to lock here".into());
+                }
+            }
+            ConvertAnalytics => say = self.tabs[a].editor.analytics_to_tags(false).map(Into::into),
+            FixFormattingGaps => {
+                let d = self.settings.display.clone();
+                say = self.tabs[a].editor.fix_formatting_gaps(&|m| d.run_pt(Kind::Normal, m)).map(Into::into);
+            }
+            RemoveHyperlinks => say = self.tabs[a].editor.remove_links().map(Into::into),
+            LinkUrls => say = Some(self.tabs[a].editor.link_urls()),
+            RebuildIndex => {
+                let _ = std::fs::remove_file(eframe::storage_dir("CardMirror").map(|d| d.join("cmir-tagline-index.json")).unwrap_or_default());
+                self.file_index = Default::default();
+                say = Some("Rebuilding the file search index…".into());
+            }
+        }
+        if let Some(m) = say {
+            self.say(m, ctx);
+        }
     }
 
     /// The password prompt and the damaged-file Repair offer.
