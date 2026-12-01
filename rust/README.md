@@ -267,6 +267,20 @@ To build locally: `cargo install cargo-packager --locked`, then
   what follows. In read mode it prints what read mode shows. It opens as a
   page in your browser, which shows your computer's print dialog (printer,
   Save as PDF, pages).
+- Version history (**Settings → Files → Keep version history**: Off,
+  Standard (default: 30 days, 500 MB), Extended (90 days, 2 GB) or Custom
+  caps; with the disk use shown and **Clear version history**). Every Save
+  and autosave, at most every few minutes per document, keeps a snapshot in
+  the app's data folder, written before the file itself so a save that
+  hangs or fails still leaves a version. Word files get a document id as a
+  hidden property on their first save here (the desktop app reads and
+  writes the same one). **File → Recover Previous Version…** lists the
+  versions newest first: when and how each was saved, its words and cards,
+  what changed from the version before, and how many of its cards your
+  current document doesn't have. Click one (or use the arrow keys) to read
+  it with its own outline; **Open a copy** opens it as a new unsaved
+  document. Copies saved with **Save a copy** don't share the original's
+  history.
 - **File → Compare documents…** (the desktop app's Home-screen **Compare
   documents**): choose two .cmir or .docx files (or both at once). The
   comparison takes over the window: the first file on the left, the second
@@ -313,7 +327,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Encrypted .docx, numbering indent options, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Encrypted .docx, numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

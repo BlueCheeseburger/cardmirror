@@ -95,15 +95,22 @@ pub fn export_docx(doc: &Doc, opts: &ExportOptions) -> Vec<u8> {
                 put(&format!("word/_rels/{name}.xml.rels"), &r);
             }
         }
-        // Starred headings ride in custom document properties (`starred.ts`).
-        let starred = starred_chunks(doc);
+        // The document's id (`writeDocId`: version history, Learn) and its
+        // starred headings (`starred.ts`) ride in custom document properties.
+        let mut props: Vec<(String, String)> = Vec::new();
+        if let Some(id) = doc.doc_id.as_deref().filter(|i| !i.is_empty()) {
+            props.push(("cmirDocId".into(), id.to_string()));
+        }
+        for (i, c) in starred_chunks(doc).into_iter().enumerate() {
+            props.push((starred_prop_name(i), c));
+        }
         let mut top_rels = TOP_LEVEL_RELS_XML.to_string();
-        if !starred.is_empty() {
+        if !props.is_empty() {
             overrides.push_str("  <Override PartName=\"/docProps/custom.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.custom-properties+xml\"/>\n");
             top_rels = top_rels.replace("</Relationships>", "  <Relationship Id=\"rIdCustom\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties\" Target=\"docProps/custom.xml\"/>\n</Relationships>");
             let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">");
-            for (i, c) in starred.iter().enumerate() {
-                x.push_str(&format!("<property fmtid=\"{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}\" pid=\"{}\" name=\"{}\"><vt:lpwstr>{}</vt:lpwstr></property>", i + 2, starred_prop_name(i), esc_text(c)));
+            for (i, (name, value)) in props.iter().enumerate() {
+                x.push_str(&format!("<property fmtid=\"{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}\" pid=\"{}\" name=\"{}\"><vt:lpwstr>{}</vt:lpwstr></property>", i + 2, name, esc_text(value)));
             }
             x.push_str("</Properties>");
             put("docProps/custom.xml", &x);

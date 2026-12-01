@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (32 core + 61 core-lib + 27 app as of handoff).
+Tests: `cd rust && cargo test` (33 core + 66 core-lib + 27 app as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -129,7 +129,14 @@ checks since the native pickers can't be driven under Xvfb. Checked with
 `examples/diff_check.rs` against a dump from the TS (`diffLines`,
 `toDiffRows`, `extractDiffLines`, `planMerge` on the stylepox fixtures).
 
-Next, in order: version history (§16), damaged / encrypted .docx (§16 "Damaged files",
+**Version history: done.** `core/src/history.rs` (store, policy,
+digests), `app/src/history.rs` (snapshots on save, Recover Previous
+Version, Settings → Files). Store at `~/.local/share/cardmirror/history`
+on Linux; seed it by copying `.cmir` files named
+`{unixMs}-{12 hex}-{manual|auto}.cmir` into `{docId}/` to test the
+dialog. Not ported: the "close" trigger, the shared-session branch.
+
+Next, in order: damaged / encrypted .docx (§16 "Damaged files",
 "Password-protected Word files"; `src/ooxml/decrypt-docx.ts`, `aes.ts`,
 `sha512.ts`), the Save As dialog redesign (§16 "Save As": the As-Is / Send
 / Read / Marked / Starred / Custom choices — the transforms already exist

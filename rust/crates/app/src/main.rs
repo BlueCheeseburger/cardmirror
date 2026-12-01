@@ -10,6 +10,7 @@ mod compare;
 mod dropzone;
 mod editor;
 mod fonts;
+mod history;
 mod persist;
 mod print;
 mod cutter;

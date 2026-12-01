@@ -120,6 +120,8 @@ pub struct Settings {
     pub show_dropzone: bool,
     /// Clean's protected styles (`cleanProtectedStyles`).
     pub clean_protected_styles: Vec<String>,
+    /// Keep version history (Settings → Files).
+    pub history: crate::history::HistorySettings,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -194,6 +196,11 @@ pub struct App {
     dropzone: crate::dropzone::Dropzone,
     clean: crate::clean::CleanUi,
     compare: crate::compare::CompareUi,
+    snapshots: crate::history::Snapshotter,
+    versions: crate::history::VersionUi,
+    /// Settings → Files: the snapshot disk usage readout, and the clear confirmation.
+    history_usage: Option<(u64, usize)>,
+    history_confirm_clear: bool,
     find_text: String,
     replace_text: String,
     focus_find: bool,
@@ -380,6 +387,10 @@ impl App {
             dropzone: Default::default(),
             clean: Default::default(),
             compare: Default::default(),
+            snapshots: Default::default(),
+            versions: Default::default(),
+            history_usage: None,
+            history_confirm_clear: false,
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
@@ -559,15 +570,18 @@ impl App {
         };
         let format = Format::of(&path);
         let tab = &mut self.tabs[idx];
+        // The document's identity (version history, Learn) is minted on the
+        // first save, in either format (a .docx carries it as a custom property).
+        if tab.editor.doc.doc_id.is_none() {
+            tab.editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
+        }
         let bytes = match format {
             Format::Docx => export_docx(&tab.editor.doc, &ExportOptions { default_font: self.settings.export_font.clone() }),
-            Format::Cmir => {
-                if tab.editor.doc.doc_id.is_none() {
-                    tab.editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
-                }
-                serialize_native(&tab.editor.doc, APP_VERSION)
-            }
+            Format::Cmir => serialize_native(&tab.editor.doc, APP_VERSION),
         };
+        // A version snapshot before the write lands, so a save that fails or
+        // hangs still leaves a recoverable version.
+        self.snapshots.maybe_snapshot(&self.settings.history, &tab.editor.doc, cardmirror_core::history::Trigger::Manual);
         // Write to a temp file and rename, so a crash mid-save can't
         // truncate the original.
         let res = crate::persist::write_atomic(&path, &bytes);
@@ -668,6 +682,7 @@ impl App {
             if tab.autosave && tab.editor.dirty && !tab.saving && now - tab.last_change > 5.0 {
                 if let Some(path) = tab.path.clone() {
                     tab.saving = true;
+                    self.snapshots.maybe_snapshot(&self.settings.history, &tab.editor.doc, cardmirror_core::history::Trigger::Auto);
                     let font = self.settings.export_font.clone();
                     self.jobs.autosave(tab.uid, tab.editor.changes, tab.editor.doc.clone(), path, tab.format, font, ctx.clone());
                 }
@@ -1874,6 +1889,14 @@ impl App {
                         }
                     }
                 });
+                if ui.button("Recover Previous Version…").on_hover_text("Browse the saved versions of this document").clicked() {
+                    ui.close();
+                    let tab = &self.tabs[self.active];
+                    let (doc, title) = (tab.editor.doc.clone(), tab.title.clone());
+                    if let Err(msg) = self.versions.open(&doc, &title, ctx) {
+                        self.say(msg, ctx);
+                    }
+                }
                 if ui.button("Compare documents…").on_hover_text("A line-by-line diff of two documents, or merge them into a new file").clicked() {
                     ui.close();
                     self.compare.open = true;
@@ -2592,6 +2615,8 @@ impl App {
             Preset::Marked => export::marked_doc(&base),
             Preset::Starred => export::starred_doc(&base),
         };
+        // A copy is its own file: it doesn't share the original's id (and history).
+        let out = cardmirror_core::Doc { doc_id: None, ..out };
         let bytes = if cmir { serialize_native(&out, APP_VERSION) } else { export_docx(&out, &ExportOptions { default_font: self.settings.export_font.clone() }) };
         let path = dir.join(&name);
         match std::fs::write(&path, bytes) {
@@ -3122,6 +3147,8 @@ impl App {
             crate::reading::settings_ui(ui, &mut self.settings.reading);
             ui.separator();
             ui.heading("Files");
+            crate::history::settings_ui(ui, &mut self.settings.history, &mut self.history_usage, &mut self.history_confirm_clear);
+            ui.add_space(6.0);
             ui.checkbox(&mut self.settings.show_dropzone, "Show the dropzone (Ctrl+` parks the card at the cursor)");
             let ps = &mut self.settings.presets;
             ui.checkbox(&mut ps.use_prefix, "Prefix preset saves");
@@ -3459,6 +3486,9 @@ impl App {
         }
         if self.show_settings {
             self.settings_window(ctx);
+        } else {
+            // Re-read the version-history disk usage next time Settings opens.
+            self.history_usage = None;
         }
         self.note_editor(ctx);
         self.quick_card_windows(ctx);
@@ -3467,6 +3497,17 @@ impl App {
         self.collab_windows(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
+        if self.versions.is_open() {
+            let display = self.settings.display.clone();
+            if let Some((title, doc)) = self.versions.ui(ctx, &display) {
+                let id = self.fresh_id();
+                let uid = self.next_id;
+                let mut ed = Editor::new(doc, id);
+                ed.dirty = true;
+                self.tabs.push(Tab::new(ed, None, Format::Docx, title, uid, false));
+                self.active = self.tabs.len() - 1;
+            }
+        }
         self.close_dialog(ctx);
     }
 

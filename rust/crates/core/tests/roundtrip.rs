@@ -211,6 +211,23 @@ fn legacy_cite_paragraph_with_tag_formatting_is_still_promoted() {
 }
 
 #[test]
+fn docx_carries_the_doc_id_in_custom_properties() {
+    let mut d = sample();
+    d.doc_id = Some("abc-123".into());
+    d.paras[0].starred = true;
+    d.paras[0].id = Some("h1".into());
+    let bytes = export_docx(&d, &ExportOptions::default());
+    let custom = read_docx_part(&bytes, "docProps/custom.xml").unwrap();
+    assert!(custom.contains(r#"name="cmirDocId"><vt:lpwstr>abc-123</vt:lpwstr>"#), "{custom}");
+    let (back, _) = import_docx(&bytes).unwrap();
+    assert_eq!(back.doc_id.as_deref(), Some("abc-123"));
+    assert!(back.paras[0].starred);
+    // No id, no stars: no custom part at all.
+    let plain = export_docx(&Doc::new(vec![Para::text_para(Kind::Normal, "x")]), &ExportOptions::default());
+    assert!(read_docx_part(&plain, "docProps/custom.xml").is_none());
+}
+
+#[test]
 fn raw_table_round_trips_verbatim() {
     let doc = format!(
         r#"<w:document {W}><w:body><w:p><w:r><w:t>before</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#

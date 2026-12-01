@@ -184,6 +184,7 @@ pub fn import_docx(bytes: &[u8]) -> Result<(Doc, ImportReport), ImportError> {
     let mut doc = import_with(&document, styles.as_deref(), rels.as_deref(), &media, threads, notes, &mut report)?;
     // Stars from the custom properties (`parseStarredChunks` / `applyStarredIds`).
     if let Some(custom) = custom_props {
+        doc.doc_id = custom_property(&custom, "cmirDocId").filter(|v| !v.is_empty());
         let ids = starred_ids_from_custom(&custom);
         for p in &mut doc.paras {
             if p.kind.is_heading() && p.id.as_deref().is_some_and(|id| ids.iter().any(|x| x == id)) {
@@ -1090,6 +1091,13 @@ pub fn highlight_hex(name: &str) -> Option<&'static str> {
         ("white", "FFFFFF"),
     ];
     T.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| *h)
+}
+
+/// One string custom property (`readCustomProperty`).
+pub fn custom_property(xml: &str, name: &str) -> Option<String> {
+    let x = roxmltree::Document::parse(xml).ok()?;
+    let p = x.descendants().find(|n| n.has_tag_name("property") && n.attribute("name") == Some(name))?;
+    Some(p.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect())
 }
 
 /// The starred heading ids in `docProps/custom.xml`, in property order.

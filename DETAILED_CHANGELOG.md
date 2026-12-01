@@ -489,6 +489,39 @@ parity. `rust/README.md` lists what works and what doesn't.
   saving the merged file through the native save dialog (the merge itself is
   tested in core), and the "file is also open in Compare" notice and the
   narrow stacked layout (not ported).
+- **Version history and Recover Previous Version.** `core/src/history.rs`
+  ports the desktop store (`doc-history.ts`: the
+  `{unixMs}-{hash12}[-trigger].cmir` names, dedup against the newest by
+  hash, tmp + rename, age / per-document / total pruning that never drops a
+  document's newest version, usage, clear) with a small SHA-256 (no new
+  crate), the tier policies of `version-history.ts` (Custom = Extended's
+  cadence and retention with the user's MB caps, 0 = no cap) and the row
+  digests (`computeSnapshotStats` with the same djb2-over-UTF-16 tag hash,
+  `diffSnapshotStats`, `cardsMissingFrom`, `formatDelta`). The store lives
+  in the native app's own data folder (`…/cardmirror/history`), not the
+  Electron app's, so the two apps keep separate histories. `app/src/history.rs`:
+  the throttled snapshot on Save and autosave (serialized and written on a
+  thread, before the save's write; errors ignored), Recover Previous
+  Version (version rows filled in by a background digest thread and cached
+  per snapshot, arrow keys, a read-only preview with its outline, Open a
+  copy as a new unsaved tab with no id), and the Settings → Files section
+  with the TS's wording. **Doc ids for Word files:** the Rust app only gave
+  .cmir files an id; it now mints one on the first save in either format
+  and writes / reads it as the `cmirDocId` custom property, as `writeDocId`
+  / `readDocId` do (checked both ways against the TS: each reads the
+  other's). **Changed:** Save Send / Read / Marked / Starred copies are
+  written without the document's id, so opening and saving a copy doesn't
+  add versions to the original's history. Not ported: the "close" trigger
+  (the Rust close dialog's Save is a manual save) and the shared-session
+  branch of Recover Previous Version (collaboration history is group 4).
+  **Checked:** store tests (dedup, bad ids, path traversal refused, expiry,
+  per-document and global caps keeping the newest, a version bigger than
+  the cap kept alone), digest tests against TS-computed hashes, the docx id
+  round trip; in the GUI: the first Save minted the id, wrote it into the
+  .docx and stored a snapshot; with two older versions seeded, the list,
+  digests, deltas, preview, arrow keys and Open a copy (whose click the row
+  had been swallowing, fixed by sensing the row before its children).
+  **Not verified:** autosave snapshots and pruning in a long real session.
 - **Importer fix found by the Compare check:** a paragraph in a legacy
   cite / card style (Cites, Cards, …) that also has an outline level and
   heading formatting is promoted to a tag or heading again, as in the TS
@@ -497,7 +530,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 93 core tests and 27 app tests (also compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 99 core tests and 27 app tests (also version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
