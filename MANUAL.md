@@ -1227,6 +1227,15 @@ you *browse* that whole source.
 Searching **version** (or "about this install") shows the running app
 version, and Enter jumps to the About this install section of Settings.
 
+**Files in excluded folders (fork, desktop).** When a file search finds
+nothing outside the folders excluded from file search (**Settings → Files →
+File search: exclusions**), it looks in those folders too. If it finds
+anything, the bar says **No matching files outside your excluded folders**
+and lists one row, **▸ Show N results from excluded folders**. **Enter** on it
+(or a click) lists those files, dimmed, under **▾ Hide…**; open one with
+**Enter** like any file. **Enter** on the row again hides them. The everything
+search does the same at the end of its list.
+
 **Paste a file path (fork, desktop).** Paste the path of a `.docx`, `.cmir`
 or `.cmir-journal` file into the bar and press **Enter**, and the file opens,
 just as picking it in file search does. The bar shows no hint or row for

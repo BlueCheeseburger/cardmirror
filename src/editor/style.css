@@ -11954,6 +11954,21 @@ body.pmd-recovery-active.pmd-multi-doc #app {
   color: var(--pmd-c-warning);
   border-color: var(--pmd-c-warning);
 }
+/* Search Everything: files found only in excluded folders (fork). The
+   toggle row reads as a disclosure, its files as set apart from the rest. */
+.pmd-qcs-badge-excludedtoggle {
+  color: var(--pmd-c-text-muted);
+  border-color: var(--pmd-c-text-muted);
+  border-style: dashed;
+}
+.pmd-qcs-row-excludedtoggle .pmd-qcs-row-name {
+  color: var(--pmd-c-text-secondary);
+}
+.pmd-qcs-row-excluded .pmd-qcs-row-name,
+.pmd-qcs-row-excluded .pmd-qcs-row-tags,
+.pmd-qcs-row-excluded .pmd-qcs-row-badge {
+  opacity: 0.6;
+}
 /* Collapse chevron / spacer in the file-search outline browse. */
 .pmd-qcs-twisty {
   flex: 0 0 auto;
