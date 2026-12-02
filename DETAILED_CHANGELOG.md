@@ -10,6 +10,16 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### Self-host relay: a room stream opening mid-fetch froze the relay
+
+`stream_room` (`GET /relay/rooms/{id}/stream`) is an `async def` handler that did its database work on the event loop: `db.get(RelayRoom)`, `_room_last_seq`, then `room.last_activity = …; db.commit()`, an `UPDATE relay_rooms` that waits for the room row's lock. `get_room_updates` takes a share lock on that row (`_room_or_error(…, for_share=True)`, there so a compaction can't land between the snapshot read and the tail read) and holds it until its response has been written and `get_db` closes the session. Writing the response is the event loop's job. So when a stream opened while a fetch for the same room was in flight, the UPDATE waited for the lock on the loop, the loop couldn't finish the fetch's response, and the fetch never released the lock: every request to the relay timed out until a restart (in Postgres, one `active` UPDATE and one `idle in transaction` SELECT). Ordinary use hits it: a guest's join fetch while the host's stream reconnects, or any client's hello-then-catch-up overlapping another client's connect.
+
+Fix: the database part of `stream_room` runs in the threadpool (`run_in_threadpool`), so waiting for the lock blocks a worker thread, not the loop. The 404 / 410 / 409 refusals raise from there unchanged. The other `async def` handlers (`stream_messages`, `post_room_presence`, `_raw_body`, the version-gate middleware) don't touch the database. Rejected: dropping the share lock in `get_room_updates` (it guards against a real compaction race), and ending its transaction before the response is serialized (a wider change for no extra safety once the loop never waits on a lock).
+
+**Checked:** a repro that races room-stream opens against update fetches on one room (four requests per round, then a health check): the unpatched relay froze in round 1; patched, 300 rounds without a freeze. The 404 and 410 answers still arrive, and the native Rust edition's relay tests (edits, cursors, comments) pass against it. Found while testing that edition, where two clients joining one room froze a local relay about half the time. **Not verified:** the default relay (a separate service whose code isn't in this repo; whether it has the same handler is unknown), Docker deployments, load beyond one room.
+
 ## 1.18.2-bcb.1 — 2026-12-01
 
 ### Upstream 1.18.1 and 1.18.2 sync

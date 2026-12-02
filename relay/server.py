@@ -98,6 +98,7 @@ from typing import AsyncIterator, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, String, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import TimeoutError as SATimeoutError
@@ -827,17 +828,28 @@ async def stream_room(
     """SSE: `event: hello` with the current cursor, then update/presence
     frames. The participant cap is enforced here — holding a stream IS
     being in the room."""
-    room = db.get(RelayRoom, room_id)
-    if room is None:
-        raise HTTPException(404, "no such room")
-    if room.tombstoned:
-        raise HTTPException(410, "session ended")
-    open_count = len(_room_streams.get(room_id, {}))
-    if open_count >= MAX_STREAMS_PER_ROOM:
-        raise HTTPException(409, "room is full")
-    last_seq = _room_last_seq(db, room_id)
-    room.last_activity = datetime.utcnow()
-    db.commit()
+
+    # The database work runs in the threadpool, never on the event loop:
+    # the UPDATE below waits for the room row's lock, and a GET /updates
+    # holds a share lock on that row until its response has been written,
+    # which the event loop does. Waiting for the lock ON the loop froze the
+    # whole relay (every request timed out until a restart) whenever a
+    # stream opened while a fetch for the same room was in flight.
+    def open_stream() -> int:
+        room = db.get(RelayRoom, room_id)
+        if room is None:
+            raise HTTPException(404, "no such room")
+        if room.tombstoned:
+            raise HTTPException(410, "session ended")
+        open_count = len(_room_streams.get(room_id, {}))
+        if open_count >= MAX_STREAMS_PER_ROOM:
+            raise HTTPException(409, "room is full")
+        last_seq = _room_last_seq(db, room_id)
+        room.last_activity = datetime.utcnow()
+        db.commit()
+        return last_seq
+
+    last_seq = await run_in_threadpool(open_stream)
 
     queue: "asyncio.Queue[dict]" = asyncio.Queue(maxsize=STREAM_QUEUE_MAX)
     _room_streams.setdefault(room_id, {})[queue] = sid

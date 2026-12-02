@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Fixed
+
+- **A self-hosted relay no longer freezes when someone joins a session.** With the relay server that comes with CardMirror (the one you run yourself and enter under **Custom relay URL**), a person joining or reconnecting at the same moment as someone else catching up could lock the whole relay: every session on it stopped syncing until the relay was restarted. It keeps working now. The default relay CardMirror uses is a separate service and isn't affected by this change.
+
 ## 1.18.2-bcb.1 — 2026-12-01
 
 ### Added
