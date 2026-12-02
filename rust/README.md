@@ -325,13 +325,18 @@ To build locally: `cargo install cargo-packager --locked`, then
   The bottom bar gets **Send** (the card at the cursor to a recipient, with
   ✏ for a subject, **Send custom…** for several recipients or a pasted
   code, **Invite** into the document's session) and **Receive · N · M new**
-  (click a card to insert it at the cursor, Alt+click at the end; Preview,
+  (click a card to insert it near the cursor, Alt+click at the end; Preview,
   Archive, Delete, Clear; a session invite has **Join**). **Inbox** shows
   everything received, with an Archive tab, search, an editable subject, a
   note, Make quick card and Copy. **Ctrl+P** inserts the newest received
   card (Ctrl+Alt+Shift+P at the end). Cards are end-to-end encrypted to the
   recipient's code and travel through the relay set under Collaboration;
   the format is the desktop app's, so the two can send to each other.
+- **Inserting near the cursor** (received cards, quick cards, Search
+  Everything) never splits the card the cursor is in: a card lands at the
+  nearest card boundary, a block at the nearest block boundary, and body
+  paragraphs at the nearer paragraph edge, as in the desktop app. In read
+  mode a received card goes to the end.
 - **Search Everything** (Ctrl+Shift+Space, or **Search** in the bottom bar):
   one box over your quick cards, the cards in your files, the dropzone,
   commands, settings and files. With no prefix it blends them; a letter and

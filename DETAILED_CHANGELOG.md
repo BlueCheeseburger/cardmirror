@@ -549,9 +549,41 @@ parity. `rust/README.md` lists what works and what doesn't.
   subjects, invite parsing); an interop run against the desktop's own
   `pairing-crypto.ts` (its key file loads in Rust with the same code and
   routing id; it opens what Rust sealed and Rust opens what it sealed).
-  **Not verified:** an end-to-end send and receive through a running relay
-  (being set up when the session ended; see `rust/HANDOFF.md`), and any of
-  the UI in the GUI. Not ported: groups, drag-and-drop, the arrival flash,
+  **End to end (2026-12-02):** a local relay (Postgres + `relay/server.py`)
+  with the Rust app under Xvfb and a tsx script standing in for the desktop
+  app (`pairing-crypto.ts` keys, sealing and opening, and a real
+  `Slice.toJSON()` from the TS schema). A card sent while the app was
+  closed arrived through the catch-up GET; one sent while it ran arrived
+  over `/relay/stream` within a second; both were deleted from the relay,
+  showed as **Receive · 2 · 2 new**, and inserted with tag, cite, underline
+  and highlight intact, including a mid-card copy with open edges (it lands
+  as its own card, as `insertReceivedItem` inserts `slice.content`).
+  Sending back with a subject from the Send pill's ✏: the desktop side
+  opened it, and the TS `checkedSliceFromJSON` accepted the Rust slice.
+  The Inbox window and the Settings rows were checked in the GUI.
+- **Inserting at the cursor no longer splits the card there.** Found in
+  that test: `Editor::insert_paras` (received cards, quick cards, Search
+  Everything inserts) split the paragraph at the caret, where the TS
+  (`insertAtCursorPos` → `nearestValidInsertPos`) snaps to a drop target.
+  `Doc::insert_slot` ports it: content led by a heading goes to the
+  nearest outline slot for its level (the start of a heading of that level
+  or higher, or the end); other multi-paragraph content to the nearer
+  paragraph edge around the caret (after a heading); a lone body paragraph
+  stays inline. Distances use the positions the ProseMirror document would
+  have (cards and analytic units as wrappers), so near-ties break the same
+  way. A received card in read mode goes to the end (`append_received`
+  lets it through read mode's lock, as the TS does). One deliberate
+  difference: in a blank document the one empty line is replaced rather
+  than left above the card. **Checked:** 4 unit tests, and the same
+  document and 10 caret / content cases run through the real
+  `nearestValidInsertPos` (all 10 slots agree); in the GUI a received card
+  with the caret mid-card landed after the card. Not ported: the "headings
+  go after the current section" setting (`insertHeadingsAfterSection`, off
+  by default; `insert_slot` takes `forward` for it). Not changed: the
+  `schemaVersion` sent is the Rust crate version (0.1.0), which the
+  desktop only shows in its version-mismatch message.
+- **Card sharing, not done yet.** Not verified: the official relay (it
+  needs a Debate Decoded account token), two real desktop machines. Not ported: groups, drag-and-drop, the arrival flash,
   block sender, tags, the version floor check, spectator (`cmview1`)
   invites from this side, the official relay's account token.
 - **CI: Linux AppImage.** The installer job failed from 2026-12-01: the
@@ -711,7 +743,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 110 core tests and 38 app tests (also card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 114 core tests and 38 app tests (also card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

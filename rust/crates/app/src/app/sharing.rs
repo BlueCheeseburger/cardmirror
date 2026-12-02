@@ -189,6 +189,11 @@ impl App {
         let paras = it.paras();
         pairing::save_inbox(&self.sharing.inbox);
         let e = &mut self.tabs[self.active].editor;
+        // Read mode keeps the reading position: received cards go to the end.
+        if e.read_mode {
+            e.append_received(&paras);
+            return;
+        }
         if at_end {
             let last = e.doc.paras.len() - 1;
             e.sel = cardmirror_core::Selection::caret(cardmirror_core::Pos::new(last, e.doc.paras[last].len()));

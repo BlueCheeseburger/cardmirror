@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 74 core-lib + 38 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 78 core-lib + 38 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -160,48 +160,33 @@ author search (`e a`), the in-file dive, folder priorities.
 
 ## Current work: group 4 — collaboration
 
-**State at handoff:** all work committed and pushed (see the last commit
-on `cardmirror-rust`). The CI fix for the Linux AppImage (`905109b`,
-pre-seeding an executable `AppRun` in cargo-packager's cache) had not
-reported yet: check that `installers (ubuntu-latest)` is green again.
-
-**Card send/receive: written, crypto verified, NOT yet tested end to end.**
-- `app/src/pairing.rs`: keystore, seal/open, `Contact`, `InboxItem`,
-  inbox file, `send()`, the `Mailbox` worker (catch-up GET, SSE stream,
-  30 s polling fallback, DELETE after handling). Relay calls are on
-  `collab::Relay` (`post_message`, `get_messages`, `delete_message`,
-  `open_stream`). Settings fields: `pairing_enabled` (off by default),
-  `pairing_name`, `contacts`; relay URL/token are the collab ones.
-- `app/src/app/sharing.rs` (a child module of `app`, so it can use
-  App's private fields): the Send/Receive pills (`sharing_pills`, in the
-  status bar), subject dialog, Inbox window, `sharing_settings` (in
-  Settings → Collaboration), Send to Starred, Ctrl+P.
-- Verified: unit tests and a TS↔Rust crypto interop run (the ignored test
-  `pairing::interop::interop`, driven by a tsx script that imports
-  `apps/desktop/src/pairing-crypto.ts` with a dynamic `import()`, since that
-  folder is CommonJS).
-- **Next step: the end-to-end test.** Postgres and a venv with the relay's
-  requirements were installed in the scratchpad (`$S/venv`) right before
-  the handoff; a new container may need them again (`apt-get install -y
-  postgresql`, `pg_ctlcluster 16 main start`, create user/db `relay`
-  password `relay`; `python3 -m venv venv && venv/bin/pip install -r
-  relay/requirements.txt`). Run the relay from `relay/`:
-  `DATABASE_URL=postgresql://relay:relay@localhost:5432/relay
-  RELAY_TOKEN=testtoken venv/bin/uvicorn server:app --port 8410` (unset the
-  proxy env vars for localhost). Then, with the app closed, set in
-  `~/.local/share/cardmirror/app.ron`: `pairing_enabled:true`,
-  `relay_url:"http://127.0.0.1:8410/relay"`, `relay_token:"testtoken"`,
-  and a contact whose code comes from a TS keystore. Desktop side = a tsx
-  script with `pairing-crypto.ts` that seals `{schemaVersion, senderCode,
-  senderName, item:{label,type,sliceJson}}` to the Rust app's code
-  (`pairing-keys.json` in the same folder loads with
-  `createPairingKeystore`), POSTs `{v:1, recipientCode: routingId(code),
-  sentAt, epk, iv, ct, tag}` to `/relay/messages` with `Authorization:
-  Bearer testtoken`; the card should appear in the Receive pill. Reverse:
-  Send from the app to the TS code, then GET `/relay/messages?recipient=`
-  and `open()` it. Also check the GUI (pills, Inbox, settings rows) and
-  that `sliceJson` from the TS side (a real `Slice.toJSON()`) inserts
-  correctly.
+**Card send/receive: done and tested end to end (2026-12-02).**
+- `app/src/pairing.rs` (keystore, seal/open, mailbox worker),
+  `app/src/app/sharing.rs` (pills, Inbox, settings rows).
+- Tested through a local relay with the app under Xvfb and a tsx stand-in
+  for the desktop (catch-up and live stream, both directions, subject,
+  open-edged slices, TS `checkedSliceFromJSON` on the Rust slice). That
+  found and fixed insert-at-cursor splitting the card at the caret:
+  `Doc::insert_slot` (core `edit.rs`) ports `nearestValidInsertPos` and
+  `Editor::insert_paras` uses it.
+- To re-run: the stand-in script is easy to rewrite (see the DETAILED
+  changelog entry): `createPairingKeystore(file)`, `seal` an
+  `{schemaVersion, senderCode, senderName, subject, item:{label,type,sliceJson}}`
+  to the Rust code (`cmk1.` + `x` from `~/.local/share/cardmirror/pairing-keys.json`),
+  POST `{v:1, recipientCode: routingId(code), sentAt, ...sealed}` to
+  `/relay/messages` with `Authorization: Bearer testtoken`; receive with
+  `GET /relay/messages?recipient=<ownRoutingId>`, `open`, then DELETE.
+  The tsx script needs `globalThis.localStorage` stubbed; importing
+  `src/editor/insert-position.ts` also needs `window`, `location`,
+  `addEventListener` stubs. App settings for the test (app closed):
+  `pairing_enabled:true`, `relay_url:"http://127.0.0.1:8410/relay"`,
+  `relay_token:"testtoken"`, a contact `(name, code, starred, hidden)`.
+- Relay setup in a fresh container: `pg_ctlcluster 16 main start`;
+  `su postgres -c "psql -c \"CREATE USER relay PASSWORD 'relay'\""`;
+  `su postgres -c "createdb -O relay relay"`; a venv with
+  `relay/requirements.txt`; run uvicorn from `relay/` with `setsid nohup`
+  and the proxy env vars unset (`env -u HTTPS_PROXY -u HTTP_PROXY ...`),
+  and launch the app with the same `env -u` so it reaches localhost.
 
 **Then the rest of group 4, in order:** cursors / presence in co-editing
 sessions, spectators (`cmview1` view-only codes; Copy view code/link, Watch),
@@ -233,7 +218,6 @@ current once-a-second poll). Read MANUAL "Co-editing" and "Spectators" and
 - Ctrl+Alt+M changed from New comment to Save Marked Cards (desktop app's
   binding); told the user.
 - Not verified in the GUI: Auto-Scroll page turns in the Reading view.
-- Card sharing not yet tested through a relay or in the GUI (see above).
 - The official relay needs a Debate Decoded account token, which the Rust
   app doesn't do: it uses the relay token from Settings → Collaboration.
 - macOS CI jobs on this branch keep getting no runner; the macOS tests

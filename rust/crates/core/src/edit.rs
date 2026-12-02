@@ -286,7 +286,6 @@ impl Doc {
             }
             p.touch();
         }
-        let n = items.len();
         let cur = &self.paras[at.para];
         let idx = if cur.kind != Kind::Raw && cur.is_empty() && cur.kind == Kind::Normal {
             self.paras.remove(at.para);
@@ -299,11 +298,94 @@ impl Doc {
             self.split_para(at);
             at.para + 1
         };
+        self.place_blocks(idx, items)
+    }
+
+    /// Insert paragraphs before paragraph `idx` (`idx == len` appends),
+    /// touching nothing else. Returns the end of the last one.
+    pub fn insert_blocks_before(&mut self, idx: usize, paras: &[Para]) -> Pos {
+        let idx = idx.min(self.paras.len());
+        let mut items: Vec<Para> = paras.to_vec();
+        for p in &mut items {
+            if p.kind.is_heading() {
+                p.id = Some(new_heading_id());
+            }
+            p.touch();
+        }
+        self.place_blocks(idx, items)
+    }
+
+    fn place_blocks(&mut self, idx: usize, items: Vec<Para>) -> Pos {
+        let n = items.len();
         for (k, p) in items.into_iter().enumerate() {
             self.paras.insert(idx + k, p);
         }
         let last = idx + n - 1;
         Pos::new(last, self.paras[last].len())
+    }
+
+    /// Where inserted paragraphs land near the caret so they never split
+    /// the card it is in (`nearestValidInsertPos` in insert-position.ts).
+    /// `Some(i)`: before paragraph `i` (`i == len` is the end). `None`:
+    /// keep the caret (a lone body paragraph goes in inline).
+    ///
+    /// - Content led by a heading (a card, an analytic, a pocket / hat /
+    ///   block) goes to the nearest outline slot for its level: the start
+    ///   of any heading of that level or higher, or the end of the
+    ///   document. `forward` takes the first slot at or after the caret.
+    /// - Other multi-paragraph content goes to the nearer paragraph edge
+    ///   around the caret (after a heading, which can't be split off).
+    ///
+    /// Distances are measured in the positions the ProseMirror document
+    /// would have, so near-ties break the same way.
+    pub fn insert_slot(&self, at: Pos, paras: &[Para], forward: bool) -> Option<usize> {
+        let at = self.clamp(at);
+        let lead = paras.first()?;
+        // ProseMirror positions: a tag or analytic opens a wrapper (card /
+        // analytic_unit) that the next heading or the end closes, so its
+        // drop slot is one before its own start.
+        let (mut starts, mut slots) = (Vec::with_capacity(self.paras.len()), Vec::with_capacity(self.paras.len()));
+        let (mut acc, mut open) = (0usize, false);
+        for p in &self.paras {
+            if p.kind.is_heading() && open {
+                acc += 1;
+                open = false;
+            }
+            slots.push(acc);
+            if matches!(p.kind, Kind::Tag | Kind::Analytic) {
+                acc += 1;
+                open = true;
+            }
+            starts.push(acc);
+            acc += p.len() + 2;
+        }
+        let end_pos = acc + usize::from(open);
+        let caret = starts[at.para] + 1 + at.offset;
+        if let Some(level) = lead.kind.outline_level() {
+            let mut best = (self.paras.len(), end_pos.abs_diff(caret));
+            for (i, p) in self.paras.iter().enumerate() {
+                if !p.kind.outline_level().is_some_and(|l| l <= level) {
+                    continue;
+                }
+                if forward && slots[i] < caret {
+                    continue;
+                }
+                let d = slots[i].abs_diff(caret);
+                if d < best.1 {
+                    best = (i, d);
+                }
+            }
+            return Some(best.0);
+        }
+        if paras.len() == 1 && lead.kind == Kind::Normal {
+            return None;
+        }
+        let cur = &self.paras[at.para];
+        if cur.kind.is_heading() {
+            return Some(at.para + 1);
+        }
+        // Before when the caret is no farther from the start than the end.
+        Some(if at.offset + 1 <= cur.len() + 1 - at.offset { at.para } else { at.para + 1 })
     }
 
     /// Reading-position marker toggle (`buildToggleReadingMarkerTransaction`):
@@ -645,5 +727,69 @@ pub fn clear_marks(m: &mut Marks, keep_highlight: bool) {
     m.link = link;
     if keep_highlight {
         m.highlight = hl;
+    }
+}
+
+#[cfg(test)]
+mod insert_slot_tests {
+    use super::*;
+
+    fn doc() -> Doc {
+        Doc::new(vec![
+            // ProseMirror positions: slot (before the card) / text start.
+            Para::text_para(Kind::Block, "Block"),                  // 0: 0 / 0
+            Para::text_para(Kind::Tag, "Card A"),                   // 1: 7 / 8
+            Para::text_para(Kind::Normal, "body of A"),             // 2: 16
+            Para::text_para(Kind::Tag, "Card B"),                   // 3: 28 / 29
+            Para::text_para(Kind::Normal, "body of B that is long"), // 4: 37, end 62
+        ])
+    }
+
+    #[test]
+    fn a_card_snaps_to_the_nearest_card_boundary() {
+        let d = doc();
+        let card = [Para::text_para(Kind::Tag, "New"), Para::text_para(Kind::Normal, "x")];
+        // Start of A's body (17): before A (7) is nearer than before B (28).
+        assert_eq!(d.insert_slot(Pos::new(2, 0), &card, false), Some(1));
+        // One character in (18): before B by a hair (10 against 11).
+        assert_eq!(d.insert_slot(Pos::new(2, 1), &card, false), Some(3));
+        // Late in A's body: before B.
+        assert_eq!(d.insert_slot(Pos::new(2, 9), &card, false), Some(3));
+        // End of B's long body: the end of the document.
+        assert_eq!(d.insert_slot(Pos::new(4, 20), &card, false), Some(5));
+        // Forward: never above the caret.
+        assert_eq!(d.insert_slot(Pos::new(2, 0), &card, true), Some(3));
+    }
+
+    #[test]
+    fn a_block_only_lands_at_block_level_boundaries() {
+        let d = doc();
+        let block = [Para::text_para(Kind::Block, "New block")];
+        // Card boundaries don't count for a block: the start of the old block
+        // (0) or the end (62); from A's body the start is nearer.
+        assert_eq!(d.insert_slot(Pos::new(2, 0), &block, false), Some(0));
+        assert_eq!(d.insert_slot(Pos::new(4, 10), &block, false), Some(5));
+    }
+
+    #[test]
+    fn card_content_goes_to_the_nearer_paragraph_edge() {
+        let d = doc();
+        let body = [Para::text_para(Kind::Normal, "one"), Para::text_para(Kind::Normal, "two")];
+        assert_eq!(d.insert_slot(Pos::new(2, 2), &body, false), Some(2));
+        assert_eq!(d.insert_slot(Pos::new(2, 8), &body, false), Some(3));
+        // Never before a card's tag.
+        assert_eq!(d.insert_slot(Pos::new(1, 0), &body, false), Some(2));
+        // A lone body paragraph stays inline at the caret.
+        assert_eq!(d.insert_slot(Pos::new(2, 2), &body[..1], false), None);
+    }
+
+    #[test]
+    fn inserting_at_a_slot_keeps_the_card_whole() {
+        let mut d = doc();
+        let card = [Para::text_para(Kind::Tag, "New"), Para::text_para(Kind::Normal, "x")];
+        let i = d.insert_slot(Pos::new(2, 0), &card, false).unwrap();
+        d.insert_blocks_before(i, &card);
+        let texts: Vec<String> = d.paras.iter().map(|p| p.text()).collect();
+        assert_eq!(texts, ["Block", "New", "x", "Card A", "body of A", "Card B", "body of B that is long"]);
     }
 }

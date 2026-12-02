@@ -2276,12 +2276,35 @@ impl Editor {
         if self.locked() || paras.is_empty() {
             return;
         }
+        self.insert_paras_unlocked(paras);
+    }
+
+    /// Received cards in read mode go to the end of the document
+    /// (`insertReceivedItem` lets them through read mode's lock); the
+    /// Reading view and read-only documents still refuse.
+    pub fn append_received(&mut self, paras: &[Para]) {
+        if self.reader_view || self.read_only || paras.is_empty() {
+            return;
+        }
+        let last = self.doc.paras.len() - 1;
+        self.sel = Selection::caret(Pos::new(last, self.doc.paras[last].len()));
+        self.insert_paras_unlocked(paras);
+    }
+
+    fn insert_paras_unlocked(&mut self, paras: &[Para]) {
         self.checkpoint(EditKind::Other);
         let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
         // A single body paragraph goes in inline, like pasting a phrase;
-        // anything with structure goes in as whole blocks.
-        let inline = paras.len() == 1 && paras[0].kind == Kind::Normal;
-        let end = if inline { self.doc.insert_slice(at, paras) } else { self.doc.insert_blocks(at, paras) };
+        // anything with structure snaps to the nearest place it fits, so a
+        // card never splits the card the caret is in (`insertAtCursorPos`).
+        // A blank document's one empty line is replaced rather than left
+        // above the insert.
+        let blank = self.doc.paras.len() == 1 && self.doc.paras[0].kind == Kind::Normal && self.doc.paras[0].is_empty();
+        let end = match self.doc.insert_slot(at, paras, false) {
+            None => self.doc.insert_slice(at, paras),
+            Some(_) if blank => self.doc.insert_blocks(at, paras),
+            Some(i) => self.doc.insert_blocks_before(i, paras),
+        };
         self.sel = Selection::caret(end);
         self.moved();
     }
