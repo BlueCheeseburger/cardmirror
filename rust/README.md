@@ -758,13 +758,13 @@ boxes.
 **Found in the second audit (2026-12) and not done yet:** real tables
 (insert, add / delete rows and columns, merge and split cells; tables are
 kept verbatim today), Morph Mode, Find Without Category Grouping, the
-outline's search, collapse and Doc / Card submenus, Convert Cards to Read Mode, Add Note to Selection, the
+outline's search, collapse and Doc / Card submenus, Add Note to Selection, the
 colour / size / highlight / shading picker commands, Chrome Scale,
 **read mode's fused flow** (read mode hides everything but the read-aloud
 text with the Keep entire cite, Bold as cite, Show undertags and Show
 background settings, but a card's body paragraphs are not yet fused into one
 paragraph, so hidden paragraphs leave a hairline gap and Paragraph integrity
-has nothing to do; Convert Cards to Read Mode is still missing), the UI tour, Memory and CPU Use, the shortcuts reference,
+has nothing to do), the UI tour, Memory and CPU Use, the shortcuts reference,
 Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 New Speech Document and Mark Active as Speech Doc, Insert Live View / Unlink

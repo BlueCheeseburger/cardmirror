@@ -1494,6 +1494,36 @@ impl Editor {
     }
 
     /// Alphabetize the outline's selected sections.
+    /// Convert Cards to Read Mode: the card at the cursor, or every card the
+    /// selection touches, is rewritten to just what read mode shows.
+    pub fn convert_cards_to_read_mode(&mut self, o: &cardmirror_core::readmode::ReadOpts) -> usize {
+        if self.locked() {
+            return 0;
+        }
+        let (a, b) = (self.sel.from().para, self.sel.to().para);
+        let mut starts = Vec::new();
+        for s in 0..self.doc.paras.len() {
+            if self.doc.paras[s].kind != Kind::Tag {
+                continue;
+            }
+            let r = self.doc.card_range(s);
+            if (self.sel.anchor == self.sel.head && a >= r.start && a < r.end) || (self.sel.anchor != self.sel.head && r.start <= b && r.end > a) {
+                starts.push(s);
+            }
+        }
+        let mut d = self.doc.clone();
+        let n = cardmirror_core::readmode::convert_cards(&mut d, &starts, o);
+        if n == 0 {
+            return 0;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras = d.paras;
+        let c = self.doc.clamp(Pos::new(starts[0], 0));
+        self.sel = Selection { anchor: c, head: c };
+        self.moved();
+        n
+    }
+
     pub fn alphabetize_sections(&mut self, starts: &[usize]) -> bool {
         if self.locked() {
             return false;
