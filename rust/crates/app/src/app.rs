@@ -15,6 +15,7 @@ use windows::window_menu_items;
 
 mod sharing;
 mod home;
+mod linked;
 mod windows;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,11 +56,16 @@ pub struct Tab {
     last_poll: f64,
     /// What the flashcard highlights were resolved against.
     learn_key: Option<(u64, u64, Option<String>)>,
+    /// The group of windows showing this same document (New Window), what the
+    /// group last agreed on, and whether this view leaves saving to another.
+    link: Option<u64>,
+    link_seen: linked::LinkSeen,
+    follower: bool,
 }
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None }
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None, link: None, link_seen: (0, false, None), follower: false }
     }
 }
 
@@ -1039,7 +1045,7 @@ impl App {
     fn request_close_tab(&mut self, i: usize) {
         if self.tabs[i].collab.is_some() {
             self.confirm_close = Some(CloseRequest::Session(i));
-        } else if self.tabs[i].editor.dirty {
+        } else if self.tabs[i].editor.dirty && !self.has_peer_elsewhere(&self.tabs[i]) {
             self.confirm_close = Some(CloseRequest::Tab(i));
         } else {
             self.close_tab(i);
@@ -1115,6 +1121,9 @@ impl App {
         for k in 0..self.tabs.len() {
             let tab = &mut self.tabs[k];
             let (Some(path), Some(base)) = (tab.path.clone(), tab.disk_base.clone()) else { continue };
+            if tab.follower {
+                continue;
+            }
             if !tab.saving && now - tab.last_poll >= POLL_SECS {
                 tab.last_poll = now;
                 if !matches!(tab.disk, State::Changed { .. }) && path.exists() && base.stat_differs(&path) {
@@ -1379,7 +1388,7 @@ impl App {
                 tab.seen_changes = tab.editor.changes;
                 tab.last_change = now;
             }
-            if tab.autosave && tab.editor.dirty && !tab.saving && now - tab.last_change > 5.0 {
+            if !tab.follower && tab.autosave && tab.editor.dirty && !tab.saving && now - tab.last_change > 5.0 {
                 if let Some(path) = tab.path.clone() {
                     tab.saving = true;
                     self.snapshots.maybe_snapshot(&self.settings.history, &tab.editor.doc, cardmirror_core::history::Trigger::Auto);
@@ -1388,7 +1397,7 @@ impl App {
                     self.jobs.autosave(tab.uid, tab.editor.changes, tab.editor.doc.clone(), path, tab.format, font, tab.disk_base.clone(), user, ctx.clone());
                 }
             }
-            if recovery_due && tab.editor.dirty && tab.recovery_changes != tab.editor.changes {
+            if !tab.follower && recovery_due && tab.editor.dirty && tab.recovery_changes != tab.editor.changes {
                 tab.recovery_changes = tab.editor.changes;
                 self.jobs.recovery(tab.uid, tab.editor.changes, tab.editor.doc.clone(), tab.path.clone(), tab.title.clone());
             }
@@ -3285,6 +3294,7 @@ impl App {
             "cycleDocPrev" => self.cycle_slot_doc(-1),
             "switchWindow" => self.switch_window(ctx),
             "goHome" => self.go_home(),
+            "newWindow" => self.new_window_view(ctx),
             "saveWorkspace" => self.save_current_layout(ctx),
             "reopenWorkspace" => self.reopen_last_workspace(ctx),
             "arrangeWindows" => self.arrange_windows(ctx),
@@ -3398,6 +3408,11 @@ impl App {
                 if ui.button(&hint["newDocument"]).clicked() {
                     self.new_tab();
                     ui.close();
+                }
+                if ui.button("New window").on_hover_text("Open another window with a live view of this document").clicked() {
+                    ui.close();
+                    let ctx = ui.ctx().clone();
+                    self.new_window_view(&ctx);
                 }
                 if ui.button(&hint["openFile"]).clicked() {
                     ui.close();
@@ -5008,7 +5023,7 @@ impl App {
         }
         let names: Vec<String> = match req {
             CloseRequest::Tab(i) => vec![self.tabs[i].title.clone()],
-            CloseRequest::Window => self.tabs.iter().filter(|t| t.editor.dirty).map(|t| t.title.clone()).collect(),
+            CloseRequest::Window => self.tabs.iter().filter(|t| t.editor.dirty && !self.has_peer_elsewhere(t)).map(|t| t.title.clone()).collect(),
             CloseRequest::Session(_) => Vec::new(),
         };
         egui::Modal::new(Id::new("confirm-close")).show(ctx, |ui| {
@@ -5025,7 +5040,7 @@ impl App {
                             ok
                         }
                         CloseRequest::Window => {
-                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty && self.tabs[i].collab.is_none()).collect();
+                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty && self.tabs[i].collab.is_none() && !self.has_peer_elsewhere(&self.tabs[i])).collect();
                             let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
                             if all {
                                 self.allow_close = true;
@@ -5108,7 +5123,7 @@ impl App {
         }
         // Co-edited tabs don't hold up quitting: their sessions stay saved.
         if ctx.input(|i| i.viewport().close_requested()) {
-            if !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none()) {
+            if !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none() && !self.has_peer_elsewhere(t)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = Some(CloseRequest::Window);
             } else if !self.others.is_empty() {
@@ -5621,7 +5636,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
 /// Commands that edit or move in the document: their keys belong to the
 /// document only while it has the keyboard.
 fn editor_scoped(id: &str) -> bool {
-    if id == "arrangeWindows" || id == "goHome" || id == "saveWorkspace" || id == "reopenWorkspace" || crate::placement::request_for(id).is_some() {
+    if id == "arrangeWindows" || id == "newWindow" || id == "goHome" || id == "saveWorkspace" || id == "reopenWorkspace" || crate::placement::request_for(id).is_some() {
         return false;
     }
     !matches!(

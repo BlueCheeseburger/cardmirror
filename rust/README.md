@@ -159,6 +159,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   its own unsaved changes and leaves the others running (closing the main one
   hands over to the next); a window whose last document is sent away closes.
 
+- **New window** (File menu, or the command): another window with a **live
+  view of the same document**. Typing in either shows up in the other as you
+  type, and so do a save (the • goes in both), Save As and a changed name. The
+  first view autosaves, keeps recovery copies and watches the file, so the
+  document is only written from one place; if it closes, the other takes over.
+  Closing a view with unsaved changes asks nothing while another window still
+  holds the document (the changes are there); the last one asks. Each view has
+  its own cursor and scroll, and an edit made in the other window clears this
+  view's undo history. Not for a document in a co-editing session.
+
 - **Switch Window** (Ctrl+Tab): opens Search Everything on the `w` source,
   your other windows most recently focused first (a window shows its saved
   documents' names, and a name you gave it is searchable too); Enter brings
@@ -693,8 +703,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-**Group 5, still to come:** the rest of multi-window (a second live view of
-the same document, and Arrange Windows when Panes is on); code signing, and the
+**Group 5, still to come:** Arrange Windows when Panes is on (the rest of
+multi-window); code signing, and the
 updater replacing the app itself (it downloads and opens the installer);
 automatic plugin update checks and the desktop's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the

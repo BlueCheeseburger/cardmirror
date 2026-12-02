@@ -1665,7 +1665,42 @@ parity. `rust/README.md` lists what works and what doesn't.
   recent-workspace click, the Sessions rows with a real saved session, Forget
   and Clear in the GUI, and macOS/Windows.
 
-**Verified:** 181 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **New Window: a second live view of one document.** The desktop's
+  `newWindow` hands the document to a background host (`remote-window.ts`) that
+  both windows edit through. Here both windows are in one process, so each view
+  is its own tab with its own editor, and `app/src/app/linked.rs` brings them
+  in line once a frame: the view that changed hands a copy of its document (and
+  its saved state: dirty flag, path, name, format) to the others
+  (`Editor::follow`: the cursor keeps its place clamped, the undo history goes
+  because it describes a document that has since changed elsewhere). Rejected:
+  one editor shared between windows (every one of the ~10,000 lines that read
+  `tabs[i].editor` would change), and merging two simultaneous edits (the
+  desktop's host merges; here two views edited in the very same frame resolve
+  to the one edited more, which a person typing in one window at a time never
+  hits; collaboration and dictation are the real ways to get there). Saving
+  safety: only the first view (lowest tab id) autosaves, keeps a recovery copy
+  and polls the file, so two views never race over one file; when it closes the
+  next becomes the first. A view closing with unsaved changes while another
+  window holds the document asks nothing (nothing is lost), and neither does
+  a window close; the last view asks as before. A document in a co-editing
+  session can't be viewed twice ("New Window is not available for a document in
+  a co-editing session yet", the desktop's words) and a group that gains a
+  session or shrinks to one view is dissolved. **Cost:** a copy of the document
+  per edit, per extra view (only while views exist); on the 15,001-paragraph
+  benchmark file that is a few milliseconds, not measured here. **Verified:**
+  six unit tests (edits both ways, saved state and a new name following, the
+  first view writing, groups staying apart, a lone view unlinking, the
+  both-edited frame), and in the GUI with two real windows: typing at the top
+  of either showed in the other with the outline following, the • appeared in
+  both and Ctrl+S in the second cleared it in the first and wrote the merged
+  text to the file, and closing the dirty second window asked nothing and left
+  the first dirty with the edit. **Not verified:** a very large document,
+  dictation or a plugin editing in the background, Reload From Disk and
+  Compare with linked views, moving a linked tab to the other window, and the
+  Home screen's record with two views of one file (the second is a second
+  entry for the same path, which de-duplicates on its fold).
+
+**Verified:** 181 core tests and 102 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

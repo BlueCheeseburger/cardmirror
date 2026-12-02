@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 145 core-lib + 96 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 145 core-lib + 102 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -340,10 +340,15 @@ Flashcards window (`app/src/learn.rs`, `core::learn::review_breakdown`).
 Test it with `CARDMIRROR_LEARN_STORE=<json>` (camelCase store; `decks` and
 `docs` arrays) and Search Everything's `c manage flashcards`.
 
-With this, group 5's list in `rust/README.md` is down to: a second live view
-of one document, Arrange Windows with Panes on, code signing, the updater
-replacing the app in place, automatic plugin updates and the community-plugin
-switch.
+With this, group 5's list in `rust/README.md` is down to: Arrange Windows with
+Panes on, code signing, the updater replacing the app in place, automatic
+plugin updates and the community-plugin switch.
+
+**New Window (live second view): done (2026-12-02)**, by copying rather than
+sharing: `app/src/app/linked.rs` (`sync_links`, called from `global_tick`),
+`Tab.link / link_seen / follower`, `Editor::follow`. Anything new that edits a
+tab's document from outside the editor needs no change (the counter moves), but
+anything that writes the file must skip `tab.follower`.
 
 **Home screen: done (2026-12-02)** (`core/src/home.rs`, `app/src/app/home.rs`,
 the record in `home.json`; `CARDMIRROR_HOME_STORE` overrides the file). Each
@@ -354,8 +359,7 @@ and `frame_inner` swaps the editor for it with `home`. To test: a launcher
 with `CARDMIRROR_HOME_STORE=<tmp>` and `WM_DELETE_WINDOW` closes (python-xlib)
 so `on_exit` runs; a kill leaves the live record for the next rollover.
 
-Biggest left, in my order: a second live view of one document (needs an editor
-shared between windows), collaborative undo, card-sharing groups / blocking
+Biggest left, in my order: collaborative undo, card-sharing groups / blocking
 senders / tags on inbox items / drag-and-drop sending, Search Everything's
 author search and in-file dive, the wide-scroll layout and dragging text between
 panes.

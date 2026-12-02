@@ -120,6 +120,7 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::ManageFlashcards, "Manage Flashcards", "manageFlashcards", "learn study review deck"),
     (Cmd::Run("switchWindow"), "Switch Window", "switchWindow", "alt tab go to window jump to window other window window switcher next window"),
     (Cmd::Run("minimizeWindow"), "Minimize Window", "minimizeWindow", "minimize hide window window menu"),
+    (Cmd::Run("newWindow"), "New Window", "newWindow", "new view second view split view open another view of this document duplicate window"),
     (Cmd::Run("goHome"), "Go to Home Screen", "goHome", "start screen welcome screen dashboard"),
     (Cmd::Run("saveWorkspace"), "Save Current Layout", "saveWorkspace", "save workspace save layout save session save open documents remember open documents"),
     (Cmd::Run("reopenWorkspace"), "Reopen Last Workspace", "reopenWorkspace", "restore session reopen session open previous session reopen last session restore workspace"),

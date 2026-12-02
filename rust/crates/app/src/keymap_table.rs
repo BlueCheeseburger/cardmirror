@@ -162,6 +162,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("minimizeWindow", "Minimize Window", "Window", &["Mod-m"]),
     ("switchWindow", "Switch Window", "Window", &["Mod-Tab"]),
     ("arrangeWindows", "Arrange Windows", "Speech", &[]),
+    ("newWindow", "New Window", "File", &[]),
     ("saveWorkspace", "Save Current Layout", "File", &[]),
     ("reopenWorkspace", "Reopen Last Workspace", "File", &[]),
     ("goHome", "Go to Home Screen", "File", &[]),

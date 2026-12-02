@@ -3144,6 +3144,25 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// Take the other view's document (a second window on the same document):
+    /// the cursor keeps its paragraph and offset (clamped), the dirty flag is
+    /// the other view's, and the undo history goes, since it describes a
+    /// document that has since changed in the other window.
+    pub fn follow(&mut self, d: Doc, dirty: bool) {
+        self.doc = d;
+        for p in &mut self.doc.paras {
+            p.touch();
+        }
+        self.doc.ensure_nonempty();
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        self.undo.clear();
+        self.redo.clear();
+        self.last_edit = None;
+        self.dirty = dirty;
+        self.changes += 1;
+    }
+
     /// Take the file's version from disk (Reload From Disk, or a clean
     /// document following a change saved elsewhere). The cursor keeps its
     /// paragraph and offset (clamped), the scroll stays, and the undo history
