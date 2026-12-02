@@ -93,6 +93,25 @@ pub struct RichClipboard {
     pub html: Option<String>,
 }
 
+/// A shadow selection (`similar-selection-plugin.ts`): ranges the format
+/// commands act on together while the real selection is a bare cursor.
+#[derive(Default, Clone, Debug)]
+pub struct Shadow {
+    pub matches: Vec<(Pos, Pos)>,
+    /// Select Similar on a selection: matching stays inside it.
+    pub scope: Option<(Pos, Pos)>,
+    /// Waiting for a click inside the scope to pick the sample.
+    pub awaiting: bool,
+    /// The selection the shadow last saw (a change re-checks it).
+    seen: Option<Selection>,
+}
+
+impl Shadow {
+    pub fn is_active(&self) -> bool {
+        !self.matches.is_empty() || self.scope.is_some() || self.awaiting
+    }
+}
+
 /// A pending Add Hyperlink: the trimmed selection and what to prefill.
 #[derive(Clone, Debug)]
 pub struct LinkRequest {
@@ -175,6 +194,11 @@ pub struct Editor {
     pub scroll_to_para: Option<usize>,
     pub find_matches: Vec<(Pos, Pos)>,
     pub find_current: Option<usize>,
+    /// Select Similar Formatting's shadow selection.
+    pub shadow: Shadow,
+    /// A format command is running once per shadow range: ranges are used
+    /// as they are (no trailing-space trim) and edits keep the shadow.
+    on_shadow: bool,
     /// Partners' carets and selections in a shared session.
     pub remote_cursors: Vec<RemoteCaret>,
     pub read_mode: bool,
@@ -305,6 +329,8 @@ impl Editor {
             scroll_to_para: None,
             find_matches: Vec::new(),
             find_current: None,
+            shadow: Shadow::default(),
+            on_shadow: false,
             remote_cursors: Vec::new(),
             read_mode: false,
             reader_view: false,
@@ -632,6 +658,9 @@ impl Editor {
         self.changes += 1;
         self.find_matches.clear();
         self.find_current = None;
+        if !self.on_shadow {
+            self.shadow = Shadow::default();
+        }
     }
 
     pub fn undo(&mut self) {
@@ -758,6 +787,162 @@ impl Editor {
     /// The selection as the desktop's clipboard HTML.
     pub fn selection_html(&self, display: &Display) -> String {
         cardmirror_core::clipboard_html::selection_html(&self.doc, self.sel.from(), self.sel.to(), &crate::clip::appearance(display))
+    }
+
+    // ---------- Select Similar Formatting (shadow selection) ----------
+
+    /// Select Similar Formatting (`selectSimilar`). A bare cursor lights up
+    /// every run formatted like the one at the cursor; a selection becomes
+    /// the scope and the next click inside it picks the sample; running it
+    /// again while waiting cancels. Returns a message to show.
+    pub fn select_similar(&mut self, display: &Display) -> Option<&'static str> {
+        if self.shadow.awaiting {
+            self.shadow = Shadow::default();
+            return None;
+        }
+        if self.sel.is_empty() {
+            let pt = |k: Kind, m: &Marks| display.run_pt(k, m);
+            let matches = cardmirror_core::similar::similar_matches(&self.doc, self.sel.head, None, &pt);
+            if matches.is_empty() {
+                return Some("Put the cursor in some text first.");
+            }
+            self.shadow = Shadow { matches, scope: None, awaiting: false, seen: Some(self.sel) };
+            return None;
+        }
+        let scope = (self.sel.from(), self.sel.to());
+        self.sel = Selection::caret(scope.0);
+        self.shadow = Shadow { matches: Vec::new(), scope: Some(scope), awaiting: true, seen: Some(self.sel) };
+        Some("Click in the highlighted area to select similar.")
+    }
+
+    /// Right-click on a ribbon style button (`selectAllOfStyle`): every
+    /// instance of the style, inside a fresh selection or the scope already
+    /// drawn (sticky), else the whole document. False when there is none.
+    pub fn select_all_of_style(&mut self, sel: cardmirror_core::similar::StyleSel) -> bool {
+        let scope = if self.sel.is_empty() { self.shadow.scope } else { Some((self.sel.from(), self.sel.to())) };
+        let matches = cardmirror_core::similar::style_matches(&self.doc, sel, scope);
+        if matches.is_empty() {
+            return false;
+        }
+        if let Some(s) = scope {
+            if !self.sel.is_empty() {
+                self.sel = Selection::caret(s.0);
+            }
+        }
+        self.shadow = Shadow { matches, scope, awaiting: false, seen: Some(self.sel) };
+        true
+    }
+
+    /// After the selection moved (the plugin's selection branch): a click
+    /// inside the waiting scope picks the sample; a click in a match keeps
+    /// the shadow; a click elsewhere in the scope re-picks; anything else
+    /// dismisses.
+    fn shadow_follow_selection(&mut self, display: &Display) {
+        if !self.shadow.is_active() || self.shadow.seen == Some(self.sel) {
+            return;
+        }
+        self.shadow.seen = Some(self.sel);
+        let sel = self.sel;
+        let inside = |s: (Pos, Pos)| sel.from() >= s.0 && sel.to() <= s.1;
+        let pt = |k: Kind, m: &Marks| display.run_pt(k, m);
+        if self.shadow.awaiting {
+            let Some(scope) = self.shadow.scope else { return };
+            if !sel.is_empty() {
+                return;
+            }
+            if !inside(scope) {
+                self.shadow = Shadow::default();
+                return;
+            }
+            self.shadow.matches = cardmirror_core::similar::similar_matches(&self.doc, sel.head, Some(scope), &pt);
+            self.shadow.awaiting = false;
+            return;
+        }
+        if self.shadow.matches.is_empty() {
+            return;
+        }
+        if sel.is_empty() && self.shadow.matches.iter().any(|&(a, b)| sel.head >= a && sel.head <= b) {
+            return;
+        }
+        if let Some(scope) = self.shadow.scope.filter(|&s| inside(s)) {
+            if !sel.is_empty() {
+                return;
+            }
+            let m = cardmirror_core::similar::similar_matches(&self.doc, sel.head, Some(scope), &pt);
+            if !m.is_empty() {
+                self.shadow.matches = m;
+            }
+            return;
+        }
+        self.shadow = Shadow::default();
+    }
+
+    /// Run a format command once on each shadow range, as one undo step,
+    /// when the shadow is up and nothing is selected. False otherwise (the
+    /// caller runs the command normally).
+    pub fn run_on_shadow(&mut self, mut f: impl FnMut(&mut Editor)) -> bool {
+        if !self.sel.is_empty() || self.shadow.matches.is_empty() || self.locked() {
+            return false;
+        }
+        let keep = self.sel;
+        let depth = self.undo.len();
+        self.on_shadow = true;
+        let ranges = self.shadow.matches.clone();
+        for &(a, b) in ranges.iter().rev() {
+            self.sel = Selection { anchor: a, head: b };
+            f(self);
+        }
+        self.on_shadow = false;
+        // One undo step: keep the snapshot from before the first range.
+        if self.undo.len() > depth + 1 {
+            self.undo.truncate(depth + 1);
+        }
+        // Undo puts the caret back where it was, not on the last range run.
+        if let Some(snap) = self.undo.get_mut(depth) {
+            snap.sel = keep;
+        }
+        self.sel = keep;
+        self.typing_marks = None;
+        self.shadow.seen = Some(self.sel);
+        true
+    }
+
+    /// A same-style re-press over a shadow (`bulkReapplyStructuralOnShadow`):
+    /// each covered paragraph already of `kind` loses its indent and its
+    /// direct size and font color. False when none is covered.
+    pub fn reapply_on_shadow(&mut self, kind: Kind) -> bool {
+        if !self.sel.is_empty() || self.shadow.matches.is_empty() || self.locked() {
+            return false;
+        }
+        let mut paras: Vec<usize> = self.shadow.matches.iter().flat_map(|&(a, b)| a.para..=b.para).filter(|&i| self.doc.paras[i].kind == kind).collect();
+        paras.dedup();
+        if paras.is_empty() {
+            return false;
+        }
+        self.on_shadow = true;
+        self.checkpoint(EditKind::Other);
+        self.on_shadow = false;
+        for i in paras {
+            let p = &mut self.doc.paras[i];
+            p.indent = 0;
+            for r in &mut p.runs {
+                r.marks.size = None;
+                r.marks.color = None;
+            }
+            p.normalize();
+            p.touch();
+        }
+        true
+    }
+
+    /// Copy with the shadow up and nothing selected: every match, in order
+    /// (text one per line, HTML concatenated).
+    fn shadow_copy(&self, display: &Display) -> RichClipboard {
+        let m = &self.shadow.matches;
+        let paras: Vec<Para> = m.iter().flat_map(|&(a, b)| self.doc.slice(a, b)).collect();
+        let text = m.iter().map(|&(a, b)| self.doc.text_in(a, b)).collect::<Vec<_>>().join("\n");
+        let html = cardmirror_core::clipboard_html::ranges_html(&self.doc, m, &crate::clip::appearance(display));
+        RichClipboard { text, paras, html: Some(html) }
     }
 
     pub fn copy(&self) -> Option<RichClipboard> {
@@ -942,7 +1127,17 @@ impl Editor {
         if self.sel.is_empty() {
             self.doc.word_range(self.sel.head)
         } else {
-            Some(self.doc.formatting_range(self.sel.from(), self.sel.to()))
+            Some(self.fmt_range())
+        }
+    }
+
+    /// The selection a format command works on: less a trailing space,
+    /// except a shadow range, which is used as it is.
+    fn fmt_range(&self) -> (Pos, Pos) {
+        if self.on_shadow {
+            (self.sel.from(), self.sel.to())
+        } else {
+            self.doc.formatting_range(self.sel.from(), self.sel.to())
         }
     }
 
@@ -1082,7 +1277,7 @@ impl Editor {
         if self.locked() || self.sel.is_empty() {
             return false;
         }
-        let (a, b) = self.doc.formatting_range(self.sel.from(), self.sel.to());
+        let (a, b) = self.fmt_range();
         let mut d = self.doc.clone();
         if !d.remove_emphasis(a, b) {
             return false;
@@ -1149,7 +1344,7 @@ impl Editor {
         if self.locked() || self.sel.is_empty() {
             return false;
         }
-        let (a, b) = self.doc.formatting_range(self.sel.from(), self.sel.to());
+        let (a, b) = self.fmt_range();
         let mut d = self.doc.clone();
         if !d.apply_paint(a, b, shading, color, self.underlined_only) {
             return false;
@@ -1986,6 +2181,7 @@ impl Editor {
     // ---------- the widget ----------
 
     pub fn ui(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
+        self.shadow_follow_selection(display);
         if self.reader_view {
             self.reader_ui(ui, display, clipboard);
             return;
@@ -2322,6 +2518,14 @@ impl Editor {
                         }
                     }
                 }
+                // Select Similar: the scope tinted, each match outlined.
+                if let Some((sa, sb)) = self.shadow.scope.filter(|(sa, sb)| sa.para <= i && i <= sb.para) {
+                    let a = if sa.para == i { sa.offset } else { 0 };
+                    let b = if sb.para == i { sb.offset } else { p.len() };
+                    for r in range_rects(&g, a + pre, b + pre) {
+                        painter.rect_filled(r.translate(o.to_vec2()), 0.0, egui::Color32::from_rgba_unmultiplied(0xF0, 0x90, 0x20, 36));
+                    }
+                }
                 // Find matches.
                 for (k, (a, b)) in self.find_matches.iter().enumerate() {
                     if a.para == i {
@@ -2332,6 +2536,16 @@ impl Editor {
                     }
                 }
                 painter.galley(o, g.clone(), pal.text);
+                // Select Similar matches, outlined over the text (highlight
+                // backgrounds paint with it).
+                for &(a, b) in self.shadow.matches.iter().filter(|(a, _)| a.para == i) {
+                    for r in range_rects(&g, a.offset + pre, b.offset + pre) {
+                        let r = r.translate(o.to_vec2());
+                                                let c = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xD0, 0x70, 0x00));
+                        let (tl, tr, br, bl) = (r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom());
+                        painter.extend(egui::Shape::dashed_line(&[tl, tr, br, bl, tl], c, 3.0, 2.0));
+                    }
+                }
                 // Misspellings: a red wavy underline (none in read mode).
                 {
                     for &(a, b) in &miss {
@@ -2957,6 +3171,11 @@ impl Editor {
                     }
                 }
                 Event::Ime(egui::ImeEvent::Commit(t)) => self.insert_text(&t),
+                Event::Copy if self.sel.is_empty() && !self.shadow.matches.is_empty() => {
+                    let c = self.shadow_copy(display);
+                    crate::clip::publish(ui.ctx(), &c, display);
+                    *clipboard = c;
+                }
                 Event::Copy => {
                     if let Some(mut c) = self.copy() {
                         c.html = Some(self.selection_html(display));
@@ -3062,6 +3281,7 @@ impl Editor {
             Key::Escape => {
                 self.find_matches.clear();
                 self.find_current = None;
+                self.shadow = Shadow::default();
             }
             Key::A if m.command => self.select_all(),
             // Command keys (undo, formatting, F3–F12 …) come through the key
@@ -3708,5 +3928,87 @@ mod round_tests {
         e.sel = Selection::caret(Pos::new(1, 0));
         assert!(e.delete_current_heading());
         assert_eq!(e.doc.paras.iter().map(|p| p.text()).collect::<Vec<_>>(), ["P", "B2"]);
+    }
+}
+
+#[cfg(test)]
+mod similar_tests {
+    use super::*;
+    use cardmirror_core::similar::StyleSel;
+    use cardmirror_core::Run;
+
+    fn doc() -> Doc {
+        let ul = Marks { evidence: Some(Evidence::Underline), ..Default::default() };
+        Doc::new(vec![
+            Para::text_para(Kind::Tag, "Tag one"),
+            Para::new(Kind::Normal, vec![Run::new("plain ", Marks::default()), Run::new("read", ul.clone()), Run::new(" tail ", Marks::default())]),
+            Para::text_para(Kind::Tag, "Tag two"),
+            Para::new(Kind::Normal, vec![Run::new("more ", Marks::default()), Run::new("again", ul)]),
+        ])
+    }
+
+    #[test]
+    fn select_similar_then_format_all_as_one_undo() {
+        let d = Display::default();
+        let mut e = Editor::new(doc(), egui::Id::new("sim"));
+        e.sel = Selection::caret(Pos::new(1, 8));
+        assert_eq!(e.select_similar(&d), None);
+        assert_eq!(e.shadow.matches, vec![(Pos::new(1, 6), Pos::new(1, 10)), (Pos::new(3, 5), Pos::new(3, 10))]);
+        // F11 over both matches, untrimmed, in one step; the shadow stays.
+        assert!(e.run_on_shadow(|e| {
+            e.paint_toggle(false, Some("yellow"));
+        }));
+        assert!(e.doc.paras[1].runs.iter().any(|r| r.text == "read" && r.marks.highlight.as_deref() == Some("yellow")));
+        assert!(e.doc.paras[3].runs.iter().any(|r| r.text == "again" && r.marks.highlight.as_deref() == Some("yellow")));
+        assert_eq!(e.shadow.matches.len(), 2);
+        assert_eq!(e.sel, Selection::caret(Pos::new(1, 8)));
+        e.undo();
+        assert!(e.doc.paras.iter().flat_map(|p| &p.runs).all(|r| r.marks.highlight.is_none()), "one undo reverts every match");
+        assert_eq!(e.sel, Selection::caret(Pos::new(1, 8)), "undo keeps the caret");
+        // A click in a match keeps it; a click elsewhere dismisses.
+        let mut e = Editor::new(doc(), egui::Id::new("sim2"));
+        e.sel = Selection::caret(Pos::new(1, 8));
+        e.select_similar(&d);
+        e.sel = Selection::caret(Pos::new(3, 7));
+        e.shadow_follow_selection(&d);
+        assert!(!e.shadow.matches.is_empty());
+        e.sel = Selection::caret(Pos::new(0, 2));
+        e.shadow_follow_selection(&d);
+        assert!(!e.shadow.is_active());
+        // An ordinary edit dismisses too.
+        e.sel = Selection::caret(Pos::new(1, 8));
+        e.select_similar(&d);
+        e.insert_text("x");
+        assert!(!e.shadow.is_active());
+    }
+
+    #[test]
+    fn scoped_flow_and_style_instances() {
+        let d = Display::default();
+        let mut e = Editor::new(doc(), egui::Id::new("sim3"));
+        // Select the first card, run it: waits for a click inside.
+        e.sel = Selection { anchor: Pos::new(0, 0), head: Pos::new(1, 16) };
+        assert!(e.select_similar(&d).is_some());
+        assert!(e.shadow.awaiting && e.sel.is_empty());
+        e.sel = Selection::caret(Pos::new(1, 8));
+        e.shadow_follow_selection(&d);
+        assert_eq!(e.shadow.matches, vec![(Pos::new(1, 6), Pos::new(1, 10))], "only inside the scope");
+        // Right-click Tag: every tag inside the sticky scope.
+        assert!(e.select_all_of_style(StyleSel::Block(Kind::Tag)));
+        assert_eq!(e.shadow.matches, vec![(Pos::new(0, 0), Pos::new(0, 7))]);
+        // Same-style re-press scrubs size off the covered tags.
+        e.shadow = Shadow::default();
+        e.doc.paras[2].runs[0].marks.size = Some(30);
+        e.doc.paras[2].indent = 720;
+        assert!(e.select_all_of_style(StyleSel::Block(Kind::Tag)));
+        assert!(e.reapply_on_shadow(Kind::Tag));
+        assert_eq!((e.doc.paras[2].indent, e.doc.paras[2].runs[0].marks.size), (0, None));
+        // Copy with nothing selected copies every match.
+        let mut e = Editor::new(doc(), egui::Id::new("sim4"));
+        e.sel = Selection::caret(Pos::new(1, 8));
+        e.select_similar(&d);
+        let c = e.shadow_copy(&d);
+        assert_eq!(c.text, "read\nagain");
+        assert!(c.html.unwrap().contains("pmd-underline"));
     }
 }

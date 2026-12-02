@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 91 core-lib + 48 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 93 core-lib + 50 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -254,8 +254,16 @@ handle; `html_paste::convert_cardmirror` reads it back). Differential check:
 tsx script that serializes the same selections through a desktop
 `EditorView` (`view.serializeForClipboard`, `serializeRangesForClipboard`,
 `freezeStylesInto`) under jsdom and compares after normalizing `style`
-(kept as `scratchpad/cm-clip-tmp.ts.keep`). Next: Select Similar
-Formatting (multi-range selection).
+(kept as `scratchpad/cm-clip-tmp.ts.keep`).
+Select Similar: done (`core/src/similar.rs` matcher; editor `Shadow`,
+`select_similar`, `select_all_of_style`, `run_on_shadow` (one undo step,
+untrimmed ranges via `on_shadow`), `reapply_on_shadow`, `shadow_copy`;
+app `on_shadow(id)` routes format commands; the app consumes Esc for it
+because egui takes Esc to drop focus). Check: `similar_check` example +
+`scratchpad/cm-sim-tmp.ts.keep` against `computeSimilarMatches` /
+`computeStyleMatches`. Not ported: Ctrl/Cmd-drag discontinuous selection.
+GUI testing note: after `xclip` runs, keys stop reaching the app until
+`xdotool windowfocus <id>`; with no window manager, keys follow the pointer.
 
 Group 4 leftovers: "AI is editing here" lease ads, a live check with a desktop-app peer and
 the official relay (needs the user's machine). Saved sessions and

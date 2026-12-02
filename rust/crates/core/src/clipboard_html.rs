@@ -89,10 +89,24 @@ pub fn clipboard_html(paras: &[Para], app: &Appearance) -> String {
 /// A paste into either CardMirror then merges the ends into the paragraphs
 /// they land in.
 pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String {
+    match cut(doc, from, to) {
+        Some((content, open)) => render(content, Some(open), app),
+        None => String::new(),
+    }
+}
+
+/// HTML for several ranges (a shadow selection's matches), concatenated in
+/// order with no slice header, as `serializeRangesForClipboard` writes them.
+pub fn ranges_html(doc: &Doc, ranges: &[(Pos, Pos)], app: &Appearance) -> String {
+    ranges.iter().filter_map(|&(a, b)| cut(doc, a, b)).map(|(content, _)| render(content, None, app)).collect()
+}
+
+/// `doc.slice(from, to)`: the cut content and its (openStart, openEnd).
+fn cut(doc: &Doc, from: Pos, to: Pos) -> Option<(Vec<Value>, (usize, usize))> {
     let (from, to) = (from.min(to), from.max(to));
     let paras = doc.slice(from, to);
     if paras.is_empty() || (from == to) {
-        return String::new();
+        return None;
     }
     if from.para == to.para && paras[0].kind != Kind::Raw {
         // One textblock: only its inline content, closed.
@@ -102,7 +116,7 @@ pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String
             tb = &tb["content"][0];
         }
         let inline = tb["content"].as_array().cloned().unwrap_or_default();
-        return render(inline, Some((0, 0)), app);
+        return Some((inline, (0, 0)));
     }
     let (hf, ht) = (container_head(doc, from.para), container_head(doc, to.para));
     let depth = |p: usize, h: Option<usize>| if doc.paras[p].kind == Kind::Raw { 0 } else if h.is_some() { 2 } else { 1 };
@@ -125,9 +139,9 @@ pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String
     if hf.is_some() && hf == ht {
         // Both ends in one card: the cut is the card's children.
         let kids = content.first().and_then(|c| c["content"].as_array()).cloned().unwrap_or_default();
-        return render(kids, Some((1, 1)), app);
+        return Some((kids, (1, 1)));
     }
-    render(content, Some((depth(from.para, hf), depth(to.para, ht))), app)
+    Some((content, (depth(from.para, hf), depth(to.para, ht))))
 }
 
 /// The Tag / Analytic heading of the card or analytic unit holding

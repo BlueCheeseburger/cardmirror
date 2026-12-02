@@ -215,6 +215,9 @@ pub struct App {
     speech: Option<usize>,
     settings: Settings,
     clipboard: RichClipboard,
+    /// Give the document keyboard focus at the start of the next frame
+    /// (after a menu that would take it back as it closes).
+    refocus_editor: bool,
     find_open: bool,
     /// The spellchecker, built the first time spellcheck is on.
     speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
@@ -444,6 +447,7 @@ impl App {
             speech: None,
             settings,
             clipboard: RichClipboard::default(),
+            refocus_editor: false,
             find_open: false,
             speller: None,
             link_dialog: None,
@@ -2559,6 +2563,11 @@ impl App {
                 self.repair_focus = true;
             }
         }
+        // Esc dismisses Select Similar's matches (egui would otherwise take
+        // the key to drop focus before the document sees it).
+        if self.tabs[self.active].editor.shadow.is_active() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.tabs[self.active].editor.shadow = crate::editor::Shadow::default();
+        }
         // Esc puts the paintbrush down (Word's convention).
         if self.paintbrush.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.paintbrush = None;
@@ -2630,10 +2639,24 @@ impl App {
         let mut say: Option<String> = None;
         let mut copy: Option<RichClipboard> = None;
         let normal = self.settings.display.body_pt;
+        // Select Similar's shadow up and nothing selected: format commands
+        // act on every match at once (`getOperatingRanges`).
+        if self.on_shadow(id) {
+            return;
+        }
         if edit_cmd(&mut self.tabs[a].editor, id, self.settings.strip_highlight_on_clear) {
             return;
         }
         match id {
+            "selectSimilar" => {
+                let display = self.settings.display.clone();
+                if let Some(m) = self.tabs[a].editor.select_similar(&display) {
+                    self.say(m, ctx);
+                }
+                // Back to the document, so the format keys act on the matches.
+                self.refocus_editor = true;
+                return;
+            }
             "applyHighlight" => return self.highlight_or_arm(false, ctx),
             "applyShading" => return self.highlight_or_arm(true, ctx),
             "togglePaintbrushHighlight" => return self.toggle_paintbrush(false, ctx),
@@ -2889,6 +2912,7 @@ impl App {
                     "lockHighlighting" => Cmd::LockHighlighting,
                     "convertAnalyticsToTags" => Cmd::ConvertAnalytics,
                     "fixFormattingGaps" => Cmd::FixFormattingGaps,
+                    "selectSimilar" => Cmd::SelectSimilar,
                     "removeHyperlinks" => Cmd::RemoveHyperlinks,
                     "linkUrls" => Cmd::LinkUrls,
                     "refreshFileSearchIndex" => Cmd::RebuildIndex,
@@ -3079,38 +3103,47 @@ impl App {
                 }
             });
             ui.separator();
-            let e = &mut self.tabs[self.active].editor;
-            let b = |ui: &mut egui::Ui, label: &str, tip: &str| ui.button(label).on_hover_text(tip).clicked();
-            if b(ui, "Pocket", "F4") {
-                e.set_kind(Kind::Pocket);
+            // A click runs the style; a right-click selects every instance
+            // of it (`selectAllOfStyle`), for the format commands to act on.
+            use cardmirror_core::similar::StyleSel;
+            let mut run: Option<&'static str> = None;
+            let mut all: Option<StyleSel> = None;
+            for (label, tip, id, sel) in [
+                ("Pocket", "F4", "setPocket", StyleSel::Block(Kind::Pocket)),
+                ("Hat", "F5", "setHat", StyleSel::Block(Kind::Hat)),
+                ("Block", "F6", "setBlock", StyleSel::Block(Kind::Block)),
+                ("Tag", "F7", "setTag", StyleSel::Block(Kind::Tag)),
+                ("Analytic", "Ctrl+F7", "setAnalytic", StyleSel::Block(Kind::Analytic)),
+                ("Cite", "F8", "applyCite", StyleSel::Mark(Evidence::Cite)),
+                ("Underline", "F9", "applyUnderline", StyleSel::Mark(Evidence::Underline)),
+                ("Emphasis", "F10", "applyEmphasis", StyleSel::Mark(Evidence::Emphasis)),
+            ] {
+                if label == "Cite" {
+                    ui.separator();
+                }
+                let r = ui.button(label).on_hover_text(format!("{tip} (right-click: select every {})", label.to_lowercase()));
+                if r.clicked() {
+                    run = Some(id);
+                }
+                if r.secondary_clicked() {
+                    all = Some(sel);
+                }
             }
-            if b(ui, "Hat", "F5") {
-                e.set_kind(Kind::Hat);
+            if let Some(id) = run {
+                self.exec(id, ctx);
             }
-            if b(ui, "Block", "F6") {
-                e.set_kind(Kind::Block);
-            }
-            if b(ui, "Tag", "F7") {
-                e.set_kind(Kind::Tag);
-            }
-            if b(ui, "Analytic", "Ctrl+F7") {
-                e.set_kind(Kind::Analytic);
-            }
-            ui.separator();
-            if b(ui, "Cite", "F8") {
-                e.toggle_evidence(Evidence::Cite);
-            }
-            if b(ui, "Underline", "F9") {
-                e.toggle_evidence(Evidence::Underline);
-            }
-            if b(ui, "Emphasis", "F10") {
-                e.toggle_evidence(Evidence::Emphasis);
+            if let Some(sel) = all {
+                if !self.tabs[self.active].editor.select_all_of_style(sel) {
+                    self.say("None in this document.", ctx);
+                }
+                self.refocus_editor = true;
             }
             self.color_controls(ui, ctx);
-            let e = &mut self.tabs[self.active].editor;
+            let b = |ui: &mut egui::Ui, label: &str, tip: &str| ui.button(label).on_hover_text(tip).clicked();
             if b(ui, "Clear", "F12") {
-                e.clear_formatting(self.settings.strip_highlight_on_clear);
+                self.exec("clearToNormal", ctx);
             }
+            let e = &mut self.tabs[self.active].editor;
             if b(ui, "Condense", "F3: clean up whitespace (merges paragraphs when paragraph integrity is off). Alt+F3 merge with spaces, Ctrl+Alt+F3 with pilcrows, Ctrl+Alt+Shift+F3 uncondense, Shift+F3 case") {
                 if let Some(m) = e.condense() {
                     self.say(m, ctx);
@@ -3252,7 +3285,7 @@ impl App {
             if let Some(n) = &p {
                 self.settings.display.highlight = n.clone();
             }
-            self.tabs[self.active].editor.paint(false, p.as_deref());
+            { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.paint(false, p.as_deref()); }) { e.paint(false, p.as_deref()); } }
         }
         // Background.
         let sh_hex = c.shading.clone().unwrap_or_else(|| "FFFFFF".into());
@@ -3283,7 +3316,7 @@ impl App {
         });
         if let Some(p) = pick {
             self.settings.colors.shading = p.clone();
-            self.tabs[self.active].editor.paint(true, p.as_deref());
+            { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.paint(true, p.as_deref()); }) { e.paint(true, p.as_deref()); } }
         }
         // Font color.
         let fc = c.font.clone();
@@ -3293,7 +3326,7 @@ impl App {
             None => glyph,
         };
         if ui.button(glyph).on_hover_text(match &fc { Some(h) => format!("Font color ({})", cardmirror_core::colors::shading_label(h)), None => "Font color (Automatic)".into() }).clicked() {
-            self.tabs[self.active].editor.set_font_color(fc.as_deref());
+            { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.set_font_color(fc.as_deref()); }) { e.set_font_color(fc.as_deref()); } }
         }
         let mut pick: Option<Option<String>> = None;
         ui.menu_button("⏷", |ui| {
@@ -3315,7 +3348,7 @@ impl App {
         });
         if let Some(p) = pick {
             self.settings.colors.font = p.clone();
-            self.tabs[self.active].editor.set_font_color(p.as_deref());
+            { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.set_font_color(p.as_deref()); }) { e.set_font_color(p.as_deref()); } }
         }
         let _ = ctx;
     }
@@ -3456,6 +3489,7 @@ impl App {
             (None, "standardizeHighlightExcept", &hl_except),
             (None, "standardizeShadingExcept", &sh_except),
             (Some(""), "resetDefaultColors", "Reset to Default Colors"),
+            (Some("Select"), "selectSimilar", "Select Similar Formatting"),
         ];
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
         ui.menu_button("Doc", |ui| {
@@ -4491,6 +4525,10 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
+        if std::mem::take(&mut self.refocus_editor) {
+            let id = self.tabs[self.active].editor.id;
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
         self.frame_inner(ctx);
         if std::env::var_os("CARDMIRROR_FRAME_TIMES").is_some() {
             eprintln!("frame {:?}", frame_start.elapsed());
@@ -4844,6 +4882,7 @@ impl App {
                 }
             }
             ConvertAnalytics => say = self.tabs[a].editor.analytics_to_tags(false).map(Into::into),
+            SelectSimilar => return self.exec("selectSimilar", ctx),
             FixFormattingGaps => {
                 let d = self.settings.display.clone();
                 say = self.tabs[a].editor.fix_formatting_gaps(&|m| d.run_pt(Kind::Normal, m)).map(Into::into);
@@ -5688,6 +5727,41 @@ impl App {
 impl App {
     /// F11 / Ctrl+Shift+F11 / the ribbon buttons (`highlightOrArmPaintbrush`):
     /// the toggle on a selection; on a bare cursor, arm or put down the brush.
+    /// Run a format command across the shadow selection. True when it ran.
+    fn on_shadow(&mut self, id: &str) -> bool {
+        let strip = self.settings.strip_highlight_on_clear;
+        let e = &mut self.tabs[self.active].editor;
+        if !e.sel.is_empty() || e.shadow.matches.is_empty() {
+            return false;
+        }
+        let kind = match id {
+            "setPocket" => Some(Kind::Pocket),
+            "setHat" => Some(Kind::Hat),
+            "setBlock" => Some(Kind::Block),
+            "setTag" => Some(Kind::Tag),
+            "setAnalytic" => Some(Kind::Analytic),
+            "setUndertag" => Some(Kind::Undertag),
+            _ => None,
+        };
+        if let Some(k) = kind {
+            return e.reapply_on_shadow(k);
+        }
+        match id {
+            "toggleBold" | "toggleItalic" | "toggleStrikethrough" | "toggleSuperscript" | "toggleSubscript" | "applyCite" | "applyUnderline"
+            | "applyEmphasis" | "removeEmphasis" | "applyHighlightWhite" | "clearToNormal" | "toggleUnderlineTyping" => e.run_on_shadow(|e| {
+                edit_cmd(e, id, strip);
+            }),
+            "applyHighlight" | "applyShading" => {
+                let shading = id == "applyShading";
+                let pen = if shading { e.shading_pen.clone() } else { e.highlight_pen.clone() };
+                e.run_on_shadow(|e| {
+                    e.paint_toggle(shading, pen.as_deref());
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn highlight_or_arm(&mut self, shading: bool, ctx: &egui::Context) {
         let e = &mut self.tabs[self.active].editor;
         let pen = if shading { e.shading_pen.clone() } else { e.highlight_pen.clone() };

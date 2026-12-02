@@ -1091,7 +1091,44 @@ parity. `rust/README.md` lists what works and what doesn't.
   from the copied paragraphs alone (a selection inside one card pasted as
   a new card in the desktop app).
 
-**Verified:** 127 core tests and 48 app tests (also rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Select Similar Formatting and "select every instance".** The desktop's
+  shadow selection (`similar-selection-plugin.ts`): ranges outlined beside
+  a bare caret that the format commands act on together. The matcher
+  (`similar.rs`) is `computeSimilarMatches` (paragraph type as the schema
+  groups it, marks less `font_size`, the effective size from the display's
+  run-size resolver, whitespace-only runs matching on marks alone) and
+  `computeStyleMatches` (heading / undertag paragraphs, or runs carrying
+  cite / underline / emphasis, touching runs merged). The lifecycle
+  follows the plugin: a caret runs it doc-wide, a selection becomes the
+  scope and the next click inside picks the sample, running it again while
+  waiting cancels; a click in a match keeps it, a click elsewhere inside
+  the scope re-picks, anything else dismisses, as do Esc and any edit not
+  made through the shadow. Format commands run once per range with the
+  ranges used as they are (the desktop's `getOperatingRangesForFormatting`
+  doesn't trim shadow ranges), folded into one undo step that puts the
+  caret back; a same-style heading key over its own outlined headings
+  resets indent, size and color (`bulkReapplyStructuralOnShadow`); copy
+  with nothing selected copies every match (`serializeRangesForClipboard`'s
+  concatenated HTML, text one per line). Right-click on the ribbon style
+  buttons selects every instance, with the sticky scope. The style buttons
+  and Clear now run through the command table so they reach the shadow.
+  Checked: 150 cases (a caret every third character of a rich document,
+  a scope, each of the nine styles with and without a scope) give the
+  same ranges as the desktop's functions; editor tests for the flows, one
+  undo step, the re-press and the copy; in the GUI, Doc → Select Similar
+  outlined the highlighted underlined runs in every card and not the
+  emphasized ones, F12 cleared their underline in all cards and one Undo
+  restored it, right-click Underline outlined every underline, Esc
+  dismissed. Fixed on the way: the outlines are drawn over the text
+  (highlight backgrounds paint with it and hid them), and the document
+  takes the keyboard back after the Doc menu runs it. Not ported: the
+  Ctrl/Cmd-drag discontinuous selection. Not verified: toggles (bold,
+  F9) decide on/off per range here, while the desktop decides once across
+  all ranges. Select Similar's matches share the sample's marks so the two
+  agree; over "select every instance" with mixed formatting they can
+  differ.
+
+**Verified:** 129 core tests and 50 app tests (also Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

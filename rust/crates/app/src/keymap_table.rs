@@ -108,6 +108,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("toggleNavPane", "Show / Hide Navigation Pane", "View", &[]),
     ("openSettings", "Open Settings", "View", &["Mod-,"]),
     ("timerToggleVisible", "Timer: Show / Hide Panel", "Timer", &[]),
+    ("selectSimilar", "Select Similar Formatting", "Select", &[]),
     ("nextPocket", "Go to Next Pocket", "Navigate", &[]),
     ("prevPocket", "Go to Previous Pocket", "Navigate", &[]),
     ("nextHat", "Go to Next Hat", "Navigate", &[]),

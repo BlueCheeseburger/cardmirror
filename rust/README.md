@@ -236,6 +236,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- Doc menu → **Select Similar Formatting** (also in Search Everything, and
+  bindable in Settings → Keyboard): with the cursor in some text, every run
+  formatted the same way (same marks, same size, same kind of paragraph)
+  gets a dashed outline; with a selection, click inside the tinted area to
+  pick the sample and only matches inside it are outlined. Right-click a
+  ribbon style button (Pocket, Hat, Block, Tag, Analytic, Cite, Underline,
+  Emphasis) to outline every instance of that style (inside the selection
+  or the area already tinted, else the whole document). While the outlines
+  show and nothing is selected, the format commands (F8 to F12, highlight
+  and background color, bold, italic and the other marks, the color
+  pickers) act on all of them as one undo step, and copy copies them all.
+  Pressing a heading key on its own outlined headings resets their indent,
+  size and color. Esc, a click elsewhere or an ordinary edit dismisses them.
 - Doc menu → Cleanup: **Convert Analytics to Tags**, **Convert Cited
   Analytics to Tags** (only analytics with a cite), **Fix Formatting
   Gaps**, **Remove Hyperlinks**, **Link URLs** (the selection, or the whole
@@ -508,8 +521,8 @@ besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
 ribbon buttons, several windows / move to window, the auto-updater and code
 signing.
 
-**Cutting cards:** Select Similar Formatting and the right-click "select
-every instance" (both need multi-range selection), Shrink to N pt, Shrink
+**Cutting cards:** the Ctrl/Cmd-drag discontinuous selection (Select
+Similar and "select every instance" are in), Shrink to N pt, Shrink
 All and the Text size items, your own Shrink protection rules, Condense's
 strict / demolish heading modes, the "distinguish background from
 highlighting" cue, comment threads travelling with a copy (a paste from
