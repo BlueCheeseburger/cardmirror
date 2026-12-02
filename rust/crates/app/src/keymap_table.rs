@@ -158,4 +158,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("repairParagraphIntegrity", "Repair Paragraph Integrity", "Cleanup", &[]),
     ("removeHyperlinks", "Remove Hyperlinks", "Cleanup", &[]),
     ("linkUrls", "Link URLs", "Cleanup", &[]),
+    // The OS window (added by hand from `ribbon-groups.ts`' "Window" group).
+    ("minimizeWindow", "Minimize Window", "Window", &["Mod-m"]),
+    ("switchWindow", "Switch Window", "Window", &["Mod-Tab"]),
 ];

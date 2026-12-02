@@ -28,6 +28,59 @@ pub(super) struct Win {
     pub(super) refocus_editor: bool,
     pub(super) confirm_close: Option<CloseRequest>,
     pub(super) allow_close: bool,
+    /// The Ctrl-Tab doc switcher over the focused pane, while Ctrl is held.
+    pub(super) doc_switcher: Option<DocSwitcher>,
+}
+
+/// The Ctrl-Tab doc switcher (`DocSwitcherOverlay`): the focused pane's
+/// documents as they were when it opened, one highlighted.
+pub(super) struct DocSwitcher {
+    pub(super) order: Vec<u64>,
+    pub(super) idx: usize,
+}
+
+impl DocSwitcher {
+    /// Open on `order` from the visible document, one step in `dir`.
+    pub(super) fn open(order: Vec<u64>, visible: Option<u64>, dir: i32) -> Self {
+        let start = visible.and_then(|v| order.iter().position(|u| *u == v)).unwrap_or(0);
+        let mut s = DocSwitcher { order, idx: start };
+        s.step(dir);
+        s
+    }
+
+    pub(super) fn step(&mut self, dir: i32) {
+        let n = self.order.len() as i32;
+        if n > 0 {
+            self.idx = (self.idx as i32 + dir).rem_euclid(n) as usize;
+        }
+    }
+
+    pub(super) fn target(&self) -> Option<u64> {
+        self.order.get(self.idx).copied()
+    }
+}
+
+/// What the app knows of a window beyond its documents: whether it is
+/// minimized, and when it last had focus (for the window list's order).
+#[derive(Default, Clone, Copy)]
+pub(super) struct WinInfo {
+    pub(super) minimized: bool,
+    pub(super) last_focus: f64,
+}
+
+/// The Name Window prompt: (window, text, focus the box).
+pub(super) struct NamePrompt {
+    pub(super) win: u64,
+    pub(super) text: String,
+    pub(super) focus: bool,
+}
+
+/// A window's OS title: its name if it has one, else the active document's.
+pub(super) fn window_title(name: Option<&str>, active_label: &str) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => format!("{active_label} — CardMirror"),
+    }
 }
 
 impl Win {
@@ -49,6 +102,7 @@ impl Win {
             refocus_editor: true,
             confirm_close: None,
             allow_close: false,
+            doc_switcher: None,
         }
     }
 }
@@ -73,6 +127,7 @@ impl App {
         swap(&mut self.refocus_editor, &mut w.refocus_editor);
         swap(&mut self.confirm_close, &mut w.confirm_close);
         swap(&mut self.allow_close, &mut w.allow_close);
+        swap(&mut self.doc_switcher, &mut w.doc_switcher);
     }
 
     /// Every open tab in every window (the drawn window's first).
@@ -119,7 +174,11 @@ impl App {
         if self.tabs.is_empty() {
             self.new_tab();
         }
-        if ctx.input(|i| i.viewport().focused == Some(true)) {
+        let (focused, minimized, now) = ctx.input(|i| (i.viewport().focused == Some(true), i.viewport().minimized == Some(true), i.time));
+        let info = self.win_info.entry(self.win_id).or_default();
+        info.minimized = minimized;
+        if focused {
+            info.last_focus = now;
             self.dialog_win = self.win_id;
         }
         if std::mem::take(&mut self.refocus_editor) {
@@ -248,6 +307,169 @@ impl App {
         }
     }
 
+    /// The other windows as Search Everything's `w` source lists them,
+    /// most recently focused first.
+    pub(super) fn window_rows(&self) -> Vec<crate::palette::WindowRow> {
+        let mut v: Vec<(f64, crate::palette::WindowRow)> = self
+            .others
+            .iter()
+            .map(|w| {
+                let title = window_title(w.name.as_deref(), &w.tabs.get(w.active).map(|t| t.label()).unwrap_or_default());
+                let docs: Vec<String> = w.tabs.iter().filter(|t| t.path.is_some()).map(|t| t.title.clone()).collect();
+                let info = self.win_info.get(&w.id).copied().unwrap_or_default();
+                let speech = self.speech.is_some_and(|s| w.tabs.iter().any(|t| t.uid == s));
+                (info.last_focus, crate::palette::WindowRow { id: w.id, label: crate::palette::window_list_label(&docs, &title), title, speech, minimized: info.minimized })
+            })
+            .collect();
+        v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        v.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Bring window `id` to the front, restoring it if it was minimized.
+    pub(super) fn focus_window(&mut self, id: u64, ctx: &egui::Context) {
+        let vp = self.viewport_of(id);
+        ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Focus);
+        self.dialog_win = id;
+    }
+
+    /// Switch Window (`switchWindow`, Ctrl+Tab): in the workspace, the
+    /// focused pane's doc switcher; otherwise Search Everything on the
+    /// window list, stepping on when it is already there.
+    pub(super) fn switch_window(&mut self, ctx: &egui::Context) {
+        if self.settings.workspace {
+            self.step_doc_switcher(1);
+        } else if self.palette.in_window_mode() {
+            self.palette.step(1);
+        } else {
+            self.open_palette(ctx);
+            self.palette.show_windows();
+        }
+    }
+
+    /// Ctrl+Shift+Tab: step back when a switcher is open (or open it, in the
+    /// workspace); false when there was nothing to step.
+    pub(super) fn switch_window_back(&mut self) -> bool {
+        if self.settings.workspace {
+            return self.step_doc_switcher(-1);
+        }
+        if self.palette.in_window_mode() {
+            self.palette.step(-1);
+            return true;
+        }
+        false
+    }
+
+    /// Open the focused pane's doc switcher, or step it (false with fewer than
+    /// two documents in the pane).
+    pub(super) fn step_doc_switcher(&mut self, dir: i32) -> bool {
+        if let Some(s) = self.doc_switcher.as_mut() {
+            s.step(dir);
+            return true;
+        }
+        let slot = self.focused_slot;
+        let order: Vec<u64> = self.tabs.iter().filter(|t| self.slot_of.get(&t.uid) == Some(&slot)).map(|t| t.uid).collect();
+        if order.len() < 2 {
+            return false;
+        }
+        self.doc_switcher = Some(DocSwitcher::open(order, self.slot_active[slot], dir));
+        true
+    }
+
+    /// Releasing Ctrl commits the highlighted document, Esc drops the switcher
+    /// (`onDocCycleKeyUp`).
+    pub(super) fn doc_switcher_keys(&mut self, ctx: &egui::Context) {
+        if self.doc_switcher.is_none() {
+            return;
+        }
+        // Ctrl is held while the switcher is open, so Esc arrives with it.
+        if ctx.input_mut(|i| {
+            let m = i.modifiers;
+            i.consume_key(m, egui::Key::Escape)
+        }) {
+            self.doc_switcher = None;
+        } else if !ctx.input(|i| i.modifiers.command) {
+            if let Some(uid) = self.doc_switcher.take().and_then(|s| s.target()) {
+                self.focus_uid(uid);
+                self.tabs[self.active].editor.request_focus = true;
+            }
+        }
+    }
+
+    /// Next / previous document in the focused pane (`cycleFocusedSlotDoc`),
+    /// or in the tab bar outside the workspace.
+    pub(super) fn cycle_slot_doc(&mut self, dir: i32) {
+        let order: Vec<u64> = if self.settings.workspace {
+            self.tabs.iter().filter(|t| self.slot_of.get(&t.uid) == Some(&self.focused_slot)).map(|t| t.uid).collect()
+        } else {
+            self.tabs.iter().map(|t| t.uid).collect()
+        };
+        if order.len() < 2 {
+            return;
+        }
+        let cur = self.tabs[self.active].uid;
+        let at = order.iter().position(|u| *u == cur).unwrap_or(0) as i32;
+        let next = order[(at + dir).rem_euclid(order.len() as i32) as usize];
+        self.focus_uid(next);
+        self.tabs[self.active].editor.request_focus = true;
+    }
+
+    /// The overlay: the pane's documents in a list over its middle.
+    pub(super) fn doc_switcher_ui(&mut self, ctx: &egui::Context) {
+        let Some(s) = &self.doc_switcher else { return };
+        egui::Area::new(egui::Id::new("doc-switcher")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(260.0);
+                for (k, uid) in s.order.iter().enumerate() {
+                    let label = self.tabs.iter().find(|t| t.uid == *uid).map(|t| t.label()).unwrap_or_default();
+                    let _ = ui.selectable_label(k == s.idx, label);
+                }
+                ui.label(egui::RichText::new("Tab steps · release Ctrl to switch · Esc cancels").small().weak());
+            });
+        });
+    }
+
+    /// Set (or clear, with `None` / blank) a window's name (`host:window-name-set`).
+    pub(super) fn set_window_name(&mut self, id: u64, name: Option<String>) {
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        if id == self.win_id {
+            self.win_name = name;
+        } else if let Some(w) = self.others.iter_mut().find(|w| w.id == id) {
+            w.name = name;
+        }
+    }
+
+    /// The Name This Window… prompt (`renameWindowPrompt`).
+    pub(super) fn name_prompt_ui(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.name_prompt.as_mut() else { return };
+        let renaming = if p.win == self.win_id { self.win_name.is_some() } else { self.others.iter().any(|w| w.id == p.win && w.name.is_some()) };
+        let (mut ok, mut cancel) = (false, false);
+        egui::Modal::new(egui::Id::new("name-window")).show(ctx, |ui| {
+            ui.heading(if renaming { "Rename this window" } else { "Name this window" });
+            let r = ui.add(egui::TextEdit::singleline(&mut p.text).id(egui::Id::new("name-window-text")).hint_text("e.g. Research, Speech Doc").desired_width(300.0));
+            if p.focus {
+                r.request_focus();
+                p.focus = false;
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                ok = true;
+            }
+            ui.horizontal(|ui| {
+                ok |= ui.button(if renaming { "Rename" } else { "Name" }).clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        if ok {
+            let p = self.name_prompt.take().unwrap();
+            self.set_window_name(p.win, Some(p.text));
+        } else if cancel {
+            self.name_prompt = None;
+        }
+    }
+
     /// The speech doc's index in the drawn window, if it is here.
     pub(super) fn speech_idx(&self) -> Option<usize> {
         let s = self.speech?;
@@ -310,6 +532,32 @@ mod tests {
         let long = vec![tab(&"x".repeat(80), 3)];
         let l = window_label(None, &long);
         assert!(l.ends_with('…') && l.chars().count() <= 60);
+    }
+
+    #[test]
+    fn the_doc_switcher_opens_one_step_from_the_visible_doc_and_wraps() {
+        let order = vec![10, 11, 12];
+        // Forward from the first lands on the second; from the last wraps to the first.
+        assert_eq!(DocSwitcher::open(order.clone(), Some(10), 1).target(), Some(11));
+        assert_eq!(DocSwitcher::open(order.clone(), Some(12), 1).target(), Some(10));
+        // Backward from the first wraps to the last.
+        assert_eq!(DocSwitcher::open(order.clone(), Some(10), -1).target(), Some(12));
+        // An unknown visible doc counts as the first.
+        assert_eq!(DocSwitcher::open(order.clone(), None, 1).target(), Some(11));
+        let mut s = DocSwitcher::open(order, Some(10), 1);
+        s.step(1);
+        assert_eq!(s.target(), Some(12));
+        s.step(1);
+        assert_eq!(s.target(), Some(10));
+        s.step(-1);
+        assert_eq!(s.target(), Some(12));
+    }
+
+    #[test]
+    fn a_named_window_keeps_its_name_as_the_title() {
+        assert_eq!(window_title(None, "a.docx"), "a.docx — CardMirror");
+        assert_eq!(window_title(Some("Speech Doc"), "a.docx"), "Speech Doc");
+        assert_eq!(window_title(Some("   "), "a.docx"), "a.docx — CardMirror");
     }
 
     #[test]

@@ -1434,7 +1434,44 @@ parity. `rust/README.md` lists what works and what doesn't.
   Windows window behavior (CI builds it, nothing ran it), a speech doc moved
   while the timer is running.
 
-**Verified:** 141 core tests and 63 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Switch Window, Name Window, Minimize Window.** `switchWindow` is
+  Mod-Tab on the desktop (and on this fork's `main`), so Ctrl+Tab is now
+  Switch Window here too; the edition's own Ctrl+Tab "next tab"
+  (`cycleDocNext`, an extra with no desktop key) is unbound and joined by
+  `cycleDocPrev`, labeled and grouped like the desktop's "Next / Previous
+  Document in Slot" (in the workspace they cycle the focused pane, else the
+  tabs). Outside the workspace the command opens Search Everything on `w`
+  (`runWindowSearch`, `searchWindowSource`): every other window, most
+  recently focused first (the app tracks each window's last focus and
+  minimized state from its viewport), a row shows the window's saved
+  documents joined by " · " else its title without the app suffix, and
+  every query word must hit the row or the OS title, so a window you named is
+  found by that name. Enter focuses it and restores it if minimized; Ctrl+Tab
+  again steps with wrap-around, Ctrl+Shift+Tab back. In the workspace it is
+  the focused pane's doc switcher (`DocSwitcherOverlay`): it opens one step
+  from the visible document in the pane's stack order, Tab steps, Shift
+  reverses, releasing Ctrl commits, Esc cancels (a first version ignored Esc
+  because Ctrl is still down when it arrives). Name This Window…: the ribbon's
+  right-click menu (`renameWindowPrompt`); the name is the OS title and is
+  kept in memory per window like the desktop's main process does (not saved
+  with a layout: there are no saved layouts here yet). Minimize Window is
+  Mod-m. Not the same as the desktop: the switcher overlay sits in the middle
+  of the window rather than over the pane; the window list doesn't mark the
+  speech doc's name amber (it shows a "Speech doc" tag); a window's label
+  can't show unsaved documents' names (the desktop doesn't either).
+  **Verified:** in the GUI under Xvfb: Ctrl+Tab opens the window list and
+  lists the other window, Enter picks without a panic, a named window's
+  title changes and the name finds the window from the other one, the
+  workspace switcher opens on the next document, commits on Ctrl release,
+  cancels on Esc and goes back on Ctrl+Shift+Tab; unit tests for the labels,
+  the search, window mode, the switcher's stepping and the title rule.
+  **Not verified:** Minimize Window and the Enter-to-focus actually raising
+  another window (no window manager under Xvfb, so neither can be seen to
+  happen; the commands are sent and nothing panics), macOS (where Mod is
+  Cmd, so Switch Window is Cmd+Tab, which the OS keeps), a minimized window's
+  "Minimized" tag.
+
+**Verified:** 141 core tests and 68 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

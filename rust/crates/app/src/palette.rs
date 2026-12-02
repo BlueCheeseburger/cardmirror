@@ -2,7 +2,8 @@
 //! over quick cards, the cards in your files, the dropzone, commands,
 //! settings and files. No prefix blends them; a one-letter prefix and a
 //! space narrows to one source (`e` / `q` my cards, `d` dropzone, `c`
-//! commands, `s` settings, `f` files, `/` browse the search folders).
+//! commands, `s` settings, `f` files, `w` other windows, `/` browse the
+//! search folders).
 //! Results show 50 at a time.
 
 use std::path::{Path, PathBuf};
@@ -117,6 +118,8 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::SelectSimilar, "Select Similar Formatting", "selectSimilar", "shadow matches same format"),
     (Cmd::CreateFlashcard, "Create Flashcard From Selection", "createFlashcard", "learn study review"),
     (Cmd::ManageFlashcards, "Manage Flashcards", "manageFlashcards", "learn study review deck"),
+    (Cmd::Run("switchWindow"), "Switch Window", "switchWindow", "alt tab go to window jump to window other window window switcher next window"),
+    (Cmd::Run("minimizeWindow"), "Minimize Window", "minimizeWindow", "minimize hide window window menu"),
     (Cmd::Run("shrinkToSize"), "Shrink to Size With Warnings", "shrinkToSize", "shrink to 4 pt tiny text condensed none omitted"),
     (Cmd::Run("shrinkAll"), "Shrink All", "shrinkAll", "shrink document whole doc everything"),
     (Cmd::Run("condenseAndShrink"), "Condense With Warning and Shrink", "condenseAndShrink", "fast condense"),
@@ -182,6 +185,8 @@ enum Row {
     File(FileEntry),
     Folder(PathBuf),
     Note(String),
+    /// Another window (its id), from the `w` source.
+    Window(u64),
 }
 
 /// What the app should do with a pick.
@@ -197,6 +202,44 @@ pub enum Action {
     RunPlugin(String),
     OpenSettings(&'static str),
     OpenFile(PathBuf),
+    /// Bring this window to the front (restoring it if minimized).
+    FocusWindow(u64),
+}
+
+/// Another window, for the `w` source (`WindowListEntry`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowRow {
+    pub id: u64,
+    pub label: String,
+    /// The window's OS title (its name, else "<doc> — CardMirror").
+    pub title: String,
+    pub speech: bool,
+    pub minimized: bool,
+}
+
+/// A window's row label (`windowLabel`): its saved documents' names, else
+/// its title without the app suffix (a blank or home window is untitled).
+pub fn window_list_label(doc_names: &[String], title: &str) -> String {
+    if !doc_names.is_empty() {
+        return doc_names.join(" · ");
+    }
+    let t = title.trim();
+    let t = t.strip_suffix("CardMirror").map(|r| r.trim_end().trim_end_matches('—').trim()).unwrap_or(t);
+    if t.is_empty() { "Untitled window".into() } else { t.to_string() }
+}
+
+/// `searchWindowSource`: every query word must be in the label or title; the
+/// order is the one given (most recently focused first).
+pub fn search_windows(windows: &[WindowRow], query: &str) -> Vec<u64> {
+    let tokens: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    windows
+        .iter()
+        .filter(|w| {
+            let hay = format!("{} {}", w.label, w.title).to_lowercase();
+            tokens.iter().all(|t| hay.contains(t))
+        })
+        .map(|w| w.id)
+        .collect()
 }
 
 pub struct Sources<'a> {
@@ -211,6 +254,8 @@ pub struct Sources<'a> {
     pub custom_styles: &'a [cardmirror_core::custom_styles::CustomStyle],
     /// Loaded plugins' commands: (id, label, keywords, default keys).
     pub plugin_commands: &'a [crate::plugins::Command],
+    /// Every other window, most recently focused first (`w`).
+    pub windows: &'a [WindowRow],
 }
 
 #[derive(Default)]
@@ -223,6 +268,8 @@ pub struct Palette {
     preview: Option<(String, Editor, Vec<Para>)>,
     /// `/` browsing: the folder being shown (None: the search folders).
     browse_dir: Option<PathBuf>,
+    /// Switch Window pressed again while open: rows to move the highlight by.
+    step_by: i32,
 }
 
 const PAGE: usize = 50;
@@ -246,6 +293,23 @@ impl Palette {
         self.focus = true;
         self.selected = 0;
         self.shown = PAGE;
+        self.step_by = 0;
+    }
+
+    /// Open on the `w` source (Switch Window).
+    pub fn show_windows(&mut self) {
+        self.show();
+        self.query = "w ".into();
+    }
+
+    /// Whether the bar is open on the `w` source (`isInWindowMode`).
+    pub fn in_window_mode(&self) -> bool {
+        self.open && self.query.trim_start().split_once(' ').map_or(self.query.trim_start() == "w", |(p, _)| p == "w")
+    }
+
+    /// Move the highlight (wrapping) the next time it is drawn.
+    pub fn step(&mut self, by: i32) {
+        self.step_by += by;
     }
 
     fn rows(&self, src: &Sources) -> (Vec<Row>, Option<String>) {
@@ -328,8 +392,13 @@ impl Palette {
             "s" => sets(rest),
             "f" => files(rest),
             "w" => {
-                note = Some("This edition has one window.".into());
-                Vec::new()
+                let found = search_windows(src.windows, rest);
+                note = Some(if found.is_empty() {
+                    if src.windows.is_empty() { "No other CardMirror windows are open.".into() } else { "No matching windows.".into() }
+                } else {
+                    "Enter switches to the window · Ctrl+Tab steps on".into()
+                });
+                found.into_iter().map(Row::Window).collect()
             }
             p if p.starts_with('/') => {
                 let roots: Vec<PathBuf> = data.as_ref().map(|d| d.scope.roots.iter().map(PathBuf::from).collect()).unwrap_or_default();
@@ -342,7 +411,7 @@ impl Palette {
             }
             _ => {
                 if rest.is_empty() {
-                    note = Some("Type to search everything · e cards · d dropzone · c commands · s settings · f files · / folders".into());
+                    note = Some("Type to search everything · e cards · d dropzone · c commands · s settings · f files · w windows · / folders".into());
                     Vec::new()
                 } else {
                     let mut v = quick(rest);
@@ -386,6 +455,13 @@ impl Palette {
         if esc {
             self.open = false;
             return Action::Close;
+        }
+        let step = std::mem::take(&mut self.step_by);
+        if step != 0 && n > 0 {
+            self.selected = (self.selected as i32 + step).rem_euclid(n as i32) as usize;
+            if self.selected >= self.shown {
+                self.shown += PAGE;
+            }
         }
         if down && self.selected + 1 < n {
             self.selected += 1;
@@ -523,6 +599,10 @@ impl Palette {
                     self.open = false;
                     Action::OpenSettings("Appearance")
                 }
+                Row::Window(id) => {
+                    self.open = false;
+                    Action::FocusWindow(*id)
+                }
             };
         }
         action
@@ -605,6 +685,10 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
         Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),
         Row::Folder(p) => (if p.is_dir() { "DIR  " } else { "FILE " }, p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()), String::new()),
         Row::Note(t) => ("     ", t.clone(), "About this install".into()),
+        Row::Window(id) => match src.windows.iter().find(|w| w.id == *id) {
+            Some(w) => ("WIN  ", w.label.clone(), [if w.speech { "Speech doc" } else { "" }, if w.minimized { "Minimized" } else { "" }].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")),
+            None => ("WIN  ", String::new(), String::new()),
+        },
     }
 }
 
@@ -635,4 +719,52 @@ fn browse(roots: &[PathBuf], dir: Option<&Path>, filter: &str) -> Vec<Row> {
     }
     rows.extend(v.into_iter().map(Row::Folder));
     rows
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    fn w(id: u64, label: &str, title: &str) -> WindowRow {
+        WindowRow { id, label: label.into(), title: title.into(), speech: false, minimized: false }
+    }
+
+    #[test]
+    fn labels_follow_the_desktop() {
+        let docs = vec!["a.docx".to_string(), "b.docx".to_string()];
+        assert_eq!(window_list_label(&docs, "Research"), "a.docx · b.docx");
+        assert_eq!(window_list_label(&[], "Untitled 2 — CardMirror"), "Untitled 2");
+        assert_eq!(window_list_label(&[], "CardMirror"), "Untitled window");
+        assert_eq!(window_list_label(&[], "  "), "Untitled window");
+        assert_eq!(window_list_label(&[], "Speech Doc"), "Speech Doc");
+    }
+
+    #[test]
+    fn every_word_must_hit_the_label_or_title_and_order_is_kept() {
+        let ws = vec![w(3, "round1.docx", "round1.docx — CardMirror"), w(1, "Untitled window", "Research"), w(2, "case.docx", "Neg Case")];
+        assert_eq!(search_windows(&ws, ""), [3, 1, 2]);
+        assert_eq!(search_windows(&ws, "neg case"), [2]);
+        // A window's name is found through its title even when the row shows its documents.
+        assert_eq!(search_windows(&ws, "research"), [1]);
+        assert_eq!(search_windows(&ws, "case neg"), [2]);
+        assert!(search_windows(&ws, "zzz").is_empty());
+    }
+
+    #[test]
+    fn window_mode_is_the_w_prefix_alone() {
+        let mut p = Palette::default();
+        p.show_windows();
+        assert!(p.in_window_mode());
+        p.query = "w".into();
+        assert!(p.in_window_mode());
+        p.query = "w research".into();
+        assert!(p.in_window_mode());
+        p.query = "wind".into();
+        assert!(!p.in_window_mode());
+        p.query = "c w".into();
+        assert!(!p.in_window_mode());
+        p.open = false;
+        p.query = "w ".into();
+        assert!(!p.in_window_mode());
+    }
 }

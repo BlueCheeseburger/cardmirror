@@ -16,7 +16,12 @@ pub use crate::keymap_table::COMMANDS as DESKTOP_COMMANDS;
 
 /// Commands this edition has that the desktop lists differently: the
 /// desktop's id where one fits, with this edition's longstanding key.
-pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[("cycleDocNext", "Next Tab", "File", &["Ctrl-Tab"])];
+pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
+    // The desktop's Ctrl+Tab is Switch Window (the pane's doc switcher in the
+    // workspace); these two are unbound by default there too.
+    ("cycleDocNext", "Next Document in Slot", "Multi-pane workspace", &[]),
+    ("cycleDocPrev", "Previous Document in Slot", "Multi-pane workspace", &[]),
+];
 
 /// Every rebindable command: (id, label, group, default keys).
 pub fn commands() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static [&'static str])> {

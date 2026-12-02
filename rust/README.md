@@ -159,6 +159,18 @@ To build locally: `cargo install cargo-packager --locked`, then
   its own unsaved changes and leaves the others running (closing the main one
   hands over to the next); a window whose last document is sent away closes.
 
+- **Switch Window** (Ctrl+Tab): opens Search Everything on the `w` source,
+  your other windows most recently focused first (a window shows its saved
+  documents' names, and a name you gave it is searchable too); Enter brings
+  one forward and restores it if minimized, Ctrl+Tab again steps down the
+  list (Ctrl+Shift+Tab back). In the three-pane workspace it is the focused
+  pane's document switcher instead: hold Ctrl, tap Tab to step (Shift
+  reverses), release Ctrl to switch, Esc to cancel. **Name This Window…**
+  (right-click the ribbon's background; **Rename Window…** / **Clear Window
+  Name** after) sets the name the OS shows as the window's title.
+  **Minimize Window** (Ctrl+M). All three are commands, so they can be
+  rebound and found in Search Everything.
+
 - Co-editing (**Collaborate** menu): **Start a session…** shares the
   current document and shows an invite link and code; **Join a session…**
   takes a code or link and opens the shared document in a new tab; edits
@@ -593,7 +605,9 @@ To build locally: `cargo install cargo-packager --locked`, then
   Log Out, screenshots) warns. The defaults are the desktop app's (so
   **New** is Ctrl+Alt+N, **Find and Replace** is also Ctrl+H, **Settings**
   is Ctrl+,); this edition keeps Ctrl+Shift+R for Read Mode, Ctrl+0 for
-  zoom reset and Ctrl+Tab for the next tab. Menus and Search Everything
+  zoom reset. Ctrl+Tab is **Switch Window**, as in the desktop app (the old
+  Ctrl+Tab "next tab" is now **Next / Previous Document in Slot**, unbound
+  until you bind it). Menus and Search Everything
   show your current keys. **Keyboard macros**: **+ Add macro**, type the
   text, set its key with **+**; pressing it types the text, and a macro key
   beats a command on the same key. **Format…** opens a small editor to type
@@ -608,9 +622,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 **Group 5, still to come:** flashcards' custom decks and the home-screen
 review breakdown, installing plugins from GitHub (install
 them in the desktop app; they show up here), several
-the rest of multi-window (a second live view of the same document, Switch
-Window, Name Window, Arrange Windows and Move / Snap Window), the
-auto-updater and code signing. The other AI
+the rest of multi-window (a second live view of the same document, Arrange
+Windows and Move / Snap Window), the auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
 
@@ -622,9 +635,8 @@ dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
 **Files and search:** Search Everything's Logos search (`e g`), author
-search (`e a`), searching inside one file (the Tab dive), folder priorities
-and the other-windows source (`w`); Standard (older) Office encryption; the
-cloud-provider badge; numbering indent options; the "On close" version
+search (`e a`), searching inside one file (the Tab dive), folder priorities;
+Standard (older) Office encryption; the cloud-provider badge; numbering indent options; the "On close" version
 snapshot and a shared session's change history in Recover Previous Version;
 Compare's narrow-window layout; quick cards from a file (live re-read);
 live views kept in sync or read-only (they're read in and saved back);

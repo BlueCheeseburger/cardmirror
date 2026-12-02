@@ -251,6 +251,12 @@ pub struct App {
     main_win: u64,
     /// Set during a window's draw when it should close (handled after it).
     close_win: bool,
+    /// The Ctrl-Tab doc switcher over the focused pane (this window's).
+    doc_switcher: Option<windows::DocSwitcher>,
+    /// What the app knows of each window (minimized, last focused), by id.
+    win_info: std::collections::HashMap<u64, windows::WinInfo>,
+    /// The Name This Window… prompt.
+    name_prompt: Option<windows::NamePrompt>,
     /// A document to send to another window once this window's frame is
     /// drawn: (tab uid, target window or None for a new one).
     pending_move: Option<(u64, Option<u64>)>,
@@ -513,6 +519,9 @@ impl App {
             main_win: 0,
             close_win: false,
             pending_move: None,
+            doc_switcher: None,
+            win_info: Default::default(),
+            name_prompt: None,
             tabs: Vec::new(),
             active: 0,
             speech: None,
@@ -2699,6 +2708,13 @@ impl App {
             self.capture_key(ctx);
             return;
         }
+        // Switch Window's own keys: Ctrl+Shift+Tab steps back, releasing Ctrl
+        // commits the pane's doc switcher (the desktop handles both outside
+        // the key table).
+        self.doc_switcher_keys(ctx);
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab)) {
+            self.switch_window_back();
+        }
         // The dictation key (hold, or press to start and stop) while voice is on.
         self.voice.keys(ctx, &self.settings.voice);
         // Every command key goes through the key table (Settings → Keyboard).
@@ -3205,7 +3221,10 @@ impl App {
                 self.check_zones(a);
                 say = Some("Checked linked copies.".into());
             }
-            "cycleDocNext" => self.active = (self.active + 1) % self.tabs.len(),
+            "cycleDocNext" => self.cycle_slot_doc(1),
+            "cycleDocPrev" => self.cycle_slot_doc(-1),
+            "switchWindow" => self.switch_window(ctx),
+            "minimizeWindow" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             // Collaboration.
             "collabStartSession" => {
                 if self.tabs[a].collab.is_none() {
@@ -5107,22 +5126,44 @@ impl App {
         if dialogs {
             self.recovery_dialog(ctx);
         }
-        let title = format!("{} — CardMirror", self.tabs[self.active].label());
+        let title = windows::window_title(self.win_name.as_deref(), &self.tabs[self.active].label());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
+        let mut name_it = false;
+        let mut clear_name = false;
+        let named = self.win_name.is_some();
         egui::TopBottomPanel::top("ribbon").show(ctx, |ui| {
-            ui.add_space(2.0);
-            self.ribbon(ui, ctx);
-            if self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out {
-                let target = self.speech_idx().unwrap_or(self.active);
-                let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(target).map(|t| &t.editor), crate::reading::now_ms());
-                crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
-            }
-            ui.add_space(2.0);
-            if !self.settings.workspace {
-                self.tab_bar(ui);
-            }
+            // Right-click the ribbon's background to name this window.
+            let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                ui.add_space(2.0);
+                self.ribbon(ui, ctx);
+                if self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out {
+                    let target = self.speech_idx().unwrap_or(self.active);
+                    let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(target).map(|t| &t.editor), crate::reading::now_ms());
+                    crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
+                }
+                ui.add_space(2.0);
+                if !self.settings.workspace {
+                    self.tab_bar(ui);
+                }
+            });
+            scope.response.context_menu(|ui| {
+                if ui.button(if named { "Rename Window…" } else { "Name This Window…" }).clicked() {
+                    name_it = true;
+                    ui.close();
+                }
+                if named && ui.button("Clear Window Name").clicked() {
+                    clear_name = true;
+                    ui.close();
+                }
+            });
         });
+        if name_it {
+            self.name_prompt = Some(windows::NamePrompt { win: self.win_id, text: self.win_name.clone().unwrap_or_default(), focus: true });
+        }
+        if clear_name {
+            self.win_name = None;
+        }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
         if self.settings.show_dropzone && self.dropzone.open {
             egui::TopBottomPanel::bottom("dropzone").resizable(true).max_height(240.0).show(ctx, |ui| {
@@ -5199,7 +5240,9 @@ impl App {
         }
         if dialogs {
             self.dialog_windows(ctx);
+            self.name_prompt_ui(ctx);
         }
+        self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
     }
 
@@ -5266,6 +5309,7 @@ impl App {
         let display = self.settings.display.clone();
         let doc_dir = self.tabs[self.active].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         let plugin_commands = self.plugin_commands();
+        let windows = self.window_rows();
         let src = Sources {
             quick: &self.qc.cards,
             dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
@@ -5275,6 +5319,7 @@ impl App {
             key_overrides: &self.settings.key_overrides,
             custom_styles: &self.settings.custom_styles,
             plugin_commands: &plugin_commands,
+            windows: &windows,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
@@ -5295,6 +5340,7 @@ impl App {
                 self.settings_jump = Some(section);
             }
             Action::OpenFile(p) => self.open_path(&p),
+            Action::FocusWindow(id) => self.focus_window(id, ctx),
         }
     }
 
@@ -5478,7 +5524,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "openInbox" | "collabStartSession" | "collabJoinSession"
+            | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"
             | "refreshFileSearchIndex" | "manageQuickCards" | "openCardCutter" | "timerStartPause" | "timerPreset1" | "timerPreset2"
             | "timerPreset3" | "timerStartAffPrep" | "timerStartNegPrep" | "timerReset" | "cycleTimerPreset" | "togglePaintbrushHighlight"
