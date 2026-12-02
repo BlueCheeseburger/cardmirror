@@ -14,6 +14,7 @@ mod editor;
 mod file_index;
 mod fonts;
 mod history;
+mod pairing;
 mod palette;
 mod persist;
 mod print;

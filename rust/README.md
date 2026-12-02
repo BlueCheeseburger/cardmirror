@@ -317,6 +317,21 @@ To build locally: `cargo install cargo-packager --locked`, then
   folder it overwrites the originals, only after you type "I accept the
   risk". **Protected styles** (names, case-insensitive, typed or picked from
   a template .docx) are never removed or reassigned.
+- **Card sharing** (**Settings → Collaboration → Enable collaboration**,
+  off by default): your pairing code (copy it to whoever should send you
+  cards; **Regenerate** cuts off old shares), your display name, and your
+  **Recipients** (name + their code; ☆ marks the one **Send to Starred**
+  uses; hidden ones stay out of the Send pill), plus recent senders to add.
+  The bottom bar gets **Send** (the card at the cursor to a recipient, with
+  ✏ for a subject, **Send custom…** for several recipients or a pasted
+  code, **Invite** into the document's session) and **Receive · N · M new**
+  (click a card to insert it at the cursor, Alt+click at the end; Preview,
+  Archive, Delete, Clear; a session invite has **Join**). **Inbox** shows
+  everything received, with an Archive tab, search, an editable subject, a
+  note, Make quick card and Copy. **Ctrl+P** inserts the newest received
+  card (Ctrl+Alt+Shift+P at the end). Cards are end-to-end encrypted to the
+  recipient's code and travel through the relay set under Collaboration;
+  the format is the desktop app's, so the two can send to each other.
 - **Search Everything** (Ctrl+Shift+Space, or **Search** in the bottom bar):
   one box over your quick cards, the cards in your files, the dropzone,
   commands, settings and files. With no prefix it blends them; a letter and
@@ -380,7 +395,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+card sharing's groups, drag-and-drop sending, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

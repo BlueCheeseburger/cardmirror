@@ -522,6 +522,38 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **Card sharing (group 4, first item).** `app/src/pairing.rs` ports
+  `pairing-crypto.ts` (X25519 sealed boxes: ephemeral key → HKDF-SHA256 with
+  salt = ephemeral ‖ recipient key and info `cardmirror-pairing-v1` →
+  AES-256-GCM; `cmk1.` codes; the routing id = base64url of the first 16
+  bytes of SHA-256 of the key; the same `{v:1,d,x}` key file) and the
+  mailbox of `pairing-ipc.ts` (gzip `POST /relay/messages` with the
+  `InnerPayload`, a catch-up `GET /relay/messages` on every (re)connect,
+  the `/relay/stream` server-sent events with a 5-minute catch-up behind
+  them, polling every 30 s on a relay without `/stream`, each handled
+  message deleted, dedupe by `msgId`, items `rx-<msgId>`). New crates:
+  `x25519-dalek`, `hkdf`, `sha2`, `rand_core`, and `flate2` in the app (all
+  standard RustCrypto / dalek). `app/src/app/sharing.rs` is the UI: the
+  Send pill (recipients, subject, Send custom with ticked contacts or a
+  pasted code, Invite into the session as a `room-invite` item, Start
+  session), the Receive pill (insert / Alt append / Preview / Archive /
+  Delete / Clear / Join), the Inbox window (Inbox and Archive tabs, search
+  over subject, sender, label, note and text, arrow keys, editable subject,
+  note, Make quick card, Copy, Join), Send to Starred, Send to Recipient,
+  Open Inbox and Insert Latest Received (Ctrl+P, Ctrl+Alt+Shift+P checked
+  before Print's Ctrl+Alt+P), and the Settings → Collaboration rows
+  (enable, display name, code with Copy and Regenerate, recipients with
+  star / hidden / remove, add by code, recent senders). The inbox is kept in
+  `pairing-inbox.json`. Off by default, as in the TS. **Checked:** unit
+  tests (seal/open, wrong key and tampering refused, codes, routing ids,
+  subjects, invite parsing); an interop run against the desktop's own
+  `pairing-crypto.ts` (its key file loads in Rust with the same code and
+  routing id; it opens what Rust sealed and Rust opens what it sealed).
+  **Not verified:** an end-to-end send and receive through a running relay
+  (being set up when the session ended; see `rust/HANDOFF.md`), and any of
+  the UI in the GUI. Not ported: groups, drag-and-drop, the arrival flash,
+  block sender, tags, the version floor check, spectator (`cmview1`)
+  invites from this side, the official relay's account token.
 - **CI: Linux AppImage.** The installer job failed from 2026-12-01: the
   appimagetool inside linuxdeploy-plugin-appimage's continuous build (which
   cargo-packager always fetches) now refuses an `AppRun` that other users
@@ -679,7 +711,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 110 core tests and 35 app tests (also Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 110 core tests and 38 app tests (also card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

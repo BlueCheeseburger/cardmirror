@@ -15,6 +15,11 @@ arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 serde_json = "1"
 aes-gcm = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.12"
+sha2 = "0.10"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 loro = "1.19"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

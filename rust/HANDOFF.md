@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 74 core-lib + 35 app as of handoff).
+Tests: `cd rust && cargo test` (36 core + 74 core-lib + 38 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -108,7 +108,7 @@ temporary tsx scripts, and in the GUI. Leftovers: timer beeps and keyboard
 transport, the Save As dialog's preset choices (group 3), printing without
 the browser.
 
-## Current work: group 3 — files
+## Group 3 — files: done
 
 **Stylepox cleaning: done.** `core/src/style_clean/` (`xml.rs` editable
 XML tree over a roxmltree parse, `ooxml.rs` the python-docx shim, `mod.rs`
@@ -156,9 +156,58 @@ shell that started it.
 recovery prompt covers the window next launch). Leftovers: Logos (`e g`),
 author search (`e a`), the in-file dive, folder priorities.
 
-**Group 3 is done.** Next: group 4, collaboration (card send/receive through
-the relay mailbox, cursors and presence, spectators, comment sync,
-streaming).
+**Group 3 is done.**
+
+## Current work: group 4 — collaboration
+
+**State at handoff:** all work committed and pushed (see the last commit
+on `cardmirror-rust`). The CI fix for the Linux AppImage (`905109b`,
+pre-seeding an executable `AppRun` in cargo-packager's cache) had not
+reported yet: check that `installers (ubuntu-latest)` is green again.
+
+**Card send/receive: written, crypto verified, NOT yet tested end to end.**
+- `app/src/pairing.rs`: keystore, seal/open, `Contact`, `InboxItem`,
+  inbox file, `send()`, the `Mailbox` worker (catch-up GET, SSE stream,
+  30 s polling fallback, DELETE after handling). Relay calls are on
+  `collab::Relay` (`post_message`, `get_messages`, `delete_message`,
+  `open_stream`). Settings fields: `pairing_enabled` (off by default),
+  `pairing_name`, `contacts`; relay URL/token are the collab ones.
+- `app/src/app/sharing.rs` (a child module of `app`, so it can use
+  App's private fields): the Send/Receive pills (`sharing_pills`, in the
+  status bar), subject dialog, Inbox window, `sharing_settings` (in
+  Settings → Collaboration), Send to Starred, Ctrl+P.
+- Verified: unit tests and a TS↔Rust crypto interop run (the ignored test
+  `pairing::interop::interop`, driven by a tsx script that imports
+  `apps/desktop/src/pairing-crypto.ts` with a dynamic `import()`, since that
+  folder is CommonJS).
+- **Next step: the end-to-end test.** Postgres and a venv with the relay's
+  requirements were installed in the scratchpad (`$S/venv`) right before
+  the handoff; a new container may need them again (`apt-get install -y
+  postgresql`, `pg_ctlcluster 16 main start`, create user/db `relay`
+  password `relay`; `python3 -m venv venv && venv/bin/pip install -r
+  relay/requirements.txt`). Run the relay from `relay/`:
+  `DATABASE_URL=postgresql://relay:relay@localhost:5432/relay
+  RELAY_TOKEN=testtoken venv/bin/uvicorn server:app --port 8410` (unset the
+  proxy env vars for localhost). Then, with the app closed, set in
+  `~/.local/share/cardmirror/app.ron`: `pairing_enabled:true`,
+  `relay_url:"http://127.0.0.1:8410/relay"`, `relay_token:"testtoken"`,
+  and a contact whose code comes from a TS keystore. Desktop side = a tsx
+  script with `pairing-crypto.ts` that seals `{schemaVersion, senderCode,
+  senderName, item:{label,type,sliceJson}}` to the Rust app's code
+  (`pairing-keys.json` in the same folder loads with
+  `createPairingKeystore`), POSTs `{v:1, recipientCode: routingId(code),
+  sentAt, epk, iv, ct, tag}` to `/relay/messages` with `Authorization:
+  Bearer testtoken`; the card should appear in the Receive pill. Reverse:
+  Send from the app to the TS code, then GET `/relay/messages?recipient=`
+  and `open()` it. Also check the GUI (pills, Inbox, settings rows) and
+  that `sliceJson` from the TS side (a real `Slice.toJSON()`) inserts
+  correctly.
+
+**Then the rest of group 4, in order:** cursors / presence in co-editing
+sessions, spectators (`cmview1` view-only codes; Copy view code/link, Watch),
+comment sync in sessions, streaming (the room `/stream` instead of the
+current once-a-second poll). Read MANUAL "Co-editing" and "Spectators" and
+`src/editor/collab/*` for each.
 
 ## After group 1 (agreed order)
 
@@ -184,6 +233,11 @@ streaming).
 - Ctrl+Alt+M changed from New comment to Save Marked Cards (desktop app's
   binding); told the user.
 - Not verified in the GUI: Auto-Scroll page turns in the Reading view.
+- Card sharing not yet tested through a relay or in the GUI (see above).
+- The official relay needs a Debate Decoded account token, which the Rust
+  app doesn't do: it uses the relay token from Settings → Collaboration.
+- macOS CI jobs on this branch keep getting no runner; the macOS tests
+  last ran (green) on `f3f437c`.
 - Each feature's docs go in `rust/README.md` (What works / Not ported yet),
   the one Rust bullet under `## Unreleased` in `CHANGELOG.md`, and a bullet
   in the `### Native Rust rewrite` section of `DETAILED_CHANGELOG.md`
@@ -203,3 +257,11 @@ streaming).
   Ctrl+Alt+X before Ctrl+X. Read modifiers from the key event itself (a quick
   chord can be released before the frame handles it).
 - The Settings window scrolls (`vscroll`); new sections go in it.
+- GUI testing: start Xvfb with `setsid nohup Xvfb :99 … &` (a plain `&`
+  dies with the shell); after `pkill`-ing a test instance, delete
+  `~/.local/share/cardmirror/recovery` or the recovery prompt covers the
+  next launch. A `TextEdit` whose position changes (rows added above it)
+  needs a fixed `.id(...)` or it loses focus. App settings live in
+  `~/.local/share/cardmirror/app.ron` (edit only while the app is closed).
+- Don't `git add -A` with temp files around: `cm-*-tmp.ts` in the repo
+  root got committed once (removed in `f3228ff`).

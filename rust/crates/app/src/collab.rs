@@ -161,6 +161,54 @@ impl Relay {
         }
     }
 
+    // ---- Card-sharing mailbox (`/relay/messages`, `/relay/stream`) ----
+
+    /// POST one sealed message (gzip, like the desktop app). Err carries
+    /// whether the relay declined the credentials.
+    pub fn post_message(&self, body: &Value) -> Result<(), (String, bool)> {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(body.to_string().as_bytes()).map_err(|e| (e.to_string(), false))?;
+        let bytes = gz.finish().map_err(|e| (e.to_string(), false))?;
+        match self.req("POST", "/messages").set("Content-Type", "application/json").set("Content-Encoding", "gzip").send_bytes(&bytes) {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(c @ (401 | 403), _)) => Err((format!("relay error {c}"), true)),
+            Err(e) => Err((Self::err(e), false)),
+        }
+    }
+
+    /// The messages waiting for a routing id.
+    pub fn get_messages(&self, recipient: &str) -> Result<Vec<Value>, String> {
+        let v: Value = self
+            .req("GET", &format!("/messages?recipient={}", url_encode(recipient)))
+            .call()
+            .map_err(Self::err)?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        Ok(v["messages"].as_array().cloned().unwrap_or_default())
+    }
+
+    pub fn delete_message(&self, id: &str) {
+        let _ = self.req("DELETE", &format!("/messages/{}", url_encode(id))).call();
+    }
+
+    /// The push stream (server-sent events). Reads time out after a minute
+    /// without even a heartbeat (the relay sends one every 25 s).
+    pub fn open_stream(&self, recipient: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
+        let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
+        match agent
+            .get(&format!("{}/stream?recipient={}", self.base, url_encode(recipient)))
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .set("X-CardMirror-Version", PROTOCOL_VERSION)
+            .set("Accept", "text/event-stream")
+            .call()
+        {
+            Ok(r) => Ok(Box::new(r.into_reader())),
+            Err(ureq::Error::Status(404, _)) => Err("404".into()),
+            Err(e) => Err(Self::err(e)),
+        }
+    }
+
     /// New room: (roomId, guestPass).
     pub fn create_room(&self) -> Result<(String, Option<String>), String> {
         let v: Value = self.req("POST", "/rooms").call().map_err(Self::err)?.into_json().map_err(|e| e.to_string())?;
@@ -473,4 +521,9 @@ mod ts_peer {
         }
         panic!("no edit from the TS peer");
     }
+}
+
+/// Percent-encode a query value (routing ids are base64url, so this is cheap).
+fn url_encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }

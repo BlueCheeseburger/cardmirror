@@ -60,6 +60,10 @@ pub enum Cmd {
     RemoveHyperlinks,
     LinkUrls,
     RebuildIndex,
+    SendToStarred,
+    SendToRecipient,
+    OpenInbox,
+    InsertLatestReceived,
 }
 
 /// (command, label, shortcut, extra search words).
@@ -108,6 +112,10 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::RemoveHyperlinks, "Remove Hyperlinks", "", "links"),
     (Cmd::LinkUrls, "Link URLs", "", "links"),
     (Cmd::RebuildIndex, "Rebuild File Search Index", "", "refresh files cards"),
+    (Cmd::SendToStarred, "Send to Starred", "", "share card recipient"),
+    (Cmd::SendToRecipient, "Send to Recipient", "", "share card"),
+    (Cmd::OpenInbox, "Open Inbox", "", "received cards"),
+    (Cmd::InsertLatestReceived, "Insert Latest Received Card", "Ctrl+P", "receive"),
 ];
 
 /// (setting, its Settings section). Picking one opens Settings at the section.

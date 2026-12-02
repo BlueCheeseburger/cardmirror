@@ -12,6 +12,8 @@ use crate::display::Display;
 use crate::editor::{Editor, RichClipboard};
 use crate::fonts;
 
+mod sharing;
+
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,6 +137,11 @@ pub struct Settings {
     pub file_search: cardmirror_core::search::Scope,
     /// File results tie-break alphabetically instead of newest first.
     pub file_search_alphabetical: bool,
+    /// Settings → Collaboration: card sharing on, the name on cards you
+    /// send, and your recipients.
+    pub pairing_enabled: bool,
+    pub pairing_name: String,
+    pub contacts: Vec<crate::pairing::Contact>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -215,6 +222,7 @@ pub struct App {
     /// The changed-on-disk / conflicted-copy choices, for this tab.
     disk_prompt: Option<u64>,
     palette: crate::palette::Palette,
+    sharing: sharing::Sharing,
     file_index: crate::file_index::FileIndex,
     /// Open Settings scrolled to this section.
     settings_jump: Option<&'static str>,
@@ -417,6 +425,7 @@ impl App {
             save_as_uid: None,
             disk_prompt: None,
             palette: Default::default(),
+            sharing: Default::default(),
             file_index: Default::default(),
             settings_jump: None,
             confirm_reload: None,
@@ -2241,6 +2250,10 @@ impl App {
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
         // Before Ctrl+S, which would otherwise take Ctrl+Alt+S too.
         let cmd_alt = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, k);
+        // Before Ctrl+Alt+P (Print), which would otherwise match it too.
+        if self.settings.pairing_enabled && ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT, Key::P))) {
+            self.insert_latest_received(true, ctx);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::P))) {
             self.print_doc(ctx);
         }
@@ -2316,6 +2329,12 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::R))) {
             self.reload_from_disk_cmd(ctx);
+        }
+        // The newest received card: Ctrl+P at the cursor, Ctrl+Alt+Shift+P at the end.
+        if self.settings.pairing_enabled {
+            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::P))) {
+                self.insert_latest_received(false, ctx);
+            }
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab))) {
             self.active = (self.active + 1) % self.tabs.len();
@@ -3428,6 +3447,7 @@ impl App {
                 let ctx = ui.ctx().clone();
                 self.open_palette(&ctx);
             }
+            self.sharing_pills(ui);
             ui.separator();
             let tab = &mut self.tabs[self.active];
             let tip = if tab.path.is_some() {
@@ -3767,6 +3787,7 @@ impl App {
             });
             ui.separator();
             head(ui, "Collaboration");
+            self.sharing_settings(ui);
             ui.horizontal(|ui| {
                 ui.label("Relay URL");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.relay_url).desired_width(300.0));
@@ -4091,6 +4112,7 @@ impl App {
         self.compare.picker(ctx);
         self.open_guards(ctx);
         self.palette_frame(ctx);
+        self.sharing_frame(ctx);
         self.disk_prompt_window(ctx);
         self.confirm_reload_window(ctx);
         if let Some(d) = &mut self.save_as {
@@ -4241,6 +4263,16 @@ impl App {
             }
             RemoveHyperlinks => say = self.tabs[a].editor.remove_links().map(Into::into),
             LinkUrls => say = Some(self.tabs[a].editor.link_urls()),
+            SendToStarred => self.send_to_starred(ctx),
+            SendToRecipient => {
+                if self.settings.pairing_enabled {
+                    self.sharing.send_open = true;
+                } else {
+                    say = Some("Turn on collaboration in Settings → Collaboration first.".into());
+                }
+            }
+            OpenInbox => self.sharing.inbox_view = Some(Default::default()),
+            InsertLatestReceived => self.insert_latest_received(false, ctx),
             RebuildIndex => {
                 let _ = std::fs::remove_file(eframe::storage_dir("CardMirror").map(|d| d.join("cmir-tagline-index.json")).unwrap_or_default());
                 self.file_index = Default::default();
