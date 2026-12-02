@@ -290,6 +290,7 @@ pub struct App {
     key_note: Option<String>,
     /// The formatted-macro editor: (macro id, its editor).
     macro_editor: Option<(String, Editor)>,
+    kbmap: crate::kbmap::KeyboardMap,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -485,6 +486,7 @@ impl App {
             key_filter: String::new(),
             key_note: None,
             macro_editor: None,
+            kbmap: Default::default(),
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -4748,6 +4750,9 @@ impl App {
 
     /// Settings → Keyboard: every command with its keys, and the macros.
     fn keyboard_settings(&mut self, ui: &mut egui::Ui) {
+        // The keyboard map first, as the desktop's screen opens on it.
+        self.kbmap.ui(ui, &mut self.settings.key_overrides, &mut self.settings.keyboard_macros);
+        ui.separator();
         ui.label("Click + to add a key, × to remove one, ↺ to restore a command's defaults. A macro's key beats a command on the same key.");
         ui.horizontal(|ui| {
             ui.label("Search");

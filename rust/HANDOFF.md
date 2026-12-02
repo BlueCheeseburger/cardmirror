@@ -233,7 +233,7 @@ tsx script that writes / reads the `comments` map the way
 
 ## Current work: group 5
 
-**Keys and macros: in progress.** Done: the key table (`keymap.rs`,
+**Keys and macros: done** (the keyboard map too: `kbmap.rs`). Done: the key table (`keymap.rs`,
 `keymap_table.rs` generated from a tsx dump of the desktop's
 `RIBBON_COMMAND_IDS` / `commandLabelFor` / `DEFAULT_RIBBON_KEYS` /
 `RIBBON_GROUPS`; regenerate the same way when commands are added), all
@@ -241,7 +241,7 @@ command keys through it, `exec(id)`, Settings → Keyboard, plain macros.
 To add a command: implement it in `exec`, add its id to the generator's
 subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Formatted
 macros are done too (`macro_editor_window`, `keymap::macro_content`).
-Next: the keyboard map picture (`keyboard-map.ts`, MANUAL §19).
+Next in group 5: custom styles.
 
 Group 4 leftovers: the home
 screen's Sessions list (rejoin, spectator rows), "AI is editing here"

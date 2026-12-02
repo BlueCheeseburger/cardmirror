@@ -747,6 +747,17 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **The keyboard map.** `app/src/kbmap.rs` ports `keyboard-map.ts`: the
+  same key layout (Mac and PC bottom rows), the layer buttons (and holding
+  the real modifiers), `SHORT` cap names for the commands this edition has,
+  bound keys tinted with their command, a dot for a key used on another
+  layer, a red "!" for a shared key, the "N keys in use · M free" count,
+  and the detail line with the "Use this key for" picker (grouped like the
+  list; picking takes the key from whoever had it, Nothing unassigns it)
+  and the key's other-layer uses. Drawn with egui shapes; arrow glyphs are
+  ◀ ⏶ ⏷ ▶ (the UI font lacks ▲ ▼). **Checked** in the GUI: the ctrl and
+  base layers, a selected key's other layers, unassigning F2 from the
+  picker. **Not verified:** the Mac layout.
 - **Carets in centered paragraphs were drawn half a line to the right.**
   Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
   out the row's own x, which is negative for centered and right-aligned
