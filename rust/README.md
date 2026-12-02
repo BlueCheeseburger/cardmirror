@@ -171,6 +171,22 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Minimize Window** (Ctrl+M). All three are commands, so they can be
   rebound and found in Search Everything.
 
+- **Move / Snap Window** (no keys by default; **Search Everything**, **Settings
+  → Keyboard** or a custom ribbon button): **Move Window Left / Right / Up /
+  Down** step a window through the desktop's Win+Arrow table (halves, then
+  corners, maximize, restore, minimize; a move with nowhere to go does
+  nothing), and **Window: Left Half**, **Top Right Corner**, **Left Third**,
+  **Right Two Thirds**, **Bottom Middle Sixth** and the rest, **Maximize
+  Window** and **Restore Window Size** put it in one fixed place. Restore
+  goes back to where the window was before it was first snapped. **Arrange
+  Windows** puts the window holding the speech doc (else one with "speech"
+  in a document's name) on one side of the screen and every other window,
+  stacked, on the other; **Settings → Workspace** sets the side (right by
+  default) and its share of the width (50%). Display geometry: this edition
+  only knows the size of the monitor a window is on, not what a taskbar, dock
+  or menu bar takes, so a snapped window can overlap those, and with
+  monitors of different sizes side by side the guessed origin can be off.
+
 - Co-editing (**Collaborate** menu): **Start a session…** shares the
   current document and shows an invite link and code; **Join a session…**
   takes a code or link and opens the shared document in a new tab; edits
@@ -622,8 +638,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 **Group 5, still to come:** flashcards' custom decks and the home-screen
 review breakdown, installing plugins from GitHub (install
 them in the desktop app; they show up here), several
-the rest of multi-window (a second live view of the same document, Arrange
-Windows and Move / Snap Window), the auto-updater and code signing. The other AI
+the rest of multi-window (a second live view of the same document, and
+Arrange Windows when Panes is on), the auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
 

@@ -6,6 +6,7 @@
 //! and are swapped in around their own viewport's draw.
 
 use super::{App, CloseRequest, Tab};
+use crate::placement::{self, Outcome, Rect, Request};
 use eframe::egui;
 
 /// One window's own state: its documents, workspace layout and the bits of
@@ -65,7 +66,28 @@ impl DocSwitcher {
 #[derive(Default, Clone, Copy)]
 pub(super) struct WinInfo {
     pub(super) minimized: bool,
+    pub(super) maximized: bool,
+    pub(super) fullscreen: bool,
     pub(super) last_focus: f64,
+    /// The OS window's outer rectangle while it is in its normal state (the
+    /// desktop's `getNormalBounds`), in points.
+    pub(super) normal: Option<Rect>,
+    /// Window frame size (outer minus inner), to turn a rectangle of the
+    /// whole window into the inner size egui asks for.
+    pub(super) decor: egui::Vec2,
+    /// The size of the monitor the window is on.
+    pub(super) monitor: Option<egui::Vec2>,
+    /// Where the window was before Move / Snap took it out of a free
+    /// position, for Restore (`freeBoundsByWindow`).
+    pub(super) free: Option<Rect>,
+}
+
+/// A rectangle to put a window in once it has left maximized / full-screen /
+/// minimized (window managers ignore a resize until it has).
+pub(super) struct PendingBounds {
+    pub(super) win: u64,
+    pub(super) to: Rect,
+    pub(super) deadline: f64,
 }
 
 /// The Name Window prompt: (window, text, focus the box).
@@ -174,13 +196,28 @@ impl App {
         if self.tabs.is_empty() {
             self.new_tab();
         }
-        let (focused, minimized, now) = ctx.input(|i| (i.viewport().focused == Some(true), i.viewport().minimized == Some(true), i.time));
+        let (focused, minimized, now, maximized, fullscreen, outer, inner, monitor) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.focused == Some(true), v.minimized == Some(true), i.time, v.maximized == Some(true), v.fullscreen == Some(true), v.outer_rect, v.inner_rect, v.monitor_size)
+        });
         let info = self.win_info.entry(self.win_id).or_default();
         info.minimized = minimized;
+        info.maximized = maximized;
+        info.fullscreen = fullscreen;
+        info.monitor = monitor;
+        if let (Some(o), Some(i)) = (outer, inner) {
+            info.decor = o.size() - i.size();
+        }
+        if !maximized && !fullscreen && !minimized {
+            if let Some(o) = outer {
+                info.normal = Some(Rect::new(o.min.x, o.min.y, o.width(), o.height()));
+            }
+        }
         if focused {
             info.last_focus = now;
             self.dialog_win = self.win_id;
         }
+        self.apply_pending_bounds(ctx, now);
         if std::mem::take(&mut self.refocus_editor) {
             let id = self.tabs[self.active].editor.id;
             ctx.memory_mut(|m| m.request_focus(id));
@@ -467,6 +504,158 @@ impl App {
             self.set_window_name(p.win, Some(p.text));
         } else if cancel {
             self.name_prompt = None;
+        }
+    }
+
+    /// The drawn window's display, as the work area Move / Snap and Arrange use.
+    /// egui reports the monitor's size but not where it is or what a taskbar or
+    /// menu bar takes, so the origin is guessed from where the window is (right
+    /// for side-by-side monitors of one size) and the whole monitor is used.
+    pub(super) fn work_area(&self) -> Option<Rect> {
+        let info = self.win_info.get(&self.win_id)?;
+        let m = info.monitor?;
+        if m.x < 1.0 || m.y < 1.0 {
+            return None;
+        }
+        let (cx, cy) = info.normal.map_or((0.0, 0.0), |n| (n.x + n.w / 2.0, n.y + n.h / 2.0));
+        Some(Rect::new((cx / m.x).floor() * m.x, (cy / m.y).floor() * m.y, m.x, m.y))
+    }
+
+    /// Take window `id` out of full-screen / minimized / maximized (a resize
+    /// is ignored until it is out); true when it had to leave one.
+    fn leave_special_state(&self, id: u64, ctx: &egui::Context) -> bool {
+        let info = self.win_info.get(&id).copied().unwrap_or_default();
+        let vp = self.viewport_of(id);
+        if info.fullscreen {
+            ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Fullscreen(false));
+        }
+        if info.minimized {
+            ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Minimized(false));
+        }
+        if info.maximized {
+            ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Maximized(false));
+        }
+        info.fullscreen || info.minimized || info.maximized
+    }
+
+    /// Put window `id` in `to`, once it is out of any special state.
+    fn queue_bounds(&mut self, id: u64, to: Rect, ctx: &egui::Context) {
+        let wait = self.leave_special_state(id, ctx);
+        let now = ctx.input(|i| i.time);
+        self.pending_bounds.retain(|p| p.win != id);
+        self.pending_bounds.push(PendingBounds { win: id, to, deadline: now + if wait { 2.0 } else { 0.0 } });
+        ctx.request_repaint_of(self.viewport_of(id));
+    }
+
+    /// Apply the rectangles waiting for this window (called from its own pass).
+    pub(super) fn apply_pending_bounds(&mut self, ctx: &egui::Context, now: f64) {
+        if self.pending_bounds.is_empty() {
+            return;
+        }
+        let info = self.win_info.get(&self.win_id).copied().unwrap_or_default();
+        let still_special = info.fullscreen || info.minimized || info.maximized;
+        let mut keep = Vec::new();
+        for p in std::mem::take(&mut self.pending_bounds) {
+            if p.win == self.win_id && (!still_special || now >= p.deadline) {
+                let (r, d) = (p.to, info.decor);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(r.x, r.y)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2((r.w - d.x).max(200.0), (r.h - d.y).max(150.0))));
+            } else {
+                keep.push(p);
+                ctx.request_repaint();
+            }
+        }
+        self.pending_bounds = keep;
+    }
+
+    /// Move / Snap Window (`host:place-window`): acts on the drawn window.
+    pub(super) fn place_window(&mut self, req: Request, ctx: &egui::Context) {
+        let (Some(area), Some(info)) = (self.work_area(), self.win_info.get(&self.win_id).copied()) else {
+            self.say("Moving the window isn't available here: this display's size is unknown.", ctx);
+            return;
+        };
+        let Some(normal) = info.normal else { return };
+        let maximized = info.maximized || info.fullscreen;
+        // Classify on the normal-state bounds, so a maximized window still
+        // remembers (and restores to) the rectangle underneath.
+        let current = placement::match_placement(normal, area, placement::MATCH_TOLERANCE_PX);
+        let outcome = match req {
+            Request::Move(d) => match placement::next_move(placement::move_state_for(current, maximized), d) {
+                Some(o) => o,
+                None => return,
+            },
+            Request::Place(p) => Outcome::Place(p),
+            Request::Maximize => Outcome::Maximize,
+            Request::Restore => Outcome::Restore,
+        };
+        if outcome == Outcome::Minimize {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            return;
+        }
+        // Leaving a free position for a snapped one: remember where we were.
+        if current.is_none() && !maximized && outcome != Outcome::Restore {
+            if let Some(i) = self.win_info.get_mut(&self.win_id) {
+                i.free = Some(normal);
+            }
+        }
+        let id = self.win_id;
+        match outcome {
+            Outcome::Maximize => {
+                self.leave_special_state(id, ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+            Outcome::Restore => {
+                let saved = info.free.filter(|r| placement::rect_visible_in(*r, area, 100.0));
+                match saved {
+                    Some(r) => self.queue_bounds(id, r, ctx),
+                    // Snapped by hand or earlier: nothing to go back to.
+                    None if !maximized => self.queue_bounds(id, placement::fallback_restore_rect(area), ctx),
+                    // Maximized with nothing saved: leaving it returns the window to
+                    // the bounds underneath, which are left alone.
+                    None => {
+                        self.leave_special_state(id, ctx);
+                    }
+                }
+            }
+            Outcome::Place(p) => self.queue_bounds(id, placement::placement_rect(area, p), ctx),
+            Outcome::Minimize => {}
+        }
+    }
+
+    /// Arrange Windows (`host:arrange-windows`, Verbatim's Window Arranger): the
+    /// speech doc's window takes one side of this window's display, every other
+    /// window the other side (all the same rectangle, stacked), and this window
+    /// ends up in front.
+    pub(super) fn arrange_windows(&mut self, ctx: &egui::Context) {
+        if self.settings.workspace {
+            self.say("Arrange Windows for the three-pane workspace isn't in this edition yet (it arranges windows when Panes is off).", ctx);
+            return;
+        }
+        let Some(area) = self.work_area() else {
+            self.say("Arranging windows isn't available here: this display's size is unknown.", ctx);
+            return;
+        };
+        let holds = |tabs: &[Tab], f: &dyn Fn(&Tab) -> bool| tabs.iter().any(f);
+        let find = |this: &Self, f: &dyn Fn(&Tab) -> bool| -> Option<u64> {
+            if holds(&this.tabs, f) {
+                return Some(this.win_id);
+            }
+            this.others.iter().find(|w| holds(&w.tabs, f)).map(|w| w.id)
+        };
+        // The registered speech doc's window, else (Verbatim's own fallback) one
+        // holding a document whose name says "speech".
+        let mut speech_win = self.speech.and_then(|s| find(self, &|t: &Tab| t.uid == s));
+        if speech_win.is_none() {
+            speech_win = find(self, &|t: &Tab| t.title.to_lowercase().contains("speech"));
+        }
+        let (speech, docs) = placement::arrangement_rects(area, !self.settings.arrange_speech_left, placement::speech_pct_or_default(self.settings.arrange_speech_pct));
+        let ids: Vec<u64> = std::iter::once(self.win_id).chain(self.others.iter().map(|w| w.id)).collect();
+        for id in ids {
+            self.queue_bounds(id, if Some(id) == speech_win { speech } else { docs }, ctx);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if speech_win.is_none() {
+            self.say("No speech doc yet — every window went to the docs side. Mark a speech doc first.", ctx);
         }
     }
 

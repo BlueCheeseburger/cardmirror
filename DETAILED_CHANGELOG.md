@@ -1471,7 +1471,48 @@ parity. `rust/README.md` lists what works and what doesn't.
   Cmd, so Switch Window is Cmd+Tab, which the OS keeps), a minimized window's
   "Minimized" tag.
 
-**Verified:** 141 core tests and 68 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Move / Snap Window and Arrange Windows.** The geometry is a direct port of
+  `window-placement.ts` / `arrange-windows.ts` (`app/src/placement.rs`: the 17
+  placements on a 6 x 2 grid with rounded grid lines, the 8-state Win+Arrow
+  move table, match tolerance 8, the 60% x 80% fallback restore, speech share
+  clamped 10-90, side right by default) and the 23 command ids, labels and
+  search words are generated from `window-placement-commands.ts`, plus
+  `arrangeWindows`. Its tests are the desktop's own cases (same second-monitor
+  work area) and the move table cell for cell. The glue is in `windows.rs`:
+  each window's normal-state rectangle, maximized / minimized / full-screen
+  and frame size come from its viewport every frame; a placement leaves any
+  special state first and the rectangle is applied once the window is out of
+  it (window managers ignore a resize before that; 2 s cap), then sent as an
+  outer position plus an inner size (outer minus frame). Restore remembers the
+  rectangle from before a window was first snapped out of a free position, and
+  falls back to the centred 60% x 80% when that is gone. Arrange Windows:
+  the speech doc's window, else a window holding a document named like
+  "speech" (Verbatim's fallback), on the chosen side; every other window the
+  other side, stacked; the invoking window is raised; a toast says so when no
+  speech doc was found. New settings: Settings → Workspace has the side and
+  share. **Differs from the desktop:** egui reports a window's monitor size but
+  not its position or its work area, so the work area is the whole monitor with
+  an origin guessed from where the window sits (right for side-by-side
+  monitors of one size, wrong otherwise) and a taskbar, dock or menu bar is not
+  excluded; Restore's "is the saved rectangle still on a display" check only
+  knows the current one; the desktop's three-pane Arrange (slots and widths)
+  isn't ported, so with Panes on the command says so. **Verified:** the
+  placement unit tests, and in the GUI under Xvfb (no window manager, so
+  position and size commands apply directly): Window: Left Half from Search
+  Everything put a 1300x900 window at 0,0 as 1350x1000 on a 2700x1000
+  screen; then Move Right (Restore, back to 200,50 at 1300x900), Move Right
+  (right half), Up (top right), Left (top left), Bottom Middle Sixth
+  (900,500 at 900x500) and Restore Window Size (200,50 at 1300x900);
+  Arrange Windows with two windows and the speech doc in one put the speech
+  window on the right half and the other on the left half. **Not verified:**
+  Maximize / unmaximize / full-screen paths and Minimize (nothing under Xvfb
+  without a window manager acts on them), anything on a real multi-monitor
+  setup, a taskbar or menu bar (macOS and Windows), HiDPI scale factors
+  (egui points are used throughout, so it should hold), Arrange with the
+  fallback "speech" name and with the side set to Left (the arithmetic is
+  unit-tested, the GUI path was not run).
+
+**Verified:** 141 core tests and 80 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

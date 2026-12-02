@@ -124,6 +124,11 @@ pub struct Settings {
     pub ac_new_to: String,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
+    /// Arrange Windows: the speech doc takes the left side (the desktop's
+    /// default is the right) and its share of the width in percent (0 =
+    /// never set: 50).
+    pub arrange_speech_left: bool,
+    pub arrange_speech_pct: u32,
     /// Collaboration relay (Settings → Collaboration).
     pub relay_url: String,
     pub relay_token: String,
@@ -253,6 +258,8 @@ pub struct App {
     close_win: bool,
     /// The Ctrl-Tab doc switcher over the focused pane (this window's).
     doc_switcher: Option<windows::DocSwitcher>,
+    /// Rectangles waiting for a window to leave maximized / minimized.
+    pending_bounds: Vec<windows::PendingBounds>,
     /// What the app knows of each window (minimized, last focused), by id.
     win_info: std::collections::HashMap<u64, windows::WinInfo>,
     /// The Name This Window… prompt.
@@ -520,6 +527,7 @@ impl App {
             close_win: false,
             pending_move: None,
             doc_switcher: None,
+            pending_bounds: Vec::new(),
             win_info: Default::default(),
             name_prompt: None,
             tabs: Vec::new(),
@@ -3224,6 +3232,8 @@ impl App {
             "cycleDocNext" => self.cycle_slot_doc(1),
             "cycleDocPrev" => self.cycle_slot_doc(-1),
             "switchWindow" => self.switch_window(ctx),
+            "arrangeWindows" => self.arrange_windows(ctx),
+            _ if crate::placement::request_for(id).is_some() => self.place_window(crate::placement::request_for(id).unwrap(), ctx),
             "minimizeWindow" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             // Collaboration.
             "collabStartSession" => {
@@ -4814,6 +4824,17 @@ impl App {
                 self.settings.hide_partner_cursors = !show;
             }
             ui.separator();
+            head(ui, "Workspace");
+            ui.horizontal(|ui| {
+                ui.label("Arrange Windows: speech doc side");
+                ui.selectable_value(&mut self.settings.arrange_speech_left, true, "Left");
+                ui.selectable_value(&mut self.settings.arrange_speech_left, false, "Right");
+            });
+            let mut pct = crate::placement::speech_pct_or_default(self.settings.arrange_speech_pct);
+            if ui.add(egui::Slider::new(&mut pct, crate::placement::MIN_SPEECH_PCT..=crate::placement::MAX_SPEECH_PCT).text("Arrange Windows: speech doc share of the screen (%)")).changed() {
+                self.settings.arrange_speech_pct = pct;
+            }
+            ui.separator();
             head(ui, "Keyboard");
             self.keyboard_settings(ui);
             ui.separator();
@@ -5519,6 +5540,9 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
 /// Commands that edit or move in the document: their keys belong to the
 /// document only while it has the keyboard.
 fn editor_scoped(id: &str) -> bool {
+    if id == "arrangeWindows" || crate::placement::request_for(id).is_some() {
+        return false;
+    }
     !matches!(
         id,
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"

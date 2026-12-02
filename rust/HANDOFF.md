@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 105 core-lib + 68 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 105 core-lib + 80 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -295,9 +295,14 @@ a window, per-window close, Switch Window (Ctrl+Tab, as on the desktop and
 this fork's `main`; the user chose that over keeping Ctrl+Tab as next tab,
 which is now the unbound `cycleDocNext` / `cycleDocPrev`), the `w` window
 list in Search Everything, the workspace doc switcher, Name This Window… and
-Minimize Window. Next, in order: Arrange Windows (`host:arrange-windows`),
-Move / Snap Window (`window-placement-commands.ts`, `host:place-window`), then
-the live second view of one document (`newWindow`).
+Minimize Window, Move / Snap Window and Arrange Windows (`placement.rs` is the
+pure port; `windows.rs` applies it). Left in multi-window: the live second view
+of one document (`newWindow`: needs an editor shared by two windows) and
+Arrange Windows with Panes on (`arrangeForSpeech`: the speech doc into the slot
+on a side, the rest stacked in the middle one, widths by the share). Real
+display geometry would need a platform call (work area, monitor origin);
+egui only gives the current monitor's size. Then the rest of group 5 (custom
+flashcard decks, installing plugins from GitHub, the auto-updater).
 Dialogs draw in `dialog_win` (the last focused window); anything new that is
 app-wide must go inside the `if dialogs` parts of `frame_inner` or it draws in
 every window. GUI test of windows: a second OS window appears under Xvfb;

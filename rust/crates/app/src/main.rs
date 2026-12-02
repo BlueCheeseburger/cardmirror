@@ -23,6 +23,7 @@ mod keymap_table;
 mod learn;
 mod pairing;
 mod palette;
+mod placement;
 mod persist;
 mod plugins;
 mod print;
