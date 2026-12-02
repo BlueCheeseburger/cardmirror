@@ -115,6 +115,7 @@ import {
   matchesAllTokens,
   tokenizeQuery,
   FILE_OBJECT_KIND_BADGES,
+  isPathExcluded,
   type FileObject,
   type FileObjectKind,
   type FolderPriority,
@@ -510,7 +511,8 @@ interface PaletteResult {
     | 'tagline'
     | 'response'
     | 'logos'
-    | 'window';
+    | 'window'
+    | 'excludedtoggle';
   name: string;
   /** Right-aligned secondary text: card tags / command keybinding /
    *  the settings tab / the file's subfolder / a cite's owning tag. */
@@ -552,6 +554,9 @@ interface PaletteResult {
   fileMtimeMs?: number;
   /** Whether this file is pinned (file source) — drives ★ + sort. */
   pinned?: boolean;
+  /** A file found only because no file outside the excluded folders
+   *  matched (file source): drawn dimmed, with no exclude button. */
+  excluded?: boolean;
   /** Directory target for ROOT/DIR browse rows. */
   browseLocation?: FileBrowseLocation;
   /** True for a configured-root row in the virtual browse root. */
@@ -1113,7 +1118,7 @@ export function searchSettingsSource(query: string): PaletteResult[] {
   return results;
 }
 
-function fileResult(f: FileIndexRow): PaletteResult {
+function fileResult(f: FileIndexRow, excluded = false): PaletteResult {
   return {
     source: 'file',
     name: f.name,
@@ -1123,6 +1128,21 @@ function fileResult(f: FileIndexRow): PaletteResult {
     filePath: f.path,
     fileMtimeMs: f.mtimeMs,
     pinned: f.pinned,
+    ...(excluded ? { excluded: true } : {}),
+  };
+}
+
+/** The "Show N results from excluded folders" row: opens and closes the
+ *  list of files found only in excluded folders (fork, 2026-12-02). */
+function excludedToggleResult(total: number, open: boolean, headed: boolean): PaletteResult {
+  const n = `${total} result${total === 1 ? '' : 's'}`;
+  return {
+    source: 'excludedtoggle',
+    name: open ? `▾ Hide ${n} from excluded folders` : `▸ Show ${n} from excluded folders`,
+    meta: '',
+    matchedName: true,
+    snippet: null,
+    ...(headed ? { sectionTitle: 'No matching files outside your excluded folders' } : {}),
   };
 }
 
@@ -1218,6 +1238,8 @@ function browseResult(row: FileBrowseRow, root: string, allRoots = false): Palet
  *  from 100): the rebuild runs on every keystroke, and nobody scans
  *  past ~50 rows without narrowing the query instead. */
 const RESULT_PAGE_SIZE = 50;
+/** Most files listed from excluded folders (the row still counts them all). */
+const EXCLUDED_RESULTS_LIMIT = 200;
 /** Pause after typing before a Logos query goes out — each one is a
  *  multi-second round trip to someone else's server. */
 const LOGOS_DEBOUNCE_MS = 450;
@@ -1273,6 +1295,8 @@ function badgeText(r: PaletteResult): string {
       return r.logosSide === 'A' ? 'AFF' : r.logosSide === 'N' ? 'NEG' : 'LOGOS';
     case 'window':
       return 'WIN';
+    case 'excludedtoggle':
+      return 'EXCLUDED';
   }
 }
 
@@ -1280,6 +1304,8 @@ function badgeText(r: PaletteResult): string {
  *  a re-render (e.g. a live file-index refresh) so the cursor doesn't
  *  bounce back to the top. */
 function resultKey(r: PaletteResult): string {
+  // Its label flips between Show and Hide; it is one row either way.
+  if (r.source === 'excludedtoggle') return 'excludedtoggle';
   const id = r.source === 'response'
     ? `${r.filePath}#h${r.headingIndex}`
     : r.source === 'tagline'
@@ -1321,6 +1347,8 @@ function enterVerb(source: PaletteResult['source']): string {
       return 'enter';
     case 'window':
       return 'switch to';
+    case 'excludedtoggle':
+      return 'show / hide';
     default:
       return 'insert';
   }
@@ -1467,6 +1495,24 @@ class QuickCardSearchUI {
   /** Fetched ranked window + the full match count behind it. */
   private fileRows: FileIndexRow[] = [];
   private fileTotal = 0;
+  /** Excluded folders, searched only when the file search found nothing
+   *  (fork, 2026-12-02): the files that matched there, for `excludedFor`
+   *  (the query), and whether the user opened the list. Every file a
+   *  search without exclusions finds then lies in an excluded folder, so
+   *  `excludedTotal` is exact. */
+  private excludedFor: string | null = null;
+  /** Forget the excluded-folder search (bar closed, index refreshed). */
+  private resetExcluded(): void {
+    this.excludedFor = null;
+    this.excludedPending = null;
+    this.excludedRows = [];
+    this.excludedTotal = 0;
+    this.excludedOpen = false;
+  }
+  private excludedPending: string | null = null;
+  private excludedRows: FileIndexRow[] = [];
+  private excludedTotal = 0;
+  private excludedOpen = false;
   /** Last file-bearing query params — lets showMore refetch a bigger
    *  window without re-deriving the mode. */
   private lastFileParams: { query: string; partitionPins: boolean } | null = null;
@@ -1676,6 +1722,7 @@ class QuickCardSearchUI {
     this.authorPending = null;
     this.authorResult = null;
     this.asyncToken++; // invalidate any in-flight query / read
+    this.resetExcluded();
     this.cancelLogos();
     this.logosCache = null;
     this.logosError = null;
@@ -1846,7 +1893,9 @@ class QuickCardSearchUI {
           break;
         }
         // Browsing folders, or picking a file: no quick cards to filter.
+        // Nor on the excluded-folders row (Enter opens it).
         if (this.browseActive || this.pickFileOnly) break;
+        if (this.results[this.selected]?.source === 'excludedtoggle') break;
         // Otherwise: the quick-card tag filter.
         this.openTagFilter();
         break;
@@ -1976,7 +2025,9 @@ class QuickCardSearchUI {
       this.emptyText = 'No matches.';
       // Files join as the lazy tail — the service ranks in full and
       // returns the window; `fileTotal` keeps "Showing N of M" honest.
-      this.ensureFileQuery(query, /* partitionPins */ false);
+      const fileState = this.ensureFileQuery(query, /* partitionPins */ false);
+      // No file matched: offer what the excluded folders hold.
+      this.results.push(...this.excludedResults(query, fileState, this.results.length === 0));
       this.finishSearch(this.fileRows, this.fileTotal);
       return;
     }
@@ -2704,7 +2755,8 @@ class QuickCardSearchUI {
     // The ranking, pin partition, exclusion + format filters all run in
     // the file-index service; we hold only the returned window.
     const state = this.ensureFileQuery(query, /* partitionPins */ true);
-    this.results = [];
+    // No file matched: offer what the excluded folders hold.
+    this.results = this.excludedResults(query, state, true);
     this.emptyText =
       state === 'loading' && this.fileQueryKey === null
         ? 'Searching files…'
@@ -2994,6 +3046,81 @@ class QuickCardSearchUI {
     return 'loading';
   }
 
+  /** The excluded-folders rows for `query`: nothing unless the file search
+   *  is settled with no match, the query isn't empty and something is
+   *  excluded. Then search again without exclusions (once per query); if
+   *  that finds files, a "Show N results from excluded folders" row, and
+   *  under it, once opened, those files (dimmed). `headed` puts "No
+   *  matching files outside your excluded folders" above the row. */
+  private excludedResults(query: string, fileState: 'ready' | 'loading', headed: boolean): PaletteResult[] {
+    const exclusions = settings.get('fileSearchExclusions');
+    if (
+      fileState !== 'ready' ||
+      this.fileTotal > 0 ||
+      query.trim() === '' ||
+      exclusions.length === 0 ||
+      this.browseActive ||
+      this.inFile
+    ) {
+      return [];
+    }
+    const key = JSON.stringify([query, exclusions, settings.get('fileSearchRoots'), settings.get('fileSearchFormats')]);
+    if (this.excludedFor !== key) {
+      // A new query starts closed.
+      this.excludedOpen = false;
+      this.excludedRows = [];
+      this.excludedTotal = 0;
+      this.ensureExcludedQuery(key, query, exclusions);
+      return [];
+    }
+    if (this.excludedTotal === 0) return [];
+    return [
+      excludedToggleResult(this.excludedTotal, this.excludedOpen, headed),
+      ...(this.excludedOpen ? this.excludedRows.map((f) => fileResult(f, true)) : []),
+    ];
+  }
+
+  /** Search the files again with no exclusions, keeping only those in an
+   *  excluded folder; the arrival re-runs the search. */
+  private ensureExcludedQuery(key: string, query: string, exclusions: string[]): void {
+    if (this.excludedPending === key) return;
+    this.excludedPending = key;
+    const token = this.asyncToken;
+    void (async () => {
+      let rows: FileIndexRow[] = [];
+      let total = 0;
+      const roots = settings.get('fileSearchRoots');
+      try {
+        const client = await getFileIndexClient();
+        if (client) {
+          const res = await client.query({
+            query,
+            roots,
+            exclusions: [],
+            formats: settings.get('fileSearchFormats'),
+            tiebreak: settings.get('fileSearchTiebreak'),
+            folderPriority: fileSearchPriority(),
+            pins: [...this.manualPinPaths()],
+            partitionPins: false,
+            limit: EXCLUDED_RESULTS_LIMIT,
+          });
+          // Only files an exclusion hides (a no-match search means that is
+          // all of them; filtered anyway, in case the index moved on).
+          rows = res.rows.filter((f) => isPathExcluded(f.path, exclusions, roots));
+          total = rows.length === res.rows.length ? res.total : rows.length;
+        }
+      } catch {
+        /* service down — no excluded-folder offer */
+      }
+      if (token !== this.asyncToken || !this.root || this.excludedPending !== key) return;
+      this.excludedPending = null;
+      this.excludedFor = key;
+      this.excludedRows = rows;
+      this.excludedTotal = total;
+      if (total > 0) this.rerunPreservingView();
+    })();
+  }
+
   /** Re-run the current search keeping the user's place: the expanded
    *  "show more" window survives (finishSearch resets it) and the
    *  selected row is re-found by key — an async arrival or background
@@ -3017,6 +3144,8 @@ class QuickCardSearchUI {
   private onIndexChanged(): void {
     if (!this.root) return;
     this.fileQueryKey = null;
+    this.excludedFor = null;
+    this.excludedPending = null;
     void this.warmPins();
     if (this.inFile) return;
     if (this.browseActive) {
@@ -3332,7 +3461,9 @@ class QuickCardSearchUI {
         ? 'search inside'
         : this.pickHeader && sel.source === 'fileobject'
           ? 'choose'
-          : enterVerb(sel.source);
+          : sel.source === 'excludedtoggle'
+            ? this.excludedOpen ? 'hide' : 'show'
+            : enterVerb(sel.source);
       segs.push(`↵ ${verb}`);
       // Alt+Enter (insert at end of doc) only applies to inserts.
       if (isInsertSource(sel.source) && !this.pickHeader) segs.push('⌥↵ at end');
@@ -3349,7 +3480,7 @@ class QuickCardSearchUI {
       else if (sel?.source === 'file' || sel?.source === 'tagline') {
         // Picking a header: Enter already goes inside (the ↵ hint says so).
         if (!this.pickFileOnly) segs.push('⇥ search inside');
-      } else if (!this.browseActive && !this.pickFileOnly) segs.push('⇥ tags');
+      } else if (!this.browseActive && !this.pickFileOnly && sel?.source !== 'excludedtoggle') segs.push('⇥ tags');
     }
     if (sel?.source === 'file') segs.push(sel.pinned ? 'alt+p unpin' : 'alt+p pin');
     // Outline browse (in-file, empty query) → mention collapse.
@@ -3429,6 +3560,11 @@ class QuickCardSearchUI {
       }
       const row = document.createElement('div');
       row.className = 'pmd-qcs-row';
+      if (r.excluded) row.classList.add('pmd-qcs-row-excluded');
+      if (r.source === 'excludedtoggle') {
+        row.classList.add('pmd-qcs-row-excludedtoggle');
+        row.setAttribute('aria-expanded', String(this.excludedOpen));
+      }
       row.setAttribute('role', 'option');
       if (i === this.selected) {
         row.classList.add('pmd-qcs-row-active');
@@ -3550,16 +3686,19 @@ class QuickCardSearchUI {
         top.appendChild(star);
         // Exclude button beside the star: adds the file to the
         // file-search exclusion list (confirmed first — it's one click
-        // away from vanishing from every search).
-        const exclude = document.createElement('span');
-        exclude.className = 'pmd-qcs-exclude';
-        exclude.textContent = '⊘';
-        exclude.title = 'Exclude from file search';
-        exclude.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          void this.excludeFile(path, r.name);
-        });
-        top.appendChild(exclude);
+        // away from vanishing from every search). Not on a file that is
+        // already excluded (listed only because nothing else matched).
+        if (!r.excluded) {
+          const exclude = document.createElement('span');
+          exclude.className = 'pmd-qcs-exclude';
+          exclude.textContent = '⊘';
+          exclude.title = 'Exclude from file search';
+          exclude.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            void this.excludeFile(path, r.name);
+          });
+          top.appendChild(exclude);
+        }
         // Right-click dives into the file — same as Tab. Pinning has its own
         // star, so the context menu is free for the more useful action.
         row.addEventListener('contextmenu', (ev) => {
@@ -3659,6 +3798,11 @@ class QuickCardSearchUI {
   private activateSelected(atEnd: boolean, transclude = false): void {
     const result = this.results[this.selected];
     if (!result) return;
+    if (result.source === 'excludedtoggle') {
+      this.excludedOpen = !this.excludedOpen;
+      this.rerunPreservingView();
+      return;
+    }
     if (result.source === 'folder') {
       this.enterBrowseFolder(result);
       return;
