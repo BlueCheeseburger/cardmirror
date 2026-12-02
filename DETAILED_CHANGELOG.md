@@ -1345,7 +1345,56 @@ parity. `rust/README.md` lists what works and what doesn't.
   picture. Not verified: a real flow app on the bridge, and plugins
   written for the desktop that touch the browser DOM (they can't run here).
 
-**Verified:** 138 core tests and 57 app tests (also plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Voice control.** `vocabulary.ts`, `dictation-text.ts`,
+  `splitDictationBreaks` and the recognition service
+  (`apps/desktop/src/voice/service.ts`) are in `core/src/voice.rs`, the
+  service behind an engine/VAD trait so it runs on a test double; the
+  engine (`engine.ts`: Parakeet TDT 0.6B v2 int8, greedy, 4 threads; Silero
+  VAD at 0.35 / 0.2 s / 0.1 s / 10 s), the microphone (cpal, box-averaged
+  to 16 kHz as `capture.ts` does), the controller, card, calibration and
+  model download are in `app/src/voice.rs`, the verbs in app.rs
+  (`dispatch.ts`, `landing.ts`). The recognizer is the official
+  `sherpa-onnx` crate, statically linked from k2-fsa's prebuilt archives
+  (no runtime download of an engine, unlike the desktop, which fetches
+  sherpa-onnx-node on first use); the Windows archive is built with the
+  static CRT, so `rust/.cargo/config.toml` sets `+crt-static` for the
+  msvc targets. Models go in the desktop's `userData/voice-models`
+  (`CARDMIRROR_VOICE_DIR` overrides), same files and layout, unpacked with
+  the system `tar` as the desktop does. Earcons go through the timer-beep
+  audio thread (same tones and gain ramp as `ui.ts`). Settings: microphone
+  (by name), auto-sleep, dash style, dictation key, press-to-toggle and
+  its silence limit, per-microphone learned spellings and the card's
+  position. Not ported: the AI cleanup pass (AI features aren't planned),
+  dictation into a focused text box (palette, dialogs) instead of the
+  document, the ribbon's Voice buttons (Card menu and Search Everything
+  instead), the voice log in the document's plugin state, and utterances
+  as single undo steps (each edit is its own step). Checked: 441 cases
+  against the desktop's normalizer, matcher (with and without a profile),
+  sleep / wake phrases, `learnAliases`, dictation transform for every dash
+  style, breaks and context capitals; service tests on a fake engine
+  (commands, rejection, sleep, ignored-while-asleep, wake, dictation
+  landing at a pause and at release, auto-sleep); landing into an editor
+  (punctuation, a paragraph break, the joining space, the underline pen,
+  dash style); calibration learning and its report; the downsampler; the
+  earcon envelope. With the real models (opt-in ignored tests): the
+  model's sample recording fed as a 48 kHz microphone dictates word for
+  word, and in command mode is rejected phrase by phrase; espeak-ng
+  recordings of the command words fire **undo**, **delete** and **ship**,
+  "go to sleep" sleeps, a word said asleep is ignored, "wake up" wakes
+  (the robot voice's "glow", "cite", "condense", "chunk" were misheard:
+  what calibration is for). In the GUI under Xvfb with a silent ALSA
+  input: the card from the Card menu, "loading model…" then "command /
+  listening" (this caught a deadlock in the card's drag code). Not
+  verified: a real microphone, the Alt+Shift+V and Alt+Shift+Space keys
+  in the GUI (Xvfb here delivers no Alt chords to the app, Ctrl+Alt+N
+  included; the key specs parse to the right combos in a test), the
+  download through the app (the files were fetched by hand), macOS and
+  Windows builds of the sherpa link (CI), and the macOS microphone prompt
+  (the bundle's Info.plist now carries the desktop's
+  `NSMicrophoneUsageDescription`; an app opening the mic without one is
+  ended by macOS).
+
+**Verified:** 141 core tests and 61 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

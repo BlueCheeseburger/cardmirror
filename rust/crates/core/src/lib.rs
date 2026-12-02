@@ -31,6 +31,7 @@ pub mod similar;
 pub mod spell;
 pub mod style_clean;
 pub mod timer;
+pub mod voice;
 pub mod zones;
 
 pub use docx_export::{export_docx, ExportOptions};

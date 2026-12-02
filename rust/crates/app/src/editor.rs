@@ -1270,6 +1270,82 @@ impl Editor {
         }
     }
 
+    // ---------- voice control (`voice/dispatch.ts`, `landing.ts`) ----------
+
+    /// "bare": strip underline, emphasis and highlight from the selection.
+    pub fn clear_pen_marks(&mut self) -> bool {
+        if self.locked() || self.sel.is_empty() {
+            return false;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let pen = |m: &Marks| m.underline_direct || m.highlight.is_some() || matches!(m.evidence, Some(Evidence::Underline | Evidence::Emphasis));
+        if !self.doc.any_marks(a, b, pen) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(a, b, |m| {
+            if matches!(m.evidence, Some(Evidence::Underline | Evidence::Emphasis)) {
+                m.evidence = None;
+            }
+            m.underline_direct = false;
+            m.highlight = None;
+        });
+        true
+    }
+
+    /// Arm a dictation pen: what's typed next carries the mark (`armPen`).
+    pub fn arm_typing(&mut self, f: impl Fn(&mut Marks)) {
+        let mut m = self.typing_marks.clone().unwrap_or_else(|| {
+            let h = self.sel.head;
+            self.doc.paras[h.para].marks_at(h.offset)
+        });
+        f(&mut m);
+        self.typing_marks = Some(m);
+    }
+
+    /// "card": a fresh empty card after the one the cursor is in (or after
+    /// the cursor's paragraph), cursor in its tag.
+    pub fn insert_empty_card(&mut self) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let at = self.sel.from().para;
+        let mut start = None;
+        for i in (0..=at).rev() {
+            match self.doc.paras[i].kind {
+                Kind::Tag | Kind::Analytic => {
+                    start = Some(i);
+                    break;
+                }
+                Kind::Normal | Kind::Undertag | Kind::Raw => {}
+                _ => break,
+            }
+        }
+        let insert = start.map_or(at + 1, |s| self.doc.card_range(s).end);
+        self.checkpoint(EditKind::Other);
+        self.doc.paras.insert(insert, Para::new(Kind::Tag, Vec::new()));
+        self.sel = Selection::caret(Pos::new(insert, 0));
+        self.typing_marks = None;
+        self.moved();
+        true
+    }
+
+    /// Up to `n` characters before the cursor, paragraphs joined by a
+    /// newline (`textBetween(from - n, from, '\n')`).
+    pub fn text_before_cursor(&self, n: usize) -> String {
+        let h = self.sel.from();
+        let mut out: Vec<char> = self.doc.paras[h.para].text().chars().take(h.offset).collect();
+        let mut p = h.para;
+        while out.len() < n && p > 0 {
+            p -= 1;
+            let mut prev: Vec<char> = self.doc.paras[p].text().chars().collect();
+            prev.push('\n');
+            prev.extend(out);
+            out = prev;
+        }
+        out[out.len().saturating_sub(n)..].iter().collect()
+    }
+
     /// Ctrl+U (`toggleUnderlineTyping`): like F9 on a selection; at a bare
     /// cursor it turns underline on or off for what's typed next.
     pub fn underline_typing(&mut self) {

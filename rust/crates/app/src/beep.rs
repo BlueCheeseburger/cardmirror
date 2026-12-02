@@ -2,7 +2,8 @@
 //! double B5 at 0:00, synthesized as the desktop's Web Audio does (sine,
 //! 15 ms attack, held to 120 ms, faded out by 180 ms; volume squared
 //! times 0.35). One audio thread owns the output stream and mixes queued
-//! tones; when no output device opens, beeps are silently skipped.
+//! tones; when no output device opens, beeps are silently skipped. Voice
+//! control's earcons play through the same thread.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -44,16 +45,44 @@ pub fn sample(kind: Kind, volume: f32, t: f32) -> f32 {
     pulses(kind).iter().map(|&(off, f)| envelope(t - off, peak) * (std::f32::consts::TAU * f * (t - off)).sin()).sum()
 }
 
+/// What the audio thread plays: a timer beep, or a voice earcon
+/// (`ui.ts` `beep`: frequency, length in ms, square wave, delay in ms).
+#[derive(Clone, Copy, Debug)]
+enum Sound {
+    Timer(Kind, f32),
+    Earcon { freq: f32, ms: f32, square: bool, delay_ms: f32 },
+}
+
+impl Sound {
+    fn sample(self, t: f32) -> f32 {
+        match self {
+            Sound::Timer(kind, volume) => sample(kind, volume, t),
+            Sound::Earcon { freq, ms, square, delay_ms } => earcon_sample(freq, ms, square, t - delay_ms / 1000.0),
+        }
+    }
+}
+
+/// One sample of a voice earcon `t` seconds in: gain 0.04 ramped
+/// exponentially to 0.001 over its length, as the desktop's Web Audio does.
+pub fn earcon_sample(freq: f32, ms: f32, square: bool, t: f32) -> f32 {
+    let dur = ms / 1000.0;
+    if t < 0.0 || t >= dur {
+        return 0.0;
+    }
+    let gain = 0.04 * (0.001f32 / 0.04).powf(t / dur);
+    let phase = (std::f32::consts::TAU * freq * t).sin();
+    gain * if square { phase.signum() } else { phase }
+}
+
 struct Tone {
-    kind: Kind,
-    volume: f32,
+    sound: Sound,
     at: u64,
 }
 
-fn sender() -> Option<&'static Sender<(Kind, f32)>> {
-    static TX: OnceLock<Option<Sender<(Kind, f32)>>> = OnceLock::new();
+fn sender() -> Option<&'static Sender<Sound>> {
+    static TX: OnceLock<Option<Sender<Sound>>> = OnceLock::new();
     TX.get_or_init(|| {
-        let (tx, rx) = channel::<(Kind, f32)>();
+        let (tx, rx) = channel::<Sound>();
         std::thread::Builder::new()
             .name("timer-audio".into())
             .spawn(move || {
@@ -71,7 +100,7 @@ fn sender() -> Option<&'static Sender<(Kind, f32)>> {
                         let mut tones = t2.lock().unwrap();
                         let mut now = c2.lock().unwrap();
                         for frame in out.chunks_mut(channels) {
-                            let v: f32 = tones.iter().map(|t| sample(t.kind, t.volume, (*now - t.at) as f32 / rate)).sum();
+                            let v: f32 = tones.iter().map(|t| t.sound.sample((*now - t.at) as f32 / rate)).sum();
                             frame.iter_mut().for_each(|s| *s = v);
                             *now += 1;
                         }
@@ -85,9 +114,9 @@ fn sender() -> Option<&'static Sender<(Kind, f32)>> {
                 if stream.play().is_err() {
                     return;
                 }
-                while let Ok((kind, volume)) = rx.recv() {
+                while let Ok(sound) = rx.recv() {
                     let at = *clock.lock().unwrap();
-                    tones.lock().unwrap().push(Tone { kind, volume, at });
+                    tones.lock().unwrap().push(Tone { sound, at });
                 }
                 drop(stream);
             })
@@ -99,7 +128,14 @@ fn sender() -> Option<&'static Sender<(Kind, f32)>> {
 
 pub fn play(kind: Kind, volume: f32) {
     if let Some(tx) = sender() {
-        let _ = tx.send((kind, volume));
+        let _ = tx.send(Sound::Timer(kind, volume));
+    }
+}
+
+/// A voice earcon (silently skipped with no output device).
+pub fn earcon(freq: f32, ms: f32, square: bool, delay_ms: f32) {
+    if let Some(tx) = sender() {
+        let _ = tx.send(Sound::Earcon { freq, ms, square, delay_ms });
     }
 }
 

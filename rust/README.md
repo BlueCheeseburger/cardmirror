@@ -267,6 +267,23 @@ To build locally: `cargo install cargo-packager --locked`, then
   headings, tags, cites and undertags with links back to the source, jump
   back, send to running flow apps, notices, storage, settings and the
   timer.
+- Voice control (**Card → Voice → Toggle voice control**, Alt+Shift+V):
+  runs on this computer with the desktop app's recognizer (Parakeet and
+  Silero, a one-time download of about 640 MB into the desktop app's
+  `voice-models` folder, so either app's download serves both). Say a
+  command word with no key held: **line** / **box** / **glow** underline,
+  emphasize or highlight the selection (with nothing selected they arm a
+  pen for the next dictation), **bare** clears those marks, **shrink**,
+  **tag**, **cite**, **card** (a new empty card), **condense**, **chunk**
+  (select the heading), **ship** (send to speech), **return**, **undo**,
+  **delete**. "Go to sleep" / "wake up", and it sleeps by itself after a
+  minute idle. Hold **Alt+Shift+Space** and speak to dictate (spoken
+  punctuation, "dash", "new paragraph"), or set it to press once to start
+  and again to stop. A floating card shows the mode, the armed pen, what
+  it heard and the input level; drag it anywhere, and its **...** menu
+  picks the microphone, sleeps or wakes, calibrates or stops.
+  **Calibrate voice control…** learns how your microphone hears each word.
+  Settings under **Settings → Voice control**.
 - **Settings → Appearance → Custom ribbon buttons**: up to 10 buttons after
   the comment buttons, each running a command you pick, with your own label
   (the desktop app's buttons show an icon you choose instead).
@@ -579,7 +596,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 ## Not ported yet
 
 **Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown, voice commands, installing plugins from GitHub (install
+review breakdown, installing plugins from GitHub (install
 them in the desktop app; they show up here), several
 windows / move to window, the auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,

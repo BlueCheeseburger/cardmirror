@@ -1,0 +1,7 @@
+# sherpa-onnx's Windows archive is built against the static CRT (/MT), so the
+# app must link it the same way.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

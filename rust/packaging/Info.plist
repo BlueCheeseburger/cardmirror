@@ -21,5 +21,8 @@
       <key>LSHandlerRank</key><string>Alternate</string>
     </dict>
   </array>
+  <!-- Voice control: without it macOS ends the app when it opens the mic. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>CardMirror uses the microphone for voice control and dictation.</string>
 </dict>
 </plist>

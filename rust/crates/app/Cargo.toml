@@ -27,6 +27,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rquickjs = "0.9"
 ureq = { version = "2", default-features = false, features = ["tls", "json", "native-certs"] }
 cpal = "0.15"
+# Voice control: the recognizer, statically linked (prebuilt archives the
+# build script downloads; SHERPA_ONNX_ARCHIVE_DIR points it at local copies).
+sherpa-onnx = "2.0.3"
 
 # Installers: `cargo packager --release -p cardmirror` (needs cargo-packager).
 # Separate identifier and name from the Electron app so both can be installed.
@@ -54,7 +57,7 @@ minimum-system-version = "11.0"
 [package.metadata.packager.deb]
 desktop-template = "../../packaging/cardmirror.desktop"
 section = "editors"
-# Timer beeps play through ALSA (cpal).
+# Timer beeps, voice earcons and the microphone go through ALSA (cpal).
 depends = ["libasound2 | libasound2t64"]
 # Teaches the desktop that *.cmir is application/x-cardmirror (dpkg's
 # shared-mime-info trigger rebuilds the database on install).

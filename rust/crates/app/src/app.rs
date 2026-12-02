@@ -99,6 +99,9 @@ pub struct Settings {
     pub heading_mode: cardmirror_core::condense::HeadingMode,
     /// Start the Verbatim Flow connection at launch (`flowHostOnLaunch`).
     pub flow_host_on_launch: bool,
+    /// Voice control: microphone, auto-sleep, dictation key and the
+    /// learned spellings.
+    pub voice: crate::voice::VoiceSettings,
     /// Plugins switched on (by id; `file:<path>` for a bundle loaded from a
     /// file) and bundles loaded from files.
     pub plugins_enabled: Vec<String>,
@@ -257,6 +260,7 @@ pub struct App {
     plugins_key: Option<(Vec<String>, Vec<PathBuf>)>,
     plugin_timer_last: Option<String>,
     flow_confirm: Option<(Vec<String>, String)>,
+    voice: crate::voice::Voice,
     find_open: bool,
     /// The spellchecker, built the first time spellcheck is on.
     speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
@@ -496,6 +500,7 @@ impl App {
             plugins_key: None,
             plugin_timer_last: None,
             flow_confirm: None,
+            voice: Default::default(),
             find_open: false,
             speller: None,
             link_dialog: None,
@@ -2645,6 +2650,8 @@ impl App {
             self.capture_key(ctx);
             return;
         }
+        // The dictation key (hold, or press to start and stop) while voice is on.
+        self.voice.keys(ctx, &self.settings.voice);
         // Every command key goes through the key table (Settings → Keyboard).
         // Editing commands act on the document only while it has the
         // keyboard: a find box or comment field keeps its own keys.
@@ -2983,6 +2990,8 @@ impl App {
             "uncondense" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Uncondense).map(Into::into),
             "toggleCase" => say = self.tabs[a].editor.condense_cmd(CondenseMode::ToggleCase).map(Into::into),
             "condenseWithWarning" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Warning).map(Into::into),
+            "toggleVoice" => say = self.voice.toggle(&self.settings.voice, ctx),
+            "calibrateVoice" => say = self.voice.calibrate(&self.settings.voice, ctx),
             "sendToFlowColumn" | "sendToFlowCell" | "sendHeadingsToFlowColumn" | "sendHeadingsToFlowCell" | "pullFromFlow" | "createFlow" | "startFlowHost" => {
                 if !cfg!(windows) {
                     return self.say("The Verbatim Flow integration is Windows-only.", ctx);
@@ -3774,6 +3783,8 @@ impl App {
             (None, "shrinkToSize", &shrink_to),
             (Some("Learn"), "createFlashcard", "Create Flashcard From Selection"),
             (None, "manageFlashcards", "Manage Flashcards"),
+            (Some("Voice"), "toggleVoice", if self.voice.active() { "Turn Voice Control Off" } else { "Toggle voice control" }),
+            (None, "calibrateVoice", "Calibrate voice control…"),
         ];
         let mut items = items;
         if cfg!(windows) {
@@ -4704,6 +4715,10 @@ impl App {
                 head(ui, "Verbatim Flow");
                 ui.checkbox(&mut self.settings.flow_host_on_launch, "Keep a Verbatim Flow connection warm").on_hover_text("Start the background connection to Excel when CardMirror launches, so your first Send to Flow is fast instead of waiting a second or two for it to spin up. Leave off to start it on demand the first time you use a Flow command. You can also start it any time with the \"Start Flow Connection\" command.");
             }
+            head(ui, "Voice control (experimental)");
+            if let Some(m) = crate::voice::settings_ui(ui, &mut self.settings.voice, &mut self.voice, ctx) {
+                self.status = Some((m, ctx.input(|i| i.time) + 6.0));
+            }
             head(ui, "Collaboration");
             self.sharing_settings(ui);
             ui.horizontal(|ui| {
@@ -5057,6 +5072,7 @@ impl App {
             });
         }
         self.flow_answers(ctx);
+        self.voice_tick(ctx);
         self.sync_plugins();
         self.plugin_timer_tick(ctx);
         for act in self.learn.ui(ctx) {
@@ -6383,6 +6399,82 @@ impl App {
 
     /// Verbatim Flow answers (`runSendToFlow` / `runPullFromFlow` / …), and
     /// the overwrite question.
+    /// Voice control's news this frame: commands, dictation, messages.
+    fn voice_tick(&mut self, ctx: &egui::Context) {
+        for act in self.voice.tick(ctx, &mut self.settings.voice) {
+            match act {
+                crate::voice::Action::Command { raw, verb } => self.voice_command(&raw, verb, ctx),
+                crate::voice::Action::Dictation(text) => self.voice_dictation(&text),
+                crate::voice::Action::Toast(m) => self.say(m, ctx),
+            }
+        }
+    }
+
+    /// `applyVoiceCommand`: a mark word marks the selection, or with none
+    /// arms (or disarms) the pen for the next dictation; the other words run
+    /// the same commands as their keys.
+    fn voice_command(&mut self, raw: &str, verb: &'static str, ctx: &egui::Context) {
+        use crate::voice::Pen;
+        let a = self.active;
+        let snap = |e: &crate::editor::Editor| (e.changes, e.sel.anchor, e.sel.head);
+        let before = snap(&self.tabs[a].editor);
+        let empty = self.tabs[a].editor.sel.is_empty();
+        let mut echo = raw.to_string();
+        let mut ok = true;
+        let pen = match verb {
+            "line" => Some(Pen::Underline),
+            "box" => Some(Pen::Emphasis),
+            "glow" => Some(Pen::Highlight),
+            _ => None,
+        };
+        let run = |app: &mut Self, id: &str| {
+            app.exec(id, ctx);
+            app.tabs.get(a).is_some_and(|t| snap(&t.editor) != before)
+        };
+        if let Some(p) = pen {
+            if !empty {
+                ok = run(self, match p {
+                    Pen::Underline => "applyUnderline",
+                    Pen::Emphasis => "applyEmphasis",
+                    Pen::Highlight => "applyHighlight",
+                });
+            } else {
+                let armed = if self.voice.pen == Some(p) { None } else { Some(p) };
+                self.voice.pen = armed;
+                echo = format!("{raw} — {}", if armed.is_some() { "pen armed" } else { "pen off" });
+            }
+        } else {
+            match verb {
+                "bare" if !empty => ok = self.tabs[a].editor.clear_pen_marks(),
+                "bare" => self.voice.pen = None,
+                "shrink" => ok = run(self, "shrink"),
+                "condense" => ok = run(self, "condenseDefault"),
+                "chunk" => ok = run(self, "selectCurrentHeading"),
+                "ship" => self.exec("sendToSpeechAtEnd", ctx),
+                "tag" => ok = run(self, "setTag"),
+                "cite" => ok = run(self, "applyCite"),
+                "card" => ok = self.tabs[a].editor.insert_empty_card(),
+                "return" => self.tabs[a].editor.enter(false),
+                "undo" => ok = run(self, "undo"),
+                "delete" if empty => ok = false,
+                "delete" => self.tabs[a].editor.backspace(false),
+                _ => {
+                    ok = false;
+                    echo = format!("(unknown) {raw}");
+                }
+            }
+        }
+        self.voice.echo(echo, ok);
+    }
+
+    /// `landDictation`: spoken punctuation, paragraph breaks, sentence
+    /// capitals and a joining space, typed through the typing aids with
+    /// the armed pen on.
+    fn voice_dictation(&mut self, text: &str) {
+        let pen = self.voice.pen;
+        crate::voice::land(&mut self.tabs[self.active].editor, text, &self.settings.voice.dash_style, pen);
+    }
+
     fn flow_answers(&mut self, ctx: &egui::Context) {
         use crate::flow::Purpose;
         use cardmirror_core::flow::error_message;

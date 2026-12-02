@@ -127,6 +127,8 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::Run("pullFromFlow"), "Pull Selection from Flow", "pullFromFlow", "verbatim flow excel"),
     (Cmd::Run("createFlow"), "Create New Flow", "createFlow", "verbatim flow excel"),
     (Cmd::Run("startFlowHost"), "Start Flow Connection", "startFlowHost", "verbatim flow excel warm"),
+    (Cmd::Run("toggleVoice"), "Toggle voice control", "toggleVoice", "voice speech microphone dictation dictate talk"),
+    (Cmd::Run("calibrateVoice"), "Calibrate voice control…", "calibrateVoice", "voice microphone train calibration"),
     (Cmd::Run("pasteCondensed"), "Paste and Destructively Condense", "pasteCondensed", "paste condense"),
     (Cmd::RemoveHyperlinks, "Remove Hyperlinks", "removeHyperlinks", "links"),
     (Cmd::LinkUrls, "Link URLs", "linkUrls", "links"),

@@ -234,7 +234,7 @@ impl Doc {
         }
     }
 
-    fn any_marks(&self, a: Pos, b: Pos, f: impl Fn(&Marks) -> bool) -> bool {
+    pub fn any_marks(&self, a: Pos, b: Pos, f: impl Fn(&Marks) -> bool) -> bool {
         self.para_segments(a, b).into_iter().any(|(p, from, to)| {
             let mut at = 0;
             self.paras[p].runs.iter().any(|r| {

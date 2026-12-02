@@ -119,6 +119,8 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("pullFromFlow", "Pull Selection from Flow", "Flow", &[]),
     ("createFlow", "Create New Flow", "Flow", &[]),
     ("startFlowHost", "Start Flow Connection", "Flow", &[]),
+    ("toggleVoice", "Toggle voice control", "Voice", &["Alt-Shift-v"]),
+    ("calibrateVoice", "Calibrate voice control…", "Voice", &[]),
     ("createFlashcard", "Create Flashcard From Selection", "Learn", &[]),
     ("manageFlashcards", "Manage Flashcards", "Learn", &[]),
     ("selectSimilar", "Select Similar Formatting", "Select", &[]),
