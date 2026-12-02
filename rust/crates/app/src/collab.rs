@@ -27,8 +27,10 @@ use std::time::{Duration, Instant};
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Key, Nonce};
 use base64::Engine;
-use cardmirror_core::collab::{config_text_style, read_doc, update_doc};
+use cardmirror_core::collab::{config_text_style, doc_from_pm_json, read_doc, update_doc};
 use cardmirror_core::{Pos, Thread};
+
+use crate::sessions::SessionRecord;
 use loro::{ExportMode, LoroDoc, VersionVector};
 use serde_json::Value;
 
@@ -325,7 +327,8 @@ pub enum ToWorker {
     Presence { show: bool, name: String },
     /// Get the room's view pass (for a view link).
     FetchViewPass,
-    Leave { end_room: bool },
+    /// `keep`: stay resumable (the saved record stays); else it's deleted.
+    Leave { end_room: bool, keep: bool },
     /// From the stream thread.
     Stream(StreamEvent),
 }
@@ -424,7 +427,7 @@ fn new_doc() -> LoroDoc {
 }
 
 /// Host a new session seeded with `pm` (the current document).
-pub fn host(relay: Relay, pm: Value, threads: &[Thread], n: u64, ctx: eframe::egui::Context) -> Result<Handle, String> {
+pub fn host(relay: Relay, pm: Value, threads: &[Thread], n: u64, title: &str, ctx: eframe::egui::Context) -> Result<Handle, String> {
     let (room, guest, view) = relay.create_room()?;
     let mut key = [0u8; 32];
     use aes_gcm::aead::rand_core::RngCore;
@@ -438,7 +441,9 @@ pub fn host(relay: Relay, pm: Value, threads: &[Thread], n: u64, ctx: eframe::eg
     let seq = relay.post_update(&room, &seal(&key, &snap))?;
     let share = encode_share_code(&room, &key);
     let link = join_link(&share, guest.as_deref());
-    let mut h = spawn(relay, room, key, doc, seq, n, share, link, true, false, ctx);
+    let rec = SessionRecord { room: room.clone(), key: b64url(&key), share_code: share.clone(), join_link: link.clone(), host: true, view_pass: view.clone(), title: title.to_string(), ..Default::default() };
+    let vv = doc.oplog_vv();
+    let mut h = spawn(relay, room, key, doc, seq, n, share, link, true, false, rec, vv, ctx);
     if view.is_some() {
         h.view_pass = Some(view);
     }
@@ -446,7 +451,7 @@ pub fn host(relay: Relay, pm: Value, threads: &[Thread], n: u64, ctx: eframe::eg
 }
 
 /// Join a session; returns the handle and the room's document.
-pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<(Handle, Value, Vec<Thread>), String> {
+pub fn join(relay: Relay, code: &Decoded, own_token: &str, title: &str, ctx: eframe::egui::Context) -> Result<(Handle, Value, Vec<Thread>), String> {
     let view_token = relay.token.clone();
     let doc = new_doc();
     let mut after = 0;
@@ -465,6 +470,13 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
     }
     let pm = read_doc(&doc).ok_or("the session has no document yet")?;
     let threads = cardmirror_core::collab::read_threads(&doc);
+    // The saved record's name: the caller's, else the document's first line.
+    let title = if title.is_empty() {
+        doc_from_pm_json(&pm).paras.iter().map(|p| p.text().trim().to_string()).find(|t| !t.is_empty()).map(|t| t.chars().take(60).collect()).unwrap_or_else(|| "Shared session".to_string())
+    } else {
+        title.to_string()
+    };
+    let title = title.as_str();
     // A spectator only ever holds the view code: it can't hand out edits.
     let (share, link) = if code.view {
         let v = encode_view_code(&code.room, &code.key);
@@ -475,7 +487,18 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
         let l = join_link(&s, code.guest_pass.as_deref());
         (s, l)
     };
-    let mut h = spawn(relay, code.room.clone(), code.key, doc, after, 0, share, link, false, code.view, ctx);
+    let rec = SessionRecord {
+        room: code.room.clone(),
+        key: b64url(&code.key),
+        share_code: share.clone(),
+        join_link: link.clone(),
+        spectator: code.view,
+        pass: (relay.token != own_token).then(|| relay.token.clone()),
+        title: title.to_string(),
+        ..Default::default()
+    };
+    let vv = doc.oplog_vv();
+    let mut h = spawn(relay, code.room.clone(), code.key, doc, after, 0, share, link, false, code.view, rec, vv, ctx);
     if code.view {
         // Its credential is the view pass.
         h.view_pass = Some(Some(view_token.clone()));
@@ -483,15 +506,48 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
     Ok((h, pm, threads))
 }
 
+/// Rejoin a saved session: its saved document, a catch-up from where it
+/// was, and the edits the relay hadn't confirmed sent first.
+pub fn resume(relay: Relay, rec: &SessionRecord, ctx: eframe::egui::Context) -> Result<(Handle, Value, Vec<Thread>), String> {
+    let key = rec.key_bytes().ok_or("the saved session is damaged")?;
+    let doc = new_doc();
+    let snap = crate::sessions::snapshot(&rec.room).ok_or("the saved session's document is missing")?;
+    doc.import(&snap).map_err(|e| e.to_string())?;
+    let mut after = rec.seq;
+    loop {
+        let (s, ups, more, last) = relay.get_updates(&rec.room, after)?;
+        if let Some(s) = s {
+            doc.import(&open(&key, &s)?).map_err(|e| e.to_string())?;
+        }
+        for (_, b) in ups {
+            doc.import(&open(&key, &b)?).map_err(|e| e.to_string())?;
+        }
+        after = last.max(after);
+        if !more {
+            break;
+        }
+    }
+    let pm = read_doc(&doc).ok_or("the session has no document")?;
+    let threads = cardmirror_core::collab::read_threads(&doc);
+    let posted = base64::engine::general_purpose::STANDARD.decode(&rec.posted_vv).ok().and_then(|b| VersionVector::decode(&b).ok()).unwrap_or_default();
+    let mut h = spawn(relay, rec.room.clone(), key, doc, after, 0, rec.share_code.clone(), rec.join_link.clone(), rec.host, rec.spectator, rec.clone(), posted, ctx);
+    if rec.spectator {
+        h.view_pass = rec.pass.clone().map(Some);
+    } else if rec.view_pass.is_some() {
+        h.view_pass = Some(rec.view_pass.clone());
+    }
+    Ok((h, pm, threads))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u64, share: String, link: String, host: bool, spectator: bool, ctx: eframe::egui::Context) -> Handle {
+fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u64, share: String, link: String, host: bool, spectator: bool, rec: SessionRecord, posted: VersionVector, ctx: eframe::egui::Context) -> Handle {
     let (tx, wrx) = channel::<ToWorker>();
     let (wtx, rx) = channel::<FromWorker>();
     let me = doc.peer_id().to_string();
     let hue = cardmirror_core::collab::peer_hue(&me);
     let stream_tx = tx.clone();
     let wroom = room.clone();
-    std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, wrx, stream_tx, wtx, ctx));
+    std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, rec, posted, wrx, stream_tx, wtx, ctx));
     Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new() }
 }
 
@@ -771,9 +827,33 @@ fn random_sid() -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, spectator: bool, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
+fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, spectator: bool, mut rec: SessionRecord, mut posted_vv: VersionVector, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
     let mut sent_vv: VersionVector = doc.oplog_vv();
-    let mut pending: Vec<Vec<u8>> = Vec::new();
+    // Sealed updates waiting to post, each with the version it brings the
+    // relay to (what `posted_vv` becomes once it's confirmed).
+    let mut pending: Vec<(Vec<u8>, VersionVector)> = Vec::new();
+    // A resumed session: what the relay never confirmed goes first.
+    if !spectator && posted_vv != sent_vv && posted_vv != VersionVector::default() {
+        if let Ok(b) = doc.export(ExportMode::updates(&posted_vv)) {
+            pending.push((seal(&key, &b), sent_vv.clone()));
+        }
+    }
+    if posted_vv == VersionVector::default() {
+        posted_vv = sent_vv.clone();
+    }
+    // The saved record (`collab-persist.ts`): rewritten when something
+    // changed, every 2.5 s (10 s for a big document).
+    let mut last_save = Instant::now() - Duration::from_secs(60);
+    let mut saved_state: Option<(VersionVector, VersionVector, u64)> = None;
+    let mut big = false;
+    let persist = |rec: &mut SessionRecord, seq: u64, posted: &VersionVector, big: &mut bool| {
+        let Ok(snap) = doc.export(ExportMode::Snapshot) else { return };
+        *big = snap.len() > 4 * 1024 * 1024;
+        rec.seq = seq;
+        rec.posted_vv = base64::engine::general_purpose::STANDARD.encode(posted.encode());
+        rec.saved_at = crate::sessions::now_ms();
+        let _ = crate::sessions::save(rec, &snap);
+    };
     let mut last_poll = Instant::now() - Duration::from_secs(60);
     let mut failures = 0u32;
     let send = |m: FromWorker| {
@@ -819,7 +899,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     let vv = doc.oplog_vv();
                     if vv != sent_vv {
                         if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
-                            pending.push(seal(&key, &b));
+                            pending.push((seal(&key, &b), vv.clone()));
                         }
                         sent_vv = vv;
                     }
@@ -829,14 +909,18 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 threads_sent = room_threads.clone();
                 send(FromWorker::Threads(room_threads));
             }
-            Ok(ToWorker::FetchViewPass) => send(FromWorker::ViewPass(relay.fetch_view_pass(&room))),
+            Ok(ToWorker::FetchViewPass) => {
+                let p = relay.fetch_view_pass(&room);
+                rec.view_pass = p.clone();
+                send(FromWorker::ViewPass(p));
+            }
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
                 update_doc(&doc, &pm);
                 let vv = doc.oplog_vv();
                 if vv != sent_vv {
                     if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
-                        pending.push(seal(&key, &b));
+                        pending.push((seal(&key, &b), vv.clone()));
                     }
                     sent_vv = vv;
                     peers_dirty = true;
@@ -868,16 +952,24 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     peers_dirty = true;
                 }
             }
-            Ok(ToWorker::Leave { end_room }) => {
+            Ok(ToWorker::Leave { end_room, keep }) => {
                 if let Some(f) = pres.farewell() {
                     let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
                 }
                 // Flush what's queued, then go.
-                for b in pending.drain(..) {
-                    let _ = relay.post_update(&room, &b);
+                for (b, vv) in std::mem::take(&mut pending) {
+                    match relay.post_update(&room, &b) {
+                        Ok(_) => posted_vv = vv,
+                        Err(_) => break,
+                    }
                 }
                 if end_room {
                     let _ = relay.delete_room(&room);
+                }
+                if keep && !end_room {
+                    persist(&mut rec, seq, &posted_vv, &mut big);
+                } else {
+                    crate::sessions::delete(&room);
                 }
                 return;
             }
@@ -909,6 +1001,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 }
                 StreamEvent::Watchers(n) => send(FromWorker::Watchers(n)),
                 StreamEvent::Full(p) => {
+                    crate::sessions::delete(&room);
                     send(FromWorker::Full(p));
                     return;
                 }
@@ -917,18 +1010,25 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     first_hello = true;
                 }
                 StreamEvent::Ended(e) => {
+                    crate::sessions::delete(&room);
                     send(FromWorker::Ended(e));
                     return;
                 }
             },
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            // The app is closing: stay resumable.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                persist(&mut rec, seq, &posted_vv, &mut big);
+                return;
+            }
             Err(_) => {}
         }
         // Send queued ops (in order; a failure keeps the rest queued).
-        while let Some(b) = pending.first() {
+        while let Some((b, vv)) = pending.first() {
             match relay.post_update(&room, b) {
                 Ok(s) => {
-                    seq = seq.max(s);
+                    // Not `seq = s`: what came before it may not be imported yet.
+                    let _ = s;
+                    posted_vv = vv.clone();
                     pending.remove(0);
                     failures = 0;
                 }
@@ -967,6 +1067,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     send(FromWorker::Status("connected".into()));
                 }
                 Err(e) if e.contains("ended") => {
+                    crate::sessions::delete(&room);
                     send(FromWorker::Ended(e));
                     return;
                 }
@@ -985,6 +1086,16 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 send(FromWorker::Threads(room_threads));
             }
             peers_dirty = true;
+        }
+        // Keep the saved record current.
+        let every = if big { Duration::from_secs(10) } else { Duration::from_millis(2500) };
+        if last_save.elapsed() >= every {
+            let state = (doc.oplog_vv(), posted_vv.clone(), seq);
+            if saved_state.as_ref() != Some(&state) {
+                persist(&mut rec, seq, &posted_vv, &mut big);
+                saved_state = Some(state);
+            }
+            last_save = Instant::now();
         }
         // Presence is delivered over the stream: nobody sees it while ours
         // is down (the next hello re-announces).
@@ -1078,15 +1189,15 @@ mod e2e {
             None
         };
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
         let pass = host_h.view_pass.clone().flatten().expect("the relay minted a view pass");
         let link = host_h.view_link().unwrap();
         assert!(link.contains("join=cmview1."), "{link}");
         // A second editor fills the room (cap 2); a third is refused with a pass.
         let code = decode(&host_h.share_code).unwrap();
-        let (g2, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (g2, _, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let (g3, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (g3, _, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
         match next(&g3, &|m| matches!(m, FromWorker::Full(_))) {
             Some(FromWorker::Full(Some(p))) => assert_eq!(p, pass),
             _ => panic!("third editor should be told the room is full, with a view pass"),
@@ -1094,7 +1205,7 @@ mod e2e {
         // Watch instead: the view link joins read-only, past the cap.
         let vcode = decode(&link).unwrap();
         assert!(vcode.view);
-        let (sp, pm, _) = join(Relay::new(&url, vcode.guest_pass.as_deref().unwrap()), &vcode, ctx.clone()).unwrap();
+        let (sp, pm, _) = join(Relay::new(&url, vcode.guest_pass.as_deref().unwrap()), &vcode, &token, "", ctx.clone()).unwrap();
         assert!(sp.spectator && sp.share_code.starts_with("cmview1."), "a spectator holds only the view code");
         assert_eq!(doc_from_pm_json(&pm).plain_text(), "Shared tag\nshared body");
         assert!(matches!(next(&host_h, &|m| matches!(m, FromWorker::Watchers(1))), Some(_)), "host counts one watcher");
@@ -1112,10 +1223,10 @@ mod e2e {
         sp.tx.send(ToWorker::Cursor(Pos::new(0, 1), Pos::new(0, 1))).unwrap();
         assert!(next(&host_h, &|m| matches!(m, FromWorker::Remote(..)) || matches!(m, FromWorker::Peers(p) if p.len() > 1)).is_none(), "no edit or cursor from the spectator");
         // Stop watching: the count drops.
-        sp.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        sp.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
         assert!(matches!(next(&host_h, &|m| matches!(m, FromWorker::Watchers(0))), Some(_)), "watcher count back to 0");
-        g2.tx.send(ToWorker::Leave { end_room: false }).unwrap();
-        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        g2.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
     }
 
@@ -1126,9 +1237,9 @@ mod e2e {
         let c = |id: &str, parent: Option<&str>, date: &str, text: &str| cardmirror_core::Comment { id: id.into(), author: "A".into(), initials: "A".into(), date: date.into(), text: text.into(), kind: "human".into(), parent_id: parent.map(Into::into), resolved: false };
         let t1 = Thread { id: "0".into(), comments: vec![c("0", None, "2026-12-01T10:00:00Z", "Is this card current?")] };
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), std::slice::from_ref(&t1), 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), std::slice::from_ref(&t1), 0, "", ctx.clone()).unwrap();
         let code = decode(&host_h.share_code).unwrap();
-        let (guest_h, _, threads) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (guest_h, _, threads) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
         assert_eq!(threads, vec![t1.clone()], "the joiner gets the thread's content, not just its marks");
         let threads_from = |h: &Handle, want: &dyn Fn(&[Thread]) -> bool| {
             let end = Instant::now() + Duration::from_secs(10);
@@ -1148,9 +1259,46 @@ mod e2e {
         assert_eq!(got, vec![replied.clone()]);
         host_h.tx.send(ToWorker::Threads { base: got, now: vec![] }).unwrap();
         threads_from(&guest_h, &|t| t.is_empty()).expect("guest saw the thread deleted");
-        guest_h.tx.send(ToWorker::Leave { end_room: false }).unwrap();
-        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn a_kept_session_resumes_and_sends_offline_edits() {
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        let dir = std::env::temp_dir().join(format!("cm-sessions-{}", std::process::id()));
+        std::env::set_var("CARDMIRROR_SESSIONS_DIR", &dir);
+        let ctx = eframe::egui::Context::default();
+        let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "My file", ctx.clone()).unwrap();
+        let room = host_h.room.clone();
+        // Keep: the record stays.
+        host_h.tx.send(ToWorker::Leave { end_room: false, keep: true }).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let rec = crate::sessions::list().into_iter().find(|r| r.room == room).expect("a saved record");
+        assert!(rec.host && rec.title == "My file");
+        // An edit made offline: in the saved copy, never sent.
+        let d = LoroDoc::new();
+        config_text_style(&d);
+        d.import(&crate::sessions::snapshot(&room).unwrap()).unwrap();
+        let mut ed = doc_from_pm_json(&read_doc(&d).unwrap());
+        ed.insert_text(Pos::new(1, 0), "offline ", &Marks::default());
+        update_doc(&d, &pm_doc_json(&ed));
+        crate::sessions::save(&rec, &d.export(ExportMode::Snapshot).unwrap()).unwrap();
+        // Rejoin: the offline edit goes out, and a guest gets it.
+        let (h2, pm, _) = resume(Relay::new(&url, &token), &rec, ctx.clone()).unwrap();
+        assert_eq!(doc_from_pm_json(&pm).paras[1].text(), "offline shared body");
+        std::thread::sleep(Duration::from_millis(1500));
+        let code = decode(&h2.share_code).unwrap();
+        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
+        assert_eq!(doc_from_pm_json(&pm).paras[1].text(), "offline shared body", "the offline edit reached the relay");
+        // Leaving for good deletes the record.
+        guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
+        h2.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(crate::sessions::list().iter().all(|r| r.room != room), "record gone after End");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1158,9 +1306,9 @@ mod e2e {
         let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
         let ctx = eframe::egui::Context::default();
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
         let code = decode(&host_h.share_code).unwrap();
-        let (guest_h, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (guest_h, _, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
         host_h.tx.send(ToWorker::Presence { show: true, name: "Host".into() }).unwrap();
         guest_h.tx.send(ToWorker::Presence { show: true, name: "Guest".into() }).unwrap();
         std::thread::sleep(Duration::from_millis(1500)); // both streams up
@@ -1183,9 +1331,9 @@ mod e2e {
         assert_eq!((p[0].anchor, p[0].head), (Some(Pos::new(1, 7)), Some(Pos::new(1, 11))));
         assert_eq!(p[0].hue, cardmirror_core::collab::peer_hue(&guest_h.me.0));
         // Leaving says goodbye: the host's list empties well before expiry.
-        guest_h.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
         wait_peers(&host_h, &|p| p.is_empty()).expect("guest's cursor gone after farewell");
-        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
     }
 
@@ -1194,10 +1342,10 @@ mod e2e {
         let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
         let ctx = eframe::egui::Context::default();
         let mut a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
         std::fs::write(std::env::var("CM_SHARE_OUT").unwrap_or("/dev/null".into()), &host_h.share_code).ok();
         let code = decode(&host_h.share_code).unwrap();
-        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
         let mut b = doc_from_pm_json(&pm);
         assert_eq!(b.plain_text(), "Shared tag\nshared body");
         // Guest edits; host sees it.
@@ -1212,9 +1360,9 @@ mod e2e {
         let got = wait_remote(&guest_h, 10).expect("guest got host edit");
         assert_eq!(doc_from_pm_json(&got).plain_text(), "Host: Shared tag\nguest says shared body");
         if std::env::var("CM_KEEP_ROOM").is_err() {
-            host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+            host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         }
-        guest_h.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(500));
     }
 }
@@ -1235,7 +1383,7 @@ mod ts_peer {
         let (url, token) = (std::env::var("CM_RELAY_URL").unwrap(), std::env::var("CM_RELAY_TOKEN").unwrap());
         let ctx = eframe::egui::Context::default();
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Hosted by Rust"), Para::text_para(Kind::Normal, "body from rust")]);
-        let h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx).unwrap();
+        let h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx).unwrap();
         std::fs::write(std::env::var("CM_SHARE_OUT").unwrap(), &h.share_code).unwrap();
         let end = Instant::now() + Duration::from_secs(90);
         while Instant::now() < end {

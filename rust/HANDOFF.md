@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 80 core-lib + 45 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 80 core-lib + 46 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -243,9 +243,12 @@ subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Formatted
 macros are done too (`macro_editor_window`, `keymap::macro_content`).
 Next in group 5: custom styles.
 
-Group 4 leftovers: the home
-screen's Sessions list (rejoin, spectator rows), "AI is editing here"
-lease ads, a live check with a desktop-app peer and the official relay.
+Group 4 leftovers: "AI is editing here" lease ads, a live check with a desktop-app peer and
+the official relay (needs the user's machine). Saved sessions and
+rejoining are done (`sessions.rs`, `collab::resume`, the Join dialog);
+tests set `CARDMIRROR_SESSIONS_DIR` so they don't touch the real store.
+The self-host relay freeze is fixed on `main` (57bf7c5); this branch's
+`relay/server.py` still has the old handler until `main` is merged in.
 
 ## After group 1 (agreed order)
 

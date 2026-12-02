@@ -747,6 +747,30 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **Saved sessions and rejoining (group 4 leftover).** `app/src/sessions.rs`
+  ports `collab-persist.ts` / `collab-store.ts` / `rejoin-picker.ts` without a
+  home screen: the worker writes a record (room, key, codes, role, the pass
+  it used, title, caught-up seq, the version the relay has confirmed) and
+  the Loro snapshot to `sessions/<room>.json|.loro` whenever something
+  changed, every 2.5 s (10 s past 4 MB), and once more when the app quits.
+  Leave / End / a tombstone / a full room deletes it. To resend offline
+  edits exactly, queued updates now carry the version they bring the relay
+  to, and the record keeps the last confirmed one; `resume()` imports the
+  snapshot, catches up from the saved seq and first sends
+  `updates(posted_vv)`. Also: the worker no longer advances its catch-up
+  seq to the seq of its own posted update (rows before it might not be
+  imported yet; the TS advances only from fetched pages). Closing a
+  co-edited tab asks Keep session / Leave (End for everyone, Stop watching)
+  / Cancel; keeping closes it without the save prompt (the copy is saved),
+  leaving goes on to the usual prompt; co-edited tabs no longer hold up
+  quitting. The Join dialog (now **Join or rejoin a session…**) lists saved
+  sessions (Rejoin; ✕ forgets, a host chooses End for everyone or Just
+  forget my copy) and sessions left in the last week (`left.json`; Rejoin
+  joins by link). **Checked:** a relay test (keep → the record is there →
+  an edit added to the saved copy offline → resume → a fresh guest gets it
+  → End deletes the record), and the GUI (host, close with Keep, the list,
+  Rejoin). **Not ported:** the home screen itself, opening a session's
+  saved file asking to rejoin, the persistence-failure notice.
 - **The keyboard map.** `app/src/kbmap.rs` ports `keyboard-map.ts`: the
   same key layout (Mac and PC bottom rows), the layer buttons (and holding
   the real modifiers), `SHORT` cap names for the commands this edition has,
@@ -925,7 +949,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 116 core tests and 45 app tests (also the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 116 core tests and 46 app tests (also saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

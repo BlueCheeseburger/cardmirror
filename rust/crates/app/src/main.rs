@@ -25,6 +25,7 @@ mod cutter;
 mod quick_cards;
 mod reading;
 mod save_as;
+mod sessions;
 
 fn main() -> eframe::Result<()> {
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();

@@ -160,6 +160,13 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Comments** travel with the session: threads, replies, edits, Resolve
   and deletes show for everyone (concurrent replies both survive; a reply
   to a thread someone just deleted is dropped).
+  **Saved sessions:** closing a co-edited tab asks **Keep session** (rejoin
+  later) or **Leave session** / **End for everyone** / **Stop watching**;
+  quitting keeps them too. **Collaborate → Join or rejoin a session…** lists
+  saved sessions (**Rejoin** reconnects your copy and sends the edits you
+  made offline; ✕ forgets it, and as host asks whether to end it for
+  everyone) and sessions you left in the last week. A session the host
+  ended drops off when you try it.
   **Spectators:** **Invite…** also shows a **view link** and **view code**
   (and **Collaborate → Copy view code**; the Send pill's **Spectate**
   invites a contact to watch). Whoever joins with one watches every edit
@@ -446,7 +453,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

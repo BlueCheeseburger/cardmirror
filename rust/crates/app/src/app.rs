@@ -283,6 +283,8 @@ pub struct App {
     collab_share_open: bool,
     /// The session was full: (tab uid, view link) to offer "Watch instead".
     watch_offer: Option<(u64, String)>,
+    /// The Join dialog is asking a host how to forget a saved session.
+    forget_ask: Option<String>,
     /// Settings → Keyboard: the next key press binds to this.
     key_capture: Option<KeyTarget>,
     key_filter: String,
@@ -391,6 +393,8 @@ struct QcSearch {
 enum CloseRequest {
     Tab(usize),
     Window,
+    /// A co-edited tab: keep the session or leave it.
+    Session(usize),
 }
 
 const SETTINGS_KEY: &str = "cardmirror-settings";
@@ -482,6 +486,7 @@ impl App {
             collab_join: None,
             collab_share_open: false,
             watch_offer: None,
+            forget_ask: None,
             key_capture: None,
             key_filter: String::new(),
             key_note: None,
@@ -842,7 +847,9 @@ impl App {
     }
 
     fn request_close_tab(&mut self, i: usize) {
-        if self.tabs[i].editor.dirty {
+        if self.tabs[i].collab.is_some() {
+            self.confirm_close = Some(CloseRequest::Session(i));
+        } else if self.tabs[i].editor.dirty {
             self.confirm_close = Some(CloseRequest::Tab(i));
         } else {
             self.close_tab(i);
@@ -1915,7 +1922,8 @@ impl App {
         }
         let tab = &self.tabs[self.active];
         let pm = cardmirror_core::collab::pm_doc_json(&tab.editor.doc);
-        match crate::collab::host(self.relay(None), pm, &tab.editor.doc.threads, tab.editor.changes, ctx.clone()) {
+        let title = tab.title.clone();
+        match crate::collab::host(self.relay(None), pm, &tab.editor.doc.threads, tab.editor.changes, &title, ctx.clone()) {
             Ok(mut h) => {
                 h.threads_base = self.tabs[self.active].editor.doc.threads.clone();
                 self.tabs[self.active].collab = Some(h);
@@ -1948,7 +1956,8 @@ impl App {
         } else {
             self.relay(code.guest_pass.as_deref())
         };
-        match crate::collab::join(relay, &code, ctx.clone()) {
+        let own = self.settings.relay_token.clone();
+        match crate::collab::join(relay, &code, &own, "", ctx.clone()) {
             Ok((mut h, pm, threads)) => {
                 let mut doc = cardmirror_core::collab::doc_from_pm_json(&pm);
                 doc.threads = threads.clone();
@@ -1974,7 +1983,43 @@ impl App {
             if h.spectator {
                 self.tabs[tab].editor.read_only = false;
             }
-            let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room });
+            // A guest who leaves can come back for a week while it runs.
+            if !end_room {
+                let title = self.tabs[tab].title.clone();
+                crate::sessions::remember_left(crate::sessions::LeftSession { share_code: h.share_code.clone(), join_link: h.join_link.clone(), title, host: h.host, left_at: crate::sessions::now_ms() });
+            }
+            let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room, keep: false });
+        }
+    }
+
+    /// Rejoin a saved session (its document, offline edits and all).
+    fn rejoin_saved(&mut self, rec: &crate::sessions::SessionRecord, ctx: &egui::Context) {
+        if let Some(i) = self.tabs.iter().position(|t| t.collab.as_ref().is_some_and(|h| h.room == rec.room)) {
+            self.active = i;
+            return;
+        }
+        let relay = self.relay(rec.pass.as_deref());
+        match crate::collab::resume(relay, rec, ctx.clone()) {
+            Ok((mut h, pm, threads)) => {
+                let mut doc = cardmirror_core::collab::doc_from_pm_json(&pm);
+                doc.threads = threads.clone();
+                h.threads_base = threads;
+                let id = self.fresh_id();
+                let uid = self.next_id;
+                let mut ed = Editor::new(doc, id);
+                ed.read_only = rec.spectator;
+                let title = if rec.title.is_empty() { "Shared session".to_string() } else { rec.title.clone() };
+                let mut t = Tab::new(ed, None, Format::Docx, title, uid, false);
+                t.collab = Some(h);
+                self.tabs.push(t);
+                self.active = self.tabs.len() - 1;
+                self.say("Rejoined the session.", ctx);
+            }
+            Err(e) if e.contains("ended") => {
+                crate::sessions::delete(&rec.room);
+                self.say("That session has ended; your copy can't rejoin it.", ctx);
+            }
+            Err(e) => self.status = Some((format!("Couldn't rejoin: {e}"), f64::MAX)),
         }
     }
 
@@ -2082,20 +2127,86 @@ impl App {
 
     fn collab_windows(&mut self, ctx: &egui::Context) {
         self.watch_offer_window(ctx);
-        if let Some(input) = self.collab_join.as_mut() {
+        if self.collab_join.is_some() {
+            let saved = crate::sessions::list();
+            let left = crate::sessions::left();
             let mut open = true;
             let mut go = false;
-            egui::Window::new("Join a session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+            let mut rejoin: Option<crate::sessions::SessionRecord> = None;
+            let mut join_link: Option<String> = None;
+            let mut forget_left: Option<String> = None;
+            let mut forget: Option<(String, bool)> = None; // (room, end for everyone)
+            let asking = self.forget_ask.clone();
+            let input = self.collab_join.as_mut().unwrap();
+            egui::Window::new("Join or rejoin a session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
                 ui.label("Paste the session code or join link you were sent:");
                 let r = ui.add(egui::TextEdit::singleline(input).desired_width(420.0));
                 go = ui.button("Join").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                if !saved.is_empty() || !left.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("Or rejoin one").strong());
+                }
+                for rec in &saved {
+                    ui.horizontal(|ui| {
+                        let role = if rec.spectator { "watching" } else if rec.host { "you host" } else { "guest" };
+                        if ui.button("Rejoin").on_hover_text("Your saved copy reconnects; offline edits sync").clicked() {
+                            rejoin = Some(rec.clone());
+                        }
+                        ui.label(RichText::new(&rec.title).strong());
+                        ui.label(RichText::new(format!("{role} · saved {}", ago(rec.saved_at))).small().weak());
+                        if asking.as_deref() == Some(rec.room.as_str()) {
+                            if ui.small_button("End for everyone").clicked() {
+                                forget = Some((rec.room.clone(), true));
+                            }
+                            if ui.small_button("Just forget my copy").clicked() {
+                                forget = Some((rec.room.clone(), false));
+                            }
+                        } else if ui.small_button("✖").on_hover_text("Forget this session").clicked() {
+                            if rec.host {
+                                self.forget_ask = Some(rec.room.clone());
+                            } else {
+                                forget = Some((rec.room.clone(), false));
+                            }
+                        }
+                    });
+                }
+                for l in left.iter().filter(|l| !saved.iter().any(|r| r.share_code == l.share_code)) {
+                    ui.horizontal(|ui| {
+                        if ui.button("Rejoin").on_hover_text("Join it again while it's still running").clicked() {
+                            join_link = Some(l.join_link.clone());
+                        }
+                        ui.label(RichText::new(&l.title).strong());
+                        ui.label(RichText::new(format!("left {}", ago(l.left_at))).small().weak());
+                        if ui.small_button("✖").on_hover_text("Forget this session").clicked() {
+                            forget_left = Some(l.share_code.clone());
+                        }
+                    });
+                }
             });
+            if let Some(code) = forget_left {
+                crate::sessions::forget_left(&code);
+            }
+            if let Some((room, end)) = forget {
+                if end {
+                    if let Some(rec) = saved.iter().find(|r| r.room == room) {
+                        let _ = self.relay(rec.pass.as_deref()).delete_room(&room);
+                    }
+                }
+                crate::sessions::delete(&room);
+                self.forget_ask = None;
+            }
             if go {
-                let s = input.clone();
-                self.collab_join = None;
+                let s = self.collab_join.take().unwrap_or_default();
                 self.join_session(&s, ctx);
+            } else if let Some(rec) = rejoin {
+                self.collab_join = None;
+                self.rejoin_saved(&rec, ctx);
+            } else if let Some(link) = join_link {
+                self.collab_join = None;
+                self.join_session(&link, ctx);
             } else if !open {
                 self.collab_join = None;
+                self.forget_ask = None;
             }
         }
         if self.collab_share_open {
@@ -2850,7 +2961,7 @@ impl App {
                     ui.close();
                     self.start_session(ctx);
                 }
-                if ui.button("Join a session…").clicked() {
+                if ui.button("Join or rejoin a session…").clicked() {
                     ui.close();
                     self.collab_join = Some(String::new());
                 }
@@ -4181,9 +4292,50 @@ impl App {
 
     fn close_dialog(&mut self, ctx: &egui::Context) {
         let Some(req) = self.confirm_close else { return };
+        if let CloseRequest::Session(i) = req {
+            let (host, spectator) = self.tabs[i].collab.as_ref().map_or((false, false), |h| (h.host, h.spectator));
+            let mut choice = None;
+            egui::Modal::new(Id::new("confirm-close-session")).show(ctx, |ui| {
+                ui.heading("Keep the session?");
+                ui.label("Keep it to rejoin later from Collaborate, Join or rejoin a session… (your offline edits sync when you do), or leave it now.");
+                ui.horizontal(|ui| {
+                    if ui.button("Keep session").clicked() {
+                        choice = Some(0);
+                    }
+                    let leave = if spectator { "Stop watching" } else if host { "End for everyone" } else { "Leave session" };
+                    if ui.button(leave).clicked() {
+                        choice = Some(1);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = Some(2);
+                    }
+                });
+            });
+            match choice {
+                Some(0) => {
+                    // The session copy is saved for rejoining: no save prompt.
+                    if let Some(h) = self.tabs[i].collab.take() {
+                        let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room: false, keep: true });
+                    }
+                    self.confirm_close = None;
+                    self.close_tab(i);
+                }
+                Some(1) => {
+                    self.leave_session(i, host);
+                    self.confirm_close = if self.tabs[i].editor.dirty { Some(CloseRequest::Tab(i)) } else { None };
+                    if self.confirm_close.is_none() {
+                        self.close_tab(i);
+                    }
+                }
+                Some(_) => self.confirm_close = None,
+                None => {}
+            }
+            return;
+        }
         let names: Vec<String> = match req {
             CloseRequest::Tab(i) => vec![self.tabs[i].title.clone()],
             CloseRequest::Window => self.tabs.iter().filter(|t| t.editor.dirty).map(|t| t.title.clone()).collect(),
+            CloseRequest::Session(_) => Vec::new(),
         };
         egui::Modal::new(Id::new("confirm-close")).show(ctx, |ui| {
             ui.heading("Save changes?");
@@ -4199,7 +4351,7 @@ impl App {
                             ok
                         }
                         CloseRequest::Window => {
-                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty).collect();
+                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty && self.tabs[i].collab.is_none()).collect();
                             let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
                             if all {
                                 self.allow_close = true;
@@ -4207,6 +4359,7 @@ impl App {
                             }
                             all
                         }
+                        CloseRequest::Session(_) => true,
                     };
                     if ok {
                         self.confirm_close = None;
@@ -4219,6 +4372,7 @@ impl App {
                             self.allow_close = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
+                        CloseRequest::Session(_) => {}
                     }
                     self.confirm_close = None;
                 }
@@ -4263,7 +4417,8 @@ impl App {
                 self.open_path(&p);
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty) {
+        // Co-edited tabs don't hold up quitting: their sessions stay saved.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = Some(CloseRequest::Window);
         }
@@ -5032,5 +5187,16 @@ impl App {
         } else if cancel || !open {
             self.macro_editor = None;
         }
+    }
+}
+
+/// "3 min ago", "2 h ago", "4 days ago".
+fn ago(ms: u64) -> String {
+    let s = crate::sessions::now_ms().saturating_sub(ms) / 1000;
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", s / 60),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86_400),
     }
 }
