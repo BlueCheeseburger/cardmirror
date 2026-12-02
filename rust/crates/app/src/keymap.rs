@@ -19,6 +19,28 @@ pub use crate::keymap_table::COMMANDS as DESKTOP_COMMANDS;
 pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     // The desktop's Ctrl+Tab is Switch Window (the pane's doc switcher in the
     // workspace); these two are unbound by default there too.
+    ("flipQuoteDirection", "Flip Quote Direction", "Editing utilities", &[]),
+    ("adjustFontSizeUp", "Increase Font Size by 1pt", "Inline formatting", &[]),
+    ("adjustFontSizeDown", "Decrease Font Size by 1pt", "Inline formatting", &[]),
+    ("setNavDepth1", "Navigation Pane: Show Level 1 (Pockets)", "Navigate", &[]),
+    ("setNavDepth2", "Navigation Pane: Show Levels 1–2 (Hats)", "Navigate", &[]),
+    ("setNavDepth3", "Navigation Pane: Show Levels 1–3 (Blocks)", "Navigate", &[]),
+    ("setNavDepth4", "Navigation Pane: Show Levels 1–4 (Tags)", "Navigate", &[]),
+    ("wordCountSelection", "Word Count Selection", "View", &[]),
+    ("toggleAutosave", "Toggle Autosave", "File", &[]),
+    ("toggleParagraphIntegrity", "Toggle Paragraph Integrity", "Condense", &[]),
+    ("cycleTheme", "Cycle Theme (Light → Dark → System)", "View", &[]),
+    ("openJournalsFolder", "Open Crash-Recovery Journals Folder", "Diagnostics", &[]),
+    ("openContainingFolder", "Open Containing Folder", "File", &[]),
+    ("focusSlot1", "Focus Slot 1", "Multi-pane workspace", &["Mod-1"]),
+    ("focusSlot2", "Focus Slot 2", "Multi-pane workspace", &["Mod-2"]),
+    ("focusSlot3", "Focus Slot 3", "Multi-pane workspace", &["Mod-3"]),
+    ("sendDocToSlot1", "Send Doc to Slot 1", "Multi-pane workspace", &["Mod-Shift-1"]),
+    ("sendDocToSlot2", "Send Doc to Slot 2", "Multi-pane workspace", &["Mod-Shift-2"]),
+    ("sendDocToSlot3", "Send Doc to Slot 3", "Multi-pane workspace", &["Mod-Shift-3"]),
+    ("toggleSlotExpand", "Toggle Slot Expand / Restore", "Multi-pane workspace", &["Mod-Shift-f"]),
+    ("hideSlot", "Hide Slot", "Multi-pane workspace", &[]),
+    ("revealAllSlots", "Reveal All Slots", "Multi-pane workspace", &[]),
     ("cycleDocNext", "Next Document in Slot", "Multi-pane workspace", &[]),
     ("cycleDocPrev", "Previous Document in Slot", "Multi-pane workspace", &[]),
 ];

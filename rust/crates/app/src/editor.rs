@@ -1630,6 +1630,45 @@ impl Editor {
         })
     }
 
+    /// Flip Quote Direction: every curly quote in the selection to the
+    /// opposite direction (`flipQuoteDirection`). Selection only.
+    pub fn flip_quotes(&mut self) -> bool {
+        if self.sel.is_empty() || self.locked() {
+            return false;
+        }
+        self.color_edit(|d, a, b| {
+            d.map_chars(a, b, |c| match c {
+                '\u{2018}' => Some('\u{2019}'),
+                '\u{2019}' => Some('\u{2018}'),
+                '\u{201C}' => Some('\u{201D}'),
+                '\u{201D}' => Some('\u{201C}'),
+                _ => None,
+            })
+        })
+    }
+
+    /// Increase / Decrease Font Size by 1 pt (`adjustFontSize`): each run
+    /// moves from its own effective size, 1 to 409 pt. A caret changes what
+    /// is typed next.
+    pub fn adjust_font_size(&mut self, delta: i32, display: &Display) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let nudge = |pt: f32| ((pt + delta as f32).clamp(1.0, 409.0) * 2.0).round() as u32;
+        if self.sel.is_empty() {
+            let h = self.sel.head;
+            let kind = self.doc.paras[h.para].kind;
+            let mut m = self.typing_marks.clone().unwrap_or_else(|| self.doc.paras[h.para].marks_at(h.offset));
+            m.size = Some(nudge(display.run_pt(kind, &m)));
+            self.typing_marks = Some(m);
+            return true;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks_kind(a, b, |k, m| m.size = Some(nudge(display.run_pt(k, m))));
+        true
+    }
+
     /// Ctrl+Shift+F11 / the Background button.
     pub fn set_font_color(&mut self, color: Option<&str>) -> bool {
         self.color_edit(|d, a, b| d.set_font_color(a, b, color))

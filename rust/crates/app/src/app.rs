@@ -415,6 +415,10 @@ pub struct App {
     slot_of: std::collections::HashMap<u64, usize>,
     slot_active: [Option<u64>; 3],
     focused_slot: usize,
+    /// Panes hidden with Hide Slot, and the slot Expand has filled the
+    /// workspace with.
+    slot_hidden: [bool; 3],
+    slot_expanded: Option<usize>,
     /// Join dialog text (code or link), and whether the share dialog is open.
     collab_join: Option<String>,
     collab_share_open: bool,
@@ -664,6 +668,8 @@ impl App {
             slot_of: Default::default(),
             slot_active: [None; 3],
             focused_slot: 0,
+            slot_hidden: [false; 3],
+            slot_expanded: None,
             collab_join: None,
             collab_share_open: false,
             watch_offer: None,
@@ -2036,7 +2042,73 @@ impl App {
 
     /// Slots that hold at least one document, in order.
     fn active_slots(&self) -> Vec<usize> {
-        (0..3).filter(|s| self.slot_active[*s].is_some()).collect()
+        let held: Vec<usize> = (0..3).filter(|s| self.slot_active[*s].is_some()).collect();
+        // Expanded: just that pane (`applyExpandedState`).
+        if let Some(e) = self.slot_expanded.filter(|e| held.contains(e)) {
+            return vec![e];
+        }
+        // A pane hidden with Hide Slot stays out until it is focused or revealed.
+        let shown: Vec<usize> = held.iter().copied().filter(|s| !self.slot_hidden[*s]).collect();
+        if shown.is_empty() { held } else { shown }
+    }
+
+    /// `focusSlotN`: focus slot `idx` if it holds a document. A hidden slot
+    /// comes back; with another slot expanded, the expansion moves to it.
+    fn focus_slot_index(&mut self, idx: usize) {
+        if self.slot_active[idx].is_none() {
+            return;
+        }
+        self.slot_hidden[idx] = false;
+        if self.slot_expanded.is_some_and(|e| e != idx) {
+            self.slot_expanded = Some(idx);
+        }
+        if let Some(u) = self.slot_active[idx] {
+            self.focus_uid(u);
+            if let Some(i) = self.tab_index(u) {
+                self.tabs[i].editor.request_focus = true;
+            }
+        }
+    }
+
+    /// `sendDocToSlotN`: move the focused slot's visible document to slot `idx`.
+    fn send_doc_to_slot(&mut self, idx: usize) {
+        if self.focused_slot == idx {
+            return;
+        }
+        let Some(uid) = self.slot_active[self.focused_slot] else { return };
+        self.slot_of.insert(uid, idx);
+        self.slot_active[idx] = Some(uid);
+        self.slot_hidden[idx] = false;
+        self.focus_uid(uid);
+        self.sync_slots();
+        if let Some(i) = self.tab_index(uid) {
+            self.tabs[i].editor.request_focus = true;
+        }
+    }
+
+    /// `hideSlot`: hide the focused pane (not the only one showing).
+    fn hide_focused_slot(&mut self, ctx: &egui::Context) {
+        let f = self.focused_slot;
+        if self.slot_active[f].is_none() || self.slot_hidden[f] {
+            return;
+        }
+        self.slot_expanded = None;
+        let others: Vec<usize> = (0..3).filter(|s| *s != f && self.slot_active[*s].is_some() && !self.slot_hidden[*s]).collect();
+        let Some(&next) = others.first() else {
+            self.say("Can't hide the only slot that's showing.", ctx);
+            return;
+        };
+        self.slot_hidden[f] = true;
+        self.focus_slot_index(next);
+    }
+
+    /// `toggleSlotExpand`: fill the workspace with the focused pane, or restore.
+    fn toggle_slot_expand(&mut self) {
+        if self.slot_expanded.is_some() {
+            self.slot_expanded = None;
+        } else if self.slot_active[self.focused_slot].is_some() {
+            self.slot_expanded = Some(self.focused_slot);
+        }
     }
 
     fn workspace_panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -3319,6 +3391,50 @@ impl App {
                 self.check_zones(a);
                 say = Some("Checked linked copies.".into());
             }
+            "flipQuoteDirection" => {
+                if !self.tabs[a].editor.flip_quotes() {
+                    say = Some("No curly quotes in the selection".into());
+                }
+            }
+            "adjustFontSizeUp" | "adjustFontSizeDown" => {
+                let d = self.settings.display.clone();
+                self.tabs[a].editor.adjust_font_size(if id == "adjustFontSizeUp" { 1 } else { -1 }, &d);
+            }
+            "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4" => {
+                self.settings.outline_max_level = id.as_bytes()[11] - b'0';
+                self.settings.show_outline = true;
+            }
+            "wordCountSelection" => self.word_count_open = true,
+            "toggleAutosave" => {
+                let t = &mut self.tabs[a];
+                t.autosave = !t.autosave;
+                say = Some(if t.autosave { "Autosave on" } else { "Autosave off" }.into());
+            }
+            "toggleParagraphIntegrity" => {
+                self.settings.integrity_off = !self.settings.integrity_off;
+                say = Some(if self.settings.integrity_off { "Paragraph integrity off" } else { "Paragraph integrity on" }.into());
+            }
+            "cycleTheme" => {
+                let dark = !self.settings.display.dark;
+                self.settings.display.dark = dark;
+                apply_theme(ctx, dark);
+            }
+            "openJournalsFolder" => match crate::persist::recovery_dir() {
+                Some(d) => {
+                    let _ = std::fs::create_dir_all(&d);
+                    reveal_path(&d);
+                }
+                None => say = Some("No recovery folder on this system".into()),
+            },
+            "openContainingFolder" => match self.tabs[a].path.clone() {
+                Some(p) => reveal_path(p.parent().unwrap_or(&p)),
+                None => say = Some("This document hasn't been saved yet".into()),
+            },
+            "focusSlot1" | "focusSlot2" | "focusSlot3" => self.focus_slot_index((id.as_bytes()[9] - b'1') as usize),
+            "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" => self.send_doc_to_slot((id.as_bytes()[13] - b'1') as usize),
+            "hideSlot" => self.hide_focused_slot(ctx),
+            "revealAllSlots" => self.slot_hidden = [false; 3],
+            "toggleSlotExpand" => self.toggle_slot_expand(),
             "cycleDocNext" => self.cycle_slot_doc(1),
             "cycleDocPrev" => self.cycle_slot_doc(-1),
             "switchWindow" => self.switch_window(ctx),
@@ -5658,6 +5774,19 @@ impl App {
     }
 }
 
+/// Show a folder in the system file manager (Open Containing Folder, Open
+/// Crash-Recovery Journals Folder).
+pub(crate) fn reveal_path(dir: &Path) {
+    use std::process::Command;
+    let _ = if cfg!(target_os = "windows") {
+        Command::new("explorer").arg(dir).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg(dir).spawn()
+    } else {
+        Command::new("xdg-open").arg(dir).spawn()
+    };
+}
+
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
 }
@@ -5673,6 +5802,8 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
+            | "wordCountSelection" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"
             | "refreshFileSearchIndex" | "manageQuickCards" | "openCardCutter" | "timerStartPause" | "timerPreset1" | "timerPreset2"

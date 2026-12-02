@@ -1700,6 +1700,36 @@ parity. `rust/README.md` lists what works and what doesn't.
   Home screen's record with two views of one file (the second is a second
   entry for the same path, which de-duplicates on its fold).
 
+- **Second audit of the port, slot commands and small commands.** I
+  diffed the desktop's command list (`ribbon-commands.ts`, 247 ids) against
+  this edition's (keymap table, extra rows and the app's own dispatcher).
+  About 70 ids were missing. This pass ports the ones that are plain logic:
+  `focusSlot1-3`, `sendDocToSlot1-3`, `toggleSlotExpand`, `hideSlot`,
+  `revealAllSlots` (same rules as the shell: hiding refuses when no other pane
+  shows, a hidden slot comes back when focused, expand moves to the focused
+  slot), `flipQuoteDirection` (a plain character toggle, selection only, so
+  twice is a no-op), `adjustFontSizeUp/Down` (each run from its own effective
+  size via `Display::run_pt`, clamped 1 to 409 pt, a caret changes what is
+  typed next), `setNavDepth1-4`, `wordCountSelection`, `toggleAutosave`,
+  `toggleParagraphIntegrity`, `cycleTheme` (light and dark only: there is no
+  "system" step here), `openContainingFolder`, `openJournalsFolder`. Slot
+  hiding and expansion are per window (they swap with the rest of a window's
+  state). **Found, not ported, and listed in the README:** real tables,
+  Morph Mode, Find Without Category Grouping, the outline's multi-select and
+  context menu, Alphabetize, the AI commands (not planned), the UI tour, the
+  performance and shortcut screens, and **read mode itself**: the desktop
+  hides everything that is not read aloud and fuses a card's paragraphs into
+  one flow, with five settings (keep entire cite, bold as cite, show
+  undertags, show background, paragraph integrity); this edition only dims
+  unhighlighted text (its own setting). The core already has the desktop's
+  keep rules for Read Doc (`export::read_doc`), but showing them in the editor
+  needs a view whose positions map back to the real document, and I did not
+  want to risk saving a derived document, so it is left for a deliberate pass.
+  **Verified:** 154 core tests (two new, for the quote flip and the per-kind
+  mark mapping) and 102 app tests; the whole workspace compiles. **Not
+  verified:** any of these commands in the GUI (no click-test of the slot
+  commands, Ctrl+1/2/3 against other bindings, or the font size on a real
+  card).
 - **Card sharing: groups, blocked senders, inbox tags, the arrival flash and
   drag-to-send.** Ports `PairingGroup` / `sanitizePairingGroups`,
   `resolveStarredTarget`, `filterBlockedItems`, the recent-senders ledger,

@@ -452,6 +452,65 @@ impl Doc {
         }
     }
 
+    /// Like `apply_marks`, but the closure also gets the paragraph's kind
+    /// (a run's effective size depends on it).
+    pub fn apply_marks_kind(&mut self, from: Pos, to: Pos, f: impl Fn(Kind, &mut Marks)) {
+        let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
+        for i in from.para..=to.para {
+            let p = &mut self.paras[i];
+            if p.kind == Kind::Raw {
+                continue;
+            }
+            let start = if i == from.para { from.offset } else { 0 };
+            let end = if i == to.para { to.offset } else { p.len() };
+            if start >= end {
+                continue;
+            }
+            let kind = p.kind;
+            let a = p.split_at(start);
+            let b = p.split_at(end);
+            for r in &mut p.runs[a..b] {
+                f(kind, &mut r.marks);
+            }
+            p.normalize();
+        }
+    }
+
+    /// Replace characters in `[from, to)` one for one (runs and marks stay).
+    /// True when something changed.
+    pub fn map_chars(&mut self, from: Pos, to: Pos, f: impl Fn(char) -> Option<char>) -> bool {
+        let (from, to) = (self.clamp(from.min(to)), self.clamp(from.max(to)));
+        let mut changed = false;
+        for i in from.para..=to.para {
+            let p = &mut self.paras[i];
+            if p.kind == Kind::Raw {
+                continue;
+            }
+            let start = if i == from.para { from.offset } else { 0 };
+            let end = if i == to.para { to.offset } else { p.len() };
+            if start >= end {
+                continue;
+            }
+            let a = p.split_at(start);
+            let b = p.split_at(end);
+            for r in &mut p.runs[a..b] {
+                if r.is_atom() {
+                    continue;
+                }
+                let t: String = r.text.chars().map(|c| match f(c) {
+                    Some(n) => {
+                        changed = true;
+                        n
+                    }
+                    None => c,
+                }).collect();
+                r.text = t;
+            }
+            p.normalize();
+        }
+        changed
+    }
+
     /// True when every non-whitespace char in `[from, to)` satisfies `pred`.
     pub fn all_marks(&self, from: Pos, to: Pos, pred: impl Fn(&Marks) -> bool) -> bool {
         let mut any = false;
@@ -860,5 +919,39 @@ mod unread_tests {
         assert_eq!(doc.paras[3].runs[0].marks.color.as_deref(), Some("FF0000"));
         assert_eq!(doc.paras[2].runs[0].marks.color, None, "before the marker stays");
         assert_eq!(doc.paras[6].runs[0].marks.color, None, "the next card stays");
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    /// `flipQuoteDirection`'s table: each curly quote to its opposite.
+    fn flip(c: char) -> Option<char> {
+        match c {
+            '\u{2018}' => Some('\u{2019}'),
+            '\u{2019}' => Some('\u{2018}'),
+            '\u{201C}' => Some('\u{201D}'),
+            '\u{201D}' => Some('\u{201C}'),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn map_chars_flips_only_inside_the_range_and_is_an_involution() {
+        let mut d = Doc::new(vec![Para::text_para(Kind::Normal, "\u{2019}tis \u{201C}x\u{201D} ok")]);
+        assert!(d.map_chars(Pos::new(0, 0), Pos::new(0, 5), flip));
+        assert_eq!(d.paras[0].text(), "\u{2018}tis \u{201C}x\u{201D} ok", "only the first five chars");
+        assert!(d.map_chars(Pos::new(0, 0), Pos::new(0, 5), flip));
+        assert_eq!(d.paras[0].text(), "\u{2019}tis \u{201C}x\u{201D} ok");
+        assert!(!d.map_chars(Pos::new(0, 10), Pos::new(0, 13), flip), "no quotes there");
+    }
+
+    #[test]
+    fn apply_marks_kind_sees_each_runs_paragraph_kind() {
+        let mut d = Doc::new(vec![Para::text_para(Kind::Hat, "hat"), Para::text_para(Kind::Normal, "body")]);
+        d.apply_marks_kind(Pos::new(0, 0), Pos::new(1, 4), |k, m| m.size = Some(if k == Kind::Hat { 44 } else { 22 }));
+        assert_eq!(d.paras[0].runs[0].marks.size, Some(44));
+        assert_eq!(d.paras[1].runs[0].marks.size, Some(22));
     }
 }

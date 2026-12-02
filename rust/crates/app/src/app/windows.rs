@@ -20,6 +20,8 @@ pub(super) struct Win {
     pub(super) slot_of: std::collections::HashMap<u64, usize>,
     pub(super) slot_active: [Option<u64>; 3],
     pub(super) focused_slot: usize,
+    pub(super) slot_hidden: [bool; 3],
+    pub(super) slot_expanded: Option<usize>,
     pub(super) auto_scroll_tab: Option<usize>,
     pub(super) find_open: bool,
     pub(super) find_text: String,
@@ -119,6 +121,8 @@ impl Win {
             slot_of: Default::default(),
             slot_active: [None; 3],
             focused_slot: 0,
+            slot_hidden: [false; 3],
+            slot_expanded: None,
             auto_scroll_tab: None,
             find_open: false,
             find_text: String::new(),
@@ -147,6 +151,8 @@ impl App {
         swap(&mut self.slot_of, &mut w.slot_of);
         swap(&mut self.slot_active, &mut w.slot_active);
         swap(&mut self.focused_slot, &mut w.focused_slot);
+        swap(&mut self.slot_hidden, &mut w.slot_hidden);
+        swap(&mut self.slot_expanded, &mut w.slot_expanded);
         swap(&mut self.auto_scroll_tab, &mut w.auto_scroll_tab);
         swap(&mut self.find_open, &mut w.find_open);
         swap(&mut self.find_text, &mut w.find_text);

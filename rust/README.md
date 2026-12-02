@@ -77,6 +77,18 @@ To build locally: `cargo install cargo-packager --locked`, then
   backtick key (at the speech doc's cursor, between cards) or Alt+backtick
   (at its end). A notice names what was sent, with **Undo** while the
   speech doc is unchanged since.
+- **Workspace slot commands** (Settings → Keys, group *Multi-pane workspace*):
+  **Focus Slot 1/2/3** (Ctrl+1/2/3), **Send Doc to Slot 1/2/3**
+  (Ctrl+Shift+1/2/3), **Toggle Slot Expand / Restore** (Ctrl+Shift+F: the
+  focused pane fills the workspace), **Hide Slot** and **Reveal All Slots**
+  (unbound). Hiding the only visible pane says so and does nothing.
+- Small commands from the desktop's list, all rebindable and in the palette
+  of keys: **Flip Quote Direction** (swaps each curly quote in the selection,
+  twice is a no-op), **Increase / Decrease Font Size by 1pt** (each run from
+  its own effective size; a caret changes what you type next),
+  **Navigation Pane: Show Level 1–4**, **Word Count Selection**,
+  **Toggle Autosave**, **Toggle Paragraph Integrity**, **Cycle Theme**,
+  **Open Containing Folder**, **Open Crash-Recovery Journals Folder**.
 - Outline panel with a level filter; click to jump, drag a heading onto
   another to move its section.
 - Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
@@ -742,6 +754,21 @@ Compare's narrow-window layout; quick cards from a file (live re-read);
 live views kept in sync or read-only (they're read in and saved back);
 library-root source paths; Custom Save's private notes and AI comments
 boxes.
+
+**Found in the second audit (2026-12) and not done yet:** real tables
+(insert, add / delete rows and columns, merge and split cells; tables are
+kept verbatim today), Morph Mode, Find Without Category Grouping, the
+outline's multi-select, Alphabetize Selected Headings and heading
+context menu, Convert Cards to Read Mode, Add Note to Selection, the
+colour / size / highlight / shading picker commands, Chrome Scale,
+**read mode itself** (the desktop hides everything but the read-aloud text
+and has five settings for it, Keep entire cite, Bold as cite, Show
+undertags, Show background and Paragraph integrity; here it dims what isn't
+highlighted), the UI tour, Memory and CPU Use, the shortcuts reference,
+Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
+from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
+New Speech Document and Mark Active as Speech Doc, Insert Live View / Unlink
+Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.
 
 **Sharing and sessions:** opening a session's saved file
 asking to rejoin, the "AI is editing here" notices, collaborative undo
