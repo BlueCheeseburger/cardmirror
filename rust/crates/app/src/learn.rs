@@ -372,7 +372,7 @@ impl LearnUi {
             let mut any = false;
             let armed = self.armed_delete.clone().filter(|(_, t)| now_s() - t < 3.0).map(|(id, _)| id);
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let row = |ui: &mut egui::Ui, c: &CardDef, shared: bool| {
+                let row = |ui: &mut egui::Ui, c: &CardDef, shared: bool, unanchored: bool| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(if c.ty == CardType::Cloze { "Cloze" } else { "Q&A" }).small().strong());
                         ui.vertical(|ui| {
@@ -396,6 +396,10 @@ impl LearnUi {
                         };
                         ui.label(RichText::new(state).small());
                         let id = c.id.clone();
+                        if unanchored && ui.small_button("Link…").on_hover_text("Link to a file").clicked() {
+                            let id = id.clone();
+                            set(Box::new(move |l, out| l.link_to_file(&id, out)));
+                        }
                         if ui.small_button("Edit").clicked() {
                             let c = c.clone();
                             set(Box::new(move |l, _| l.open_edit(&c)));
@@ -436,7 +440,7 @@ impl LearnUi {
                     });
                     for c in cards {
                         let shared = st.anchors.iter().filter(|a| a.card_id == c.id).count() > 1;
-                        row(ui, c, shared);
+                        row(ui, c, shared, false);
                     }
                     ui.separator();
                 }
@@ -445,7 +449,7 @@ impl LearnUi {
                     any = true;
                     ui.label(RichText::new(format!("Unanchored  {}", orphans.len())).strong());
                     for c in orphans {
-                        row(ui, c, false);
+                        row(ui, c, false, true);
                     }
                 }
                 if !any {
@@ -459,6 +463,47 @@ impl LearnUi {
         if let Some(a) = action.into_inner() {
             a(self, out);
         }
+    }
+
+    /// Link an unanchored card to a file (`linkCardToFile`): the file keeps
+    /// or gets a document id (stamped on disk), and the card belongs to it
+    /// without a text anchor.
+    fn link_to_file(&mut self, card_id: &str, out: &mut Vec<LearnAction>) {
+        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror & Word documents", &["cmir", "docx"]).pick_file() else { return };
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let lower = name.to_lowercase();
+        let docx = lower.ends_with(".docx");
+        if !docx && !lower.ends_with(".cmir") {
+            out.push(LearnAction::Say("Pick a .cmir or .docx file to link.".into()));
+            return;
+        }
+        let Ok(bytes) = std::fs::read(&p) else {
+            out.push(LearnAction::Say(format!("Couldn’t link to “{name}”.")));
+            return;
+        };
+        let doc_id = match cardmirror_core::docid::read_doc_id(&bytes, docx) {
+            Some(id) => id,
+            None => {
+                let id = cardmirror_core::new_heading_id();
+                let ok = cardmirror_core::docid::stamp_doc_id(&bytes, docx, &id).ok().is_some_and(|b| {
+                    let tmp = p.with_extension("cm-stamp.tmp");
+                    std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, &p).is_ok()
+                });
+                if !ok {
+                    out.push(LearnAction::Say(format!("Couldn’t link to “{name}”.")));
+                    return;
+                }
+                id
+            }
+        };
+        let path = p.to_string_lossy().into_owned();
+        let format = if docx { "docx" } else { "cmir" };
+        let card = card_id.to_string();
+        self.mutate(|s| {
+            s.register_doc(&doc_id, Some(&path), &name, Some(format));
+            s.set_anchor(&card, &doc_id, None);
+        });
+        out.push(LearnAction::Say(format!("Linked to “{name}”.")));
     }
 
     fn export(&mut self, out: &mut Vec<LearnAction>) {

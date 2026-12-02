@@ -1157,8 +1157,10 @@ parity. `rust/README.md` lists what works and what doesn't.
   the GUI: create from a double-clicked word (file stamped, 8 parts kept,
   tab clean), the blue wash, Manage by file, a review graded with Space and
   2 (schedule and log written, nothing typed into the document), Show in
-  context from another tab (switched and selected the word). Not ported:
-  **Link to a file** for unanchored cards, custom decks (the store keeps
+  context from another tab (switched and selected the word). **Link…** on
+  an unanchored card (`linkCardToFile`: reads or stamps the file's id,
+  registers it, anchors the card to the file with no text) is in, but its
+  file dialog wasn't driven in the GUI test. Not ported: custom decks (the store keeps
   them; no UI on either side's manage window), the home screen's review
   breakdown, AI flashcard generation (the user doesn't want the AI tools).
   Not verified: a picture inside an anchor against the desktop (the

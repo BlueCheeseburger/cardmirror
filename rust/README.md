@@ -243,7 +243,8 @@ To build locally: `cargo install cargo-packager --locked`, then
   id on disk right away so the card finds it again. **Manage Flashcards**
   lists cards by file with filter, **Show suspended**, **New card**,
   **Import** / **Export** (the desktop app's JSON), **Review all due**, a
-  **Review** per file, and Edit / Suspend / Delete (click twice) per card.
+  **Review** per file, and Edit / Suspend / Delete (click twice) per card;
+  an unanchored card also has **Link…** to tie it to a file.
   The review shows the question, Space reveals, 1 = Forgot, 2 =
   Remembered, 3 = **Show in context** (opens the file and selects the
   text); forgotten cards come back later in the session. The library and
@@ -528,8 +529,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-**Group 5, still to come:** flashcards' **Link to a file** for an
-unanchored card, custom decks and the home-screen review breakdown, the
+**Group 5, still to come:** flashcards' custom decks and the home-screen
+review breakdown, the
 other AI features (Format Cite,
 Ask AI, translate, repair, cross-ex practice, credibility) and providers
 besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
