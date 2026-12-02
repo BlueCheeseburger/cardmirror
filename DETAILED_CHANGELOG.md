@@ -1700,6 +1700,16 @@ parity. `rust/README.md` lists what works and what doesn't.
   Home screen's record with two views of one file (the second is a second
   entry for the same path, which de-duplicates on its fold).
 
+- **Fix: switching the theme blanked the document text.** egui rebuilds its
+  glyph atlas when the theme changes (its text-alpha curve differs), when the
+  scale changes and when the atlas passes 80% full; every layout the editor
+  had cached then pointed into the old atlas and drew nothing (boxes,
+  underlines and highlights still showed; launching already in dark was fine).
+  The editor now keeps a probe layout in egui's cache and, when that layout is
+  replaced, lays everything out again. Keying on the theme did not work: egui
+  rebuilds one frame after the switch. **Verified:** light to dark to light in
+  the GUI. **Not verified:** the atlas-nearly-full path (it needs a document
+  with very many distinct glyphs).
 - **Second audit of the port, slot commands and small commands.** I
   diffed the desktop's command list (`ribbon-commands.ts`, 247 ids) against
   this edition's (keymap table, extra rows and the app's own dispatcher).

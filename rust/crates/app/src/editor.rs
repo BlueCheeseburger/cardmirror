@@ -298,6 +298,12 @@ pub struct Editor {
     /// "Marked at 2:15" while the speech clock runs, set by the app.
     pub marker_label: Option<String>,
     /// Per-paragraph read counts (rev, counts) and the table built from them.
+    /// A galley that stays in egui's cache while its font atlas lives: when it
+    /// is replaced (egui rebuilds the atlas on a theme change, a scale change
+    /// or when it nears full) every galley we hold is stale, so `font_epoch`
+    /// bumps and layouts are redone.
+    font_probe: Option<std::sync::Arc<egui::Galley>>,
+    font_epoch: u64,
     read_cache: std::cell::RefCell<(u64, Vec<(u64, cardmirror_core::readtime::ReadCounts)>, std::rc::Rc<cardmirror_core::readtime::CountTable>)>,
     container_cache: std::cell::RefCell<Option<(u64, Pos, Pos, cardmirror_core::readtime::ReadCounts)>>,
     /// The line being read: a third of the way down the window.
@@ -399,6 +405,8 @@ impl Editor {
             lay: false,
             lay_initialized: false,
             marker_label: None,
+            font_probe: None,
+            font_epoch: 0,
             read_cache: std::cell::RefCell::new((u64::MAX, Vec::new(), Default::default())),
             container_cache: std::cell::RefCell::new(None),
             reading_pos: Pos::new(0, 0),
@@ -2354,12 +2362,18 @@ impl Editor {
     // ---------- layout ----------
 
     fn ensure_layouts(&mut self, ui: &Ui, display: &Display, wrap: f32) {
+        let probe = ui.fonts(|f| f.layout_no_wrap("x".into(), egui::FontId::monospace(11.0), egui::Color32::WHITE));
+        if self.font_probe.as_ref().is_some_and(|p| !std::sync::Arc::ptr_eq(p, &probe)) {
+            self.font_epoch += 1;
+        }
+        self.font_probe = Some(probe);
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             wrap.to_bits().hash(&mut h);
             format!("{display:?}").hash(&mut h);
             self.read_mode.hash(&mut h);
+            self.font_epoch.hash(&mut h);
             h.finish()
         };
         self.layouts.resize_with(self.doc.paras.len(), || None);
