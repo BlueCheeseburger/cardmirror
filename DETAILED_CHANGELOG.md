@@ -1549,7 +1549,51 @@ parity. `rust/README.md` lists what works and what doesn't.
   (`CardMirror-Native/<version>`), on by default like the desktop's;
   `PRIVACY.md` describes the desktop app's checks only.
 
-**Verified:** 148 core tests and 87 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Installing plugins from GitHub.** Ports `plugin-manager.ts` (the install,
+  update and uninstall half) and the Install / Browse / Check for updates rows
+  of `plugins-settings-ui.ts`. Rules in `core/src/plugin_install.rs` with the
+  desktop's own test cases (repo refs, version order with prereleases,
+  manifest validation and Windows device names, the id-hijack check, the
+  allowlist and directory shapes); network and dialogs in
+  `app/src/plugin_install.rs`. **Security model kept as is:** plugins are
+  full-trust code, so the installer fetches only from the curated allowlist
+  (the relay's `/plugin-allowlist`, which replaces the baked list so a repo can
+  be revoked; cached beside the plugins folder when it answers; the baked
+  `shreerammodi/ebb` + `bluecheeseburger/policy-flow` when neither is available;
+  an empty or malformed answer is a failed fetch, not "block everything"; the
+  fork's own plugin always added), the check runs before GitHub is asked, and
+  Browse is filtered through the same list. **Two-phase install:** the lookup
+  validates and stages the release in memory (5 MiB cap per asset, https only,
+  manifest checked, `minAppVersion` honored, an installed plugin from another
+  repo blocks the id); the consent dialog shows the repo the code was really
+  fetched from, which a manifest can't spoof; only consent writes (each file
+  through a temp file and rename). The desktop wrote first and asked after,
+  so declining a reinstall deleted the working version; this never did.
+  Updates: **Check for updates** compares the release's manifest with the
+  installed one; its "Update to vX?" confirm is the consent (as on the
+  desktop), then lookup and write. Installs go to the desktop's plugins folder
+  and stamp `repo` into the manifest, so each app sees the other's. **Not
+  ported:** the console flag that unlocks community (any-repo) installs, which
+  is a hidden developer switch with no equivalent here (Load a plugin bundle
+  from a file stays as the escape hatch), and the automatic hourly plugin update
+  checks (`plugin-update-check.ts`), which apply code updates without asking.
+  The shared relay URL is the Settings → Collaboration one. **Verified:** the
+  desktop's cases ported, plus tests against a local fake GitHub API and relay
+  (an allowlisted release is staged and written only on commit; an off-list
+  repo is refused before GitHub is asked; the relay away falls back to the
+  cache, then the baked list; a missing asset, an asset over 5 MiB, bad JSON, a
+  wrong apiVersion, a `minAppVersion` above the app and an id owned by another
+  repo are each refused and leave the installed plugin untouched; update checks;
+  Browse filtering); and in the GUI against the same fakes (consent shows the
+  author and repo, Cancel writes nothing, Install by `owner/repo` and by URL,
+  "up to date", an update to 1.3.0 replaces the files, Browse hides an off-list
+  repo and marks an installed one, Uninstall removes the folder). **Not
+  verified:** against api.github.com or the real relay (the relay's allowlist and
+  directory shapes come from the desktop code and tests), a plugin actually
+  loading after install (the Demo bundle registered nothing), and
+  Windows/macOS paths.
+
+**Verified:** 157 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

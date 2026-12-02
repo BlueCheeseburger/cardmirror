@@ -261,6 +261,8 @@ pub struct App {
     main_win: u64,
     /// Set during a window's draw when it should close (handled after it).
     close_win: bool,
+    /// Installing plugins from GitHub (`plugin_install.rs`).
+    plugin_installer: crate::plugin_install::PluginInstaller,
     /// Update checks, the chip and the dialog (`update.rs`).
     updater: crate::update::Updater,
     /// The Ctrl-Tab doc switcher over the focused pane (this window's).
@@ -535,6 +537,7 @@ impl App {
             pending_move: None,
             doc_switcher: None,
             updater: Default::default(),
+            plugin_installer: Default::default(),
             pending_bounds: Vec::new(),
             win_info: Default::default(),
             name_prompt: None,
@@ -5275,6 +5278,7 @@ impl App {
             self.dialog_windows(ctx);
             self.name_prompt_ui(ctx);
             self.updater.dialog(ctx);
+            self.plugin_install_dialogs(ctx);
         }
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
@@ -6365,8 +6369,26 @@ impl App {
 
     /// Settings → Plugins: what's installed (by the desktop app, or loaded
     /// from a file), on / off, load errors, and each plugin's own settings.
+    /// The install / update / uninstall confirmations and Browse; what they did
+    /// changes the plugin list (and the set of enabled plugins).
+    fn plugin_install_dialogs(&mut self, ctx: &egui::Context) {
+        let relay = self.settings.relay_url.clone();
+        let list = self.plugin_list.clone();
+        for o in self.plugin_installer.dialogs(ctx, &relay, &list) {
+            // Re-read the folder and reload what is enabled (an update replaces a plugin's code).
+            self.plugins_key = None;
+            if let crate::plugin_install::Outcome::Uninstalled(id) = o {
+                self.settings.plugins_enabled.retain(|x| x != &id);
+            }
+        }
+    }
+
     fn plugin_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Plugins add commands (Search Everything, keys, custom ribbon buttons). Install them in the desktop app (they show up here), or load a bundle from a file.").small().weak());
+        ui.label(RichText::new("Plugins add commands (Search Everything, keys, custom ribbon buttons). They run with full access to CardMirror and your documents, so only the curated list can be installed from GitHub. Plugins installed in the desktop app show up here too, or load a bundle from a file.").small().weak());
+        let ctx = ui.ctx().clone();
+        let relay = self.settings.relay_url.clone();
+        self.plugin_installer.install_box(ui, &ctx, &relay);
+        ui.add_space(4.0);
         let list = self.plugin_list.clone();
         if list.is_empty() {
             ui.label(RichText::new("No plugins installed.").weak());
@@ -6375,7 +6397,10 @@ impl App {
         for p in &list {
             ui.horizontal(|ui| {
                 let mut on = self.settings.plugins_enabled.contains(&p.id);
-                let label = if p.version.is_empty() { p.name.clone() } else { format!("{} {}", p.name, p.version) };
+                let mut label = if p.version.is_empty() { p.name.clone() } else { format!("{} {}", p.name, p.version) };
+                if !p.author.is_empty() {
+                    label.push_str(&format!(" — {}", p.author));
+                }
                 if ui.add_enabled(p.incompatible.is_none(), egui::Checkbox::new(&mut on, label)).changed() {
                     if on {
                         self.settings.plugins_enabled.push(p.id.clone());
@@ -6389,6 +6414,7 @@ impl App {
                 if p.from_file && ui.small_button("Remove").clicked() {
                     remove_file = Some(p.bundle.clone());
                 }
+                self.plugin_installer.row_buttons(ui, &ctx, p);
             });
             if !p.description.is_empty() {
                 ui.label(RichText::new(&p.description).small().weak());

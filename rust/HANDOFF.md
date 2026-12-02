@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 112 core-lib + 87 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 121 core-lib + 96 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -322,6 +322,16 @@ list with a local `python3 -m http.server`, a script named like
 vars unset (ureq ignores NO_PROXY, so it would send localhost to the proxy;
 the tests use a proxy-free agent for the same reason). The app also needs
 focus for the silent check (`xdotool windowfocus`).
+
+**Plugins from GitHub: done (2026-12-02),** curated list only, no console unlock
+and no automatic plugin updates (see DETAILED changelog). To try it: serve a
+fake GitHub API and relay with `python3 -m http.server` (a `plugin-allowlist`
+file, a `plugin-directory` file, `repos/<owner>/<repo>/releases/latest` JSON
+naming two assets), run the app with `CARDMIRROR_PLUGIN_API=http://127.0.0.1:PORT`,
+`CARDMIRROR_PLUGINS_DIR=<throwaway>` and the proxy env vars unset, and set
+`relay_url` in `~/.local/share/cardmirror/app.ron` (an escaped string inside the
+settings blob: `sed 's#relay_url:\\"[^"\\]*\\"#...#'`) with the app closed. Restore
+it afterwards. Settings → Plugins is reachable with Search Everything's `s plugins`.
 
 ## After group 1 (agreed order)
 

@@ -314,7 +314,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
 - Plugins (**Settings → Plugins**): the plugins installed in the desktop app
-  show up here to switch on, or load a plugin bundle from a file. Their
+  show up here to switch on, or load a plugin bundle from a file, or
+  **install from GitHub**: type `owner/repo` or a github.com URL and
+  **Install** (or **Browse…** the relay's directory). A plugin repo publishes
+  `cardmirror-plugin.json` and `plugin.js` as release assets. Plugins run
+  with full access to CardMirror and your documents, so only a curated list
+  can be installed: the relay's (cached for offline use), else the built-in
+  one (`shreerammodi/ebb`, `bluecheeseburger/policy-flow`), and Browse only
+  lists what Install would accept. A lookup writes nothing; a dialog names the
+  plugin, its author and the repo the code came from, and only **Install**
+  writes it (decline and nothing is kept). It installs into the same folder as
+  the desktop app, so a plugin installed in either shows up in both. Each
+  installed plugin has **Check for updates** (then **Update**, which asks once)
+  and **Uninstall**. Their
   commands go in Search Everything, on keys (their default keys work) and
   on custom ribbon buttons; their own settings show under the list. They
   get the same API as in the desktop app: extract the selection's
@@ -652,11 +664,12 @@ To build locally: `cargo install cargo-packager --locked`, then
 ## Not ported yet
 
 **Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown, installing plugins from GitHub (install
-them in the desktop app; they show up here), several
-the rest of multi-window (a second live view of the same document, and
-Arrange Windows when Panes is on), code signing, and the updater replacing the app itself (it downloads and
-opens the installer). The other AI
+review breakdown; the rest of multi-window (a second live view of the same
+document, and Arrange Windows when Panes is on); code signing, and the
+updater replacing the app itself (it downloads and opens the installer);
+automatic plugin update checks and the desktop's console switch that unlocks
+installing from any repository (**Load a plugin bundle from a file** is the
+way to try one that isn't on the list). The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
 

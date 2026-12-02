@@ -35,6 +35,9 @@ pub struct Installed {
     pub incompatible: Option<String>,
     /// Loaded from a file you picked (not the desktop's install folder).
     pub from_file: bool,
+    pub author: String,
+    /// "owner/repo" it was installed from, stamped at install time.
+    pub repo: Option<String>,
 }
 
 /// A registered command: (id, label, keywords, default keys).
@@ -72,17 +75,9 @@ fn id_ok(id: &str) -> bool {
         && !(id.len() == 4 && (id.starts_with("com") || id.starts_with("lpt")) && id[3..].chars().all(|c| c.is_ascii_digit()))
 }
 
-/// `compareVersions`: dotted numbers, missing parts 0.
+/// `compareVersions` (prereleases order below their release).
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    let parts = |s: &str| -> Vec<u64> { s.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).take(3).collect() };
-    let (x, y) = (parts(a), parts(b));
-    for i in 0..3 {
-        let o = x.get(i).unwrap_or(&0).cmp(y.get(i).unwrap_or(&0));
-        if o.is_ne() {
-            return o;
-        }
-    }
-    std::cmp::Ordering::Equal
+    cardmirror_core::plugin_install::compare_versions(a, b)
 }
 
 fn read_manifest(dir: &Path, app_version: &str) -> Option<Installed> {
@@ -95,7 +90,7 @@ fn read_manifest(dir: &Path, app_version: &str) -> Option<Installed> {
     let version = m.get("version")?.as_str().filter(|s| !s.is_empty())?.to_string();
     let min = m.get("minAppVersion").and_then(Value::as_str).map(str::to_string);
     let incompatible = min.filter(|v| compare_versions(app_version, v).is_lt());
-    Some(Installed { id, name, version, description: m.get("description").and_then(Value::as_str).unwrap_or("").into(), bundle: dir.join(BUNDLE_NAME), incompatible, from_file: false })
+    Some(Installed { id, name, version, description: m.get("description").and_then(Value::as_str).unwrap_or("").into(), bundle: dir.join(BUNDLE_NAME), incompatible, from_file: false, author: m.get("author").and_then(Value::as_str).unwrap_or("").into(), repo: m.get("repo").and_then(Value::as_str).map(str::to_string) })
 }
 
 /// `listInstalled`: the desktop's installs (broken ones skipped,
@@ -112,7 +107,7 @@ pub fn list(app_version: &str, files: &[PathBuf]) -> Vec<Installed> {
     for f in files {
         // The id is only known once the bundle registers; the file name stands in.
         let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        out.push(Installed { id: format!("file:{}", f.display()), name: stem, version: String::new(), description: f.display().to_string(), bundle: f.clone(), incompatible: None, from_file: true });
+        out.push(Installed { id: format!("file:{}", f.display()), name: stem, version: String::new(), description: f.display().to_string(), bundle: f.clone(), incompatible: None, from_file: true, author: String::new(), repo: None });
     }
     out
 }

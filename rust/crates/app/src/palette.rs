@@ -168,6 +168,9 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
 
 /// (setting, its Settings section). Picking one opens Settings at the section.
 pub const SETTINGS: &[(&str, &str)] = &[
+    ("Plugins", "Plugins"),
+    ("Install a plugin from GitHub", "Plugins"),
+    ("Browse plugins", "Plugins"),
     ("Updates", "Updates"),
     ("Check for updates", "Updates"),
     ("Check for updates automatically", "Updates"),

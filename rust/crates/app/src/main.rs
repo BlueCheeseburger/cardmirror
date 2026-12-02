@@ -25,6 +25,7 @@ mod pairing;
 mod palette;
 mod placement;
 mod persist;
+mod plugin_install;
 mod plugins;
 mod print;
 mod cutter;

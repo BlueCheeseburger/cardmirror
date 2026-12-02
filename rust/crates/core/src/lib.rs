@@ -30,6 +30,7 @@ pub mod shrink;
 pub mod similar;
 pub mod spell;
 pub mod style_clean;
+pub mod plugin_install;
 pub mod timer;
 pub mod update;
 pub mod voice;
