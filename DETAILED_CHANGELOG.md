@@ -1622,7 +1622,50 @@ parity. `rust/README.md` lists what works and what doesn't.
   caught up" in the GUI, and rows for a very long list of files (the buttons
   wrap).
 
-**Verified:** 160 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Home screen, last workspace, recent files and workspaces.** Ports
+  `home-screen.ts`, `recents-store.ts`, `recent-workspaces-store.ts` and
+  `workspace-store.ts`. The rules are `core/src/home.rs` (21 tests that follow
+  the desktop's `workspace-store.test.ts`: the fold into the last workspace,
+  an automatic snapshot cleared by a session that closed everything but a
+  pinned one kept, a session that never held a document leaving the snapshot
+  alone, windows kept apart and oldest first, de-duplication by path, slots and
+  names, closed windows joining the last workspace only within three minutes of
+  the end of the session and never listed twice, Save Workspace never including
+  a closed window, the 30-day and 120-document caps, the setting off). Recents:
+  ten files, five workspaces of two or more documents, a workspace's id the
+  sorted paths. **Differs on purpose:** the desktop kept each window's record
+  under its own localStorage key because windows were separate renderers; one
+  process owns one `home.json` here and writes it as windows change (about once
+  a second, only when something changed), so a crash still leaves a record, and
+  the previous session's record is folded at launch (`rolloverLastWorkspace`).
+  "Mode" (panes or windows) is the app-wide Panes setting, as it is on the
+  desktop. A window here holds tabs, so a saved window reopens as one window
+  with its tabs (the desktop's one-document windows each got their own); a
+  recent workspace is any window closed with two or more saved documents.
+  Reopening skips documents open anywhere, counts missing files, uses this
+  window while it holds only a blank document and otherwise a new one named
+  as before. The screen: the primary tiles (1–3), Last workspace and Saved
+  layout (with per-window ticks that start all ticked for each new snapshot),
+  Recent (files and workspaces interleaved newest first), Sessions (the saved
+  sessions, with the host's "End for everyone / Just forget my copy" choice),
+  then Clean, Quick Cards, Learn (the review breakdown from the last round) and
+  Settings, keys 1–8 in that order and only when nothing else has the keyboard.
+  It goes away when the window's tabs change behind it (something opened, the
+  document recovered). **Not ported:** the Bulk convert and Compress tiles (the
+  commands don't exist here), the receive pill dock on the screen (card
+  sharing's pills stay in the status bar), and the update chip is the status
+  bar's (shown at the top). **Verified:** the core tests, and in the GUI: it
+  appears at launch; key 1 uses the blank starter; closing two windows
+  gracefully and relaunching offers both under Last workspace with their
+  documents; Open 2 windows reopens one in this window and one in a new window;
+  Save Current Layout writes a Saved layout that shows under Last workspace;
+  Go to Home Screen over a document shows Back to document and Esc returns.
+  **Not verified:** a crash (the live record is written continuously, but the
+  fold after a kill wasn't run), reopening into panes with saved slots, a
+  recent-workspace click, the Sessions rows with a real saved session, Forget
+  and Clear in the GUI, and macOS/Windows.
+
+**Verified:** 181 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

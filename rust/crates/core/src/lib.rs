@@ -20,6 +20,7 @@ pub mod edit;
 pub mod flow;
 pub mod export;
 pub mod history;
+pub mod home;
 pub mod html_paste;
 pub mod learn;
 pub mod model;

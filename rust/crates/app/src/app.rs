@@ -14,6 +14,7 @@ use crate::fonts;
 use windows::window_menu_items;
 
 mod sharing;
+mod home;
 mod windows;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -134,6 +135,9 @@ pub struct Settings {
     /// until which they are paused (`updateChecksPausedUntil`).
     pub no_auto_update_check: bool,
     pub update_checks_paused_until: u64,
+    /// "Remember my last workspace" is on unless this is set (the desktop's
+    /// `lastWorkspaceEnabled`, on by default).
+    pub no_last_workspace: bool,
     /// Collaboration relay (Settings → Collaboration).
     pub relay_url: String,
     pub relay_token: String,
@@ -261,6 +265,24 @@ pub struct App {
     main_win: u64,
     /// Set during a window's draw when it should close (handled after it).
     close_win: bool,
+    /// The Home screen's record (recents, workspaces, last workspace, layout),
+    /// what was last written, when, and what each window last reported.
+    home_data: cardmirror_core::home::HomeData,
+    home_json: String,
+    home_saved_at: f64,
+    home_sig: String,
+    /// Which windows of the last workspace / saved layout are ticked (for the
+    /// snapshot, by its time).
+    home_last_ticks: (Option<u64>, std::collections::BTreeSet<usize>),
+    home_layout_ticks: (Option<u64>, std::collections::BTreeSet<usize>),
+    /// The saved sessions the Home screen lists, and when they were read.
+    home_sessions: Vec<crate::sessions::SessionRecord>,
+    home_sessions_at: f64,
+    /// This window shows the Home screen; whether Back / Esc returns to a
+    /// document; the tabs it was opened over (it goes when they change).
+    home_open: bool,
+    home_can_return: bool,
+    home_tabs: Vec<u64>,
     /// Installing plugins from GitHub (`plugin_install.rs`).
     plugin_installer: crate::plugin_install::PluginInstaller,
     /// Update checks, the chip and the dialog (`update.rs`).
@@ -538,6 +560,17 @@ impl App {
             doc_switcher: None,
             updater: Default::default(),
             plugin_installer: Default::default(),
+            home_data: Default::default(),
+            home_json: String::new(),
+            home_saved_at: 0.0,
+            home_sig: String::new(),
+            home_last_ticks: (None, Default::default()),
+            home_layout_ticks: (None, Default::default()),
+            home_sessions: Vec::new(),
+            home_sessions_at: -10.0,
+            home_open: false,
+            home_can_return: false,
+            home_tabs: Vec::new(),
             pending_bounds: Vec::new(),
             win_info: Default::default(),
             name_prompt: None,
@@ -627,6 +660,8 @@ impl App {
             last_recovery_tick: 0.0,
             recovery_due: false,
         };
+        // The previous session's record becomes the last workspace.
+        app.load_home();
         for f in files {
             app.open_path(&f);
         }
@@ -638,7 +673,9 @@ impl App {
             }
         }
         if app.tabs.is_empty() {
+            // Launched with no document: land on the Home screen.
             app.new_tab();
+            app.show_home(false);
         }
         app
     }
@@ -760,6 +797,8 @@ impl App {
         self.settings.recent.retain(|p| p != path);
         self.settings.recent.insert(0, path.to_path_buf());
         self.settings.recent.truncate(12);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.record_opened(path, &name, format);
         if !self.tabs[self.active].editor.doc.zones.is_empty() {
             self.check_zones(self.active);
         }
@@ -990,7 +1029,9 @@ impl App {
             self.speech = None;
         }
         if self.tabs.is_empty() {
+            // The last document closed: back to the Home screen.
             self.new_tab();
+            self.show_home(false);
         }
         self.active = self.active.min(self.tabs.len() - 1);
     }
@@ -3243,6 +3284,9 @@ impl App {
             "cycleDocNext" => self.cycle_slot_doc(1),
             "cycleDocPrev" => self.cycle_slot_doc(-1),
             "switchWindow" => self.switch_window(ctx),
+            "goHome" => self.go_home(),
+            "saveWorkspace" => self.save_current_layout(ctx),
+            "reopenWorkspace" => self.reopen_last_workspace(ctx),
             "arrangeWindows" => self.arrange_windows(ctx),
             _ if crate::placement::request_for(id).is_some() => self.place_window(crate::placement::request_for(id).unwrap(), ctx),
             "minimizeWindow" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
@@ -4840,6 +4884,10 @@ impl App {
             self.updater.settings_ui(ui, ctx, &mut self.settings.no_auto_update_check, &mut self.settings.update_checks_paused_until);
             ui.separator();
             head(ui, "Workspace");
+            let mut remember = !self.settings.no_last_workspace;
+            if ui.checkbox(&mut remember, "Remember my last workspace").on_hover_text("Offer the windows and documents you had open when you last quit, on the Home screen under Last workspace. Save Current Layout keeps a set on purpose.").changed() {
+                self.settings.no_last_workspace = !remember;
+            }
             ui.horizontal(|ui| {
                 ui.label("Arrange Windows: speech doc side");
                 ui.selectable_value(&mut self.settings.arrange_speech_left, true, "Left");
@@ -5038,6 +5086,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.home_on_exit();
         // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
         for t in self.all_tabs() {
             crate::persist::clear_recovery(t.uid);
@@ -5165,9 +5214,12 @@ impl App {
         let title = windows::window_title(self.win_name.as_deref(), &self.tabs[self.active].label());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
+        let home = self.home_open;
         let mut name_it = false;
         let mut clear_name = false;
+        let mut save_layout = false;
         let named = self.win_name.is_some();
+        if !home {
         egui::TopBottomPanel::top("ribbon").show(ctx, |ui| {
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
@@ -5192,16 +5244,26 @@ impl App {
                     clear_name = true;
                     ui.close();
                 }
+                if ui.button("Save Current Layout").on_hover_text("Keep every open window and its documents on the Home screen, under Last workspace").clicked() {
+                    save_layout = true;
+                    ui.close();
+                }
             });
         });
+        }
         if name_it {
             self.name_prompt = Some(windows::NamePrompt { win: self.win_id, text: self.win_name.clone().unwrap_or_default(), focus: true });
         }
         if clear_name {
             self.win_name = None;
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
-        if self.settings.show_dropzone && self.dropzone.open {
+        if save_layout {
+            self.save_current_layout(ctx);
+        }
+        if !home {
+            egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
+        }
+        if !home && self.settings.show_dropzone && self.dropzone.open {
             egui::TopBottomPanel::bottom("dropzone").resizable(true).max_height(240.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(paras) = self.dropzone.shelf_ui(ui) {
@@ -5240,10 +5302,10 @@ impl App {
                 self.say("Copied.", ctx);
             }
         }
-        if self.find_open {
+        if !home && self.find_open {
             egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
         }
-        if self.tabs[self.active].editor.repair.is_some() {
+        if !home && self.tabs[self.active].editor.repair.is_some() {
             egui::TopBottomPanel::top("repair").show(ctx, |ui| self.repair_bar(ui, ctx));
         }
         self.link_dialog_ui(ctx);
@@ -5258,14 +5320,16 @@ impl App {
         }
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some();
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
-        if !self.settings.hide_comments && has_comments {
+        if !home && !self.settings.hide_comments && has_comments {
             egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
         }
-        if self.settings.show_outline {
+        if !home && self.settings.show_outline {
             egui::SidePanel::left("outline").default_width(260.0).resizable(true).show(ctx, |ui| self.outline(ui));
         }
         let page = self.settings.display.palette().page;
-        if self.settings.workspace {
+        if home {
+            self.home_screen(ctx);
+        } else if self.settings.workspace {
             egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx));
         } else {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
@@ -5557,7 +5621,7 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
 /// Commands that edit or move in the document: their keys belong to the
 /// document only while it has the keyboard.
 fn editor_scoped(id: &str) -> bool {
-    if id == "arrangeWindows" || crate::placement::request_for(id).is_some() {
+    if id == "arrangeWindows" || id == "goHome" || id == "saveWorkspace" || id == "reopenWorkspace" || crate::placement::request_for(id).is_some() {
         return false;
     }
     !matches!(

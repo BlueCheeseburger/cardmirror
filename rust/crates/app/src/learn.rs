@@ -178,6 +178,11 @@ impl LearnUi {
         });
     }
 
+    /// A review is up.
+    pub fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+
     pub fn start_session(&mut self, scope: Scope, title: &str) {
         self.reload();
         let work = self.store.queue(&scope, &today());

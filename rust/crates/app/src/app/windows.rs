@@ -31,6 +31,10 @@ pub(super) struct Win {
     pub(super) allow_close: bool,
     /// The Ctrl-Tab doc switcher over the focused pane, while Ctrl is held.
     pub(super) doc_switcher: Option<DocSwitcher>,
+    /// This window shows the Home screen (see `home.rs`).
+    pub(super) home_open: bool,
+    pub(super) home_can_return: bool,
+    pub(super) home_tabs: Vec<u64>,
 }
 
 /// The Ctrl-Tab doc switcher (`DocSwitcherOverlay`): the focused pane's
@@ -125,6 +129,9 @@ impl Win {
             confirm_close: None,
             allow_close: false,
             doc_switcher: None,
+            home_open: false,
+            home_can_return: false,
+            home_tabs: Vec::new(),
         }
     }
 }
@@ -150,6 +157,9 @@ impl App {
         swap(&mut self.confirm_close, &mut w.confirm_close);
         swap(&mut self.allow_close, &mut w.allow_close);
         swap(&mut self.doc_switcher, &mut w.doc_switcher);
+        swap(&mut self.home_open, &mut w.home_open);
+        swap(&mut self.home_can_return, &mut w.home_can_return);
+        swap(&mut self.home_tabs, &mut w.home_tabs);
     }
 
     /// Every open tab in every window (the drawn window's first).
@@ -184,6 +194,7 @@ impl App {
             self.beeper = Default::default();
         }
         self.job_results(ctx);
+        self.home_tick(ctx);
         self.updater.tick(ctx, !self.settings.no_auto_update_check, self.settings.update_checks_paused_until);
         let t = ctx.input(|i| i.time);
         self.recovery_due = t - self.last_recovery_tick > 20.0;
@@ -262,6 +273,7 @@ impl App {
     /// already confirmed away) and co-edited ones keep their sessions saved
     /// for rejoining, as quitting does.
     pub(super) fn discard_window(&mut self, w: Win) {
+        self.record_window_closed(w.id, &w.tabs);
         for t in &w.tabs {
             crate::persist::clear_recovery(t.uid);
             if let Some(h) = &t.collab {

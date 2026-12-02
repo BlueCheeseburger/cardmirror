@@ -171,6 +171,29 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Minimize Window** (Ctrl+M). All three are commands, so they can be
   rebound and found in Search Everything.
 
+- **Home screen**: shown when the app starts with no document, when the last
+  document in a window is closed, and by **Go to Home Screen** (Search
+  Everything; **Back to document** or Esc return to the document you had).
+  It has **New document**, **Open…** and **Compare documents** (keys 1–3),
+  then **Last workspace**: the windows and documents you had open when you
+  last quit (windows closed just before the quit count too), each window with
+  a tick box and **Open N windows**, which reopens the ticked ones (the first
+  in this window if it is blank, the rest in windows of their own with the
+  names they had, back in their panes when Panes is on; documents already open
+  are skipped and ones whose file is gone are said). **Save Current Layout**
+  (right-click the ribbon's background, or the command) keeps what is open now
+  on the Home screen as a **Saved layout** until you forget it. **Recent**
+  lists the last ten files and the last five groups of two or more documents
+  closed together (click to reopen them together; ✕ removes one), newest
+  first; a file that no longer exists is dropped when you click it.
+  **Sessions** lists your saved co-editing sessions (click to resume, ✕ to
+  forget). Then **Clean styles**, **Manage quick cards**, the Learn card and
+  **Settings** (keys 4–8, in that order). **Reopen Last Workspace** does the
+  Last workspace in one command. **Settings → Workspace → Remember my last
+  workspace** turns all of it off. The record is kept in `home.json` beside
+  the settings and written as windows change, so even a crash leaves the last
+  workspace to offer.
+
 - **Updates** (**Settings → Updates**): a silent check at launch and about
   every 15 minutes while the app has focus puts an **Update 0.2.0 available**
   chip in the status bar (never a dialog); click it for the release notes and
@@ -369,8 +392,8 @@ To build locally: `cargo install cargo-packager --locked`, then
   lists cards by file with filter, **Show suspended**, **New card**,
   **Import** / **Export** (the desktop app's JSON), and Edit / Suspend /
   Delete (click twice) per card; an unanchored card also has **Link…** to tie
-  it to a file. At the top is the review breakdown (the desktop's Home
-  screen card, since this edition has no Home screen): **Review all due
+  it to a file. At the top is the review breakdown (also on the Home
+  screen's Learn card): **Review all due
   (N)** with "N due · M total" or "All caught up", then a button for every
   file and every **custom deck** that has cards due (the due count and its
   name, most due first), each reviewing just that file or deck; a **Review**
@@ -695,8 +718,7 @@ live views kept in sync or read-only (they're read in and saved back);
 library-root source paths; Custom Save's private notes and AI comments
 boxes.
 
-**Sharing and sessions:** the home screen (sessions are listed under
-Collaborate → Join or rejoin instead), opening a session's saved file
+**Sharing and sessions:** opening a session's saved file
 asking to rejoin, card-sharing groups, drag-and-drop sending, the arrival
 flash, blocking senders, tags on inbox items, the "AI is editing here"
 notices, collaborative undo, snapshot compaction, signed-in relay accounts.
