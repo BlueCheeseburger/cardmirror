@@ -1,6 +1,6 @@
 # CardMirror Privacy Policy
 
-**Last updated: August 17, 2026**
+**Last updated: December 2, 2026**
 
 CardMirror is a writing and research tool for debate and academic work. This
 policy explains, in plain language, what happens to your data when you use it.
@@ -206,6 +206,26 @@ the translate action, no text is sent to a translation service.
   release exists; this reveals your IP address and the app version to GitHub
   but sends no document content. Nothing installs without your click. The web
   edition performs no update checks.
+- **CardMirror Native** (the native edition, a separate app that installs
+  beside the desktop app) also checks for updates, **on by default**. You can
+  turn this off, or pause it for a week, in Settings → Updates, and **Check
+  for updates** there always works. At launch and about every 15 minutes while
+  the app has focus, it asks **GitHub** for the list of releases; this
+  reveals your IP address and the app version (sent as
+  `CardMirror-Native/<version>`) to GitHub but sends no document content. If a
+  newer release exists, a note appears in the status bar. **Nothing is
+  downloaded until you click**; the installer is then fetched from GitHub,
+  checked against the SHA‑256 the release publishes (and thrown away if it
+  doesn't match), and opened for you to run.
+- **Installing a plugin in CardMirror Native** (Settings → Plugins) happens
+  only when you click **Install**, **Browse…**, or **Check for updates**. It
+  asks the **relay** (the same server used for card sharing) for the list of
+  plugins that may be installed, and asks **GitHub** for the plugin's latest
+  release and its files; each of them sees your IP address and which plugin
+  you asked about, and receives no document content. A plugin runs with full
+  access to CardMirror and your documents, which is why only a curated list
+  can be installed and a dialog names the plugin and its source before
+  anything is saved.
 - **Voice control**, if you enable it, performs a **one‑time download** of its
   speech engine (about 10 MB, from the npm registry) and its recognition model
   (about 640 MB, from the sherpa‑onnx project's GitHub releases). Recognition
@@ -295,11 +315,12 @@ a feature that inherently requires it, and only to the extent that feature needs
 
 | Service | When it's contacted | What it receives |
 |---|---|---|
-| **Railway** (relay host) | Card sharing / co‑editing (opt‑in) | End‑to‑end‑encrypted data it can't read; connection metadata incl. IP |
+| **Railway** (relay host) | Card sharing / co‑editing (opt‑in); the plugin list when you Install or Browse plugins in CardMirror Native | End‑to‑end‑encrypted data it can't read; connection metadata incl. IP |
 | **Anthropic** | AI features (opt‑in, your key, provider set to Anthropic) | The text/images and prompt you submit |
 | **OpenRouter** (+ the model operator it routes to) | AI features (opt‑in, your key, provider set to OpenRouter) | The text/images and prompt you submit |
 | **MyMemory / Google** | Translate action | The text you translate |
-| **GitHub** | Update checks (on by default, desktop only; can be turned off) | Your IP address and app version |
+| **GitHub** | Update checks (on by default, desktop app and CardMirror Native; can be turned off) | Your IP address and app version |
+| **GitHub** (api.github.com and release downloads) | Installing or updating a plugin in CardMirror Native (only when you click) | Your IP address and the plugin you asked for |
 | **github.com** (k2‑fsa/sherpa‑onnx releases) | First‑time voice‑model download (opt‑in) | Your IP address |
 | **registry.npmjs.org** | First‑time voice speech‑engine download (opt‑in) | Your IP address |
 
