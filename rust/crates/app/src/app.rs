@@ -1897,8 +1897,9 @@ impl App {
         }
         let tab = &self.tabs[self.active];
         let pm = cardmirror_core::collab::pm_doc_json(&tab.editor.doc);
-        match crate::collab::host(self.relay(None), pm, tab.editor.changes, ctx.clone()) {
-            Ok(h) => {
+        match crate::collab::host(self.relay(None), pm, &tab.editor.doc.threads, tab.editor.changes, ctx.clone()) {
+            Ok(mut h) => {
+                h.threads_base = self.tabs[self.active].editor.doc.threads.clone();
                 self.tabs[self.active].collab = Some(h);
                 self.collab_share_open = true;
             }
@@ -1930,8 +1931,10 @@ impl App {
             self.relay(code.guest_pass.as_deref())
         };
         match crate::collab::join(relay, &code, ctx.clone()) {
-            Ok((h, pm)) => {
-                let doc = cardmirror_core::collab::doc_from_pm_json(&pm);
+            Ok((mut h, pm, threads)) => {
+                let mut doc = cardmirror_core::collab::doc_from_pm_json(&pm);
+                doc.threads = threads.clone();
+                h.threads_base = threads;
                 let id = self.fresh_id();
                 let uid = self.next_id;
                 let mut ed = Editor::new(doc, id);
@@ -1983,6 +1986,17 @@ impl App {
                         h.peers = p;
                     }
                     crate::collab::FromWorker::Watchers(n) => h.watchers = n,
+                    crate::collab::FromWorker::Threads(room) => {
+                        // Taken unless the editor has a comment change not sent yet
+                        // (it goes out next, and the merge comes back).
+                        if t.editor.doc.threads == h.threads_base {
+                            if t.editor.doc.threads != room {
+                                t.editor.doc.threads = room.clone();
+                                t.editor.dirty = true;
+                            }
+                            h.threads_base = room;
+                        }
+                    }
                     crate::collab::FromWorker::ViewPass(p) => h.view_pass = Some(p),
                     crate::collab::FromWorker::Full(p) => {
                         full = Some(p.map(|p| crate::collab::join_link(&h.view_code(), Some(&p))));
@@ -2022,6 +2036,12 @@ impl App {
                 h.sent = t.editor.changes;
                 t.collab_last_send = now;
                 let _ = h.tx.send(crate::collab::ToWorker::Local(t.editor.changes, cardmirror_core::collab::pm_doc_json(&t.editor.doc)));
+            }
+            // Comment threads: their own three-way sync (collab-comments.ts).
+            if !h.spectator && t.editor.doc.threads != h.threads_base {
+                let now = t.editor.doc.threads.clone();
+                let base = std::mem::replace(&mut h.threads_base, now.clone());
+                let _ = h.tx.send(crate::collab::ToWorker::Threads { base, now });
             }
             // Our caret, once the worker has the document it refers to (the
             // worker throttles what goes out).
@@ -2226,7 +2246,7 @@ impl App {
                         if k > 0 {
                             ui.add_space(4.0);
                         }
-                        ui.horizontal(|ui| {
+                        let head = ui.horizontal(|ui| {
                             if k > 0 {
                                 ui.add_space(12.0);
                             }
@@ -2236,6 +2256,12 @@ impl App {
                                 ui.label(RichText::new("AI").small());
                             }
                         });
+                        // Clicking the header selects the thread. (Only the header
+                        // and the text: a click sense over the whole frame sits on
+                        // top of its buttons and swallowed Done / Resolve / Delete.)
+                        if head.response.interact(egui::Sense::click()).clicked() {
+                            acts.push(Act::Select(t.id.clone()));
+                        }
                         let editing_this = matches!(&self.editing_comment, Some((et, ec, _, _)) if *et == t.id && *ec == c.id);
                         if editing_this {
                             let (_, _, buf, focus) = self.editing_comment.as_mut().unwrap();
@@ -2256,6 +2282,8 @@ impl App {
                             let lbl = ui.add(egui::Label::new(if c.text.is_empty() { "(empty)" } else { c.text.as_str() }).sense(egui::Sense::click()));
                             if lbl.double_clicked() {
                                 acts.push(Act::Edit(t.id.clone(), c.id.clone(), c.text.clone()));
+                            } else if lbl.clicked() {
+                                acts.push(Act::Select(t.id.clone()));
                             }
                             lbl.context_menu(|ui| {
                                 if ui.button("Edit").clicked() {
@@ -2288,9 +2316,7 @@ impl App {
                         }
                     });
                 });
-                if r.response.interact(egui::Sense::click()).clicked() {
-                    acts.push(Act::Select(t.id.clone()));
-                }
+                let _ = r;
                 ui.add_space(6.0);
             }
         });

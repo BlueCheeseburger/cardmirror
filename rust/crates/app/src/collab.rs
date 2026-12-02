@@ -28,7 +28,7 @@ use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Key, Nonce};
 use base64::Engine;
 use cardmirror_core::collab::{config_text_style, read_doc, update_doc};
-use cardmirror_core::Pos;
+use cardmirror_core::{Pos, Thread};
 use loro::{ExportMode, LoroDoc, VersionVector};
 use serde_json::Value;
 
@@ -317,6 +317,8 @@ impl Relay {
 pub enum ToWorker {
     /// The editor's document (full-attribute PM JSON) at change counter `n`.
     Local(u64, Value),
+    /// Comment threads changed in the editor: what it had before, and now.
+    Threads { base: Vec<Thread>, now: Vec<Thread> },
     /// The local selection (anchor, head), for partners' cursor overlay.
     Cursor(Pos, Pos),
     /// Show / broadcast cursors, and the name partners see.
@@ -358,6 +360,8 @@ pub struct Peer {
 pub enum FromWorker {
     /// The merged document, which includes local change `n`.
     Remote(u64, Value),
+    /// The room's comment threads (after a merge, or a partner's change).
+    Threads(Vec<Thread>),
     /// Everyone else in the room, with their cursors where known.
     Peers(Vec<Peer>),
     /// How many spectators are watching.
@@ -398,6 +402,8 @@ pub struct Handle {
     pub view_pass: Option<Option<String>>,
     pub view_asked: bool,
     pub watchers: u32,
+    /// The comment threads last exchanged with the worker.
+    pub threads_base: Vec<Thread>,
 }
 
 impl Handle {
@@ -418,13 +424,15 @@ fn new_doc() -> LoroDoc {
 }
 
 /// Host a new session seeded with `pm` (the current document).
-pub fn host(relay: Relay, pm: Value, n: u64, ctx: eframe::egui::Context) -> Result<Handle, String> {
+pub fn host(relay: Relay, pm: Value, threads: &[Thread], n: u64, ctx: eframe::egui::Context) -> Result<Handle, String> {
     let (room, guest, view) = relay.create_room()?;
     let mut key = [0u8; 32];
     use aes_gcm::aead::rand_core::RngCore;
     OsRng.fill_bytes(&mut key);
     let doc = new_doc();
     update_doc(&doc, &pm);
+    // Thread content rides in the room too (`seedFromView`).
+    cardmirror_core::collab::write_thread_changes(&doc, &[], threads);
     // The seed is the room's first regular update.
     let snap = doc.export(ExportMode::Snapshot).map_err(|e| e.to_string())?;
     let seq = relay.post_update(&room, &seal(&key, &snap))?;
@@ -438,7 +446,7 @@ pub fn host(relay: Relay, pm: Value, n: u64, ctx: eframe::egui::Context) -> Resu
 }
 
 /// Join a session; returns the handle and the room's document.
-pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<(Handle, Value), String> {
+pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<(Handle, Value, Vec<Thread>), String> {
     let view_token = relay.token.clone();
     let doc = new_doc();
     let mut after = 0;
@@ -456,6 +464,7 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
         }
     }
     let pm = read_doc(&doc).ok_or("the session has no document yet")?;
+    let threads = cardmirror_core::collab::read_threads(&doc);
     // A spectator only ever holds the view code: it can't hand out edits.
     let (share, link) = if code.view {
         let v = encode_view_code(&code.room, &code.key);
@@ -471,7 +480,7 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
         // Its credential is the view pass.
         h.view_pass = Some(Some(view_token.clone()));
     }
-    Ok((h, pm))
+    Ok((h, pm, threads))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -483,7 +492,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let stream_tx = tx.clone();
     let wroom = room.clone();
     std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, wrx, stream_tx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0 }
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new() }
 }
 
 // collab-cursors.ts timings.
@@ -789,6 +798,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let mut ix = cardmirror_core::collab::BlockIndex::build(&doc);
     let mut ix_vv = doc.oplog_vv();
     let mut peers_dirty = false;
+    let mut threads_sent = cardmirror_core::collab::read_threads(&doc);
     let mut last_peers = Instant::now();
     // Imports remote bytes; true when the document changed.
     let import = |b: &[u8]| -> Result<bool, String> {
@@ -802,7 +812,23 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
         match rx.recv_timeout(Duration::from_millis(100)) {
             // A spectator's copy never goes out (the relay refuses its
             // writes too; this is the first lock).
-            Ok(ToWorker::Local(..) | ToWorker::Cursor(..)) if spectator => {}
+            Ok(ToWorker::Local(..) | ToWorker::Cursor(..) | ToWorker::Threads { .. }) if spectator => {}
+            Ok(ToWorker::Threads { base, now }) => {
+                if cardmirror_core::collab::write_thread_changes(&doc, &base, &now) {
+                    doc.commit();
+                    let vv = doc.oplog_vv();
+                    if vv != sent_vv {
+                        if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
+                            pending.push(seal(&key, &b));
+                        }
+                        sent_vv = vv;
+                    }
+                }
+                // Hand back the room's view (it may hold merged replies).
+                let room_threads = cardmirror_core::collab::read_threads(&doc);
+                threads_sent = room_threads.clone();
+                send(FromWorker::Threads(room_threads));
+            }
             Ok(ToWorker::FetchViewPass) => send(FromWorker::ViewPass(relay.fetch_view_pass(&room))),
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
@@ -953,6 +979,11 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
             if let Some(pm) = read_doc(&doc) {
                 send(FromWorker::Remote(local_n, pm));
             }
+            let room_threads = cardmirror_core::collab::read_threads(&doc);
+            if room_threads != threads_sent {
+                threads_sent = room_threads.clone();
+                send(FromWorker::Threads(room_threads));
+            }
             peers_dirty = true;
         }
         // Presence is delivered over the stream: nobody sees it while ours
@@ -1047,15 +1078,15 @@ mod e2e {
             None
         };
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
         let pass = host_h.view_pass.clone().flatten().expect("the relay minted a view pass");
         let link = host_h.view_link().unwrap();
         assert!(link.contains("join=cmview1."), "{link}");
         // A second editor fills the room (cap 2); a third is refused with a pass.
         let code = decode(&host_h.share_code).unwrap();
-        let (g2, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (g2, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let (g3, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (g3, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
         match next(&g3, &|m| matches!(m, FromWorker::Full(_))) {
             Some(FromWorker::Full(Some(p))) => assert_eq!(p, pass),
             _ => panic!("third editor should be told the room is full, with a view pass"),
@@ -1063,7 +1094,7 @@ mod e2e {
         // Watch instead: the view link joins read-only, past the cap.
         let vcode = decode(&link).unwrap();
         assert!(vcode.view);
-        let (sp, pm) = join(Relay::new(&url, vcode.guest_pass.as_deref().unwrap()), &vcode, ctx.clone()).unwrap();
+        let (sp, pm, _) = join(Relay::new(&url, vcode.guest_pass.as_deref().unwrap()), &vcode, ctx.clone()).unwrap();
         assert!(sp.spectator && sp.share_code.starts_with("cmview1."), "a spectator holds only the view code");
         assert_eq!(doc_from_pm_json(&pm).plain_text(), "Shared tag\nshared body");
         assert!(matches!(next(&host_h, &|m| matches!(m, FromWorker::Watchers(1))), Some(_)), "host counts one watcher");
@@ -1089,13 +1120,47 @@ mod e2e {
     }
 
     #[test]
+    fn comment_threads_sync_between_peers() {
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        let ctx = eframe::egui::Context::default();
+        let c = |id: &str, parent: Option<&str>, date: &str, text: &str| cardmirror_core::Comment { id: id.into(), author: "A".into(), initials: "A".into(), date: date.into(), text: text.into(), kind: "human".into(), parent_id: parent.map(Into::into), resolved: false };
+        let t1 = Thread { id: "0".into(), comments: vec![c("0", None, "2026-12-01T10:00:00Z", "Is this card current?")] };
+        let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), std::slice::from_ref(&t1), 0, ctx.clone()).unwrap();
+        let code = decode(&host_h.share_code).unwrap();
+        let (guest_h, _, threads) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        assert_eq!(threads, vec![t1.clone()], "the joiner gets the thread's content, not just its marks");
+        let threads_from = |h: &Handle, want: &dyn Fn(&[Thread]) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                if let Ok(FromWorker::Threads(t)) = h.rx.recv_timeout(Duration::from_millis(200)) {
+                    if want(&t) {
+                        return Some(t);
+                    }
+                }
+            }
+            None
+        };
+        let mut replied = t1.clone();
+        replied.comments.push(c("1", Some("0"), "2026-12-01T10:05:00Z", "Yes, 2026."));
+        guest_h.tx.send(ToWorker::Threads { base: vec![t1.clone()], now: vec![replied.clone()] }).unwrap();
+        let got = threads_from(&host_h, &|t| t.first().is_some_and(|x| x.comments.len() == 2)).expect("host got the reply");
+        assert_eq!(got, vec![replied.clone()]);
+        host_h.tx.send(ToWorker::Threads { base: got, now: vec![] }).unwrap();
+        threads_from(&guest_h, &|t| t.is_empty()).expect("guest saw the thread deleted");
+        guest_h.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
     fn cursors_travel_between_peers() {
         let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
         let ctx = eframe::egui::Context::default();
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
         let code = decode(&host_h.share_code).unwrap();
-        let (guest_h, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (guest_h, _, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
         host_h.tx.send(ToWorker::Presence { show: true, name: "Host".into() }).unwrap();
         guest_h.tx.send(ToWorker::Presence { show: true, name: "Guest".into() }).unwrap();
         std::thread::sleep(Duration::from_millis(1500)); // both streams up
@@ -1129,10 +1194,10 @@ mod e2e {
         let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
         let ctx = eframe::egui::Context::default();
         let mut a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
-        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx.clone()).unwrap();
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx.clone()).unwrap();
         std::fs::write(std::env::var("CM_SHARE_OUT").unwrap_or("/dev/null".into()), &host_h.share_code).ok();
         let code = decode(&host_h.share_code).unwrap();
-        let (guest_h, pm) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
         let mut b = doc_from_pm_json(&pm);
         assert_eq!(b.plain_text(), "Shared tag\nshared body");
         // Guest edits; host sees it.
@@ -1170,7 +1235,7 @@ mod ts_peer {
         let (url, token) = (std::env::var("CM_RELAY_URL").unwrap(), std::env::var("CM_RELAY_TOKEN").unwrap());
         let ctx = eframe::egui::Context::default();
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Hosted by Rust"), Para::text_para(Kind::Normal, "body from rust")]);
-        let h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx).unwrap();
+        let h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, ctx).unwrap();
         std::fs::write(std::env::var("CM_SHARE_OUT").unwrap(), &h.share_code).unwrap();
         let end = Instant::now() + Duration::from_secs(90);
         while Instant::now() < end {

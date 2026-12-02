@@ -658,6 +658,34 @@ parity. `rust/README.md` lists what works and what doesn't.
   409 body), written from the TS client's expectations. **Not verified:**
   the official relay, a desktop-app spectator or editor in the session.
   Not ported: the home screen's Sessions list (spectator rows, rejoin).
+- **Co-editing: comment threads sync (group 4, last item).** Before, the
+  `comment_range` marks travelled with the document but the thread content
+  didn't, so a partner saw highlighted text with an empty comments panel.
+  Ported `collab-comments.ts`'s layout: a `comments` root map in the
+  session doc, a nested map per thread keyed by comment id, each comment the
+  same JSON object the TS writes (`parentId` null on roots, `resolved` only
+  when set); `core::collab::read_threads` is `threadsFromMap` (root first,
+  replies by date then id, root-less threads skipped). The TS mirrors each
+  plugin mutation; this edition's editor is whole-state, so
+  `write_thread_changes` does a three-way diff instead (the threads the UI
+  last exchanged with the worker, sent along with each change, vs. now vs.
+  the map) with the same outcomes: per-comment sets, deletes of comments
+  and whole threads, and a change to a thread the room no longer has
+  dropped (delete wins) unless the thread is new. The host seeds the map
+  (`seedFromView`), joiners read it, and the worker hands back the room's
+  threads after any merge; the UI takes them only when it has no unsent
+  comment change. Spectators send none. **Checked:** a core test
+  (concurrent replies merge in date order, an edit lands, delete beats a
+  late reply, one reply deleted alone), a relay test (seed → joiner, reply
+  → host, delete → guest), both directions against the TS layout (a tsx
+  script writing and reading the map the way the mirror does: `resolved`,
+  an `ai` reply, `parentId` all survive), and two app windows (comment,
+  reply, Resolve). **Not verified:** a desktop-app peer live.
+- **The comments panel's Done, Resolve and Delete didn't respond.** Found
+  in that GUI check, and older than it: a click sense registered over each
+  thread's whole frame (to select the thread) sat on top of the buttons
+  inside it in egui 0.32's hit-testing. Selecting is now on the thread's
+  header line and comment text.
 - **Carets in centered paragraphs were drawn half a line to the right.**
   Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
   out the row's own x, which is negative for centered and right-aligned
@@ -825,7 +853,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 115 core tests and 40 app tests (also spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 116 core tests and 41 app tests (also comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

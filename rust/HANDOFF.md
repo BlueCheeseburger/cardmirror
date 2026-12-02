@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 79 core-lib + 40 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 80 core-lib + 41 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -222,8 +222,16 @@ viewers outside `MAX_STREAMS_PER_ROOM` (made an env var; the test wants 2),
 body `{"error","viewPass"}`. Run the relay test with `CM_RELAY_SPECTATORS=1`.
 Not ported: the home screen's Sessions list.
 
-**Then the rest of group 4:** comment sync in sessions. Read MANUAL
-"Co-editing" and `src/editor/collab/collab-comments.ts`.
+**Comment sync: done (2026-12-02).** `core::collab::{read_threads,
+write_thread_changes}`, `ToWorker::Threads { base, now }`,
+`FromWorker::Threads`, `Handle::threads_base`. Interop: `cargo run -p
+cardmirror-core --example comments_interop -- write|read <snap>` against a
+tsx script that writes / reads the `comments` map the way
+`collab-comments.ts` does.
+
+**Group 4 is done.** Next: group 5 (below). Group 4 leftovers: the home
+screen's Sessions list (rejoin, spectator rows), "AI is editing here"
+lease ads, a live check with a desktop-app peer and the official relay.
 
 ## After group 1 (agreed order)
 

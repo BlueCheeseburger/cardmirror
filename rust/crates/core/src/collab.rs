@@ -559,6 +559,92 @@ fn update_text(t: &LoroText, nodes: &[&Value]) {
     let _ = t.apply_delta(&delta);
 }
 
+// ---------- comment threads (collab-comments.ts) ----------
+
+/// Root map holding thread content: thread id → map of comment id → comment.
+pub const COMMENTS_ROOT_KEY: &str = "comments";
+
+/// The room's threads (`threadsFromMap`): root first, replies by date then
+/// id; a thread whose root is gone is skipped (it was deleted). Threads
+/// come in id order (numerically where they're numbers).
+pub fn read_threads(doc: &LoroDoc) -> Vec<crate::model::Thread> {
+    let v = from_loro(&doc.get_map(COMMENTS_ROOT_KEY).get_deep_value());
+    let mut out = Vec::new();
+    for (tid, by_id) in v.as_object().into_iter().flatten() {
+        let Some(by_id) = by_id.as_object() else { continue };
+        let parse = |c: &Value| serde_json::from_value::<crate::model::Comment>(c.clone()).ok();
+        let Some(root) = by_id.get(tid).and_then(parse) else { continue };
+        let mut replies: Vec<crate::model::Comment> = by_id.iter().filter(|(k, _)| *k != tid).filter_map(|(_, c)| parse(c)).collect();
+        replies.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+        let mut comments = vec![root];
+        comments.extend(replies);
+        out.push(crate::model::Thread { id: tid.clone(), comments });
+    }
+    out.sort_by(|a, b| match (a.id.parse::<u64>(), b.id.parse::<u64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        _ => a.id.cmp(&b.id),
+    });
+    out
+}
+
+fn comment_value(c: &crate::model::Comment) -> LoroValue {
+    to_loro(&serde_json::to_value(c).unwrap_or(Value::Null))
+}
+
+/// Write the editor's thread changes since `base` (what it last had) into
+/// the room map, per comment, as the TS mirror does per mutation: new and
+/// changed comments are set, comments gone from the editor are deleted
+/// (a root takes its thread), and a change to a thread the room no longer
+/// has is dropped (a remote delete wins), unless the thread is new.
+/// True when something was written.
+pub fn write_thread_changes(doc: &LoroDoc, base: &[crate::model::Thread], local: &[crate::model::Thread]) -> bool {
+    use std::collections::HashMap;
+    let root = doc.get_map(COMMENTS_ROOT_KEY);
+    let index = |ts: &[crate::model::Thread]| -> HashMap<String, HashMap<String, crate::model::Comment>> {
+        ts.iter().map(|t| (t.id.clone(), t.comments.iter().map(|c| (c.id.clone(), c.clone())).collect())).collect()
+    };
+    let (b, l) = (index(base), index(local));
+    let mut wrote = false;
+    for t in local {
+        let had = b.get(&t.id);
+        let map = match root.get(&t.id) {
+            Some(ValueOrContainer::Container(Container::Map(m))) => m,
+            _ if had.is_some() => continue, // deleted in the room: delete wins
+            _ => {
+                wrote = true;
+                root.insert_container(&t.id, LoroMap::new()).expect("thread map")
+            }
+        };
+        for c in &t.comments {
+            if had.and_then(|h| h.get(&c.id)) != Some(c) {
+                let _ = map.insert(&c.id, comment_value(c));
+                wrote = true;
+            }
+        }
+    }
+    for (tid, comments) in &b {
+        match l.get(tid) {
+            None => {
+                if root.get(tid).is_some() {
+                    let _ = root.delete(tid);
+                    wrote = true;
+                }
+            }
+            Some(now) => {
+                for cid in comments.keys().filter(|c| !now.contains_key(*c)) {
+                    if cid == tid {
+                        let _ = root.delete(tid);
+                    } else if let Some(ValueOrContainer::Container(Container::Map(m))) = root.get(tid) {
+                        let _ = m.delete(cid);
+                    }
+                    wrote = true;
+                }
+            }
+        }
+    }
+    wrote
+}
+
 // ---------- presence cursors (loro-prosemirror's cursor plugin) ----------
 
 /// Textblock node names: each is one [`Doc`] paragraph.
@@ -848,5 +934,45 @@ mod tests {
         assert!(fo.is_none());
         assert_eq!((name.as_deref(), color.as_deref()), (Some("Sam"), Some("hsl(1, 70%, 45%)")));
         assert_eq!(peer_hue("12345"), "12345".chars().fold(0u32, |h, ch| (h * 31 + ch as u32) % 360));
+    }
+
+    #[test]
+    fn threads_sync_through_the_comments_map() {
+        use crate::model::{Comment, Thread};
+        let c = |id: &str, parent: Option<&str>, date: &str, text: &str| Comment { id: id.into(), author: "A".into(), initials: "A".into(), date: date.into(), text: text.into(), kind: "human".into(), parent_id: parent.map(Into::into), resolved: false };
+        let a = LoroDoc::new();
+        let t1 = Thread { id: "1".into(), comments: vec![c("1", None, "2026-01-01", "root")] };
+        assert!(write_thread_changes(&a, &[], std::slice::from_ref(&t1)));
+        let b = LoroDoc::new();
+        b.import(&a.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+        assert_eq!(read_threads(&b), vec![t1.clone()]);
+        // Concurrent replies both survive; an edit lands; order is by date.
+        let mut ta = t1.clone();
+        ta.comments.push(c("2", Some("1"), "2026-01-03", "from A"));
+        ta.comments[0].text = "root, edited".into();
+        write_thread_changes(&a, std::slice::from_ref(&t1), std::slice::from_ref(&ta));
+        let mut tb = t1.clone();
+        tb.comments.push(c("3", Some("1"), "2026-01-02", "from B"));
+        write_thread_changes(&b, std::slice::from_ref(&t1), std::slice::from_ref(&tb));
+        a.import(&b.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        b.import(&a.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        let merged = read_threads(&a);
+        assert_eq!(merged, read_threads(&b));
+        let texts: Vec<&str> = merged[0].comments.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["root, edited", "from B", "from A"]);
+        // B deletes the thread while A replies: delete wins.
+        write_thread_changes(&b, &merged, &[]);
+        b.import(&a.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        a.import(&b.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        let mut late = merged.clone();
+        late[0].comments.push(c("4", Some("1"), "2026-01-04", "too late"));
+        write_thread_changes(&a, &merged, &late);
+        assert!(read_threads(&a).is_empty());
+        // Deleting one reply removes just that reply.
+        let t5 = Thread { id: "5".into(), comments: vec![c("5", None, "d", "r"), c("6", Some("5"), "e", "x")] };
+        write_thread_changes(&a, &[], std::slice::from_ref(&t5));
+        let fewer = Thread { id: "5".into(), comments: vec![t5.comments[0].clone()] };
+        write_thread_changes(&a, std::slice::from_ref(&t5), std::slice::from_ref(&fewer));
+        assert_eq!(read_threads(&a), vec![fewer]);
     }
 }

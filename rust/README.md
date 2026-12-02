@@ -157,6 +157,9 @@ To build locally: `cargo install cargo-packager --locked`, then
   and one colored dot per person next to **Shared session** in the bottom
   bar (hover for the name). **Settings → Collaboration → Show partner
   cursors in sessions** (on by default) hides them and stops sending yours.
+  **Comments** travel with the session: threads, replies, edits, Resolve
+  and deletes show for everyone (concurrent replies both survive; a reply
+  to a thread someone just deleted is dropped).
   **Spectators:** **Invite…** also shows a **view link** and **view code**
   (and **Collaborate → Copy view code**; the Send pill's **Spectate**
   invites a contact to watch). Whoever joins with one watches every edit
