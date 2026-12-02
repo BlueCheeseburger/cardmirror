@@ -236,6 +236,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- Flashcards (Card menu → Learn, Search Everything, or a key in Settings →
+  Keyboard). **Create Flashcard From Selection** makes a Q & A or cloze
+  card (wrap the blank in {{double braces}}) anchored to the selected text,
+  which then shows a blue wash in the document; the file gets its document
+  id on disk right away so the card finds it again. **Manage Flashcards**
+  lists cards by file with filter, **Show suspended**, **New card**,
+  **Import** / **Export** (the desktop app's JSON), **Review all due**, a
+  **Review** per file, and Edit / Suspend / Delete (click twice) per card.
+  The review shows the question, Space reveals, 1 = Forgot, 2 =
+  Remembered, 3 = **Show in context** (opens the file and selects the
+  text); forgotten cards come back later in the session. The library and
+  its schedule are the desktop app's own (`learn-store.json`), shared with
+  it.
 - Doc menu → **Select Similar Formatting** (also in Search Everything, and
   bindable in Settings → Keyboard): with the cursor in some text, every run
   formatted the same way (same marks, same size, same kind of paragraph)
@@ -515,7 +528,9 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-**Group 5, still to come:** flashcards, the other AI features (Format Cite,
+**Group 5, still to come:** flashcards' **Link to a file** for an
+unanchored card, custom decks and the home-screen review breakdown, the
+other AI features (Format Cite,
 Ask AI, translate, repair, cross-ex practice, credibility) and providers
 besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
 ribbon buttons, several windows / move to window, the auto-updater and code

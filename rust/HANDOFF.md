@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 93 core-lib + 50 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 97 core-lib + 50 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -242,7 +242,14 @@ To add a command: implement it in `exec`, add its id to the generator's
 subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Formatted
 macros are done too (`macro_editor_window`, `keymap::macro_content`).
 Custom styles: done (`core/src/custom_styles.rs`, `custom_styles_settings`,
-`run_style`). Next in group 5: flashcards. Editing `app.ron` by hand: an `Option`
+`run_style`). Flashcards: done (`core/src/learn.rs` store / scheduler /
+anchors, `core/src/docid.rs` byte-level id stamp, `app/src/learn.rs` UI;
+`CARDMIRROR_LEARN_STORE` overrides the store path for tests; check with
+`learn_check` + `scratchpad/cm-learn-tmp.ts.keep`). The user said the AI
+tools don't matter: skip them. Next: the rest of the not-ported list
+(tasks: cutting-card leftovers, in-round leftovers, Verbatim Flow / voice /
+plugins / ribbon buttons, files / sharing / workspace / multi-window /
+updater). Editing `app.ron` by hand: an `Option`
 is `Some(...)`; a field that doesn't parse now only resets that field
 (`load_settings`), with a notice and `settings-damaged.ron`.
 

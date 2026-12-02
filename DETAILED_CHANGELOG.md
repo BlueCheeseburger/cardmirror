@@ -1128,7 +1128,46 @@ parity. `rust/README.md` lists what works and what doesn't.
   agree; over "select every instance" with mixed formatting they can
   differ.
 
-**Verified:** 129 core tests and 50 app tests (also Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Flashcards.** Create Flashcard From Selection, Manage Flashcards and
+  the review session (`learn-create-ui.ts`, `learn-manage-ui.ts`,
+  `learn-session-ui.ts`), on a port of the store, the scheduler and the
+  anchor descriptors (`learn-store.ts`, `learn-scheduler.ts`,
+  `learn-anchor.ts`). The library is the desktop's own
+  `learn-store.json` in its data folder (next to `quick-cards.json`), so
+  both editions share cards and schedules; AI threads, private notes and
+  any unknown fields are carried through as they are. Each change re-reads
+  the file first and writes temp-then-rename; a file that can't be read is
+  set aside (`.unreadable-<ts>`) rather than overwritten, as the desktop's
+  owner does. Anchors are computed over the same flattened text (text
+  nodes only, an object character plus FNV fingerprint per picture, UTF-16
+  units), so a card made in either edition resolves in the other. Creating
+  a card stamps the document id into the file on disk without re-saving
+  it (`docid.ts`: the `cmirDocId` custom property in a .docx, every other
+  part copied raw; the `docId` field in a .cmir, compressed or not), so the
+  tab doesn't become unsaved. Opening a file with cards records its path
+  (`adoptDocId`). Anchored text shows a blue wash with a bar, drawn over the
+  text so highlights don't hide it. The review owns the keyboard while it
+  shows (Space, Enter, 1 to 3, Esc never reach the document). Checked:
+  against the desktop's functions, 7 anchors built and resolved on the rich
+  test document (inside a word, across paragraphs and cards, the whole
+  document), a 6-step grading sequence, the queue and due counts; the
+  desktop reads a Rust-written store and Rust reads a desktop-written one
+  (a private note kept); the desktop reads the Rust-stamped id; tests for
+  the scheduler, dates, the store, anchors after edits and the stamp. In
+  the GUI: create from a double-clicked word (file stamped, 8 parts kept,
+  tab clean), the blue wash, Manage by file, a review graded with Space and
+  2 (schedule and log written, nothing typed into the document), Show in
+  context from another tab (switched and selected the word). Not ported:
+  **Link to a file** for unanchored cards, custom decks (the store keeps
+  them; no UI on either side's manage window), the home screen's review
+  breakdown, AI flashcard generation (the user doesn't want the AI tools).
+  Not verified: a picture inside an anchor against the desktop (the
+  fingerprint follows the desktop's code but no test document had one),
+  and both apps writing the store at the same moment (the desktop's main
+  process holds its copy in memory and would not see a Rust change until
+  it restarts).
+
+**Verified:** 133 core tests and 50 app tests (also flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

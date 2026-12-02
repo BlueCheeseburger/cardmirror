@@ -50,11 +50,13 @@ pub struct Tab {
     pub disk_base: Option<crate::disk::Baseline>,
     pub disk: crate::disk::State,
     last_poll: f64,
+    /// What the flashcard highlights were resolved against.
+    learn_key: Option<(u64, u64, Option<String>)>,
 }
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0 }
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None }
     }
 }
 
@@ -215,6 +217,8 @@ pub struct App {
     speech: Option<usize>,
     settings: Settings,
     clipboard: RichClipboard,
+    /// Flashcards (the desktop's shared learn-store.json).
+    learn: crate::learn::LearnUi,
     /// Give the document keyboard focus at the start of the next frame
     /// (after a menu that would take it back as it closes).
     refocus_editor: bool,
@@ -447,6 +451,7 @@ impl App {
             speech: None,
             settings,
             clipboard: RichClipboard::default(),
+            learn: crate::learn::LearnUi::load(),
             refocus_editor: false,
             find_open: false,
             speller: None,
@@ -556,6 +561,21 @@ impl App {
             self.active = i;
             return;
         }
+        self.open_path_inner(path);
+        // A file with flashcards: remember where it is now (`adoptDocId`).
+        if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path)) {
+            if let Some(id) = t.editor.doc.doc_id.clone() {
+                let p = path.to_string_lossy().into_owned();
+                let st = &self.learn.store;
+                if st.anchors_for_doc(&id).next().is_some() && st.doc(&id).and_then(|d| d.known_paths.first()) != Some(&p) {
+                    let (name, format) = (t.title.clone(), if t.format == Format::Docx { "docx" } else { "cmir" });
+                    self.learn.mutate(|s| s.register_doc(&id, Some(&p), &name, Some(format)));
+                }
+            }
+        }
+    }
+
+    fn open_path_inner(&mut self, path: &Path) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
@@ -2648,6 +2668,34 @@ impl App {
             return;
         }
         match id {
+            "createFlashcard" => {
+                let e = &mut self.tabs[a].editor;
+                if e.sel.is_empty() {
+                    self.say("Select text to anchor a flashcard.", ctx);
+                    return;
+                }
+                let flat = cardmirror_core::learn::flatten(&e.doc);
+                let anchor = cardmirror_core::learn::build_anchor(&flat, e.sel.from(), e.sel.to());
+                // The card follows the file by its document id (stamped into
+                // the file on disk once the card is made; an unsaved document
+                // gets it on its first save).
+                if e.doc.doc_id.is_none() {
+                    e.doc.doc_id = Some(cardmirror_core::new_heading_id());
+                }
+                let doc_id = e.doc.doc_id.clone().unwrap_or_default();
+                let t = &self.tabs[a];
+                let format = match t.format {
+                    Format::Cmir => "cmir",
+                    Format::Docx => "docx",
+                };
+                let path = t.path.as_ref().map(|p| p.to_string_lossy().into_owned());
+                self.learn.open_create(anchor, (doc_id, path, t.title.clone(), Some(format.into())));
+                return;
+            }
+            "manageFlashcards" => {
+                self.learn.manage_open = true;
+                return;
+            }
             "selectSimilar" => {
                 let display = self.settings.display.clone();
                 if let Some(m) = self.tabs[a].editor.select_similar(&display) {
@@ -2913,6 +2961,8 @@ impl App {
                     "convertAnalyticsToTags" => Cmd::ConvertAnalytics,
                     "fixFormattingGaps" => Cmd::FixFormattingGaps,
                     "selectSimilar" => Cmd::SelectSimilar,
+                    "createFlashcard" => Cmd::CreateFlashcard,
+                    "manageFlashcards" => Cmd::ManageFlashcards,
                     "removeHyperlinks" => Cmd::RemoveHyperlinks,
                     "linkUrls" => Cmd::LinkUrls,
                     "refreshFileSearchIndex" => Cmd::RebuildIndex,
@@ -3446,6 +3496,8 @@ impl App {
             if rehighlight { (None, "rehighlightCard", "Rehighlight Card") } else { (None, "unhighlightCard", "Unhighlight Card") },
             (None, "highlightToShading", "Highlight to Background"),
             (None, "shadingToHighlight", "Background to Highlight"),
+            (Some("Learn"), "createFlashcard", "Create Flashcard From Selection"),
+            (None, "manageFlashcards", "Manage Flashcards"),
         ];
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
         ui.menu_button("Card", |ui| {
@@ -4574,6 +4626,7 @@ impl App {
             self.close_dialog(ctx);
             return;
         }
+        self.learn.take_keys(ctx);
         self.shortcuts(ctx);
         if self.settings.workspace {
             self.sync_slots();
@@ -4678,6 +4731,22 @@ impl App {
                     }
                 });
             });
+        }
+        for act in self.learn.ui(ctx) {
+            match act {
+                crate::learn::LearnAction::Say(m) => self.say(m, ctx),
+                crate::learn::LearnAction::ShowInContext { path, anchor } => self.show_in_context(&path, &anchor, ctx),
+                crate::learn::LearnAction::Stamp { path, doc_id } => self.stamp_doc_id(&path, &doc_id),
+            }
+        }
+        // This document's flashcards, highlighted (re-resolved when either changes).
+        {
+            let key = (self.tabs[self.active].editor.changes, self.learn.generation, self.tabs[self.active].editor.doc.doc_id.clone());
+            let t = &mut self.tabs[self.active];
+            if t.learn_key.as_ref() != Some(&key) {
+                t.editor.learn_ranges = self.learn.ranges_for(&t.editor.doc);
+                t.learn_key = Some(key);
+            }
         }
         let display = self.settings.display.clone();
         if let Some(c) = self.dropzone.preview_ui(ctx, &display) {
@@ -4883,6 +4952,8 @@ impl App {
             }
             ConvertAnalytics => say = self.tabs[a].editor.analytics_to_tags(false).map(Into::into),
             SelectSimilar => return self.exec("selectSimilar", ctx),
+            CreateFlashcard => return self.exec("createFlashcard", ctx),
+            ManageFlashcards => return self.exec("manageFlashcards", ctx),
             FixFormattingGaps => {
                 let d = self.settings.display.clone();
                 say = self.tabs[a].editor.fix_formatting_gaps(&|m| d.run_pt(Kind::Normal, m)).map(Into::into);
@@ -5759,6 +5830,45 @@ impl App {
                 })
             }
             _ => false,
+        }
+    }
+
+    /// Put a new flashcard's document id into its file now, so the card
+    /// finds the file again even if this edit is never saved. Only the id
+    /// changes on disk; a file that already has one keeps it.
+    fn stamp_doc_id(&mut self, path: &Path, doc_id: &str) {
+        let Ok(bytes) = std::fs::read(path) else { return };
+        let docx = Format::of(path) == Format::Docx;
+        if cardmirror_core::docid::read_doc_id(&bytes, docx).is_some() {
+            return;
+        }
+        let Ok(out) = cardmirror_core::docid::stamp_doc_id(&bytes, docx, doc_id) else { return };
+        let tmp = path.with_extension("cm-stamp.tmp");
+        if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.path.as_deref() == Some(path)) {
+                t.disk_base = crate::disk::baseline_of(path, &out);
+            }
+        }
+    }
+
+    /// Review → Show in context: open the card's file and select its text.
+    fn show_in_context(&mut self, path: &Path, anchor: &cardmirror_core::learn::Anchor, ctx: &egui::Context) {
+        if !path.exists() {
+            self.say(format!("Couldn't find {}.", path.display()), ctx);
+            return;
+        }
+        self.open_path(path);
+        let Some(i) = self.tabs.iter().position(|t| t.path.as_deref() == Some(path)) else { return };
+        self.active = i;
+        let e = &mut self.tabs[i].editor;
+        let flat = cardmirror_core::learn::flatten(&e.doc);
+        match cardmirror_core::learn::resolve(&flat, anchor) {
+            Some((a, b, _)) => {
+                e.sel = cardmirror_core::Selection { anchor: a, head: b };
+                e.scroll_to_cursor = true;
+                self.refocus_editor = true;
+            }
+            None => self.say("The card's text isn't in this file any more.", ctx),
         }
     }
 

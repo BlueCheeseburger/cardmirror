@@ -196,6 +196,8 @@ pub struct Editor {
     pub find_current: Option<usize>,
     /// Select Similar Formatting's shadow selection.
     pub shadow: Shadow,
+    /// This document's flashcards, as resolved (tinted in the text).
+    pub learn_ranges: Vec<(Pos, Pos)>,
     /// A format command is running once per shadow range: ranges are used
     /// as they are (no trailing-space trim) and edits keep the shadow.
     on_shadow: bool,
@@ -330,6 +332,7 @@ impl Editor {
             find_matches: Vec::new(),
             find_current: None,
             shadow: Shadow::default(),
+            learn_ranges: Vec::new(),
             on_shadow: false,
             remote_cursors: Vec::new(),
             read_mode: false,
@@ -2536,6 +2539,18 @@ impl Editor {
                     }
                 }
                 painter.galley(o, g.clone(), pal.text);
+                // Flashcard anchors: a soft blue wash over the text (`learn-highlight-plugin`;
+                // drawn after it so highlight backgrounds don't hide it).
+                for &(a, b) in self.learn_ranges.iter().filter(|(a, b)| a.para <= i && i <= b.para) {
+                    let x = if a.para == i { a.offset } else { 0 };
+                    let y = if b.para == i { b.offset } else { p.len() };
+                    for r in range_rects(&g, x + pre, y + pre) {
+                        let r = r.translate(o.to_vec2());
+                        painter.rect_filled(r, 2.0, egui::Color32::from_rgba_unmultiplied(0x40, 0x90, 0xF0, 50));
+                        let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 2.0), r.right_bottom());
+                        painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(0x30, 0x70, 0xE0));
+                    }
+                }
                 // Select Similar matches, outlined over the text (highlight
                 // backgrounds paint with it).
                 for &(a, b) in self.shadow.matches.iter().filter(|(a, _)| a.para == i) {

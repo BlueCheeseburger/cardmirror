@@ -18,6 +18,7 @@ mod history;
 mod kbmap;
 mod keymap;
 mod keymap_table;
+mod learn;
 mod pairing;
 mod palette;
 mod persist;
