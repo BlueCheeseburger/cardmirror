@@ -185,7 +185,7 @@ impl Dropzone {
                 if ui.button("Copy to clipboard").clicked() {
                     let e = &self.preview.as_ref().unwrap().1;
                     let text = e.doc.paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-                    copy = Some(RichClipboard { text, paras: e.doc.paras.clone() });
+                    copy = Some(RichClipboard { text, paras: e.doc.paras.clone(), html: None });
                 }
                 if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     close = true;

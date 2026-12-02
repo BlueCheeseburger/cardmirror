@@ -88,6 +88,9 @@ struct Layout {
 pub struct RichClipboard {
     pub text: String,
     pub paras: Vec<Para>,
+    /// The clipboard HTML of a text selection (open at both ends, so a
+    /// paste merges in). None = whole paragraphs, built when published.
+    pub html: Option<String>,
 }
 
 /// A pending Add Hyperlink: the trimmed selection and what to prefill.
@@ -752,11 +755,16 @@ impl Editor {
         self.doc.text_in(self.sel.from(), self.sel.to())
     }
 
+    /// The selection as the desktop's clipboard HTML.
+    pub fn selection_html(&self, display: &Display) -> String {
+        cardmirror_core::clipboard_html::selection_html(&self.doc, self.sel.from(), self.sel.to(), &crate::clip::appearance(display))
+    }
+
     pub fn copy(&self) -> Option<RichClipboard> {
         if self.sel.is_empty() {
             return None;
         }
-        Some(RichClipboard { text: self.selected_text(), paras: self.doc.slice(self.sel.from(), self.sel.to()) })
+        Some(RichClipboard { text: self.selected_text(), paras: self.doc.slice(self.sel.from(), self.sel.to()), html: None })
     }
 
     pub fn cut(&mut self) -> Option<RichClipboard> {
@@ -1025,7 +1033,7 @@ impl Editor {
         let (a, b) = self.cursor_structure()?;
         let paras: Vec<Para> = self.doc.paras[a..b].to_vec();
         let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-        Some(RichClipboard { text, paras })
+        Some(RichClipboard { text, paras, html: None })
     }
 
     /// Delete Current Heading: the whole card or section, no shell left.
@@ -1199,13 +1207,13 @@ impl Editor {
         }
         let text = paras.iter().map(|p| if p.kind == Kind::Raw { p.raw_label.clone() } else { p.text() }).collect::<Vec<_>>().join("\n");
         let what = if q.whole { "with this cite" } else { "whose cite contains the selection" };
-        Ok((RichClipboard { text, paras }, format!("Copied {n} card{} {what}.", if n == 1 { "" } else { "s" })))
+        Ok((RichClipboard { text, paras, html: None }, format!("Copied {n} card{} {what}.", if n == 1 { "" } else { "s" })))
     }
 
     /// Create Reference: the excerpt for the clipboard.
     pub fn create_reference(&self, o: &cardmirror_core::cites::RefOptions, normal_pt: f32) -> Option<RichClipboard> {
         let paras = cardmirror_core::cites::reference_paras(&self.doc, self.sel.from(), self.sel.to(), normal_pt, o)?;
-        Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras })
+        Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras, html: None })
     }
 
     /// Run a document edit as one undo step if it changed anything.
@@ -2950,14 +2958,17 @@ impl Editor {
                 }
                 Event::Ime(egui::ImeEvent::Commit(t)) => self.insert_text(&t),
                 Event::Copy => {
-                    if let Some(c) = self.copy() {
-                        ui.ctx().copy_text(c.text.clone());
+                    if let Some(mut c) = self.copy() {
+                        c.html = Some(self.selection_html(display));
+                        crate::clip::publish(ui.ctx(), &c, display);
                         *clipboard = c;
                     }
                 }
                 Event::Cut => {
-                    if let Some(c) = self.cut() {
-                        ui.ctx().copy_text(c.text.clone());
+                    let html = self.selection_html(display);
+                    if let Some(mut c) = self.cut() {
+                        c.html = Some(html);
+                        crate::clip::publish(ui.ctx(), &c, display);
                         *clipboard = c;
                     }
                 }

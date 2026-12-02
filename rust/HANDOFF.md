@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 88 core-lib + 48 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 91 core-lib + 48 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -245,6 +245,17 @@ Custom styles: done (`core/src/custom_styles.rs`, `custom_styles_settings`,
 `run_style`). Next in group 5: flashcards. Editing `app.ron` by hand: an `Option`
 is `Some(...)`; a field that doesn't parse now only resets that field
 (`load_settings`), with a notice and `settings-damaged.ron`.
+
+Rich copy: done (`core/src/clipboard_html.rs`: `selection_html` for a
+text selection, `clipboard_html` for command copies; `app/src/clip.rs`
+`publish` puts HTML + text on the clipboard through one long-lived arboard
+handle; `html_paste::convert_cardmirror` reads it back). Differential check:
+`cargo run -p cardmirror-core --example clipboard_check > clip.json`, then a
+tsx script that serializes the same selections through a desktop
+`EditorView` (`view.serializeForClipboard`, `serializeRangesForClipboard`,
+`freezeStylesInto`) under jsdom and compares after normalizing `style`
+(kept as `scratchpad/cm-clip-tmp.ts.keep`). Next: Select Similar
+Formatting (multi-range selection).
 
 Group 4 leftovers: "AI is editing here" lease ads, a live check with a desktop-app peer and
 the official relay (needs the user's machine). Saved sessions and

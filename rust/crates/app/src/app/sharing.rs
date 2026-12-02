@@ -636,8 +636,8 @@ impl App {
                     if let Some(i) = self.sharing.inbox.iter().find(|i| i.id == id) {
                         let paras = i.paras();
                         let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-                        self.clipboard = crate::editor::RichClipboard { text: text.clone(), paras };
-                        ctx.copy_text(text);
+                        self.clipboard = crate::editor::RichClipboard { text, paras, html: None };
+                        crate::clip::publish(ctx, &self.clipboard, &self.settings.display);
                         self.say("Copied", ctx);
                     }
                 }

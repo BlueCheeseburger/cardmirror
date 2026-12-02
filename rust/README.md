@@ -59,7 +59,12 @@ To build locally: `cargo install cargo-packager --locked`, then
 - Editing: typing, selection (mouse, Shift+arrows, double/triple click),
   word movement, Enter/Shift+Enter, Backspace/Delete, Tab indent, undo/redo,
   copy/cut/paste (formatting kept between CardMirror tabs; F2 pastes plain
-  text).
+  text). Copies carry the desktop app's clipboard HTML too, so a paste into
+  Word, Google Docs or an email keeps the cards' look (your display sizes,
+  underlines, boxes and highlights), and a paste into the desktop app (or
+  from it into this one) keeps cards, cites and highlighting. This covers
+  copy and cut, **Copy Current Heading**, **Copy All Cards With Matching
+  Cite**, **Create Reference**, and the Dropzone and Inbox copies.
 - Verbatim keys: F3 condense (below), F4 Pocket, F5 Hat, F6 Block, F7 Tag,
   Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight,
   Ctrl+F11 highlight with white, Ctrl+Shift+F11 background color, F12 Clear (Shift+F12 also strips
@@ -507,8 +512,8 @@ signing.
 every instance" (both need multi-range selection), Shrink to N pt, Shrink
 All and the Text size items, your own Shrink protection rules, Condense's
 strict / demolish heading modes, the "distinguish background from
-highlighting" cue, rich (HTML) copies to other apps (Create Reference and
-other copies reach Word as plain text), the card cutter's refine / omissions
+highlighting" cue, comment threads travelling with a copy (a paste from
+the desktop app drops the comment anchors), the card cutter's refine / omissions
 / bulk tools and play-up / play-down flags.
 
 **In round:** the timer's beeps, spell check and pictures in the Reading

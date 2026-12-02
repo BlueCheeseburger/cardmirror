@@ -2680,7 +2680,7 @@ impl App {
         if id == "copyCurrentHeading" {
             match self.tabs[a].editor.current_heading_clip() {
                 Some(c) => {
-                    ctx.copy_text(c.text.clone());
+                    crate::clip::publish(ctx, &c, &self.settings.display);
                     self.clipboard = c;
                     self.say("Copied!", ctx);
                 }
@@ -2901,7 +2901,7 @@ impl App {
             }
         }
         if let Some(c) = copy {
-            ctx.copy_text(c.text.clone());
+            crate::clip::publish(ctx, &c, &self.settings.display);
             self.clipboard = c;
         }
         if let Some(m) = say {
@@ -4643,7 +4643,7 @@ impl App {
         }
         let display = self.settings.display.clone();
         if let Some(c) = self.dropzone.preview_ui(ctx, &display) {
-            ctx.copy_text(c.text.clone());
+            crate::clip::publish(ctx, &c, &display);
             self.clipboard = c;
             self.say("Copied.", ctx);
         }

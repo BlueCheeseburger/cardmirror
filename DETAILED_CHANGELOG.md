@@ -1055,7 +1055,43 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 124 core tests and 48 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Rich copy to other apps.** Every copy now puts the desktop's clipboard
+  HTML beside the plain text, so a paste into Word, Google Docs or an email
+  keeps the look, and a paste into the desktop app keeps the structure.
+  The markup is the schema's own DOM (`toDOM` of every node and mark the
+  Rust model holds, `pmd-*` classes, `data-*` attributes, marks nested in
+  schema rank with shared outer marks kept open, as `DOMSerializer` does),
+  with `freezeStylesInto`'s inline styles from the display settings (light
+  palette, `HIGHLIGHT_HEX`, underline thickness, emphasis and pocket boxes,
+  never a property the parser reads back). A text selection is cut the way
+  `doc.slice` cuts it (at the deepest node both ends share: one paragraph
+  gives bare inline content, two paragraphs of one card give the card's
+  children, otherwise top-level nodes open at each end's depth) and gets
+  `serializeForClipboard`'s `data-pm-slice` header with its context peel;
+  command copies (Copy Current Heading, Matching Cite, Create Reference,
+  the Dropzone and Inbox) are whole nodes with no header, like
+  `serializeRangesForClipboard`. The Rust paste reads this format back
+  (`convert_cardmirror`, the schema's `parseDOM` rules), so a copy between
+  the editions or between two Rust windows keeps cards, cites, sizes and
+  highlighting. On Linux the copy is served by one arboard handle kept for
+  the life of the app (dropping it would drop the copy). Checked: 14 copy
+  cases (one paragraph, inside a tag, a whole card, everything, across
+  cards, a hat into a card, an analytic unit, undertags, command copies,
+  two appearance settings) give the same HTML as a desktop `EditorView`
+  under jsdom after normalizing `style`; the same HTML through the
+  desktop's clipboard parser gives the original slice in 13 of 14 (the
+  14th is the desktop parsing its own identical HTML of a whole document
+  as open at the start); a Rust round trip test; in the GUI, Select All
+  and Copy served `text/html` and text on the X clipboard, and the HTML
+  rendered in Chromium as a card file. Not verified: an actual paste into
+  Word, or on macOS / Windows (arboard writes CF_HTML / public.html there).
+  Not ported: the comment-thread payload the desktop adds to comment
+  anchors (the Rust paste drops comment anchors from HTML rather than
+  pointing them at threads that aren't there). Rejected: building the HTML
+  from the copied paragraphs alone (a selection inside one card pasted as
+  a new card in the desktop app).
+
+**Verified:** 127 core tests and 48 app tests (also rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

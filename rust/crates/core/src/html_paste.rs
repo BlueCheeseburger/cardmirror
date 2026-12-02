@@ -17,6 +17,8 @@ use crate::model::*;
 /// Which converter a clipboard's HTML gets (`detectPasteDialect`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Dialect {
+    /// Copied from CardMirror (either edition): the schema's own DOM.
+    CardMirror,
     Word,
     /// Anything else: basic formatting only.
     Generic,
@@ -24,6 +26,9 @@ pub enum Dialect {
 
 pub fn detect(html: &str) -> Dialect {
     let lower = html.to_ascii_lowercase();
+    if lower.contains("data-pm-slice") || lower.contains("class=\"pmd-") {
+        return Dialect::CardMirror;
+    }
     if lower.contains("docs-internal-guid-") {
         return Dialect::Generic;
     }
@@ -36,7 +41,11 @@ pub fn detect(html: &str) -> Dialect {
 /// Convert clipboard HTML to paragraphs: the Word converter when it finds
 /// debate structure, else plain paragraphs with basic formatting.
 pub fn convert(html: &str) -> Vec<Para> {
-    if detect(html) == Dialect::Word {
+    let dialect = detect(html);
+    if dialect == Dialect::CardMirror {
+        return convert_cardmirror(html);
+    }
+    if dialect == Dialect::Word {
         if let Some(p) = convert_word_html(html) {
             return p;
         }
@@ -554,6 +563,276 @@ pub fn convert_word_html(html: &str) -> Option<Vec<Para>> {
 /// strike, super/subscript and links.
 pub fn convert_generic(html: &str) -> Vec<Para> {
     collect_paras(html, true)
+}
+
+// ---------- CardMirror's own clipboard HTML (the schema's parseDOM) ----------
+
+/// Clipboard HTML copied from CardMirror, read the way the desktop's schema
+/// parses it (`parseDOM` in `src/schema/nodes.ts` / `marks.ts`): classes and
+/// `data-*` attributes back to nodes and marks, so cards, cites, highlights
+/// and sizes survive a copy between the two editions. The frozen display
+/// styles are ignored, as the schema ignores them. Comment anchors are
+/// dropped: their threads live in the source document.
+pub fn convert_cardmirror(html: &str) -> Vec<Para> {
+    let doc = Html::parse_document(html);
+    let body_sel = scraper::Selector::parse("body").unwrap();
+    let root = doc.select(&body_sel).next().unwrap_or_else(|| doc.root_element());
+    let mut blocks: Vec<serde_json::Value> = Vec::new();
+    let mut loose: Vec<serde_json::Value> = Vec::new();
+    cm_blocks(root, &mut blocks, &mut loose);
+    flush_loose(&mut blocks, &mut loose);
+    crate::native::paras_from_slice_json(&serde_json::json!({ "content": blocks }))
+}
+
+fn flush_loose(blocks: &mut Vec<serde_json::Value>, loose: &mut Vec<serde_json::Value>) {
+    if loose.is_empty() {
+        return;
+    }
+    // A slice cut inside one paragraph is bare inline content.
+    let all_blank = loose.iter().all(|n| n["text"].as_str().is_some_and(|t| t.trim().is_empty()));
+    if !all_blank {
+        blocks.push(serde_json::json!({ "type": "paragraph", "content": std::mem::take(loose) }));
+    }
+    loose.clear();
+}
+
+fn has_class(el: &ElementRef, c: &str) -> bool {
+    el.value().classes().any(|x| x == c)
+}
+
+/// `readIndentFromStyle`: `padding-left: Npx` → dxa.
+fn cm_indent(el: &ElementRef) -> u64 {
+    let style = el.value().attr("style").unwrap_or("");
+    for decl in style.split(';') {
+        if let Some((k, v)) = decl.split_once(':') {
+            if k.trim() == "padding-left" {
+                if let Some(n) = v.trim().strip_suffix("px").and_then(|n| n.parse::<f64>().ok()) {
+                    return (n * 15.0).round().max(0.0) as u64;
+                }
+            }
+        }
+    }
+    0
+}
+
+fn cm_style(el: &ElementRef, prop: &str) -> Option<String> {
+    el.value().attr("style")?.split(';').find_map(|d| {
+        let (k, v) = d.split_once(':')?;
+        (k.trim() == prop).then(|| v.trim().to_string())
+    })
+}
+
+fn cm_textblock(el: &ElementRef) -> Option<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let name = el.value().name();
+    let indent = cm_indent(el);
+    let heading = |ty: &'static str| {
+        let mut a = json!({ "indent": indent });
+        if ty == "block" && el.value().attr("data-num-restart") == Some("false") {
+            a["numRestart"] = json!(false);
+        }
+        Some((ty, a))
+    };
+    match name {
+        "h1" if has_class(el, "pmd-pocket") => heading("pocket"),
+        "h2" if has_class(el, "pmd-hat") => heading("hat"),
+        "h3" if has_class(el, "pmd-block") => heading("block"),
+        "h4" if has_class(el, "pmd-tag") => heading("tag"),
+        "p" if has_class(el, "pmd-analytic") => heading("analytic"),
+        "p" if has_class(el, "pmd-undertag") => Some(("undertag", json!({ "indent": indent }))),
+        "p" if has_class(el, "pmd-cite-para") => Some(("cite_paragraph", json!({ "indent": indent }))),
+        "p" if has_class(el, "pmd-card-body") => Some(("card_body", json!({ "indent": indent }))),
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "blockquote" | "pre" => {
+            let align = cm_style(el, "text-align").filter(|a| matches!(a.as_str(), "left" | "center" | "right" | "justify"));
+            Some(("paragraph", json!({ "indent": indent, "alignment": align })))
+        }
+        _ => None,
+    }
+}
+
+fn cm_blocks(el: ElementRef, blocks: &mut Vec<serde_json::Value>, loose: &mut Vec<serde_json::Value>) {
+    use serde_json::json;
+    for child in el.children() {
+        match child.value() {
+            Node::Text(t) => cm_text(t, &[], loose),
+            Node::Element(_) => {
+                let c = ElementRef::wrap(child).unwrap();
+                let name = c.value().name();
+                if matches!(name, "style" | "script" | "head" | "meta" | "title") {
+                    continue;
+                }
+                if let Some((ty, attrs)) = cm_textblock(&c) {
+                    flush_loose(blocks, loose);
+                    let mut inline = Vec::new();
+                    cm_inline(c, &[], &mut inline);
+                    blocks.push(json!({ "type": ty, "attrs": attrs, "content": inline }));
+                } else if name == "div" && (has_class(&c, "pmd-card") || has_class(&c, "pmd-analytic-unit")) {
+                    flush_loose(blocks, loose);
+                    let ty = if has_class(&c, "pmd-card") { "card" } else { "analytic_unit" };
+                    let role = match c.value().attr("data-num-role") {
+                        Some(r @ ("number" | "sub")) => r,
+                        _ => "none",
+                    };
+                    let mut kids = Vec::new();
+                    let mut stray = Vec::new();
+                    cm_blocks(c, &mut kids, &mut stray);
+                    flush_loose(&mut kids, &mut stray);
+                    blocks.push(json!({ "type": ty, "attrs": { "numRole": role, "numRestart": c.value().attr("data-num-restart") == Some("true") }, "content": kids }));
+                } else if name == "table" {
+                    flush_loose(blocks, loose);
+                    let mut rows = Vec::new();
+                    let tr = scraper::Selector::parse("tr").unwrap();
+                    let cell = scraper::Selector::parse("td, th").unwrap();
+                    for r in c.select(&tr) {
+                        let cells: Vec<_> = r
+                            .select(&cell)
+                            .map(|td| {
+                                let mut ps = Vec::new();
+                                let mut stray = Vec::new();
+                                cm_blocks(td, &mut ps, &mut stray);
+                                flush_loose(&mut ps, &mut stray);
+                                for p in &mut ps {
+                                    p["type"] = json!("paragraph");
+                                }
+                                if ps.is_empty() {
+                                    ps.push(json!({ "type": "paragraph" }));
+                                }
+                                json!({ "type": "table_cell", "content": ps })
+                            })
+                            .collect();
+                        rows.push(json!({ "type": "table_row", "content": cells }));
+                    }
+                    blocks.push(json!({ "type": "table", "content": rows }));
+                } else if matches!(name, "div" | "section" | "article" | "ul" | "ol" | "body" | "tbody") {
+                    flush_loose(blocks, loose);
+                    cm_blocks(c, blocks, loose);
+                    flush_loose(blocks, loose);
+                } else {
+                    cm_inline_el(c, &[], loose);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whitespace collapses as ProseMirror's parser does (no `pre`).
+fn cm_text(t: &str, marks: &[serde_json::Value], out: &mut Vec<serde_json::Value>) {
+    let mut s = String::with_capacity(t.len());
+    let mut space = false;
+    for c in t.chars() {
+        if matches!(c, ' ' | '\t' | '\n' | '\r') {
+            if !space {
+                s.push(' ');
+            }
+            space = true;
+        } else {
+            s.push(c);
+            space = false;
+        }
+    }
+    if s.is_empty() {
+        return;
+    }
+    let mut n = serde_json::json!({ "type": "text", "text": s });
+    if !marks.is_empty() {
+        n["marks"] = serde_json::Value::Array(marks.to_vec());
+    }
+    out.push(n);
+}
+
+fn cm_inline(el: ElementRef, marks: &[serde_json::Value], out: &mut Vec<serde_json::Value>) {
+    for child in el.children() {
+        match child.value() {
+            Node::Text(t) => cm_text(t, marks, out),
+            Node::Element(_) => cm_inline_el(ElementRef::wrap(child).unwrap(), marks, out),
+            _ => {}
+        }
+    }
+}
+
+/// One inline element: the mark it stands for (if any), then its children.
+fn cm_inline_el(c: ElementRef, marks: &[serde_json::Value], out: &mut Vec<serde_json::Value>) {
+    use serde_json::json;
+    let v = c.value();
+    let name = v.name();
+    if name == "img" {
+        if let Some(src) = v.attr("src").and_then(|s| s.strip_prefix("data:")) {
+            if let Some((ct, data)) = src.split_once(";base64,") {
+                let num = |k: &str| v.attr(k).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+                let mut n = json!({ "type": "image", "attrs": {
+                    "data": data, "contentType": ct, "widthEmu": num("data-width-emu"), "heightEmu": num("data-height-emu"),
+                    "alt": v.attr("alt").unwrap_or("") } });
+                if !marks.is_empty() {
+                    n["marks"] = json!(marks);
+                }
+                out.push(n);
+            }
+        }
+        return;
+    }
+    if name == "sup" && has_class(&c, "pmd-footnote-ref") {
+        let content: serde_json::Value = v.attr("data-content").and_then(|s| serde_json::from_str(s).ok()).unwrap_or(json!([]));
+        let kind = if v.attr("data-kind") == Some("endnote") { "endnote" } else { "footnote" };
+        out.push(json!({ "type": "footnote", "attrs": { "kind": kind, "content": content } }));
+        return;
+    }
+    if name == "br" {
+        cm_text(" ", marks, out);
+        return;
+    }
+    let mut mark: Option<serde_json::Value> = None;
+    match name {
+        "strong" | "b" => mark = Some(json!({ "type": "bold" })),
+        "em" | "i" => mark = Some(json!({ "type": "italic" })),
+        "s" | "strike" | "del" => mark = Some(json!({ "type": "strikethrough" })),
+        "sup" => mark = Some(json!({ "type": "superscript" })),
+        "sub" => mark = Some(json!({ "type": "subscript" })),
+        "u" => mark = Some(json!({ "type": "underline_direct" })),
+        "a" => {
+            if let Some(h) = v.attr("href").filter(|h| !h.trim_start().to_ascii_lowercase().starts_with("javascript:")) {
+                mark = Some(json!({ "type": "link", "attrs": { "href": h } }));
+            }
+        }
+        "span" => {
+            if let Some(hp) = v.attr("data-half-points").and_then(|x| x.parse::<u32>().ok()) {
+                mark = Some(json!({ "type": "font_size", "attrs": { "halfPoints": hp } }));
+            } else if has_class(&c, "pmd-cite") {
+                mark = Some(json!({ "type": "cite_mark" }));
+            } else if has_class(&c, "pmd-underline") {
+                mark = Some(json!({ "type": "underline_mark" }));
+            } else if has_class(&c, "pmd-emphasis") {
+                mark = Some(json!({ "type": "emphasis_mark" }));
+            } else if has_class(&c, "pmd-undertag-mark") {
+                mark = Some(json!({ "type": "undertag_mark" }));
+            } else if has_class(&c, "pmd-analytic-mark") {
+                mark = Some(json!({ "type": "analytic_mark" }));
+            } else if has_class(&c, "pmd-pilcrow") {
+                mark = Some(json!({ "type": "pilcrow_marker" }));
+            } else if v.attr("data-bold-off").is_some() {
+                mark = Some(json!({ "type": "bold_off" }));
+            } else if let Some(c) = v.attr("data-shading") {
+                mark = Some(json!({ "type": "shading", "attrs": { "color": c } }));
+            } else if has_class(&c, "pmd-highlight") {
+                mark = Some(json!({ "type": "highlight", "attrs": { "color": v.attr("data-highlight").unwrap_or("yellow") } }));
+            } else if let Some(col) = v.attr("data-color").filter(|x| x.len() == 6 && x.chars().all(|c| c.is_ascii_hexdigit())) {
+                mark = Some(json!({ "type": "font_color", "attrs": { "color": col } }));
+            } else if let Some(f) = v.attr("data-font-family") {
+                mark = Some(json!({ "type": "font_family", "attrs": { "name": f } }));
+            }
+        }
+        _ => {}
+    }
+    match mark {
+        Some(m) => {
+            let mut ms = marks.to_vec();
+            if !ms.iter().any(|x| x["type"] == m["type"]) {
+                ms.push(m);
+            }
+            cm_inline(c, &ms, out);
+        }
+        None => cm_inline(c, marks, out),
+    }
 }
 
 #[cfg(test)]

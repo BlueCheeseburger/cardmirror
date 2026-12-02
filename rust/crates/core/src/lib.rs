@@ -4,6 +4,7 @@
 pub mod autocorrect;
 pub mod cites;
 pub mod cleanup;
+pub mod clipboard_html;
 pub mod custom_styles;
 pub mod named;
 pub mod colors;
