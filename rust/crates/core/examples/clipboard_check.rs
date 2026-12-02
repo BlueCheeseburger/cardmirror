@@ -104,7 +104,7 @@ fn main() {
     let mut out = Vec::new();
     for (k, (a, b, open)) in cases.iter().enumerate() {
         let app = if k % 3 == 2 { alt.clone() } else { Appearance::default() };
-        let html = if *open { selection_html(&doc, *a, *b, &app) } else { clipboard_html(&doc.slice(*a, *b), &app) };
+        let html = if *open { selection_html(&doc, *a, *b, &app) } else { clipboard_html(&doc.slice(*a, *b), &doc.threads, &app) };
         out.push(json!({
             "from": [a.para, a.offset], "to": [b.para, b.offset], "open": open, "alt": k % 3 == 2, "html": html,
         }));
