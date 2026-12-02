@@ -1394,7 +1394,47 @@ parity. `rust/README.md` lists what works and what doesn't.
   `NSMicrophoneUsageDescription`; an app opening the mic without one is
   ended by macOS).
 
-**Verified:** 141 core tests and 61 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Several windows (first part).** The desktop's windows are separate
+  `BrowserWindow`s under one main process (`host:spawn-window`,
+  `host:move-doc-to-window`, `host:list-windows`); this does the same inside
+  one process, as extra egui viewports (`show_viewport_immediate`), rather than
+  one process per window, so moving a document is a plain move in memory and
+  two processes never race over `app.ron`.
+  `app/src/app/windows.rs`: the window being drawn keeps its state in `App`'s
+  own fields (`tabs`, `active`, the workspace slots, find bar, link dialog,
+  close request) so the ~6,600 lines that read them stay as they were; the
+  others wait as `Win`s in `App::others` and are swapped in around their own
+  viewport (`swap_win`). The frame was split: `global_tick` runs once per
+  frame (timer expiry and beeps, finished background saves, the recovery
+  tick), `window_pass` draws one window, and the app's dialogs (Settings,
+  Search Everything, Quick Cards, the timer pop-out, voice, plugins …) are
+  drawn only in the window that was focused last (`dialog_win`). The speech
+  doc is now tracked by tab uid, not index, so it can live in another window
+  and **Send to speech** and its Undo find it. Menu: **Open in a new window**
+  / **Send to …** on a tab's context menu and a workspace chip's. A move is
+  queued and applied after the window's frame is drawn (the first version
+  moved mid-frame and panicked in the status bar when the last tab left).
+  Closing: each window asks about its own unsaved changes; closing one of
+  several only closes it (the confirm's Save / Don't save used to send a raw
+  `Close` to the root viewport, which would have quit the app and every other
+  window); closing the main one promotes the next window into the root.
+  Rejected: a process per window (IPC for every move, a second voice model and
+  speller, settings races). Not ported (still listed in the README): New
+  Window as a second *live view* of one document (needs an editor shared by
+  two windows), Switch Window, Name Window, Arrange Windows, Move / Snap
+  Window. **Verified:** in the GUI under Xvfb with real
+  `WM_DELETE_WINDOW` events: open in a new window, send to a window (the
+  emptied window closes and the other becomes the root), closing a clean
+  second window, closing a dirty one (the Save prompt appears in that window
+  only; Don't save closes just it), closing the main window with a second one
+  open; unit tests for the window label and a new window's defaults. **Not
+  verified:** more than two windows, collaborative tabs moved between windows
+  (the session worker is keyed by tab, so it should follow, untested),
+  Auto-Scroll or Compare's window takeover with several windows, macOS and
+  Windows window behavior (CI builds it, nothing ran it), a speech doc moved
+  while the timer is running.
+
+**Verified:** 141 core tests and 63 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

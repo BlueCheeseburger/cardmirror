@@ -47,11 +47,15 @@ rust/crates/app    egui/eframe desktop app
                    settings window, quick cards, cutter, zones, collab UI
   editor.rs        editor widget (layout cache per para, viewport painting,
                    keys, undo snapshots, Reading view, all edit commands)
+  app/windows.rs   several windows in one process: `Win` (a window's tabs,
+                   slots, find bar, close request), `App::others`, `swap_win`,
+                   the per-frame split (`global_tick`, `window_pass`,
+                   `other_windows`), Open in a new window / Send to …
   display.rs       display config + LayoutJob; collab.rs relay/crypto/worker;
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 105 core-lib + 61 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 105 core-lib + 63 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -283,6 +287,20 @@ rejoining are done (`sessions.rs`, `collab::resume`, the Join dialog);
 tests set `CARDMIRROR_SESSIONS_DIR` so they don't touch the real store.
 The self-host relay freeze is fixed on `main` (57bf7c5); this branch's
 `relay/server.py` still has the old handler until `main` is merged in.
+
+**Multi-window: started (2026-12-02).** One process, extra egui viewports
+(see `app/src/app/windows.rs` and the DETAILED changelog entry). Done: the
+per-window state split, the speech doc by uid, Open in a new window / Send to
+a window, per-window close. Next, in order: Switch Window (`switchWindow`,
+Mod-Tab on the desktop, which clashes with this edition's `cycleDocNext`
+Ctrl-Tab: ask the user), Name Window, Arrange Windows (`host:arrange-windows`),
+Move / Snap Window (`window-placement-commands.ts`, `host:place-window`),
+Minimize Window, then the live second view of one document (`newWindow`).
+Dialogs draw in `dialog_win` (the last focused window); anything new that is
+app-wide must go inside the `if dialogs` parts of `frame_inner` or it draws in
+every window. GUI test of windows: a second OS window appears under Xvfb;
+`xdotool windowmove` it aside, and close one with a `WM_DELETE_WINDOW`
+client message (python-xlib; there is no window manager).
 
 ## After group 1 (agreed order)
 

@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::display::Display;
 use crate::editor::{Editor, RichClipboard};
 use crate::fonts;
+use windows::window_menu_items;
 
 mod sharing;
+mod windows;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -236,9 +238,26 @@ fn swatch(hex: &str) -> Color32 {
 }
 
 pub struct App {
+    /// The window being drawn (see `windows.rs`): its id and name. Its
+    /// documents, layout and find bar are the fields below; the other
+    /// windows wait in `others`.
+    win_id: u64,
+    win_name: Option<String>,
+    others: Vec<windows::Win>,
+    /// The window that shows the app's dialogs (Settings, Search Everything,
+    /// …) and takes voice / plugin actions: the last one focused.
+    dialog_win: u64,
+    /// The window drawn in the main (root) OS window.
+    main_win: u64,
+    /// Set during a window's draw when it should close (handled after it).
+    close_win: bool,
+    /// A document to send to another window once this window's frame is
+    /// drawn: (tab uid, target window or None for a new one).
+    pending_move: Option<(u64, Option<u64>)>,
     tabs: Vec<Tab>,
     active: usize,
-    speech: Option<usize>,
+    /// The speech doc, by tab uid (it may be in another window).
+    speech: Option<u64>,
     settings: Settings,
     clipboard: RichClipboard,
     /// Flashcards (the desktop's shared learn-store.json).
@@ -354,6 +373,8 @@ pub struct App {
     styles_json: Option<(String, Option<String>)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
+    /// Recovery copies are due this frame (every window's tabs).
+    recovery_due: bool,
 }
 
 enum OutlineAct {
@@ -485,6 +506,13 @@ impl App {
 
         let (cut_tx, cut_rx) = std::sync::mpsc::channel();
         let mut app = App {
+            win_id: 0,
+            win_name: None,
+            others: Vec::new(),
+            dialog_win: 0,
+            main_win: 0,
+            close_win: false,
+            pending_move: None,
             tabs: Vec::new(),
             active: 0,
             speech: None,
@@ -569,6 +597,7 @@ impl App {
             styles_json: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
+            recovery_due: false,
         };
         for f in files {
             app.open_path(&f);
@@ -928,12 +957,10 @@ impl App {
 
     fn close_tab(&mut self, i: usize) {
         crate::persist::clear_recovery(self.tabs[i].uid);
-        self.tabs.remove(i);
-        self.speech = match self.speech {
-            Some(s) if s == i => None,
-            Some(s) if s > i => Some(s - 1),
-            s => s,
-        };
+        let uid = self.tabs.remove(i).uid;
+        if self.speech == Some(uid) {
+            self.speech = None;
+        }
         if self.tabs.is_empty() {
             self.new_tab();
         }
@@ -1233,10 +1260,17 @@ impl App {
     fn background_saves(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         self.watch_disk(now);
+        self.schedule_saves(now, self.recovery_due, ctx);
+    }
+
+    /// Finished background saves, for tabs in any window.
+    fn job_results(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
         let scope = self.settings.file_search.clone();
         self.file_index.ensure(&scope, now, false, ctx);
         while let Ok(r) = self.jobs.rx.try_recv() {
-            let Some(tab) = self.tabs.iter_mut().find(|t| t.uid == r.tab_uid) else { continue };
+            let mut failed = None;
+            let Some(tab) = self.tab_by_uid_mut(r.tab_uid) else { continue };
             if let Some((p, base, copy)) = r.saved {
                 tab.disk_base = base;
                 if copy {
@@ -1259,16 +1293,18 @@ impl App {
                 (crate::persist::JobKind::Autosave, Err(e)) => {
                     tab.saving = false;
                     tab.autosave = false;
-                    let msg = format!("Autosave failed for {}, so it's off for this document: {e}", tab.title);
-                    self.status = Some((msg, f64::MAX));
+                    failed = Some(format!("Autosave failed for {}, so it's off for this document: {e}", tab.title));
                 }
                 (crate::persist::JobKind::Recovery, _) => {}
             }
+            if let Some(msg) = failed {
+                self.status = Some((msg, f64::MAX));
+            }
         }
-        let recovery_due = now - self.last_recovery_tick > 20.0;
-        if recovery_due {
-            self.last_recovery_tick = now;
-        }
+    }
+
+    /// Autosaves and recovery copies due for the drawn window's tabs.
+    fn schedule_saves(&mut self, now: f64, recovery_due: bool, ctx: &egui::Context) {
         for tab in &mut self.tabs {
             if tab.editor.changes != tab.seen_changes {
                 tab.seen_changes = tab.editor.changes;
@@ -1910,6 +1946,9 @@ impl App {
         let mut move_to: Option<(u64, usize)> = None;
         let mut close: Option<u64> = None;
         let mut open_in: Option<usize> = None;
+        let mut move_win: Option<(u64, Option<u64>)> = None;
+        let targets = self.window_targets();
+        let many = self.tabs.len() > 1;
         for (k, &slot) in slots.iter().enumerate() {
             let rect = egui::Rect::from_min_size(egui::pos2(left + k as f32 * (pane_w + gap), top), egui::vec2(pane_w, h));
             let focused = slot == self.focused_slot;
@@ -1934,6 +1973,8 @@ impl App {
                                 ui.close();
                             }
                         }
+                        let u = *uid;
+                        window_menu_items(ui, many, &targets, |to| move_win = Some((u, to)));
                         if ui.button("Close").clicked() {
                             close = Some(*uid);
                             ui.close();
@@ -1990,6 +2031,9 @@ impl App {
             if let Some(i) = self.tab_index(uid) {
                 self.request_close_tab(i);
             }
+        }
+        if let Some(m) = move_win {
+            self.pending_move = Some(m);
         }
         if let Some(slot) = open_in {
             self.focused_slot = slot;
@@ -2576,7 +2620,7 @@ impl App {
             self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
             return;
         };
-        if s == self.active {
+        if s == self.tabs[self.active].uid {
             self.say("This tab is the speech document.", ctx);
             return;
         }
@@ -2588,8 +2632,13 @@ impl App {
         // `describeSentSlice`: the first text, cut at 48 chars.
         let first = unit.iter().map(|p| p.text().split_whitespace().collect::<Vec<_>>().join(" ")).find(|t| !t.is_empty()).unwrap_or_default();
         let first = if first.chars().count() > 48 { format!("{}…", first.chars().take(47).collect::<String>().trim_end()) } else { first };
-        self.tabs[s].editor.send_paras(&unit, at_end);
-        self.sent_undo = Some((self.tabs[s].uid, self.tabs[s].editor.changes));
+        let Some(t) = self.tab_by_uid_mut(s) else {
+            self.speech = None;
+            self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
+            return;
+        };
+        t.editor.send_paras(&unit, at_end);
+        self.sent_undo = Some((s, t.editor.changes));
         self.say(format!("Sent to speech doc: {first} · {}", if at_end { "at end" } else { "at cursor" }), ctx);
     }
 
@@ -2611,7 +2660,7 @@ impl App {
     /// The notice's Undo: take the send back if the speech doc hasn't changed since.
     fn undo_send(&mut self, ctx: &egui::Context) {
         let Some((uid, changes)) = self.sent_undo.take() else { return };
-        let Some(t) = self.tabs.iter_mut().find(|t| t.uid == uid) else { return };
+        let Some(t) = self.tab_by_uid_mut(uid) else { return };
         if t.editor.changes == changes {
             t.editor.undo();
             self.say("Send undone.", ctx);
@@ -4082,8 +4131,10 @@ impl App {
         ui.horizontal(|ui| {
             let mut close = None;
             let mut make_speech = None;
+            let mut move_win: Option<(usize, Option<u64>)> = None;
+            let targets = self.window_targets();
             for i in 0..self.tabs.len() {
-                let speech = self.speech == Some(i);
+                let speech = self.speech == Some(self.tabs[i].uid);
                 let mut label = self.tabs[i].label();
                 if speech {
                     label = format!("Speech · {label}");
@@ -4101,6 +4152,7 @@ impl App {
                         make_speech = Some(i);
                         ui.close();
                     }
+                    window_menu_items(ui, self.tabs.len() > 1, &targets, |to| move_win = Some((i, to)));
                     if ui.button("Close").clicked() {
                         close = Some(i);
                         ui.close();
@@ -4114,8 +4166,12 @@ impl App {
             if ui.button("+").on_hover_text("New document").clicked() {
                 self.new_tab();
             }
+            if let Some((i, to)) = move_win {
+                self.pending_move = Some((self.tabs[i].uid, to));
+            }
             if let Some(i) = make_speech {
-                self.speech = if self.speech == Some(i) { None } else { Some(i) };
+                let uid = self.tabs[i].uid;
+                self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
             }
             if let Some(i) = close {
                 self.request_close_tab(i);
@@ -4870,7 +4926,7 @@ impl App {
                             let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
                             if all {
                                 self.allow_close = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                self.close_this_window(ctx);
                             }
                             all
                         }
@@ -4885,7 +4941,7 @@ impl App {
                         CloseRequest::Tab(i) => self.close_tab(i),
                         CloseRequest::Window => {
                             self.allow_close = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.close_this_window(ctx);
                         }
                         CloseRequest::Session(_) => {}
                     }
@@ -4902,11 +4958,21 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
-        if std::mem::take(&mut self.refocus_editor) {
-            let id = self.tabs[self.active].editor.id;
-            ctx.memory_mut(|m| m.request_focus(id));
+        if self.dialog_win != self.win_id && !self.others.iter().any(|w| w.id == self.dialog_win) {
+            self.dialog_win = self.win_id;
         }
-        self.frame_inner(ctx);
+        let dialogs = self.dialog_win;
+        self.main_win = self.win_id;
+        self.global_tick(ctx);
+        self.window_pass(ctx, dialogs);
+        if std::mem::take(&mut self.close_win) && !self.others.is_empty() {
+            // The main window closes but others stay: it shows the next one.
+            let mut w = self.others.remove(0);
+            self.swap_win(&mut w);
+            self.discard_window(w);
+            self.main_win = self.win_id;
+        }
+        self.other_windows(ctx, dialogs);
         if std::env::var_os("CARDMIRROR_FRAME_TIMES").is_some() {
             eprintln!("frame {:?}", frame_start.elapsed());
         }
@@ -4918,14 +4984,14 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
-        for t in &self.tabs {
+        for t in self.all_tabs() {
             crate::persist::clear_recovery(t.uid);
         }
     }
 }
 
 impl App {
-    fn frame_inner(&mut self, ctx: &egui::Context) {
+    fn frame_inner(&mut self, ctx: &egui::Context, dialogs: bool) {
         // Files dropped onto the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in dropped {
@@ -4937,13 +5003,19 @@ impl App {
             }
         }
         // Co-edited tabs don't hold up quitting: their sessions stay saved.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_close = Some(CloseRequest::Window);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.confirm_close = Some(CloseRequest::Window);
+            } else if !self.others.is_empty() {
+                // Other windows stay open: only this one goes.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_win = true;
+            }
         }
 
         // Compare documents owns the window while it shows a comparison.
-        if self.compare.takeover() {
+        if dialogs && self.compare.takeover() {
             self.background_saves(ctx);
             let font = self.settings.export_font.clone();
             self.compare.show_takeover(ctx, &font, APP_VERSION);
@@ -4951,7 +5023,9 @@ impl App {
             self.close_dialog(ctx);
             return;
         }
-        self.learn.take_keys(ctx);
+        if dialogs {
+            self.learn.take_keys(ctx);
+        }
         self.shortcuts(ctx);
         if self.settings.workspace {
             self.sync_slots();
@@ -4968,9 +5042,8 @@ impl App {
         // Read times and the timer: the marker label, each document's default
         // speed, and the pace bar on the speech doc (else the active one).
         let now = crate::reading::now_ms();
-        self.settings.reading.timer.check_expired(now);
         let marker = self.settings.reading.timer.marker_elapsed(now);
-        let target = self.speech.unwrap_or(self.active);
+        let target = self.speech_idx().unwrap_or(self.active);
         for (k, t) in self.tabs.iter_mut().enumerate() {
             if !t.editor.lay_initialized {
                 t.editor.lay = self.settings.reading.default_lay && self.settings.reading.has_lay();
@@ -4978,19 +5051,6 @@ impl App {
             }
             t.editor.marker_label = marker.clone();
             t.editor.pace = if k == target { self.settings.reading.pace_for(&t.editor, now) } else { None };
-        }
-        if self.settings.reading.timer.running {
-            let rs = &self.settings.reading;
-            // Beeps don't wait for the timer panel to be drawn.
-            if let Some(kind) = self.beeper.tick(&rs.timer, now, &rs.flash_secs) {
-                if rs.sound {
-                    crate::beep::play(kind, rs.sound_volume);
-                }
-            }
-            let every = if rs.sound { 100 } else { 250 };
-            ctx.request_repaint_after(std::time::Duration::from_millis(every));
-        } else {
-            self.beeper = Default::default();
         }
         // Auto-Scroll stops when the clock is paused (with the link on) or
         // when another pane or tab takes focus.
@@ -5044,7 +5104,9 @@ impl App {
             self.say(m, ctx);
         }
         self.collab_sync(ctx);
-        self.recovery_dialog(ctx);
+        if dialogs {
+            self.recovery_dialog(ctx);
+        }
         let title = format!("{} — CardMirror", self.tabs[self.active].label());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
@@ -5052,7 +5114,7 @@ impl App {
             ui.add_space(2.0);
             self.ribbon(ui, ctx);
             if self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out {
-                let target = self.speech.unwrap_or(self.active);
+                let target = self.speech_idx().unwrap_or(self.active);
                 let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(target).map(|t| &t.editor), crate::reading::now_ms());
                 crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
             }
@@ -5071,15 +5133,17 @@ impl App {
                 });
             });
         }
-        self.flow_answers(ctx);
-        self.voice_tick(ctx);
-        self.sync_plugins();
-        self.plugin_timer_tick(ctx);
-        for act in self.learn.ui(ctx) {
-            match act {
-                crate::learn::LearnAction::Say(m) => self.say(m, ctx),
-                crate::learn::LearnAction::ShowInContext { path, anchor } => self.show_in_context(&path, &anchor, ctx),
-                crate::learn::LearnAction::Stamp { path, doc_id } => self.stamp_doc_id(&path, &doc_id),
+        if dialogs {
+            self.flow_answers(ctx);
+            self.voice_tick(ctx);
+            self.sync_plugins();
+            self.plugin_timer_tick(ctx);
+            for act in self.learn.ui(ctx) {
+                match act {
+                    crate::learn::LearnAction::Say(m) => self.say(m, ctx),
+                    crate::learn::LearnAction::ShowInContext { path, anchor } => self.show_in_context(&path, &anchor, ctx),
+                    crate::learn::LearnAction::Stamp { path, doc_id } => self.stamp_doc_id(&path, &doc_id),
+                }
             }
         }
         // This document's flashcards, highlighted (re-resolved when either changes).
@@ -5092,10 +5156,12 @@ impl App {
             }
         }
         let display = self.settings.display.clone();
-        if let Some(c) = self.dropzone.preview_ui(ctx, &display) {
-            crate::clip::publish(ctx, &c, &display);
-            self.clipboard = c;
-            self.say("Copied.", ctx);
+        if dialogs {
+            if let Some(c) = self.dropzone.preview_ui(ctx, &display) {
+                crate::clip::publish(ctx, &c, &display);
+                self.clipboard = c;
+                self.say("Copied.", ctx);
+            }
         }
         if self.find_open {
             egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
@@ -5104,9 +5170,11 @@ impl App {
             egui::TopBottomPanel::top("repair").show(ctx, |ui| self.repair_bar(ui, ctx));
         }
         self.link_dialog_ui(ctx);
-        self.timer_popout(ctx);
+        if dialogs {
+            self.timer_popout(ctx);
+        }
         crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
-        if self.word_count_open {
+        if dialogs && self.word_count_open {
             let mut open = true;
             crate::reading::word_count_window(ctx, &mut open, &self.tabs[self.active].editor, &self.settings.reading);
             self.word_count_open = open;
@@ -5129,6 +5197,14 @@ impl App {
                 tab.editor.ui(ui, &display, &mut self.clipboard);
             });
         }
+        if dialogs {
+            self.dialog_windows(ctx);
+        }
+        self.close_dialog(ctx);
+    }
+
+    /// The app's own dialogs, drawn in the window that has them.
+    fn dialog_windows(&mut self, ctx: &egui::Context) {
         if self.show_settings {
             self.settings_window(ctx);
         } else {
@@ -5171,7 +5247,6 @@ impl App {
                 self.active = self.tabs.len() - 1;
             }
         }
-        self.close_dialog(ctx);
     }
 
     fn open_palette(&mut self, ctx: &egui::Context) {

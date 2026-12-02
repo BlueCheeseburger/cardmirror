@@ -149,6 +149,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   outline shows one section per pane; dragging a heading onto another pane's
   outline copies that section there.
 
+- Several windows: right-click a tab (or a pane's title chip) for **Open in a
+  new window**, which moves that document into its own window, or **Send to
+  …** another open window (named by its documents). Each window has its own
+  tabs, panes, find bar and Save prompt; settings, the timer, the speech doc,
+  voice, plugins and the other dialogs are shared and show up in the window
+  you used last. Marking a tab as the speech doc works across windows, so
+  **Send to speech** reaches it wherever it is. Closing a window asks about
+  its own unsaved changes and leaves the others running (closing the main one
+  hands over to the next); a window whose last document is sent away closes.
+
 - Co-editing (**Collaborate** menu): **Start a session…** shares the
   current document and shows an invite link and code; **Join a session…**
   takes a code or link and opens the shared document in a new tab; edits
@@ -598,7 +608,9 @@ To build locally: `cargo install cargo-packager --locked`, then
 **Group 5, still to come:** flashcards' custom decks and the home-screen
 review breakdown, installing plugins from GitHub (install
 them in the desktop app; they show up here), several
-windows / move to window, the auto-updater and code signing. The other AI
+the rest of multi-window (a second live view of the same document, Switch
+Window, Name Window, Arrange Windows and Move / Snap Window), the
+auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
 
