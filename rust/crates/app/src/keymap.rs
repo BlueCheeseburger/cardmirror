@@ -229,7 +229,14 @@ pub fn keys_for(id: &str, overrides: &HashMap<String, Vec<String>>) -> Vec<Strin
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Command(&'static str),
+    /// A custom style ("custom-style.<id>" command).
+    Style(String),
     Macro(usize),
+}
+
+/// Custom-style command ids with keys (they have no defaults).
+fn style_ids(overrides: &HashMap<String, Vec<String>>) -> Vec<String> {
+    overrides.keys().filter(|k| k.starts_with(cardmirror_core::custom_styles::COMMAND_PREFIX)).cloned().collect()
 }
 
 /// Key → action. A macro beats a command on the same key; between
@@ -241,6 +248,13 @@ pub fn bindings(overrides: &HashMap<String, Vec<String>>, macros: &[Macro]) -> H
         for k in keys_for(c.0, overrides) {
             if let Some(combo) = parse(&k) {
                 out.insert(combo, Action::Command(c.0));
+            }
+        }
+    }
+    for id in style_ids(overrides) {
+        for k in keys_for(&id, overrides) {
+            if let Some(combo) = parse(&k) {
+                out.insert(combo, Action::Style(id.clone()));
             }
         }
     }
@@ -286,9 +300,20 @@ pub fn bindable(c: &Combo) -> bool {
 /// Bind `spec_str` to `id`, taking it from any other command that has it
 /// (whose defaults become an override without that key). Returns the
 /// commands it was taken from.
-pub fn assign(overrides: &mut HashMap<String, Vec<String>>, macros: &mut [Macro], id: &str, spec_str: &str) -> Vec<&'static str> {
+pub fn assign(overrides: &mut HashMap<String, Vec<String>>, macros: &mut [Macro], id: &str, spec_str: &str) -> Vec<String> {
     let Some(want) = parse(spec_str) else { return Vec::new() };
     let mut taken = Vec::new();
+    for sid in style_ids(overrides) {
+        if sid == id {
+            continue;
+        }
+        let keys = keys_for(&sid, overrides);
+        if keys.iter().any(|k| parse(k) == Some(want)) {
+            let rest: Vec<String> = keys.into_iter().filter(|k| parse(k) != Some(want)).collect();
+            overrides.insert(sid.clone(), if rest.is_empty() { vec![String::new()] } else { rest });
+            taken.push(sid);
+        }
+    }
     for c in commands() {
         if c.0 == id {
             continue;
@@ -297,7 +322,7 @@ pub fn assign(overrides: &mut HashMap<String, Vec<String>>, macros: &mut [Macro]
         if keys.iter().any(|k| parse(k) == Some(want)) {
             let rest: Vec<String> = keys.into_iter().filter(|k| parse(k) != Some(want)).collect();
             overrides.insert(c.0.to_string(), if rest.is_empty() { vec![String::new()] } else { rest });
-            taken.push(c.0);
+            taken.push(c.0.to_string());
         }
     }
     for m in macros.iter_mut() {
@@ -413,7 +438,7 @@ mod tests {
         let mut macros = vec![Macro { id: "m".into(), key: "Mod-Shift-q".into(), text: "hi".into(), content_json: None }];
         // Give F4 (Pocket) to Hat: Pocket loses it, Hat keeps F5 too.
         let taken = assign(&mut o, &mut macros, "setHat", "F4");
-        assert_eq!(taken, ["setPocket"]);
+        assert_eq!(taken, vec!["setPocket".to_string()]);
         assert_eq!(keys_for("setPocket", &o), Vec::<String>::new());
         assert_eq!(keys_for("setHat", &o), ["F5", "F4"]);
         let map = bindings(&o, &macros);

@@ -51,6 +51,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("applyShading", "Background Color", "Character styles", &["Mod-Shift-F11"]),
     ("toggleBold", "Bold", "Inline formatting", &["Mod-b"]),
     ("toggleItalic", "Italic", "Inline formatting", &["Mod-i"]),
+    ("toggleStrikethrough", "Strikethrough", "Inline formatting", &["Mod-Shift-x"]),
     ("toggleSuperscript", "Superscript", "Inline formatting", &["Mod-Shift-="]),
     ("toggleSubscript", "Subscript", "Inline formatting", &[]),
     ("toggleLink", "Add / Remove Hyperlink", "Inline formatting", &["Mod-k"]),

@@ -151,6 +151,8 @@ pub struct Settings {
     pub key_overrides: std::collections::HashMap<String, Vec<String>>,
     /// Settings → Keyboard → Keyboard macros.
     pub keyboard_macros: Vec<crate::keymap::Macro>,
+    /// Settings → Editing → Custom styles.
+    pub custom_styles: Vec<cardmirror_core::custom_styles::CustomStyle>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -293,6 +295,8 @@ pub struct App {
     /// The formatted-macro editor: (macro id, its editor).
     macro_editor: Option<(String, Editor)>,
     kbmap: crate::kbmap::KeyboardMap,
+    /// Settings → Editing → Custom styles: "Edit as JSON" (text, error).
+    styles_json: Option<(String, Option<String>)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -492,6 +496,7 @@ impl App {
             key_note: None,
             macro_editor: None,
             kbmap: Default::default(),
+            styles_json: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -2564,11 +2569,22 @@ impl App {
         }
         let editor_keys = focused.is_none() || self.tabs.iter().any(|t| Some(t.editor.id) == focused);
         let map: std::collections::HashMap<_, _> = map.into_iter().filter(|(_, a)| editor_keys || matches!(a, crate::keymap::Action::Command(id) if !editor_scoped(id))).collect();
+        let _ = &self.settings.custom_styles;
         while let Some(a) = crate::keymap::take(ctx, &map) {
             match a {
                 crate::keymap::Action::Command(id) => self.exec(id, ctx),
+                crate::keymap::Action::Style(id) => self.run_style(&id, ctx),
                 crate::keymap::Action::Macro(i) => self.run_macro(i),
             }
+        }
+    }
+
+    /// Run a custom style by its command id (`custom-style.<id>`) or id.
+    fn run_style(&mut self, id: &str, ctx: &egui::Context) {
+        let id = id.strip_prefix(cardmirror_core::custom_styles::COMMAND_PREFIX).unwrap_or(id);
+        let Some(st) = self.settings.custom_styles.iter().find(|s| s.id == id).cloned() else { return };
+        if !self.tabs[self.active].editor.apply_custom_style(&st) {
+            self.say(format!("“{}” doesn't set any formatting yet (Settings, Custom styles).", st.name), ctx);
         }
     }
 
@@ -4040,6 +4056,9 @@ impl App {
             self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
+            ui.label(RichText::new("Custom styles").strong());
+            self.custom_styles_settings(ui);
+            ui.separator();
             head(ui, "Typing aids");
             let ac = &mut self.settings.autocorrect;
             ui.horizontal(|ui| {
@@ -4637,6 +4656,7 @@ impl App {
             alphabetical: self.settings.file_search_alphabetical,
             doc_dir,
             key_overrides: &self.settings.key_overrides,
+            custom_styles: &self.settings.custom_styles,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
@@ -4650,6 +4670,7 @@ impl App {
                 e.insert_paras(&paras);
             }
             Action::Run(c) => self.run_cmd(c, ctx),
+            Action::RunStyle(id) => self.run_style(&id, ctx),
             Action::OpenSettings(section) => {
                 self.show_settings = true;
                 self.settings_jump = Some(section);
@@ -4844,6 +4865,8 @@ fn editor_scoped(id: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 enum KeyTarget {
     Command(&'static str),
+    /// A custom style's command id.
+    Style(String),
     Macro(usize),
 }
 
@@ -4874,7 +4897,13 @@ impl App {
             KeyTarget::Command(id) => {
                 let taken = crate::keymap::assign(&mut self.settings.key_overrides, &mut self.settings.keyboard_macros, id, &spec);
                 for t in taken {
-                    notes.push(format!("Took {shown} from {}.", crate::keymap::label(t)));
+                    notes.push(format!("Took {shown} from {}.", self.command_label(&t)));
+                }
+            }
+            KeyTarget::Style(id) => {
+                let taken = crate::keymap::assign(&mut self.settings.key_overrides, &mut self.settings.keyboard_macros, &id, &spec);
+                for t in taken {
+                    notes.push(format!("Took {shown} from {}.", self.command_label(&t)));
                 }
             }
             KeyTarget::Macro(i) => {
@@ -4903,10 +4932,18 @@ impl App {
         self.key_note = (!notes.is_empty()).then(|| notes.join(" "));
     }
 
+    /// A command's name, custom styles included.
+    fn command_label(&self, id: &str) -> String {
+        match id.strip_prefix(cardmirror_core::custom_styles::COMMAND_PREFIX) {
+            Some(sid) => format!("Style: {}", self.settings.custom_styles.iter().find(|s| s.id == sid).map(|s| s.name.as_str()).unwrap_or(sid)),
+            None => crate::keymap::label(id).to_string(),
+        }
+    }
+
     /// Settings → Keyboard: every command with its keys, and the macros.
     fn keyboard_settings(&mut self, ui: &mut egui::Ui) {
         // The keyboard map first, as the desktop's screen opens on it.
-        self.kbmap.ui(ui, &mut self.settings.key_overrides, &mut self.settings.keyboard_macros);
+        self.kbmap.ui(ui, &mut self.settings.key_overrides, &mut self.settings.keyboard_macros, &self.settings.custom_styles);
         ui.separator();
         ui.label("Click + to add a key, × to remove one, ↺ to restore a command's defaults. A macro's key beats a command on the same key.");
         ui.horizontal(|ui| {
@@ -4965,6 +5002,34 @@ impl App {
                 self.settings.key_overrides.remove(id);
             } else if let Some(k) = key {
                 crate::keymap::unbind(&mut self.settings.key_overrides, id, &k);
+            }
+        }
+        // Custom styles: a "Style: …" command each, no default keys.
+        let styles: Vec<(String, String)> = self.settings.custom_styles.iter().map(|st| (st.command_id(), format!("Style: {}", st.name))).filter(|(_, l)| q.is_empty() || l.to_lowercase().contains(&q)).collect();
+        if !styles.is_empty() {
+            ui.label(RichText::new("Custom styles").strong());
+            let mut remove: Option<(String, String)> = None;
+            for (cid, l) in &styles {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(280.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_width(280.0);
+                        ui.add(egui::Label::new(l).truncate());
+                    });
+                    for k in crate::keymap::keys_for(cid, &self.settings.key_overrides) {
+                        if ui.small_button(format!("{} ×", crate::keymap::display(&k))).on_hover_text("Remove this key").clicked() {
+                            remove = Some((cid.clone(), k.clone()));
+                        }
+                    }
+                    if self.key_capture == Some(KeyTarget::Style(cid.clone())) {
+                        ui.label(RichText::new("Press a key… (Esc cancels)").italics());
+                    } else if ui.small_button("+").on_hover_text("Add a key").clicked() {
+                        self.key_capture = Some(KeyTarget::Style(cid.clone()));
+                        self.key_note = None;
+                    }
+                });
+            }
+            if let Some((cid, k)) = remove {
+                crate::keymap::unbind(&mut self.settings.key_overrides, &cid, &k);
             }
         }
         ui.horizontal(|ui| {
@@ -5042,6 +5107,7 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
                 }
             }
             "toggleItalic" => e.toggle_mark(|m| m.italic, |m, on| m.italic = on),
+            "toggleStrikethrough" => e.toggle_mark(|m| m.strike, |m, on| m.strike = on),
             "toggleSuperscript" => e.toggle_mark(|m| m.superscript, |m, on| {
                 m.superscript = on;
                 if on {
@@ -5198,5 +5264,148 @@ fn ago(ms: u64) -> String {
         60..=3599 => format!("{} min ago", s / 60),
         3600..=86_399 => format!("{} h ago", s / 3600),
         _ => format!("{} days ago", s / 86_400),
+    }
+}
+
+impl App {
+    /// Settings → Editing → Custom styles (`custom-styles-ui.ts`): one
+    /// dropdown per style with its controls and a live sample, Add style,
+    /// and Edit as JSON for the whole list.
+    fn custom_styles_settings(&mut self, ui: &mut egui::Ui) {
+        use cardmirror_core::custom_styles::{self as cs, CustomStyle};
+        ui.label(RichText::new("Your own character styles. Each is a Style: … command (run it from Search Everything, or give it a key under Keyboard below). Running one on text that already has it removes it.").small().weak());
+        if let Some((text, err)) = self.styles_json.as_mut() {
+            ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(10).desired_width(f32::INFINITY));
+            if let Some(e) = err {
+                ui.label(RichText::new(e.as_str()).color(Color32::from_rgb(0xC0, 0x30, 0x30)));
+            }
+            let (mut apply, mut cancel) = (false, false);
+            ui.horizontal(|ui| {
+                apply = ui.button("Apply").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+            if apply {
+                match cs::parse_json(text) {
+                    Ok(list) => {
+                        self.settings.custom_styles = list;
+                        self.styles_json = None;
+                    }
+                    Err(e) => *err = Some(e),
+                }
+            } else if cancel {
+                self.styles_json = None;
+            }
+            return;
+        }
+        let mut remove = None;
+        let n = self.settings.custom_styles.len();
+        for (i, st) in self.settings.custom_styles.iter_mut().enumerate() {
+            let header = egui::CollapsingHeader::new(RichText::new(st.name.clone())).id_salt(("custom-style", st.id.clone()));
+            header.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let mut name = st.name.clone();
+                    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0)).changed() {
+                        st.name = name.chars().take(40).collect();
+                    }
+                    if ui.small_button("🗑").on_hover_text("Delete this style").clicked() {
+                        remove = Some(i);
+                    }
+                });
+                let f = &mut st.format;
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut f.bold, "Bold");
+                    ui.checkbox(&mut f.italic, "Italic");
+                    ui.checkbox(&mut f.strikethrough, "Strikethrough");
+                    if ui.checkbox(&mut f.superscript, "Superscript").changed() && f.superscript {
+                        f.subscript = false;
+                    }
+                    if ui.checkbox(&mut f.subscript, "Subscript").changed() && f.subscript {
+                        f.superscript = false;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Text colour");
+                    let mut has = f.color.is_some();
+                    if ui.checkbox(&mut has, "").changed() {
+                        f.color = has.then(|| "C00000".to_string());
+                    }
+                    if let Some(c) = f.color.as_mut() {
+                        let mut rgb = crate::display::hex(c).unwrap_or(Color32::BLACK);
+                        if ui.color_edit_button_srgba(&mut rgb).changed() {
+                            *c = format!("{:02X}{:02X}{:02X}", rgb.r(), rgb.g(), rgb.b());
+                        }
+                    }
+                    ui.label("Highlight");
+                    egui::ComboBox::from_id_salt(("cs-hl", i)).selected_text(f.highlight.clone().unwrap_or_else(|| "None".into())).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut f.highlight, None, "None");
+                        for h in cs::HIGHLIGHTS {
+                            ui.selectable_value(&mut f.highlight, Some(h.to_string()), *h);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Font");
+                    let mut font = f.font.clone().unwrap_or_default();
+                    if ui.add(egui::TextEdit::singleline(&mut font).hint_text("unchanged").desired_width(140.0)).changed() {
+                        let t: String = font.trim().chars().take(64).collect();
+                        f.font = (!t.is_empty()).then_some(t);
+                    }
+                    ui.label("Size");
+                    let mut has = f.size.is_some();
+                    if ui.checkbox(&mut has, "").changed() {
+                        f.size = has.then_some(11.0);
+                    }
+                    if let Some(sz) = f.size.as_mut() {
+                        ui.add(egui::DragValue::new(sz).range(1.0..=200.0).speed(0.5).suffix(" pt"));
+                        *sz = (*sz * 2.0).round() / 2.0;
+                    }
+                });
+                // The live sample.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Sample:").small().weak());
+                    let mut t = RichText::new("The quick brown fox");
+                    if f.bold {
+                        t = t.strong();
+                    }
+                    if f.italic {
+                        t = t.italics();
+                    }
+                    if f.strikethrough {
+                        t = t.strikethrough();
+                    }
+                    if let Some(c) = f.color.as_deref().and_then(crate::display::hex) {
+                        t = t.color(c);
+                    }
+                    if let Some(h) = f.highlight.as_deref().and_then(cardmirror_core::docx_import::highlight_hex).and_then(crate::display::hex) {
+                        t = t.background_color(h);
+                    }
+                    if let Some(sz) = f.size {
+                        t = t.size((sz as f32).clamp(8.0, 22.0));
+                    }
+                    if f.superscript || f.subscript {
+                        t = t.small_raised();
+                    }
+                    ui.label(t);
+                });
+            });
+        }
+        if let Some(i) = remove {
+            let gone = self.settings.custom_styles.remove(i);
+            self.settings.key_overrides.remove(&gone.command_id());
+        }
+        ui.horizontal(|ui| {
+            if n < cs::MAX_CUSTOM_STYLES && ui.button("Add style").clicked() {
+                let name = format!("Style {}", n + 1);
+                let id = cs::unique_id(&name, &self.settings.custom_styles);
+                self.settings.custom_styles.push(CustomStyle { id, name, format: Default::default() });
+            }
+            if ui.button("Edit as JSON").on_hover_text("The whole list as raw JSON, to paste styles between machines").clicked() {
+                self.styles_json = Some((cs::to_json(&self.settings.custom_styles), None));
+            }
+            if n >= cs::MAX_CUSTOM_STYLES {
+                ui.label(RichText::new(format!("Up to {}.", cs::MAX_CUSTOM_STYLES)).small().weak());
+            }
+        });
     }
 }

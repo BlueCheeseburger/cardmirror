@@ -425,6 +425,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
   what highlights become, Gray-50% text).
 
+- **Custom styles** (**Settings → Editing → Custom styles**): your own
+  named character styles, up to 24. Each opens to its controls (bold,
+  italic, strikethrough, super/subscript, a text colour, a highlight, a
+  font, a size) with a live sample; **Edit as JSON** shows the whole list
+  (`{ "name", "format" }` items, the desktop app's format) to paste between
+  machines. Every style is a **Style: …** command: run it from Search
+  Everything or give it a key in **Settings → Keyboard**. Running it on
+  text that already has all of it removes it again; with just a cursor it
+  changes what you type next. **Strikethrough** has its own command too
+  (Ctrl+Shift+X).
 - **Keyboard map** (top of **Settings → Keyboard**): a picture of the
   keyboard where each key shows what it runs on the current modifier layer;
   the ctrl / alt / shift buttons (⌘ ⌃ ⌥ ⇧ on a Mac) switch the layer, or

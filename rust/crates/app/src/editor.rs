@@ -900,6 +900,17 @@ impl Editor {
         self.doc.apply_marks(a, b, |m| set(m, on));
     }
 
+    /// Run a custom style: add its marks, or remove them where the selection
+    /// already has all of them (`customStyleTransaction`). A caret changes
+    /// what's typed next. False when the style sets nothing.
+    pub fn apply_custom_style(&mut self, st: &cardmirror_core::custom_styles::CustomStyle) -> bool {
+        if st.is_empty() {
+            return false;
+        }
+        self.toggle_mark(|m| st.is_on(m), |m, on| st.set(m, on));
+        true
+    }
+
     /// Apply a named evidence style (F8 cite / F9 underline / F10 emphasis)
     /// to the selection or the word at the cursor.
     pub fn toggle_evidence(&mut self, e: Evidence) {

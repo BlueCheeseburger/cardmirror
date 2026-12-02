@@ -128,8 +128,15 @@ struct Binding {
     combo: Combo,
 }
 
-fn collect(overrides: &HashMap<String, Vec<String>>, macros: &[Macro]) -> Vec<Binding> {
+fn collect(overrides: &HashMap<String, Vec<String>>, macros: &[Macro], styles: &[cardmirror_core::custom_styles::CustomStyle]) -> Vec<Binding> {
     let mut out = Vec::new();
+    for st in styles {
+        for raw in keymap::keys_for(&st.command_id(), overrides) {
+            if let Some(combo) = keymap::parse(&raw) {
+                out.push(Binding { id: st.command_id(), label: format!("Style: {}", st.name), raw, combo });
+            }
+        }
+    }
     for c in keymap::commands() {
         for raw in keymap::keys_for(c.0, overrides) {
             if let Some(combo) = keymap::parse(&raw) {
@@ -211,8 +218,8 @@ impl KeyboardMap {
 
 
     /// Draw it; changes go straight into the overrides and macros.
-    pub fn ui(&mut self, ui: &mut egui::Ui, overrides: &mut HashMap<String, Vec<String>>, macros: &mut Vec<Macro>) {
-        let all = collect(overrides, macros);
+    pub fn ui(&mut self, ui: &mut egui::Ui, overrides: &mut HashMap<String, Vec<String>>, macros: &mut Vec<Macro>, styles: &[cardmirror_core::custom_styles::CustomStyle]) {
+        let all = collect(overrides, macros, styles);
         let layer = self.layer(ui);
         let on = |l: (bool, bool, bool, bool), m: M| match m {
             M::Mod => l.0,

@@ -153,6 +153,8 @@ enum Row {
     FileCard(TaglineRow),
     Dropzone(u64),
     Command(Cmd),
+    /// A custom style's "Style: …" command (its id).
+    Style(String),
     Setting(&'static str, &'static str),
     File(FileEntry),
     Folder(PathBuf),
@@ -166,6 +168,8 @@ pub enum Action {
     /// Insert these paragraphs (at the cursor, or the end of the document).
     Insert { paras: Vec<Para>, at_end: bool },
     Run(Cmd),
+    /// Run a custom style (its id).
+    RunStyle(String),
     OpenSettings(&'static str),
     OpenFile(PathBuf),
 }
@@ -179,6 +183,7 @@ pub struct Sources<'a> {
     pub doc_dir: Option<PathBuf>,
     /// Settings → Keyboard, for the shortcuts shown beside commands.
     pub key_overrides: &'a std::collections::HashMap<String, Vec<String>>,
+    pub custom_styles: &'a [cardmirror_core::custom_styles::CustomStyle],
 }
 
 #[derive(Default)]
@@ -247,7 +252,10 @@ impl Palette {
         };
         let cmds = |query: &str| -> Vec<Row> {
             let items: Vec<usize> = (0..COMMANDS.len()).collect();
-            search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect()
+            let mut rows: Vec<Row> = search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect();
+            let styles: Vec<usize> = (0..src.custom_styles.len()).collect();
+            rows.extend(search::rank(&styles, query, |&i| format!("style: {}", src.custom_styles[i].name.to_lowercase()), |_| "custom style format".to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Style(src.custom_styles[i].id.clone())));
+            rows
         };
         let sets = |query: &str| -> Vec<Row> {
             let items: Vec<usize> = (0..SETTINGS.len()).collect();
@@ -454,6 +462,10 @@ impl Palette {
                     self.open = false;
                     Action::Run(*c)
                 }
+                Row::Style(id) => {
+                    self.open = false;
+                    Action::RunStyle(id.clone())
+                }
                 Row::Setting(_, section) => {
                     self.open = false;
                     Action::OpenSettings(section)
@@ -541,6 +553,12 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
             let (_, label, id, _) = COMMANDS.iter().find(|x| x.0 == *c).unwrap();
             let keys = crate::keymap::keys_for(id, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
             ("CMD  ", label.to_string(), keys)
+        }
+        Row::Style(id) => {
+            let name = src.custom_styles.iter().find(|x| x.id == *id).map(|x| x.name.clone()).unwrap_or_default();
+            let cid = format!("{}{id}", cardmirror_core::custom_styles::COMMAND_PREFIX);
+            let keys = crate::keymap::keys_for(&cid, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
+            ("CMD  ", format!("Style: {name}"), keys)
         }
         Row::Setting(l, s) => ("SET  ", l.to_string(), format!("Settings → {s}")),
         Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),

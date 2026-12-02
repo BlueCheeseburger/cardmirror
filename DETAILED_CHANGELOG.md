@@ -747,6 +747,29 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **Custom styles (group 5).** `core/src/custom_styles.rs` ports
+  `custom-styles-model.ts` (format fields, `sanitizeCustomStyleFormat`,
+  `sanitizeCustomStyles`, `parseCustomStylesJson`, the 24 cap, ids) and
+  `custom-styles.ts`'s toggle (on = every mark of the style on all the
+  selected text; then removal, an attribute mark only when it holds the
+  style's value; a caret changes the typing marks). Checked against the
+  desktop's own `sanitizeCustomStyles` on six inputs (duplicates, bad ids,
+  super + sub, clamped sizes, flat formats, a 40-character name cut): the
+  one difference found, dashes trimmed after the 30-character id cut
+  instead of before, is fixed. App: a `custom_styles` setting; each style
+  is a `custom-style.<id>` command bindable in Settings → Keyboard (its own
+  group there and on the keyboard map) and listed in Search Everything as
+  **Style: …**; deleting a style drops its keys. The editor (Settings →
+  Editing → Custom styles) follows `custom-styles-ui.ts`: a collapsible row
+  per style with name, flags, colour, highlight, font, size and a live
+  sample; Add style; Edit as JSON with Apply / Cancel and the parse errors.
+  Also added: the desktop's **Strikethrough** command (Mod-Shift-X; the
+  model already had the mark). **Checked:** 2 unit tests, the tsx
+  comparison above, and the GUI (the editor, the JSON view, running the
+  style from Search Everything twice: on, then off). **Not ported:** custom
+  ribbon buttons (this edition has no ribbon customizing). The JSON view's
+  keys come out sorted (`format`, `id`, `name`) where the desktop puts the
+  name first.
 - **Saved sessions and rejoining (group 4 leftover).** `app/src/sessions.rs`
   ports `collab-persist.ts` / `collab-store.ts` / `rejoin-picker.ts` without a
   home screen: the worker writes a record (room, key, codes, role, the pass
@@ -949,7 +972,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 116 core tests and 46 app tests (also saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 118 core tests and 46 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
