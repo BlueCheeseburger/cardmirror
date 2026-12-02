@@ -156,6 +156,8 @@ pub struct Settings {
     /// F9 on underlined text leaves direct formatting alone (the desktop's
     /// `clearFormattingOnNamedStyleToggleOff`, inverted so it defaults on).
     pub f9_keeps_formatting: bool,
+    /// "Highlight underlined text only" (Settings → Editing).
+    pub highlight_underlined_only: bool,
     /// Settings → Editing → Acronym marking.
     pub acronym_patterns: Vec<cardmirror_core::named::AcronymPattern>,
 }
@@ -300,6 +302,8 @@ pub struct App {
     /// The formatted-macro editor: (macro id, its editor).
     macro_editor: Option<(String, Editor)>,
     kbmap: crate::kbmap::KeyboardMap,
+    /// The armed paintbrush: Some(false) highlight, Some(true) background.
+    paintbrush: Option<bool>,
     /// Settings → Editing → Custom styles: "Edit as JSON" (text, error).
     styles_json: Option<(String, Option<String>)>,
     recoverable: Vec<crate::persist::Recovered>,
@@ -504,6 +508,7 @@ impl App {
             key_note: None,
             macro_editor: None,
             kbmap: Default::default(),
+            paintbrush: None,
             styles_json: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
@@ -2554,6 +2559,11 @@ impl App {
                 self.repair_focus = true;
             }
         }
+        // Esc puts the paintbrush down (Word's convention).
+        if self.paintbrush.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.paintbrush = None;
+            self.status = None;
+        }
         // Settings → Keyboard is waiting for a key: take it before anything runs.
         if self.key_capture.is_some() {
             self.capture_key(ctx);
@@ -2622,6 +2632,13 @@ impl App {
         let normal = self.settings.display.body_pt;
         if edit_cmd(&mut self.tabs[a].editor, id, self.settings.strip_highlight_on_clear) {
             return;
+        }
+        match id {
+            "applyHighlight" => return self.highlight_or_arm(false, ctx),
+            "applyShading" => return self.highlight_or_arm(true, ctx),
+            "togglePaintbrushHighlight" => return self.toggle_paintbrush(false, ctx),
+            "togglePaintbrushShading" => return self.toggle_paintbrush(true, ctx),
+            _ => {}
         }
         if id == "applyEmphasisAndShading" {
             let pen = self.settings.colors.shading.clone();
@@ -3160,9 +3177,9 @@ impl App {
         let hl = self.settings.display.highlight.clone();
         let hl_hex = if c.no_highlight { "FFFFFF" } else { cardmirror_core::docx_import::highlight_hex(&hl).unwrap_or("FFFF00") };
         let tip = if c.no_highlight { "F11: remove highlighting (No highlight pen)".to_string() } else { format!("F11: highlight ({}); Ctrl+F11 white", cardmirror_core::colors::highlight_label(&hl)) };
-        if ui.button(RichText::new(" Highlight ").background_color(swatch(hl_hex)).color(on_swatch(hl_hex))).on_hover_text(tip).clicked() {
-            let pen = (!c.no_highlight).then_some(hl.clone());
-            self.tabs[self.active].editor.toggle_highlight(pen.as_deref());
+        let tip = format!("{tip}. With nothing selected it arms the highlighter: select text to paint it, Esc stops.");
+        if ui.add(egui::Button::new(RichText::new(" Highlight ").background_color(swatch(hl_hex)).color(on_swatch(hl_hex))).selected(self.paintbrush == Some(false))).on_hover_text(tip).clicked() {
+            self.highlight_or_arm(false, ctx);
         }
         let mut pick: Option<Option<String>> = None;
         ui.menu_button("⏷", |ui| {
@@ -3195,8 +3212,8 @@ impl App {
             Some(h) => format!("Ctrl+Shift+F11: background ({})", cardmirror_core::colors::shading_label(h)),
             None => "Ctrl+Shift+F11: remove background color (No background pen)".into(),
         };
-        if ui.button(RichText::new(" Background ").background_color(swatch(&sh_hex)).color(on_swatch(&sh_hex))).on_hover_text(tip).clicked() {
-            self.tabs[self.active].editor.toggle_shading();
+        if ui.add(egui::Button::new(RichText::new(" Background ").background_color(swatch(&sh_hex)).color(on_swatch(&sh_hex))).selected(self.paintbrush == Some(true))).on_hover_text(tip).clicked() {
+            self.highlight_or_arm(true, ctx);
         }
         let mut pick: Option<Option<String>> = None;
         ui.menu_button("⏷", |ui| {
@@ -4069,6 +4086,7 @@ impl App {
             self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
+            ui.checkbox(&mut self.settings.highlight_underlined_only, "Highlight underlined text only").on_hover_text("F11, Ctrl+Shift+F11, the paintbrush and the color pickers only paint body text that is underlined or emphasized. Tags, cites, analytics and headings are painted whole. Removing still clears the whole selection, and when nothing selected is underlined the key removes whatever highlight is there.");
             let mut f9 = !self.settings.f9_keeps_formatting;
             if ui.checkbox(&mut f9, "F9 toggle-off also clears direct formatting").on_hover_text("When on, pressing F9 to toggle underlining off also strips direct formatting in the range (highlight included). When off, only the underline is removed.").changed() {
                 self.settings.f9_keeps_formatting = !f9;
@@ -4523,6 +4541,7 @@ impl App {
             t.editor.cite_nearest_only = self.settings.colors.cite_nearest_only;
             t.editor.gap_bridge = !self.settings.gap_bridge_off;
             t.editor.f9_clears = !self.settings.f9_keeps_formatting;
+            t.editor.underlined_only = self.settings.highlight_underlined_only;
             if t.editor.acronyms != self.settings.acronym_patterns {
                 t.editor.acronyms = self.settings.acronym_patterns.clone();
             }
@@ -4624,6 +4643,7 @@ impl App {
         self.zone_windows(ctx);
         self.collab_windows(ctx);
         self.macro_editor_window(ctx);
+        self.paint_strokes(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.open_guards(ctx);
@@ -5150,6 +5170,12 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
             "removeEmphasis" => {
                 e.remove_emphasis();
             }
+            "moveContainerUp" => {
+                e.move_container(true);
+            }
+            "moveContainerDown" => {
+                e.move_container(false);
+            }
             "emphasizeAcronym" => {
                 e.acronym(cardmirror_core::named::AcronymMark::Emphasis);
             }
@@ -5160,14 +5186,9 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
                 let pen = e.highlight_pen.clone();
                 e.acronym(cardmirror_core::named::AcronymMark::Highlight(pen));
             }
-            "applyHighlight" => {
-                                let c = e.highlight_pen.clone();
-                e.toggle_highlight(c.as_deref());
-            }
             // Highlight with white: covers any other highlight; again removes it.
-            "applyHighlightWhite" => e.toggle_highlight(Some("white")),
-            "applyShading" => {
-                e.toggle_shading();
+            "applyHighlightWhite" => {
+                e.toggle_highlight(Some("white"));
             }
             "clearToNormal" => e.clear_formatting(strip_highlight),
             _ => return false,
@@ -5595,6 +5616,52 @@ impl App {
         }
         if ui.small_button("+ Add phrase").clicked() {
             self.settings.acronym_patterns.push(Default::default());
+        }
+    }
+}
+
+impl App {
+    /// F11 / Ctrl+Shift+F11 / the ribbon buttons (`highlightOrArmPaintbrush`):
+    /// the toggle on a selection; on a bare cursor, arm or put down the brush.
+    fn highlight_or_arm(&mut self, shading: bool, ctx: &egui::Context) {
+        let e = &mut self.tabs[self.active].editor;
+        let pen = if shading { e.shading_pen.clone() } else { e.highlight_pen.clone() };
+        if e.paint_toggle(shading, pen.as_deref()) || !e.sel.is_empty() {
+            return;
+        }
+        self.toggle_paintbrush(shading, ctx);
+    }
+
+    fn toggle_paintbrush(&mut self, shading: bool, ctx: &egui::Context) {
+        if self.paintbrush == Some(shading) {
+            self.paintbrush = None;
+            self.status = None;
+        } else {
+            self.paintbrush = Some(shading);
+            let strip = if cfg!(target_os = "macos") { "Control" } else { "Alt" };
+            let what = if shading { "Background brush" } else { "Highlighter" };
+            self.status = Some((format!("{what} on: select text to paint it ({strip} while selecting removes instead). Esc stops."), f64::MAX));
+            let _ = ctx;
+        }
+    }
+
+    /// After the editors drew: paint any finished stroke while the brush is
+    /// armed, then put the cursor at its end (Word's "lift the brush").
+    fn paint_strokes(&mut self, ctx: &egui::Context) {
+        let armed = self.paintbrush;
+        for t in &mut self.tabs {
+            let Some(strip) = t.editor.paint_stroke.take() else { continue };
+            let Some(shading) = armed else { continue };
+            if t.editor.sel.is_empty() {
+                continue;
+            }
+            let pen = if strip { None } else if shading { t.editor.shading_pen.clone() } else { t.editor.highlight_pen.clone() };
+            t.editor.paint_toggle(shading, pen.as_deref());
+            let end = t.editor.sel.to();
+            t.editor.sel = cardmirror_core::Selection::caret(end);
+        }
+        if armed.is_some() && ctx.output(|o| o.cursor_icon == egui::CursorIcon::Text) {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
         }
     }
 }

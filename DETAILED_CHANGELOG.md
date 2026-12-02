@@ -747,6 +747,33 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **Highlighting, the paintbrush, "Highlight underlined text only", Move
+  Container (group 5 batch, card cutting).** `named.rs` adds
+  `apply_paint` (`applyHighlight` / `applyShading`: same-colour-only toggle,
+  repaint on a different colour, the null pen strips, the whitespace-trimmed
+  on/off test, the formatting trim, no word expansion) and
+  `underlined_pieces` (`restrictToUnderlinedText`: per-word emphasis /
+  underline rule, the dash-join pass, the exempt paragraph kinds, `%` and
+  currency signs in words, the remove-only fallback, the blank-colour
+  eraser). Swatch picks narrow under the filter too. The paintbrush follows
+  `color-panel.ts`: F11 / Ctrl+Shift+F11 or the ribbon button on a bare
+  cursor arms it (`highlightOrArmPaintbrush`); a stroke is a drag or a
+  double/triple-click selection not begun with Shift (the editor reports it
+  on release); the app paints it with the toggle, collapses to its end, and
+  Esc disarms; the strip key is Alt (Control on macOS); a crosshair stands in
+  for the desktop's brush cursor; new commands Toggle Highlight / Background
+  Paint Mode. Double-click now uses the desktop's word (apostrophes
+  included). Move Container ports `move-container.ts` + `unitRangeAtPos` on
+  the flat model (outline items: heading lines, cards with their bodies,
+  analytic units, loose paragraphs), Mod-Alt-Up / Down. **Checked:** unit
+  tests, and 10 more differential scenarios (23 in all, identical in both
+  editions): F11 on/off, repaint, partial fill, trailing space, shading
+  toggle, and five underlined-only cases (dash joins, emphasis winning
+  within a word, the remove-only fallback, tags whole, the white eraser);
+  in the GUI, arming, a stroke painting and collapsing, a stroke on painted
+  text removing it, Esc, and a card moving above its neighbour. **Not
+  verified:** the strip key (xdotool's Alt didn't reach egui under Xvfb
+  without a window manager).
 - **F8 / F9 / F10 now follow the desktop app; acronym commands, Remove
   Emphasis, Emphasis + Background.** The Rust edition's F8 and F10 toggled
   (a second press removed the style), applied inside tags and headings, and
@@ -1013,7 +1040,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 122 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 124 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

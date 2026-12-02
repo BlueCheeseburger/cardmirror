@@ -439,6 +439,19 @@ To build locally: `cargo install cargo-packager --locked`, then
   picked for that phrase under **Settings → Editing → Custom acronym
   letters**. **Emphasis + Background Color** does F10 and the background pen
   in one step.
+- **Highlighting as in the desktop app**: F11 (and Ctrl+Shift+F11 for
+  background) repaints in the pen's colour and only removes when the
+  selection already wears that colour; a double-click's trailing space is
+  left out. With nothing selected, F11 (or the **Highlight** /
+  **Background** button) arms the **paintbrush**: every selection you drag
+  or double-click is painted, the cursor shows a crosshair, holding **Alt**
+  (Control on a Mac) while selecting removes instead, and **Esc** puts it
+  down. **Settings → Editing → Highlight underlined text only** limits
+  painting to underlined and emphasized body text (tags, cites, analytics
+  and headings are painted whole).
+- **Move Container Up / Down** (Ctrl+Alt+↑ / ↓): the card or section at
+  the cursor moves one spot in the outline; a card next to a heading moves
+  into that section, a block hops a whole sibling block.
 - **Custom styles** (**Settings → Editing → Custom styles**): your own
   named character styles, up to 24. Each opens to its controls (bold,
   italic, strikethrough, super/subscript, a text colour, a highlight, a
@@ -477,7 +490,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Move Container Up / Down, card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a
@@ -488,8 +501,7 @@ decorations in the Reading view, other AI features and AI providers besides Anth
 commands, the workspace's wide-scroll layout, dragging selected text between panes,
 several windows / move to window, keybinding editor, Shrink to N pt and
 your own Shrink protection rules, Condense's strict / demolish heading modes,
-Format Cite (AI), the highlighter paintbrush
-mode, "Highlight underlined text only",
+Format Cite (AI),
 the "distinguish background from highlighting" cue, rich (HTML) copies to
 other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"

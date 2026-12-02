@@ -36,8 +36,10 @@ fn main() {
             Value::Array(_) => (pos(&s["sel"], 0), pos(&s["sel"], 2)),
             _ => (pos(&s["caret"], 0), pos(&s["caret"], 0)),
         };
+        let uo = s["uo"].as_bool().unwrap_or(false);
         for c in s["cmds"].as_array().unwrap() {
-            let c = c.as_str().unwrap();
+            let full = c.as_str().unwrap();
+            let (c, arg) = full.split_once(':').unwrap_or((full, ""));
             let range = if raw_a == raw_b { d.word_range(raw_a) } else { Some(d.formatting_range(raw_a, raw_b)) };
             match (c, range) {
                 ("applyEmphasis", Some((a, b))) => {
@@ -55,6 +57,10 @@ fn main() {
                 ("removeEmphasis", _) if raw_a != raw_b => {
                     let (a, b) = d.formatting_range(raw_a, raw_b);
                     d.remove_emphasis(a, b);
+                }
+                ("applyHighlight", _) | ("applyShading", _) if raw_a != raw_b => {
+                    let (a, b) = d.formatting_range(raw_a, raw_b);
+                    d.apply_paint(a, b, c == "applyShading", Some(arg), uo);
                 }
                 ("emphasizeAcronym", _) => {
                     d.mark_acronym(raw_a, raw_b, &AcronymMark::Emphasis, &[]);

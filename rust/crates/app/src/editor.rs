@@ -221,6 +221,13 @@ pub struct Editor {
     /// F9 on underlined text also clears direct formatting (Verbatim's
     /// "F9 twice"; Settings → Editing).
     pub f9_clears: bool,
+    /// "Highlight underlined text only" (Settings → Editing).
+    pub underlined_only: bool,
+    /// A paint stroke just ended: a drag or a double/triple-click select,
+    /// not started with Shift. The flag: the strip key (Alt, or Control on a
+    /// Mac) was held at release. The app paints it when the brush is armed.
+    pub paint_stroke: Option<bool>,
+    drag_shift: bool,
     /// Settings → Editing → Acronym marking.
     pub acronyms: Vec<cardmirror_core::named::AcronymPattern>,
     pub gap_class: cardmirror_core::cleanup::GapClass,
@@ -325,6 +332,9 @@ impl Editor {
             hl_stash: Vec::new(),
             gap_bridge: true,
             f9_clears: true,
+            underlined_only: false,
+            paint_stroke: None,
+            drag_shift: false,
             acronyms: Vec::new(),
             gap_class: cardmirror_core::cleanup::GapClass::Both,
             undertag_quotes: false,
@@ -978,6 +988,26 @@ impl Editor {
         );
     }
 
+    /// Move Container Up / Down (Ctrl+Alt+↑ / ↓): the card or section at the
+    /// cursor moves one spot; the cursor stays in it so the key repeats.
+    pub fn move_container(&mut self, up: bool) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let para = self.sel.head.para;
+        let Some((start, _, _)) = self.doc.container_at(para) else { return false };
+        let mut d = self.doc.clone();
+        let Some(at) = d.move_container(para, up) else { return false };
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        let delta = at as isize - start as isize;
+        let mv = |p: Pos| Pos::new((p.para as isize + delta).max(0) as usize, p.offset);
+        self.sel = Selection { anchor: self.doc.clamp(mv(self.sel.anchor)), head: self.doc.clamp(mv(self.sel.head)) };
+        self.scroll_to_cursor = true;
+        self.moved();
+        true
+    }
+
     /// Ctrl+F10: emphasis back to underline over the selection (no word at
     /// a bare cursor). False when nothing there is emphasized.
     pub fn remove_emphasis(&mut self) -> bool {
@@ -1040,27 +1070,26 @@ impl Editor {
 
     /// F11 / the Highlight button: repaint with `color`, or strip when the
     /// range already wears it. None is the "No highlight" pen: strip.
-    pub fn toggle_highlight(&mut self, color: Option<&str>) {
-        if self.locked() {
-            return;
+    pub fn toggle_highlight(&mut self, color: Option<&str>) -> bool {
+        self.paint_toggle(false, color)
+    }
+
+    /// F11 / Ctrl+Shift+F11 on the selection (`applyHighlight` /
+    /// `applyShading`, in `named.rs`). False with no selection (the app
+    /// arms the paintbrush then) or nothing to do.
+    pub fn paint_toggle(&mut self, shading: bool, color: Option<&str>) -> bool {
+        if self.locked() || self.sel.is_empty() {
+            return false;
         }
-        let (a, b) = self.target_range();
-        if a == b {
-            return;
+        let (a, b) = self.doc.formatting_range(self.sel.from(), self.sel.to());
+        let mut d = self.doc.clone();
+        if !d.apply_paint(a, b, shading, color, self.underlined_only) {
+            return false;
         }
-        let on = match color {
-            Some(c) => !self.doc.all_marks(a, b, |m| m.highlight.as_deref() == Some(c)),
-            None => {
-                if !self.doc.slice(a, b).iter().any(|p| p.runs.iter().any(|r| r.marks.highlight.is_some())) {
-                    return;
-                }
-                false
-            }
-        };
         self.checkpoint(EditKind::Other);
-        let c = color.map(str::to_string);
-        self.doc.apply_marks(a, b, |m| m.highlight = if on { c.clone() } else { None });
+        self.doc = d;
         self.bridge(a, b, false);
+        true
     }
 
     // ---------- citation and color tools ----------
@@ -1154,15 +1183,6 @@ impl Editor {
     }
 
     /// Ctrl+Shift+F11 / the Background button.
-    pub fn toggle_shading(&mut self) -> bool {
-        let pen = self.shading_pen.clone();
-        let ok = self.color_edit(|d, a, b| d.toggle_shading(a, b, pen.as_deref()));
-        if ok {
-            self.bridge(self.sel.from(), self.sel.to(), false);
-        }
-        ok
-    }
-
     pub fn set_font_color(&mut self, color: Option<&str>) -> bool {
         self.color_edit(|d, a, b| d.set_font_color(a, b, color))
     }
@@ -1170,12 +1190,21 @@ impl Editor {
     /// Paint the selection with a picked swatch (`setHighlightColor` /
     /// `setShadingColor`; None strips).
     pub fn paint(&mut self, shading: bool, color: Option<&str>) -> bool {
+        let underlined_only = self.underlined_only;
         self.color_edit(|d, a, b| {
             if a == b {
                 return false;
             }
             let c = color.map(|c| if shading { c.to_uppercase() } else { c.to_string() });
-            d.apply_marks(a, b, |m| if shading { m.shading = c.clone() } else { m.highlight = c.clone() });
+            // A pick paints, so "Highlight underlined text only" applies;
+            // "no colour" clears the whole selection.
+            let pieces = if c.is_some() && underlined_only { d.underlined_pieces(a, b) } else { vec![(a, b)] };
+            if pieces.is_empty() {
+                return false;
+            }
+            for (f, t) in pieces {
+                d.apply_marks(f, t, |m| if shading { m.shading = c.clone() } else { m.highlight = c.clone() });
+            }
             true
         }) && {
             self.bridge(self.sel.from(), self.sel.to(), false);
@@ -1958,6 +1987,9 @@ impl Editor {
                         Some((t, lp, c)) if now - t < Duration::from_millis(450) && lp.para == p.para => c % 3 + 1,
                         _ => 1,
                     };
+                    if resp.drag_started() {
+                        self.drag_shift = shift;
+                    }
                     if resp.drag_started() || count == 1 {
                         if shift {
                             self.sel.head = p;
@@ -1969,15 +2001,22 @@ impl Editor {
                         self.last_click = Some((now, p, if resp.drag_started() { 1 } else { count }));
                     }
                     if resp.clicked() && count == 2 {
-                        let (a, b) = self.doc.word_at(p);
+                        // The desktop's word: apostrophes belong to it.
+                        let (a, b) = self.doc.word_range(p).unwrap_or_else(|| self.doc.word_at(p));
                         self.sel = Selection { anchor: a, head: b };
                     } else if resp.clicked() && count == 3 {
                         self.sel = Selection { anchor: Pos::new(p.para, 0), head: Pos::new(p.para, self.doc.paras[p.para].len()) };
+                    }
+                    if resp.clicked() && count >= 2 && !shift {
+                        self.paint_stroke = Some(strip_key_held(ui));
                     }
                     self.typing_marks = None;
                     self.goal_x = None;
                 } else if resp.dragged() {
                     self.sel.head = p;
+                    if resp.drag_stopped() && !self.drag_shift {
+                        self.paint_stroke = Some(strip_key_held(ui));
+                    }
                     // Auto-scroll while dragging near the edges.
                     if pointer.y < viewport.min.y + origin.y + 20.0 || pointer.y > ui.clip_rect().max.y - 20.0 {
                         ui.scroll_to_rect(Rect::from_center_size(pointer, Vec2::splat(40.0)), None);
@@ -1989,6 +2028,10 @@ impl Editor {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(href));
                     }
                 }
+            }
+            // A drag ends on a frame with no pointer position: check here.
+            if resp.drag_stopped() && !self.drag_shift && self.paint_stroke.is_none() {
+                self.paint_stroke = Some(strip_key_held(ui));
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
@@ -3482,7 +3525,7 @@ mod color_tool_tests {
         e.toggle_highlight(None);
         assert!(e.doc.paras[2].runs.iter().all(|r| r.marks.highlight.is_none()));
         e.shading_pen = Some("ffff00".into());
-        assert!(e.toggle_shading());
+        assert!(e.paint_toggle(true, Some("ffff00")));
         assert!(e.doc.paras[2].runs.iter().all(|r| r.marks.shading.as_deref() == Some("FFFF00")));
         let (c, msg) = {
             e.sel = Selection::caret(Pos::new(1, 2));
@@ -3563,4 +3606,10 @@ mod cleanup_tests {
         e2.toggle_evidence(Evidence::Underline);
         assert_eq!(e2.doc.paras[0].runs.len(), 3);
     }
+}
+
+/// The paintbrush's strip key: Alt, or Control on a Mac (Option-drag moves
+/// windows there).
+fn strip_key_held(ui: &Ui) -> bool {
+    ui.input(|i| if cfg!(target_os = "macos") { i.modifiers.ctrl } else { i.modifiers.alt })
 }
