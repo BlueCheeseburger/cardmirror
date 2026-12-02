@@ -196,7 +196,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   (5 pt for paragraphs with nothing underlined, 8 pt between the marked
   words of the rest); **Ctrl+Shift+8** regrows it. Cite lines, underlined
   and emphasized text are never shrunk, and omission notes such as
-  `[Table Omitted]` stay full size (turn that off in **Settings → Editing**).
+  `[Table Omitted]` stay full size (turn that off in **Settings → Editing**,
+  where you can also add your own text to protect, as words or a regex).
+  **Card → Shrink to 4 pt** merges the card's body paragraphs into one
+  between two warning lines (`<<TEXT CONDENSED, NONE OMITTED>>` and
+  `<<PARAGRAPH BREAKS RESUME>>`), takes off its highlighting, underlining
+  and emphasis, and sets all of it to 4 pt; run it again for a new size.
+  The size and both lines are in Settings → Editing (an empty line is left
+  out). **Doc → Shrink All** smart-shrinks the selection or the whole
+  document. **Condense With Warning and Shrink** and **Paste and
+  Destructively Condense** are in Search Everything and can go on keys.
 - Condense (F3): with **paragraph integrity** on (the **¶ Integrity**
   button on the ribbon, or **Settings → Editing**), F3 only tidies spaces,
   tabs and line breaks in the card's paragraphs and removes empty ones;
@@ -208,6 +217,10 @@ To build locally: `cargo install cargo-packager --locked`, then
   warning** merges the selected paragraphs between `[PARAGRAPH INTEGRITY
   PAUSES]` and `[PARAGRAPH INTEGRITY RESUMES]` lines (bracket style in
   Settings). Tags, cites and undertags are never merged.
+  **Settings → Editing → Condense: heading handling** sets what a merging
+  condense does with headings, cites and undertags in a selection:
+  **Strict** refuses, **Respect** (default) keeps them as they are,
+  **Demolish** merges everything selected into one paragraph.
 - Typing aids (all off by default; **Settings → Typing aids**): smart
   quotes (with `'24` curled as an apostrophe), a custom dash (`---` or `--`
   becomes an em or en dash, spaced or not, with an optional second rule),
@@ -538,12 +551,11 @@ ribbon buttons, several windows / move to window, the auto-updater and code
 signing.
 
 **Cutting cards:** the Ctrl/Cmd-drag discontinuous selection (Select
-Similar and "select every instance" are in), Shrink to N pt, Shrink
-All and the Text size items, your own Shrink protection rules, Condense's
-strict / demolish heading modes, the "distinguish background from
-highlighting" cue, comment threads travelling with a copy (a paste from
-the desktop app drops the comment anchors), the card cutter's refine / omissions
-/ bulk tools and play-up / play-down flags.
+Similar and "select every instance" are in), the "distinguish background
+from highlighting" cue, comment threads travelling with a copy (a paste
+from the desktop app drops the comment anchors), and the card cutter's AI
+tools (refine, omissions, bulk, play-up / play-down flags), which aren't
+planned.
 
 **In round:** the timer's beeps, spell check and pictures in the Reading
 view, the unread-red-after-marker bake, printing straight to the print

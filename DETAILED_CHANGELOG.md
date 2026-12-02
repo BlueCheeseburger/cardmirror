@@ -1169,7 +1169,32 @@ parity. `rust/README.md` lists what works and what doesn't.
   process holds its copy in memory and would not see a Rust change until
   it restarts).
 
-**Verified:** 133 core tests and 50 app tests (also flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Shrink and Condense leftovers.** **Shrink to Size With Warnings**
+  (Card menu "Shrink to N pt", `shrinkToSizeWithWarning`): per card (the
+  one at the cursor, or each a selection reaches; Tag cards only, as the
+  desktop's `node(1) === card` check), each run of touched card-body
+  paragraphs is merged between the two warning lines (an empty one left
+  out), stripped of highlight, underline and emphasis and set to the size;
+  a run already between the lines is resized in place. **Shrink All**
+  (`shrinkAllText`): Smart Shrink over the selection or the whole
+  document. Your own protections (`shrinkCustomProtections`: words or
+  regexes, case-insensitive; an invalid regex is skipped and flagged in
+  Settings). Condense's **heading handling** (`headingMode`): Strict,
+  Respect, Demolish, including Demolish's rebuilt containers (orphan body
+  paragraphs become plain ones, rebuilt cards lose their numbering, a table
+  in the way stops it). **Condense With Warning and Shrink**
+  (`condenseAndShrink`) and **Paste and Destructively Condense**
+  (`pasteTextAndCondense`), each one undo step. Checked against the
+  desktop's commands on the rich test document: five Shrink to Size cases
+  (each re-run at 6 pt), Shrink All, and 42 condense cases (three modes,
+  with and without pilcrows, seven selections from one paragraph to across
+  several cards); editor tests for the two combined commands; in the GUI,
+  Shrink to Size from Search Everything. Not ported: the desktop's custom
+  warning delimiter (Rust has the six built-in ones), so no custom markers
+  are added to the protections. Not verified: the Card menu row in the GUI
+  (the click landed on the Shrink row above it).
+
+**Verified:** 134 core tests and 51 app tests (also Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

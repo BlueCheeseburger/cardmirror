@@ -84,8 +84,19 @@ pub struct Settings {
     pub autosave_default: bool,
     /// Shrink leaves omission notes and integrity markers full size.
     pub shrink_unprotected: bool,
+    /// Your own text Shrink leaves full size: (pattern, is a regex)
+    /// (`shrinkCustomProtections`).
+    pub shrink_rules: Vec<(String, bool)>,
+    /// Card menu "Shrink to N pt": the size (None = 4) and the two warning
+    /// lines (None = the defaults; empty = no line).
+    pub shrink_to_pt: Option<f32>,
+    pub shrink_to_before: Option<String>,
+    pub shrink_to_after: Option<String>,
     /// F3 merges paragraphs (instead of only cleaning whitespace).
     pub integrity_off: bool,
+    /// How a selection's merging condense treats headings, cites and
+    /// undertags (`headingMode`).
+    pub heading_mode: cardmirror_core::condense::HeadingMode,
     /// When F3 merges, it joins with spaces instead of pilcrows.
     pub no_pilcrows: bool,
     /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
@@ -2772,6 +2783,28 @@ impl App {
             "uncondense" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Uncondense).map(Into::into),
             "toggleCase" => say = self.tabs[a].editor.condense_cmd(CondenseMode::ToggleCase).map(Into::into),
             "condenseWithWarning" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Warning).map(Into::into),
+            "condenseAndShrink" => {
+                let protect = !self.settings.shrink_unprotected;
+                say = self.tabs[a].editor.condense_and_shrink(normal, protect).map(Into::into);
+            }
+            "pasteCondensed" => {
+                if let Ok(t) = arboard::Clipboard::new().and_then(|mut cb| cb.get_text()) {
+                    self.tabs[a].editor.paste_condensed(&t);
+                }
+            }
+            "shrinkToSize" => {
+                let s = &self.settings;
+                let (pt, b, af) = (s.shrink_to_pt.unwrap_or(4.0), s.shrink_to_before.clone().unwrap_or_else(|| SHRINK_TO_BEFORE.into()), s.shrink_to_after.clone().unwrap_or_else(|| SHRINK_TO_AFTER.into()));
+                if !self.tabs[a].editor.shrink_to_size(&b, &af, pt) {
+                    say = Some("Put the cursor in a card's body (or select cards) to shrink it.".into());
+                }
+            }
+            "shrinkAll" => {
+                let protect = !self.settings.shrink_unprotected;
+                if !self.tabs[a].editor.shrink_all(normal, protect) {
+                    say = Some("Nothing to shrink here".into());
+                }
+            }
             "shrink" | "smartShrink" | "regrow" => {
                 let mode = match id {
                     "shrink" => ShrinkMode::Cycle,
@@ -3486,6 +3519,7 @@ impl App {
     fn card_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut run: Option<&'static str> = None;
         let rehighlight = self.tabs[self.active].editor.offers_rehighlight();
+        let shrink_to = format!("Shrink to {} pt", self.settings.shrink_to_pt.unwrap_or(4.0));
         let items: Vec<(Option<&str>, &'static str, &str)> = vec![
             (Some("Citations"), "copyPreviousCite", "Copy Previous Cite"),
             (None, "extractCard", "Extract Card"),
@@ -3496,6 +3530,8 @@ impl App {
             if rehighlight { (None, "rehighlightCard", "Rehighlight Card") } else { (None, "unhighlightCard", "Unhighlight Card") },
             (None, "highlightToShading", "Highlight to Background"),
             (None, "shadingToHighlight", "Background to Highlight"),
+            (Some("Shrink"), "shrink", "Shrink"),
+            (None, "shrinkToSize", &shrink_to),
             (Some("Learn"), "createFlashcard", "Create Flashcard From Selection"),
             (None, "manageFlashcards", "Manage Flashcards"),
         ];
@@ -3542,6 +3578,7 @@ impl App {
             (None, "standardizeShadingExcept", &sh_except),
             (Some(""), "resetDefaultColors", "Reset to Default Colors"),
             (Some("Select"), "selectSimilar", "Select Similar Formatting"),
+            (Some("Text size"), "shrinkAll", "Shrink All"),
         ];
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
         ui.menu_button("Doc", |ui| {
@@ -4189,6 +4226,13 @@ impl App {
                 self.settings.no_pilcrows = !pil;
             }
             ui.horizontal(|ui| {
+                use cardmirror_core::condense::HeadingMode;
+                ui.label("Condense: heading handling").on_hover_text("How selection-based condense without paragraph integrity treats structural elements (headings, cites, undertags) inside the selection. \"Strict\" blocks attempts to condense that include structural elements. \"Respect\" (default) keeps structural paragraphs unmerged and merges everything else in the selection. \"Demolish\" merges everything in the selection.");
+                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Strict, "Strict");
+                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Respect, "Respect");
+                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Demolish, "Demolish");
+            });
+            ui.horizontal(|ui| {
                 ui.label("Condense with warning markers");
                 for d in ["[", "[[", "<", "<<", "{", "{{"] {
                     let cur = if self.settings.warning_delim.is_empty() { "[" } else { self.settings.warning_delim.as_str() };
@@ -4201,6 +4245,7 @@ impl App {
             if ui.checkbox(&mut protect, "Shrink leaves omission notes ([Table Omitted] …) full size").changed() {
                 self.settings.shrink_unprotected = !protect;
             }
+            self.shrink_settings(ui);
             ui.checkbox(&mut self.settings.colors.cite_nearest_only, "Copy Previous Cite copies only the nearest cite");
             let mut bridge = !self.settings.gap_bridge_off;
             if ui.checkbox(&mut bridge, "Bridge formatting across gaps automatically").changed() {
@@ -4694,9 +4739,13 @@ impl App {
                 }
             }
             t.editor.use_pilcrows = !self.settings.no_pilcrows;
+            t.editor.heading_mode = self.settings.heading_mode;
             t.editor.warning_open = open.into();
             t.editor.warning_close = close.into();
             t.editor.autocorrect = self.settings.autocorrect.clone();
+            if t.editor.shrink_rules != self.settings.shrink_rules {
+                t.editor.shrink_rules = self.settings.shrink_rules.clone();
+            }
             if let Some(m) = t.editor.last_message.take() {
                 msg = Some(m);
             }
@@ -4953,6 +5002,7 @@ impl App {
             ConvertAnalytics => say = self.tabs[a].editor.analytics_to_tags(false).map(Into::into),
             SelectSimilar => return self.exec("selectSimilar", ctx),
             CreateFlashcard => return self.exec("createFlashcard", ctx),
+            Run(id) => return self.exec(id, ctx),
             ManageFlashcards => return self.exec("manageFlashcards", ctx),
             FixFormattingGaps => {
                 let d = self.settings.display.clone();
@@ -5063,6 +5113,10 @@ fn editor_scoped(id: &str) -> bool {
             | "togglePaintbrushShading"
     )
 }
+
+/// The default warning lines around "Shrink to N pt" text.
+const SHRINK_TO_BEFORE: &str = "<<TEXT CONDENSED, NONE OMITTED>>";
+const SHRINK_TO_AFTER: &str = "<<PARAGRAPH BREAKS RESUME>>";
 
 /// What a captured key binds to (Settings → Keyboard).
 #[derive(Clone, Debug, PartialEq)]
@@ -5848,6 +5902,50 @@ impl App {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.path.as_deref() == Some(path)) {
                 t.disk_base = crate::disk::baseline_of(path, &out);
             }
+        }
+    }
+
+    /// Settings → Editing: Shrink to N pt and your own Shrink protections.
+    fn shrink_settings(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        ui.horizontal(|ui| {
+            ui.label("Shrink to size (points)");
+            let mut pt = s.shrink_to_pt.unwrap_or(4.0);
+            if ui.add(egui::DragValue::new(&mut pt).range(1.0..=20.0).speed(0.5)).on_hover_text("The size the Card menu's \"Shrink to N pt\" shrinks a card's text to. It merges the card's body paragraphs into one, removes every highlight, underline and emphasis from it, shrinks all of the text to this size, and puts a warning line above and below.").changed() {
+                s.shrink_to_pt = Some(pt);
+            }
+        });
+        for (label, field, default) in [
+            ("Shrink to size: warning before", &mut s.shrink_to_before, SHRINK_TO_BEFORE),
+            ("Shrink to size: warning after", &mut s.shrink_to_after, SHRINK_TO_AFTER),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let mut t = field.clone().unwrap_or_else(|| default.to_string());
+                if ui.add(egui::TextEdit::singleline(&mut t).desired_width(300.0)).on_hover_text("Leave empty for no line. It stays at normal size.").changed() {
+                    *field = Some(t);
+                }
+            });
+        }
+        ui.label("Shrink also leaves this text full size (your own rules):");
+        let mut remove = None;
+        for (k, (pat, is_regex)) in s.shrink_rules.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(pat).hint_text(if *is_regex { "regex source" } else { "literal string" }).desired_width(260.0));
+                ui.checkbox(is_regex, "regex");
+                if *is_regex && !pat.is_empty() && !cardmirror_core::shrink::rule_is_valid(pat) {
+                    ui.label(RichText::new("not a valid regex: skipped").small().color(egui::Color32::from_rgb(0xC0, 0x40, 0x30)));
+                }
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(k);
+                }
+            });
+        }
+        if let Some(k) = remove {
+            s.shrink_rules.remove(k);
+        }
+        if ui.small_button("Add rule").clicked() {
+            s.shrink_rules.push((String::new(), false));
         }
     }
 

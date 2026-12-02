@@ -67,6 +67,16 @@ fn collapsible(p: &Para) -> bool {
     p.kind == Kind::Normal && !p.has_cite()
 }
 
+/// How a selection's condense treats headings, cites and undertags
+/// (`headingMode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum HeadingMode {
+    Strict,
+    #[default]
+    Respect,
+    Demolish,
+}
+
 /// Paragraph indices in scope: the selection's, else the card's.
 pub fn scope(doc: &Doc, from: Pos, to: Pos) -> Vec<usize> {
     if from != to {
@@ -83,7 +93,7 @@ pub fn scope(doc: &Doc, from: Pos, to: Pos) -> Vec<usize> {
 }
 
 /// Join paragraphs into the first: spaces or pilcrows between.
-fn merge(paras: &[Para], pilcrows: bool) -> Para {
+pub(crate) fn merge(paras: &[Para], pilcrows: bool) -> Para {
     let mut first = paras[0].clone();
     clean_para(&mut first);
     for p in &paras[1..] {
@@ -146,6 +156,79 @@ impl Doc {
             }
             k = start_k;
         }
+        self.paras != before
+    }
+
+    /// The merging condense with the heading mode (`condenseMerge`): a
+    /// caret condenses its card whatever the mode; a selection follows
+    /// `mode` (Strict refuses one that touches a heading, cite or undertag;
+    /// Respect keeps those as they are; Demolish merges everything).
+    pub fn condense_merge_mode(&mut self, from: Pos, to: Pos, pilcrows: bool, mode: HeadingMode) -> bool {
+        if from == to {
+            return self.condense_merge(from, to, pilcrows);
+        }
+        match mode {
+            HeadingMode::Respect => self.condense_merge(from, to, pilcrows),
+            HeadingMode::Strict => {
+                let touches = (from.para..=to.para).any(|i| self.paras[i].kind != Kind::Raw && !collapsible(&self.paras[i]));
+                !touches && self.condense_merge(from, to, pilcrows)
+            }
+            HeadingMode::Demolish => self.condense_demolish(from, to, pilcrows),
+        }
+    }
+
+    /// Demolish (`condenseMergeSelectionDemolish`): every paragraph the
+    /// selection touches becomes one, of the first one's kind; the rest of
+    /// the cards it reached stay around it (whitespace cleaned) and regroup
+    /// under whatever heading now precedes them. Cards it reached are
+    /// rebuilt without their numbering, as the desktop's are. A table in
+    /// the way stops it.
+    fn condense_demolish(&mut self, from: Pos, to: Pos, pilcrows: bool) -> bool {
+        let head = |doc: &Doc, i: usize| {
+            let mut h = i;
+            while h > 0 && matches!(doc.paras[h].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+                h -= 1;
+            }
+            (matches!(doc.paras[h].kind, Kind::Tag | Kind::Analytic) && doc.card_range(h).contains(&i)).then_some(h)
+        };
+        let start = head(self, from.para).unwrap_or(from.para);
+        let end = head(self, to.para).map_or(to.para, |h| self.card_range(h).end - 1);
+        if self.paras[start..=end].iter().any(|p| p.kind == Kind::Raw) {
+            return false;
+        }
+        let before = self.paras.clone();
+        let mut seq: Vec<Para> = Vec::new();
+        for p in &self.paras[start..from.para] {
+            let mut q = p.clone();
+            clean_para(&mut q);
+            seq.push(q);
+        }
+        seq.push(merge(&self.paras[from.para..=to.para], pilcrows));
+        for p in &self.paras[to.para + 1..=end] {
+            let mut q = p.clone();
+            clean_para(&mut q);
+            seq.push(q);
+        }
+        // `reconstituteContainers`: body before any card heading in the
+        // region is a plain paragraph (an undertag can't stand alone), and
+        // rebuilt cards start with no numbering.
+        // The region starts at a card's heading or a top-level paragraph, so
+        // no card is open yet.
+        let mut in_card = false;
+        for q in &mut seq {
+            match q.kind {
+                Kind::Tag | Kind::Analytic => {
+                    in_card = true;
+                    q.num_role = NumRole::None;
+                    q.num_restart = false;
+                }
+                Kind::Pocket | Kind::Hat | Kind::Block => in_card = false,
+                Kind::Undertag if !in_card => q.kind = Kind::Normal,
+                _ => {}
+            }
+            q.touch();
+        }
+        self.paras.splice(start..=end, seq);
         self.paras != before
     }
 

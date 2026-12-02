@@ -198,6 +198,8 @@ pub struct Editor {
     pub shadow: Shadow,
     /// This document's flashcards, as resolved (tinted in the text).
     pub learn_ranges: Vec<(Pos, Pos)>,
+    /// Your own Shrink protections (Settings → Editing).
+    pub shrink_rules: Vec<(String, bool)>,
     /// A format command is running once per shadow range: ranges are used
     /// as they are (no trailing-space trim) and edits keep the shadow.
     on_shadow: bool,
@@ -228,6 +230,8 @@ pub struct Editor {
     last_paste_event: f64,
     /// Condense settings, set by the app.
     pub paragraph_integrity: bool,
+    /// Condense's heading handling for a selection (Settings → Editing).
+    pub heading_mode: cardmirror_core::condense::HeadingMode,
     pub use_pilcrows: bool,
     pub warning_open: String,
     pub warning_close: String,
@@ -333,6 +337,8 @@ impl Editor {
             find_current: None,
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
+            shrink_rules: Vec::new(),
+            heading_mode: Default::default(),
             on_shadow: false,
             remote_cursors: Vec::new(),
             read_mode: false,
@@ -1851,11 +1857,11 @@ impl Editor {
                 if self.paragraph_integrity {
                     d.condense_clean(a, b)
                 } else {
-                    d.condense_merge(a, b, self.use_pilcrows)
+                    d.condense_merge_mode(a, b, self.use_pilcrows, self.heading_mode)
                 }
             }
-            CondenseMode::Spaces => d.condense_merge(a, b, false),
-            CondenseMode::Pilcrows => d.condense_merge(a, b, true),
+            CondenseMode::Spaces => d.condense_merge_mode(a, b, false, self.heading_mode),
+            CondenseMode::Pilcrows => d.condense_merge_mode(a, b, true, self.heading_mode),
             CondenseMode::Uncondense => d.uncondense(a, b),
             CondenseMode::ToggleCase => d.toggle_case(a, b),
             CondenseMode::Warning => match d.condense_with_warning(a, b, &self.warning_open, &self.warning_close) {
@@ -2923,7 +2929,7 @@ impl Editor {
         if self.locked() {
             return None;
         }
-        let pats = protect.then(|| cardmirror_core::shrink::compile_protections(&[]));
+        let pats = protect.then(|| cardmirror_core::shrink::compile_protections(&self.shrink_rules));
         let (a, b) = (self.sel.from(), self.sel.to());
         let mut probe = self.doc.clone();
         let ok = match mode {
@@ -2938,6 +2944,83 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         self.doc.paras = probe.paras;
         None
+    }
+
+    /// Condense With Warning and Shrink (`condenseAndShrink`): the warning
+    /// condense, then Shrink over the lines it made, as one undo step. When
+    /// there's nothing to shrink the condense still stands.
+    pub fn condense_and_shrink(&mut self, normal_pt: f32, protect: bool) -> Option<&'static str> {
+        if self.locked() {
+            return None;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let mut d = self.doc.clone();
+        let mid = match d.condense_with_warning(a, b, &self.warning_open, &self.warning_close) {
+            Ok(p) => p,
+            Err(e) => return Some(e),
+        };
+        let pats = protect.then(|| cardmirror_core::shrink::compile_protections(&self.shrink_rules));
+        let (x, y) = (mid.para - 1, (mid.para + 1).min(d.paras.len() - 1));
+        d.shrink(Pos::new(x, 0), Pos::new(y, d.paras[y].len()), normal_pt, pats.as_deref(), false);
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        self.sel = Selection::caret(self.doc.clamp(mid));
+        self.moved();
+        None
+    }
+
+    /// Paste and Destructively Condense (`pasteTextAndCondense`): the
+    /// clipboard's text, then the merging condense over just what landed,
+    /// paragraph integrity off.
+    pub fn paste_condensed(&mut self, text: &str) {
+        if self.locked() || text.is_empty() {
+            return;
+        }
+        let start = self.sel.from();
+        self.paste_plain(text);
+        let end = self.sel.head;
+        if end <= start {
+            return;
+        }
+        // No checkpoint of its own: one undo takes back paste and condense.
+        let mut d = self.doc.clone();
+        if d.condense_merge_mode(start, end, false, self.heading_mode) {
+            self.doc = d;
+            self.sel = Selection::caret(self.doc.clamp(end));
+            self.changes += 1;
+        }
+    }
+
+    /// Card menu "Shrink to N pt" (`shrinkToSizeWithWarning`).
+    pub fn shrink_to_size(&mut self, before: &str, after: &str, pt: f32) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let mut d = self.doc.clone();
+        if !d.shrink_to_size(self.sel.from(), self.sel.to(), before, after, pt) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        self.sel = Selection::caret(self.doc.clamp(self.sel.from()));
+        self.moved();
+        true
+    }
+
+    /// Doc menu "Shrink All": Smart Shrink over the selection, else the
+    /// whole document.
+    pub fn shrink_all(&mut self, normal_pt: f32, protect: bool) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let pats = protect.then(|| cardmirror_core::shrink::compile_protections(&self.shrink_rules));
+        let mut d = self.doc.clone();
+        if !d.shrink_all(self.sel.from(), self.sel.to(), normal_pt, pats.as_deref()) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        true
     }
 
     // ---------- card numbering ----------
@@ -4025,5 +4108,36 @@ mod similar_tests {
         let c = e.shadow_copy(&d);
         assert_eq!(c.text, "read\nagain");
         assert!(c.html.unwrap().contains("pmd-underline"));
+    }
+}
+
+#[cfg(test)]
+mod shrink_tests {
+    use super::*;
+    use cardmirror_core::Run;
+
+    #[test]
+    fn condense_and_shrink_and_paste_condensed() {
+        let mut e = Editor::new(
+            Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::text_para(Kind::Normal, "one"), Para::text_para(Kind::Normal, "two")]),
+            egui::Id::new("cs"),
+        );
+        e.warning_open = "[".into();
+        e.warning_close = "]".into();
+        e.sel = Selection { anchor: Pos::new(1, 0), head: Pos::new(2, 3) };
+        assert_eq!(e.condense_and_shrink(11.0, true), None);
+        let t: Vec<String> = e.doc.paras.iter().map(|p| p.text()).collect();
+        assert_eq!(t, ["Tag", "[PARAGRAPH INTEGRITY PAUSES]", "one two", "[PARAGRAPH INTEGRITY RESUMES]"]);
+        assert_eq!(e.doc.paras[2].runs[0].marks.size, Some(16), "shrunk to 8 pt");
+        assert_eq!(e.doc.paras[1].runs[0].marks.size, Some(22), "the marker kept at normal");
+        e.undo();
+        assert_eq!(e.doc.paras.len(), 3, "one undo step");
+        // Paste and condense: the pasted lines become one paragraph.
+        let mut p = Editor::new(Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::new(Kind::Normal, vec![Run::plain("")])]), egui::Id::new("pc"));
+        p.sel = Selection::caret(Pos::new(1, 0));
+        p.paste_condensed("first line\nsecond line\nthird");
+        assert_eq!(p.doc.paras.iter().map(|x| x.text()).collect::<Vec<_>>(), ["Tag", "first line second line third"]);
+        p.undo();
+        assert_eq!(p.doc.paras[1].text(), "");
     }
 }

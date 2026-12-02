@@ -39,6 +39,11 @@ pub fn compile_protections(custom: &[(String, bool)]) -> Vec<Regex> {
     out
 }
 
+/// Whether a regex protection rule compiles (an invalid one is skipped).
+pub fn rule_is_valid(pattern: &str) -> bool {
+    Regex::new(&format!("(?i){pattern}")).is_ok()
+}
+
 fn exempt(m: &Marks) -> bool {
     matches!(m.evidence, Some(Evidence::Underline) | Some(Evidence::Emphasis)) || m.underline_direct
 }
@@ -210,6 +215,123 @@ impl Doc {
     }
 }
 
+impl Doc {
+    /// Shrink All (Doc menu, `shrinkAllText`): Smart Shrink over the
+    /// selection, or every body paragraph in the document.
+    pub fn shrink_all(&mut self, from: Pos, to: Pos, normal_pt: f32, protect: Option<&[Regex]>) -> bool {
+        if from != to {
+            return self.smart_shrink(from, to, normal_pt, protect);
+        }
+        let last = self.paras.len().saturating_sub(1);
+        let end = Pos::new(last, self.paras.get(last).map_or(0, |p| p.len()));
+        self.smart_shrink(Pos::new(0, 0), end, normal_pt, protect)
+    }
+
+    /// Shrink to Size With Warnings (Card menu "Shrink to N pt",
+    /// `shrinkToSizeWithWarning`): for the card at the cursor, or each card
+    /// a selection reaches, merge the body paragraphs (that the selection
+    /// touches) into one between the two warning lines (an empty one is
+    /// left out), take off every highlight, underline and emphasis, and set
+    /// all of its text to `target_pt`. A run already between the warnings
+    /// is stripped and resized again, not wrapped twice. False when there
+    /// is no card body to shrink.
+    pub fn shrink_to_size(&mut self, from: Pos, to: Pos, before: &str, after: &str, target_pt: f32) -> bool {
+        let (from, to) = (from.min(to), from.max(to));
+        let empty = from == to;
+        // The cards: Tag-headed only (`node(1).type.name === 'card'`).
+        let head_of = |doc: &Doc, i: usize| {
+            let mut h = i;
+            while h > 0 && matches!(doc.paras[h].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+                h -= 1;
+            }
+            (doc.paras[h].kind == Kind::Tag && doc.card_range(h).contains(&i)).then_some(h)
+        };
+        let mut heads: Vec<usize> = Vec::new();
+        if empty {
+            heads.extend(head_of(self, from.para));
+        } else {
+            for i in from.para..=to.para {
+                if let Some(h) = head_of(self, i) {
+                    if !heads.contains(&h) {
+                        heads.push(h);
+                    }
+                }
+            }
+        }
+        let body = |p: &Para| p.kind == Kind::Normal && !p.has_cite();
+        // Runs of touched body paragraphs, as paragraph index ranges.
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for &h in &heads {
+            let mut start: Option<usize> = None;
+            for i in self.card_range(h) {
+                let touched = body(&self.paras[i]) && (empty || (from.para..=to.para).contains(&i));
+                match (touched, start) {
+                    (true, None) => start = Some(i),
+                    (false, Some(a)) => {
+                        runs.push((a, i - 1));
+                        start = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(a) = start {
+                runs.push((a, self.card_range(h).end - 1));
+            }
+        }
+        if runs.is_empty() {
+            return false;
+        }
+        let before_paras = self.paras.clone();
+        let hp = (target_pt * 2.0).round() as u32;
+        for &(a, b) in runs.iter().rev() {
+            let n = b - a + 1;
+            let bracketed = n >= 2
+                && (!before.is_empty() || !after.is_empty())
+                && (before.is_empty() || self.paras[a].text() == before)
+                && (after.is_empty() || self.paras[b].text() == after);
+            let mut mid = None;
+            if bracketed {
+                let (x, y) = (a + usize::from(!before.is_empty()), b - usize::from(!after.is_empty()));
+                if x <= y && y >= a {
+                    mid = Some((x, y));
+                }
+            }
+            let (x, y) = match mid {
+                Some(m) => m,
+                None => {
+                    let merged = crate::condense::merge(&self.paras[a..=b], false);
+                    let mut new = Vec::new();
+                    if !before.is_empty() {
+                        new.push(Para::text_para(Kind::Normal, before));
+                    }
+                    let at = a + new.len();
+                    new.push(merged);
+                    if !after.is_empty() {
+                        new.push(Para::text_para(Kind::Normal, after));
+                    }
+                    self.paras.splice(a..=b, new);
+                    (at, at)
+                }
+            };
+            for p in &mut self.paras[x..=y] {
+                for r in &mut p.runs {
+                    r.marks.highlight = None;
+                    r.marks.underline_direct = false;
+                    if matches!(r.marks.evidence, Some(Evidence::Underline) | Some(Evidence::Emphasis)) {
+                        r.marks.evidence = None;
+                    }
+                    if !r.text.is_empty() {
+                        r.marks.size = Some(hp);
+                    }
+                }
+                p.normalize();
+                p.touch();
+            }
+        }
+        self.paras != before_paras
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +383,27 @@ mod tests {
         d.smart_shrink(Pos::new(3, 0), Pos::new(3, 0), 11.0, Some(&p));
         assert_eq!(d.paras, before);
         assert_eq!(next_size(&[11.0, 8.0], 11.0), 8.0);
+    }
+
+    #[test]
+    fn shrink_to_size_wraps_strips_and_resizes_once() {
+        let mut d = card();
+        let (b, a) = ("<<TEXT CONDENSED, NONE OMITTED>>", "<<PARAGRAPH BREAKS RESUME>>");
+        assert!(d.shrink_to_size(Pos::new(2, 0), Pos::new(2, 0), b, a, 4.0));
+        let t: Vec<String> = d.paras.iter().map(|p| p.text()).collect();
+        assert_eq!(t, vec!["Tag", "Smith 24", b, "filler read more [Table Omitted] end wholly unread paragraph", a]);
+        assert!(d.paras[3].runs.iter().all(|r| r.marks.size == Some(8) && r.marks.evidence.is_none() && r.marks.highlight.is_none()));
+        assert_eq!(d.paras[2].runs[0].marks.size, None, "warning lines stay normal");
+        // Again with a new size: resized in place, not wrapped twice.
+        assert!(d.shrink_to_size(Pos::new(3, 2), Pos::new(3, 2), b, a, 6.0));
+        assert_eq!(d.paras.len(), 5);
+        assert!(d.paras[3].runs.iter().all(|r| r.marks.size == Some(12)));
+        // No card at the cursor: nothing.
+        let mut e = Doc::new(vec![Para::text_para(Kind::Normal, "loose")]);
+        assert!(!e.shrink_to_size(Pos::new(0, 0), Pos::new(0, 0), b, a, 4.0));
+        // Shrink All with a caret covers every card.
+        let mut f = card();
+        assert!(f.shrink_all(Pos::new(0, 0), Pos::new(0, 0), 11.0, None));
+        assert_eq!(f.paras[3].runs[0].marks.size, Some(10));
     }
 }
