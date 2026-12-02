@@ -419,6 +419,11 @@ pub struct App {
     /// workspace with.
     slot_hidden: [bool; 3],
     slot_expanded: Option<usize>,
+    /// The outline's selected headings (paragraph indexes) in one document
+    /// (tab uid), and the last one clicked (the Shift-click anchor).
+    outline_sel: Vec<usize>,
+    outline_sel_uid: u64,
+    outline_anchor: Option<usize>,
     /// Join dialog text (code or link), and whether the share dialog is open.
     collab_join: Option<String>,
     collab_share_open: bool,
@@ -450,6 +455,16 @@ enum OutlineAct {
     Move { src_tab: usize, from: usize, dst_tab: usize, to: usize },
     /// Star or unstar a heading (Starred Doc).
     Star(usize, usize),
+    /// Cut, copy, delete or alphabetize the selected (or clicked) sections.
+    Edit(usize, OutlineEdit, Vec<usize>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum OutlineEdit {
+    Cut,
+    Copy,
+    Delete,
+    Alphabetize,
 }
 
 /// Which preset copy to save.
@@ -670,6 +685,9 @@ impl App {
             focused_slot: 0,
             slot_hidden: [false; 3],
             slot_expanded: None,
+            outline_sel: Vec::new(),
+            outline_sel_uid: 0,
+            outline_anchor: None,
             collab_join: None,
             collab_share_open: false,
             watch_offer: None,
@@ -3405,6 +3423,12 @@ impl App {
                 self.settings.show_outline = true;
             }
             "wordCountSelection" => self.word_count_open = true,
+            "alphabetizeSelectedHeadings" => {
+                let starts = self.outline_sel.clone();
+                if !self.tabs[a].editor.alphabetize_sections(&starts) {
+                    say = Some("Select two or more headings in the outline first".into());
+                }
+            }
             "toggleAutosave" => {
                 let t = &mut self.tabs[a];
                 t.autosave = !t.autosave;
@@ -4468,6 +4492,37 @@ impl App {
             Some(OutlineAct::Star(ti, p)) => {
                 self.tabs[ti].editor.toggle_star(p);
             }
+            Some(OutlineAct::Edit(ti, what, starts)) => {
+                let ctx = ui.ctx().clone();
+                let n = starts.len();
+                match what {
+                    OutlineEdit::Copy | OutlineEdit::Cut => match self.tabs[ti].editor.sections_clip(&starts) {
+                        Some(c) => {
+                            crate::clip::publish(&ctx, &c, &self.settings.display);
+                            self.clipboard = c;
+                            if what == OutlineEdit::Cut && !self.tabs[ti].editor.delete_sections(&starts) {
+                                self.say("Copied, but couldn't remove it (a linked copy or read-only view)", &ctx);
+                            } else {
+                                self.say(if what == OutlineEdit::Cut { "Cut!" } else { "Copied!" }, &ctx);
+                            }
+                            self.outline_sel.clear();
+                        }
+                        None => {}
+                    },
+                    OutlineEdit::Delete => {
+                        if self.tabs[ti].editor.delete_sections(&starts) {
+                            self.outline_sel.clear();
+                        } else {
+                            self.say("Couldn't delete (a linked copy or read-only view)", &ctx);
+                        }
+                    }
+                    OutlineEdit::Alphabetize => {
+                        if !self.tabs[ti].editor.alphabetize_sections(&starts) {
+                            self.say(if n < 2 { "Select two or more headings first" } else { "Already in order" }, &ctx);
+                        }
+                    }
+                }
+            }
             Some(OutlineAct::Jump(ti, p)) => {
                 let uid = self.tabs[ti].uid;
                 self.focus_uid(uid);
@@ -4488,7 +4543,15 @@ impl App {
 
     /// One document's outline (virtualized rows).
     fn outline_section(&mut self, ui: &mut egui::Ui, ti: usize, max: u8) -> Option<OutlineAct> {
+        let uid = self.tabs[ti].uid;
+        if self.outline_sel_uid != uid {
+            self.outline_sel.clear();
+            self.outline_anchor = None;
+            self.outline_sel_uid = uid;
+        }
         let ed = &self.tabs[ti].editor;
+        let nparas = ed.doc.paras.len();
+        self.outline_sel.retain(|p| *p < nparas);
         let items: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
         let current = ed.current_heading();
         let mut act = None;
@@ -4522,21 +4585,61 @@ impl App {
                 if ed.doc.paras[it.para].starred {
                     ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(0xF2, 0xB7, 0x05, 60));
                 }
+                let picked = self.outline_sel.contains(&it.para);
                 let r = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                        ui.add(egui::Button::selectable(current == Some(it.para), text).truncate().sense(egui::Sense::click_and_drag()))
+                        ui.add(egui::Button::selectable(picked || (self.outline_sel.is_empty() && current == Some(it.para)), text).truncate().sense(egui::Sense::click_and_drag()))
                     })
                     .inner
-                    .on_hover_text("Click to jump; drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
+                    .on_hover_text("Click to jump; Ctrl-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize); drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
                 if r.clicked() {
-                    act = Some(OutlineAct::Jump(ti, it.para));
+                    let m = ui.input(|i| i.modifiers);
+                    if m.command {
+                        if let Some(at) = self.outline_sel.iter().position(|p| *p == it.para) {
+                            self.outline_sel.remove(at);
+                        } else {
+                            self.outline_sel.push(it.para);
+                        }
+                        self.outline_anchor = Some(it.para);
+                    } else if m.shift && self.outline_anchor.is_some() {
+                        // Every shown heading at this level between the anchor and here.
+                        let a = self.outline_anchor.unwrap();
+                        let (lo, hi) = (a.min(it.para), a.max(it.para));
+                        self.outline_sel = items.iter().filter(|x| x.level == it.level && x.para >= lo && x.para <= hi).map(|x| x.para).collect();
+                    } else {
+                        self.outline_sel.clear();
+                        self.outline_anchor = Some(it.para);
+                        act = Some(OutlineAct::Jump(ti, it.para));
+                    }
                 }
-                if it.kind != Kind::Pocket {
+                {
                     let starred = ed.doc.paras[it.para].starred;
+                    let on_sel = self.outline_sel.contains(&it.para);
+                    let targets: Vec<usize> = if on_sel { self.outline_sel.clone() } else { vec![it.para] };
+                    let what = if targets.len() > 1 { format!("{} headings", targets.len()) } else { "heading".to_string() };
                     r.context_menu(|ui| {
-                        if ui.button(if starred { "Unstar" } else { "Star" }).on_hover_text("Starred headings are what Save Starred Doc keeps").clicked() {
-                            act = Some(OutlineAct::Star(ti, it.para));
+                        if ui.button(format!("Cut {what} and contents")).clicked() {
+                            act = Some(OutlineAct::Edit(ti, OutlineEdit::Cut, targets.clone()));
                             ui.close();
+                        }
+                        if ui.button(format!("Copy {what} and contents")).clicked() {
+                            act = Some(OutlineAct::Edit(ti, OutlineEdit::Copy, targets.clone()));
+                            ui.close();
+                        }
+                        if ui.button(format!("Delete {what} and contents")).clicked() {
+                            act = Some(OutlineAct::Edit(ti, OutlineEdit::Delete, targets.clone()));
+                            ui.close();
+                        }
+                        if targets.len() > 1 && ui.button(format!("Alphabetize {what}")).on_hover_text("Sorts the selected sections into the places they occupy").clicked() {
+                            act = Some(OutlineAct::Edit(ti, OutlineEdit::Alphabetize, targets.clone()));
+                            ui.close();
+                        }
+                        if it.kind != Kind::Pocket {
+                            ui.separator();
+                            if ui.button(if starred { "Unstar" } else { "Star" }).on_hover_text("Starred headings are what Save Starred Doc keeps").clicked() {
+                                act = Some(OutlineAct::Star(ti, it.para));
+                                ui.close();
+                            }
                         }
                     });
                 }
@@ -5802,7 +5905,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "wordCountSelection" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
             | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"

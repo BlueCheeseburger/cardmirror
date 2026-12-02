@@ -1725,8 +1725,18 @@ parity. `rust/README.md` lists what works and what doesn't.
   keep rules for Read Doc (`export::read_doc`), but showing them in the editor
   needs a view whose positions map back to the real document, and I did not
   want to risk saving a derived document, so it is left for a deliberate pass.
-  **Verified:** 154 core tests (two new, for the quote flip and the per-kind
-  mark mapping) and 102 app tests; the whole workspace compiles. **Not
+  **Outline multi-select (same pass):** Ctrl-click toggles, Shift-click takes
+  the shown headings at the clicked level between the anchor and the click;
+  Cut / Copy / Delete heading and contents (outermost sections only, one undo
+  step, a section holding a linked copy is not deleted) and Alphabetize
+  (`alphabetizeSlots`: sorted by heading text with `Intl.Collator(numeric,
+  base)`-style ordering, written back into the selected sections' own slots).
+  **Differs:** the desktop's drag-select and the Doc / Card submenus and read
+  times in that menu are not here. **Verified in the GUI:** three Ctrl-clicked
+  headings, the menu counting "3 headings", Delete removing them, Undo
+  restoring them, and Alphabetize putting "Card 2" before "Card 10".
+  **Verified:** 155 core tests (three new: the quote flip, the per-kind
+  mark mapping and alphabetize) and 102 app tests; the whole workspace compiles. **Not
   verified:** any of these commands in the GUI (no click-test of the slot
   commands, Ctrl+1/2/3 against other bindings, or the font size on a real
   card).

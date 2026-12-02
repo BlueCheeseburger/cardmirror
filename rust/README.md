@@ -89,7 +89,7 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Navigation Pane: Show Level 1–4**, **Word Count Selection**,
   **Toggle Autosave**, **Toggle Paragraph Integrity**, **Cycle Theme**,
   **Open Containing Folder**, **Open Crash-Recovery Journals Folder**.
-- Outline panel with a level filter; click to jump, drag a heading onto
+- Outline panel with a level filter (also **Navigation Pane: Show Level 1–4**); **Ctrl-click** or **Shift-click** headings to select several (Shift takes the headings at that level in between), right-click for **Cut / Copy / Delete heading and contents** and, with two or more selected, **Alphabetize** (numeric-aware: Card 2 before Card 10; the sections are written back into the places the selected ones held, so unselected ones never move; also a command, **Alphabetize Selected Headings**); click to jump, drag a heading onto
   another to move its section.
 - Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
   and dims text that isn't highlighted, zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
@@ -758,8 +758,7 @@ boxes.
 **Found in the second audit (2026-12) and not done yet:** real tables
 (insert, add / delete rows and columns, merge and split cells; tables are
 kept verbatim today), Morph Mode, Find Without Category Grouping, the
-outline's multi-select, Alphabetize Selected Headings and heading
-context menu, Convert Cards to Read Mode, Add Note to Selection, the
+outline's search, collapse and Doc / Card submenus, Convert Cards to Read Mode, Add Note to Selection, the
 colour / size / highlight / shading picker commands, Chrome Scale,
 **read mode itself** (the desktop hides everything but the read-aloud text
 and has five settings for it, Keep entire cite, Bold as cite, Show

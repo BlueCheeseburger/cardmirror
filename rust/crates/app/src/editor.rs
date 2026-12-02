@@ -1436,6 +1436,70 @@ impl Editor {
         true
     }
 
+    /// The sections headed by `starts`, outermost only, in document order.
+    fn outer_sections(&self, starts: &[usize]) -> Vec<std::ops::Range<usize>> {
+        let mut v: Vec<usize> = starts.iter().copied().filter(|s| *s < self.doc.paras.len() && self.doc.paras[*s].kind.outline_level().is_some()).collect();
+        v.sort_unstable();
+        v.dedup();
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        for s in v {
+            let r = self.doc.section_range(s);
+            if out.last().is_some_and(|p| r.start < p.end) {
+                continue;
+            }
+            out.push(r);
+        }
+        out
+    }
+
+    /// Copy Heading and Contents for the outline's selection, in document order.
+    pub fn sections_clip(&self, starts: &[usize]) -> Option<RichClipboard> {
+        let paras: Vec<Para> = self.outer_sections(starts).into_iter().flat_map(|r| self.doc.paras[r].to_vec()).collect();
+        if paras.is_empty() {
+            return None;
+        }
+        let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
+        Some(RichClipboard { threads: self.threads_for(&paras), text, paras, html: None })
+    }
+
+    /// Delete Heading and Contents for the outline's selection (one undo step).
+    /// Sections holding a linked copy are left alone, like Delete Current Heading.
+    pub fn delete_sections(&mut self, starts: &[usize]) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let ranges: Vec<_> = self.outer_sections(starts).into_iter().filter(|r| !self.doc.paras[r.clone()].iter().any(|p| p.zone.is_some())).collect();
+        if ranges.is_empty() {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        for r in ranges.iter().rev() {
+            self.doc.paras.drain(r.clone());
+        }
+        if self.doc.paras.is_empty() {
+            self.doc.paras.push(Para::text_para(Kind::Normal, ""));
+        }
+        let at = ranges[0].start.min(self.doc.paras.len() - 1);
+        self.sel = Selection::caret(Pos::new(at, 0));
+        self.moved();
+        true
+    }
+
+    /// Alphabetize the outline's selected sections.
+    pub fn alphabetize_sections(&mut self, starts: &[usize]) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let mut d = self.doc.clone();
+        if !d.alphabetize_sections(starts) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras = d.paras;
+        self.moved();
+        true
+    }
+
     /// Move Container Up / Down (Ctrl+Alt+↑ / ↓): the card or section at the
     /// cursor moves one spot; the cursor stays in it so the key repeats.
     pub fn move_container(&mut self, up: bool) -> bool {

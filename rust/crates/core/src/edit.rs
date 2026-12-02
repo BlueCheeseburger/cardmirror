@@ -452,6 +452,39 @@ impl Doc {
         }
     }
 
+    /// Alphabetize Selected Headings (`alphabetizeSlots`): the sections headed
+    /// by `starts` are sorted by heading text and written back into the
+    /// slots the selected sections occupied, in document order. Unselected
+    /// sections never move. False when fewer than two sections or already in
+    /// order.
+    pub fn alphabetize_sections(&mut self, starts: &[usize]) -> bool {
+        let mut slots: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        let mut sorted_starts: Vec<usize> = starts.iter().copied().filter(|s| *s < self.paras.len() && self.paras[*s].kind.outline_level().is_some()).collect();
+        sorted_starts.sort_unstable();
+        sorted_starts.dedup();
+        for s in sorted_starts {
+            let r = self.section_range(s);
+            // A section inside an already-chosen one is part of it.
+            if slots.last().is_some_and(|(p, _)| r.start < p.end) {
+                continue;
+            }
+            slots.push((r, self.paras[s].text()));
+        }
+        if slots.len() < 2 {
+            return false;
+        }
+        let mut order: Vec<usize> = (0..slots.len()).collect();
+        order.sort_by(|a, b| natural_cmp(&slots[*a].1, &slots[*b].1).then(a.cmp(b)));
+        if order.iter().enumerate().all(|(i, o)| i == *o) {
+            return false;
+        }
+        let contents: Vec<Vec<Para>> = order.iter().map(|o| self.paras[slots[*o].0.clone()].to_vec()).collect();
+        for (i, (range, _)) in slots.iter().enumerate().rev() {
+            self.paras.splice(range.clone(), contents[i].clone());
+        }
+        true
+    }
+
     /// Like `apply_marks`, but the closure also gets the paragraph's kind
     /// (a run's effective size depends on it).
     pub fn apply_marks_kind(&mut self, from: Pos, to: Pos, f: impl Fn(Kind, &mut Marks)) {
@@ -922,6 +955,44 @@ mod unread_tests {
     }
 }
 
+/// Case-insensitive, numeric-aware ("Card 2" before "Card 10") comparison, the
+/// way the desktop's `Intl.Collator(numeric, base)` orders heading text.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (a, b) = (a.trim().to_lowercase(), b.trim().to_lowercase());
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let mut n1 = String::new();
+                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                    n1.push(c);
+                    x.next();
+                }
+                let mut n2 = String::new();
+                while let Some(c) = y.peek().copied().filter(char::is_ascii_digit) {
+                    n2.push(c);
+                    y.next();
+                }
+                let (t1, t2) = (n1.trim_start_matches('0'), n2.trim_start_matches('0'));
+                let o = t1.len().cmp(&t2.len()).then(t1.cmp(t2));
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(p), Some(q)) => {
+                if p != q {
+                    return p.cmp(&q);
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod map_tests {
     use super::*;
@@ -945,6 +1016,24 @@ mod map_tests {
         assert!(d.map_chars(Pos::new(0, 0), Pos::new(0, 5), flip));
         assert_eq!(d.paras[0].text(), "\u{2019}tis \u{201C}x\u{201D} ok");
         assert!(!d.map_chars(Pos::new(0, 10), Pos::new(0, 13), flip), "no quotes there");
+    }
+
+    #[test]
+    fn alphabetize_sorts_selected_sections_into_their_own_slots() {
+        let mut d = Doc::new(vec![
+            Para::text_para(Kind::Block, "Card 10"),
+            Para::text_para(Kind::Normal, "ten"),
+            Para::text_para(Kind::Block, "Stay put"),
+            Para::text_para(Kind::Block, "card 2"),
+            Para::text_para(Kind::Normal, "two"),
+            Para::text_para(Kind::Block, "Apple"),
+            Para::text_para(Kind::Normal, "a"),
+        ]);
+        assert!(d.alphabetize_sections(&[0, 3, 5]));
+        let t: Vec<String> = d.paras.iter().map(|p| p.text()).collect();
+        assert_eq!(t, ["Apple", "a", "Stay put", "card 2", "two", "Card 10", "ten"], "slots 0,3,5 refilled in order; the unselected one stays");
+        assert!(!d.alphabetize_sections(&[0, 3, 5]), "already in order");
+        assert!(!d.alphabetize_sections(&[0]), "needs two");
     }
 
     #[test]
