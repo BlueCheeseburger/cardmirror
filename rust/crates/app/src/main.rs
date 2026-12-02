@@ -14,6 +14,7 @@ mod compare;
 mod dropzone;
 mod editor;
 mod file_index;
+mod flow;
 mod fonts;
 mod history;
 mod kbmap;

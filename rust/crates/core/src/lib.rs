@@ -16,6 +16,7 @@ pub mod docid;
 pub mod docx_export;
 pub mod docx_import;
 pub mod edit;
+pub mod flow;
 pub mod export;
 pub mod history;
 pub mod html_paste;

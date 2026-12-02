@@ -259,6 +259,14 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- Verbatim Flow (Windows): **Send to Flow** (one cell per line, or a
+  single cell), **Send Headings to Flow** (tags, headings and the short
+  cite only), **Pull Selection from Flow**, **Create New Flow** and **Start
+  Flow Connection**, in the Card menu, Search Everything and on keys. With
+  a caret the whole card goes. It talks to your running Excel the way the
+  Verbatim add-in does (no change to Verbatim Flow), asks before writing
+  over cells, and **Settings → Verbatim Flow → Keep a Verbatim Flow
+  connection warm** starts the connection at launch.
 - Flashcards (Card menu → Learn, Search Everything, or a key in Settings →
   Keyboard). **Create Flashcard From Selection** makes a Q & A or cloze
   card (wrap the blank in {{double braces}}) anchored to the selected text,
@@ -560,18 +568,17 @@ To build locally: `cargo install cargo-packager --locked`, then
 ## Not ported yet
 
 **Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown, the
-other AI features (Format Cite,
-Ask AI, translate, repair, cross-ex practice, credibility) and providers
-besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
-ribbon buttons, several windows / move to window, the auto-updater and code
-signing.
+review breakdown, voice commands, plugins, custom ribbon buttons, several
+windows / move to window, the auto-updater and code signing. The other AI
+features (Format Cite, Ask AI, translate, repair, cross-ex practice,
+credibility) and other AI providers aren't planned.
 
 **Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
 play-up / play-down flags), which aren't planned.
 
-**In round:** printing straight to the print dialog without the
-browser.
+**In round:** nothing; printing still goes through the browser's print
+dialog (on purpose: it is the system dialog, and a native one per
+platform would add a lot for no visible gain).
 
 **Files and search:** Search Everything's Logos search (`e g`), author
 search (`e a`), searching inside one file (the Tab dive), folder priorities

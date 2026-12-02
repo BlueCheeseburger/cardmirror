@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 100 core-lib + 55 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 101 core-lib + 55 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -269,6 +269,11 @@ app `on_shadow(id)` routes format commands; the app consumes Esc for it
 because egui takes Esc to drop focus). Check: `similar_check` example +
 `scratchpad/cm-sim-tmp.ts.keep` against `computeSimilarMatches` /
 `computeStyleMatches`. Not ported: Ctrl/Cmd-drag discontinuous selection.
+Verbatim Flow: `core/src/flow.rs` (cells), `app/src/flow.rs` (bridge: the
+desktop's `verbatim-flow.ps1` embedded with include_str!, written to the
+app's data folder, one PowerShell on a thread). Windows-only code is
+type-checked with `cargo check -p cardmirror --target x86_64-pc-windows-gnu`
+(needs `rustup target add x86_64-pc-windows-gnu` and `gcc-mingw-w64-x86-64`).
 GUI testing note: after `xclip` runs, keys stop reaching the app until
 `xdotool windowfocus <id>`; with no window manager, keys follow the pointer.
 

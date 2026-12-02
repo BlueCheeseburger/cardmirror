@@ -97,6 +97,8 @@ pub struct Settings {
     /// How a selection's merging condense treats headings, cites and
     /// undertags (`headingMode`).
     pub heading_mode: cardmirror_core::condense::HeadingMode,
+    /// Start the Verbatim Flow connection at launch (`flowHostOnLaunch`).
+    pub flow_host_on_launch: bool,
     /// When F3 merges, it joins with spaces instead of pilcrows.
     pub no_pilcrows: bool,
     /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
@@ -235,6 +237,10 @@ pub struct App {
     refocus_editor: bool,
     /// Timer beeps: the last reading, to see alert points crossed.
     beeper: crate::beep::Beeper,
+    /// Verbatim Flow (Windows): the bridge once used, and a send waiting on
+    /// "overwrite?" (its cells, the cell it would start at).
+    flow: Option<crate::flow::Bridge>,
+    flow_confirm: Option<(Vec<String>, String)>,
     find_open: bool,
     /// The spellchecker, built the first time spellcheck is on.
     speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
@@ -467,6 +473,8 @@ impl App {
             learn: crate::learn::LearnUi::load(),
             refocus_editor: false,
             beeper: Default::default(),
+            flow: None,
+            flow_confirm: None,
             find_open: false,
             speller: None,
             link_dialog: None,
@@ -2790,6 +2798,29 @@ impl App {
             "uncondense" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Uncondense).map(Into::into),
             "toggleCase" => say = self.tabs[a].editor.condense_cmd(CondenseMode::ToggleCase).map(Into::into),
             "condenseWithWarning" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Warning).map(Into::into),
+            "sendToFlowColumn" | "sendToFlowCell" | "sendHeadingsToFlowColumn" | "sendHeadingsToFlowCell" | "pullFromFlow" | "createFlow" | "startFlowHost" => {
+                if !cfg!(windows) {
+                    return self.say("The Verbatim Flow integration is Windows-only.", ctx);
+                }
+                let purpose = match id {
+                    "pullFromFlow" => crate::flow::Purpose::Pull,
+                    "createFlow" => {
+                        self.say("Opening a new Flow…", ctx);
+                        crate::flow::Purpose::Create
+                    }
+                    "startFlowHost" => crate::flow::Purpose::Start { silent: false },
+                    _ => {
+                        let e = &self.tabs[a].editor;
+                        let cells = cardmirror_core::flow::cells(&e.doc, e.sel.from(), e.sel.to(), id.contains("Headings"), id.ends_with("Cell"));
+                        if cells.is_empty() {
+                            return self.say("Nothing to send — select some text first.", ctx);
+                        }
+                        crate::flow::Purpose::Send(cells)
+                    }
+                };
+                self.flow.get_or_insert_with(crate::flow::Bridge::new).request(purpose, false);
+                return;
+            }
             "condenseAndShrink" => {
                 let protect = !self.settings.shrink_unprotected;
                 say = self.tabs[a].editor.condense_and_shrink(normal, protect).map(Into::into);
@@ -3542,6 +3573,18 @@ impl App {
             (Some("Learn"), "createFlashcard", "Create Flashcard From Selection"),
             (None, "manageFlashcards", "Manage Flashcards"),
         ];
+        let mut items = items;
+        if cfg!(windows) {
+            items.extend([
+                (Some("Flow"), "sendToFlowColumn", "Send to Flow (one cell per line)"),
+                (None, "sendToFlowCell", "Send to Flow (single cell)"),
+                (None, "sendHeadingsToFlowColumn", "Send Headings to Flow (one cell per line)"),
+                (None, "sendHeadingsToFlowCell", "Send Headings to Flow (single cell)"),
+                (None, "pullFromFlow", "Pull Selection from Flow"),
+                (None, "createFlow", "Create New Flow"),
+                (None, "startFlowHost", "Start Flow Connection"),
+            ]);
+        }
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
         ui.menu_button("Card", |ui| {
             for (k, (head, id, _)) in items.iter().enumerate() {
@@ -4452,6 +4495,10 @@ impl App {
                 }
             });
             ui.separator();
+            if cfg!(windows) {
+                head(ui, "Verbatim Flow");
+                ui.checkbox(&mut self.settings.flow_host_on_launch, "Keep a Verbatim Flow connection warm").on_hover_text("Start the background connection to Excel when CardMirror launches, so your first Send to Flow is fast instead of waiting a second or two for it to spin up. Leave off to start it on demand the first time you use a Flow command. You can also start it any time with the \"Start Flow Connection\" command.");
+            }
             head(ui, "Collaboration");
             self.sharing_settings(ui);
             ui.horizontal(|ui| {
@@ -4804,6 +4851,7 @@ impl App {
                 });
             });
         }
+        self.flow_answers(ctx);
         for act in self.learn.ui(ctx) {
             match act {
                 crate::learn::LearnAction::Say(m) => self.say(m, ctx),
@@ -5969,6 +6017,87 @@ impl App {
         }
         if ui.small_button("Add rule").clicked() {
             s.shrink_rules.push((String::new(), false));
+        }
+    }
+
+    /// Verbatim Flow answers (`runSendToFlow` / `runPullFromFlow` / …), and
+    /// the overwrite question.
+    fn flow_answers(&mut self, ctx: &egui::Context) {
+        use crate::flow::Purpose;
+        use cardmirror_core::flow::error_message;
+        if self.settings.flow_host_on_launch && cfg!(windows) && self.flow.is_none() {
+            self.flow.get_or_insert_with(crate::flow::Bridge::new).request(Purpose::Start { silent: true }, false);
+        }
+        let answers: Vec<(Purpose, serde_json::Value)> = self.flow.as_ref().map(|b| b.rx.try_iter().collect()).unwrap_or_default();
+        if self.flow.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        for (purpose, res) in answers {
+            let ok = res["ok"].as_bool() == Some(true);
+            let err = || error_message(res["error"].as_str().unwrap_or("unknown error"));
+            match purpose {
+                Purpose::Send(cells) => {
+                    if res["needsConfirm"].as_bool() == Some(true) {
+                        self.flow_confirm = Some((cells, res["cell"].as_str().unwrap_or("").to_string()));
+                    } else if ok {
+                        let n = res["written"].as_u64().map_or(cells.len(), |n| n as usize);
+                        self.say(format!("Sent {n} {} to Flow.", if n == 1 { "entry" } else { "entries" }), ctx);
+                    } else {
+                        self.say(err(), ctx);
+                    }
+                }
+                Purpose::Pull => {
+                    if !ok {
+                        self.say(err(), ctx);
+                        continue;
+                    }
+                    // PowerShell collapses a one-element array to a scalar.
+                    let cells: Vec<String> = match &res["cells"] {
+                        serde_json::Value::Array(a) => a.iter().map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_string)).collect(),
+                        serde_json::Value::Null => Vec::new(),
+                        v => vec![v.as_str().map_or_else(|| v.to_string(), str::to_string)],
+                    };
+                    let cells: Vec<String> = cells.into_iter().filter(|c| !c.trim().is_empty()).collect();
+                    if cells.is_empty() {
+                        self.say("Select the cells to pull in your Flow first.", ctx);
+                        continue;
+                    }
+                    self.tabs[self.active].editor.paste_plain(&cells.join("\n"));
+                    self.say(format!("Pulled {} {} from Flow.", cells.len(), if cells.len() == 1 { "cell" } else { "cells" }), ctx);
+                }
+                Purpose::Create => {
+                    if !ok {
+                        self.say(err(), ctx);
+                    }
+                }
+                Purpose::Start { silent } => {
+                    if !silent {
+                        self.say(if ok { "Flow connection ready.".to_string() } else { err() }, ctx);
+                    }
+                }
+            }
+        }
+        if let Some((cells, cell)) = self.flow_confirm.clone() {
+            let mut answer = None;
+            egui::Window::new("Send to Flow").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                let where_ = if cell.is_empty() { String::new() } else { format!(" ({cell})") };
+                ui.label(format!("There's already text where you're sending{where_}. Overwrite?"));
+                ui.horizontal(|ui| {
+                    if ui.button("Overwrite").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        answer = Some(false);
+                    }
+                });
+            });
+            if let Some(yes) = answer {
+                self.flow_confirm = None;
+                if yes {
+                    self.flow.get_or_insert_with(crate::flow::Bridge::new).request(Purpose::Send(cells), true);
+                }
+                self.refocus_editor = true;
+            }
         }
     }
 

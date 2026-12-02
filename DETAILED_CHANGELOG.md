@@ -1274,7 +1274,30 @@ parity. `rust/README.md` lists what works and what doesn't.
   view. Not verified: the red in the GUI and in a saved Send Doc, the
   squiggles in the Reading view, and the walk against the desktop's.
 
-**Verified:** 136 core tests and 55 app tests (also the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Verbatim Flow (Windows).** `flow-port.ts` / `flow-bridge.ts`: the
+  seven commands (send by line or as one cell, headings-only versions,
+  pull, create, start). The cells follow `selectionCells` (every touched
+  paragraph whole; a caret takes its card or analytic unit, else its
+  paragraph; headings-only skips card body prose and sends a cite line's
+  cite-marked words, `collectCiteText`; whitespace collapsed; one cell
+  joins blocks with newlines). The bridge runs the desktop's own
+  `verbatim-flow.ps1` (embedded in the binary, written to the app's data
+  folder when it changes) as one long-lived hidden Windows PowerShell,
+  newline-delimited JSON, one request in flight, 20 s timeout tearing a
+  wedged host down, on a background thread polled each frame. "There's
+  already text… Overwrite?" re-sends with `force`; a single pulled cell
+  that PowerShell turned into a scalar is read back as one; the error
+  messages are `flowError`'s. `flowHostOnLaunch` starts the host at launch.
+  Off Windows the commands say the integration is Windows-only. Checked:
+  a core test for the cells (a card, headings only, one cell, an empty
+  paragraph); the Windows code type-checks (`cargo check --target
+  x86_64-pc-windows-gnu`). Not verified: any of it against Excel and
+  Verbatim Flow (needs Windows with both).
+- **Printing** stays with the browser's print dialog: it is the system
+  dialog already, and a native one per platform (GTK, AppKit, Win32) would
+  add a lot of code for no visible gain.
+
+**Verified:** 137 core tests and 55 app tests (also Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
