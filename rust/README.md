@@ -430,11 +430,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   zoom reset and Ctrl+Tab for the next tab. Menus and Search Everything
   show your current keys. **Keyboard macros**: **+ Add macro**, type the
   text, set its key with **+**; pressing it types the text, and a macro key
-  beats a command on the same key.
+  beats a command on the same key. **Format…** opens a small editor to type
+  it with styles and emphasis (the Style and Emphasis buttons, or the usual
+  keys: F7 Tag, F8 Cite, F9 Underline …); **Save macro** (Ctrl+Enter) or
+  **Cancel** (Esc). A single plain line is typed into the line you're on;
+  a tag, cite or several lines go in as a card shell. The row then shows a
+  styled preview and **Edit formatting**.
 
 ## Not ported yet
 
-the keyboard map picture, formatted keyboard macros (**Format…**), Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+the keyboard map picture, Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

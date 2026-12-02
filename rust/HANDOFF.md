@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 80 core-lib + 44 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 80 core-lib + 45 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -239,9 +239,9 @@ tsx script that writes / reads the `comments` map the way
 `RIBBON_GROUPS`; regenerate the same way when commands are added), all
 command keys through it, `exec(id)`, Settings → Keyboard, plain macros.
 To add a command: implement it in `exec`, add its id to the generator's
-subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Next: the
-formatted-macro editor (`macro-editor-ui.ts`, `macro-content.ts`,
-`macro-preview.ts`), then the keyboard map picture (`keyboard-map.ts`).
+subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Formatted
+macros are done too (`macro_editor_window`, `keymap::macro_content`).
+Next: the keyboard map picture (`keyboard-map.ts`, MANUAL §19).
 
 Group 4 leftovers: the home
 screen's Sessions list (rejoin, spectator rows), "AI is editing here"

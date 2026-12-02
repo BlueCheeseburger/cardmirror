@@ -336,6 +336,42 @@ pub fn mac_reserved_warning(c: &Combo) -> Option<&'static str> {
     }
 }
 
+/// A formatted macro's content from what was typed in its editor
+/// (`macroContentFromDoc`): None when empty. A trailing empty paragraph is
+/// dropped; a single plain paragraph is saved as an inline slice (open on
+/// both sides) so the key types into the line you're on; anything else is
+/// saved as blocks and goes in like a paste. Returns (slice JSON, plain text).
+pub fn macro_content(paras: &[cardmirror_core::Para]) -> Option<(serde_json::Value, String)> {
+    let mut ps = paras.to_vec();
+    if ps.len() > 1 && ps.last().is_some_and(|p| p.is_empty() && p.kind != cardmirror_core::Kind::Raw) {
+        ps.pop();
+    }
+    let text = ps.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
+    if ps.is_empty() || (text.trim().is_empty() && ps.len() <= 1) {
+        return None;
+    }
+    let mut json = cardmirror_core::native::slice_json(&ps);
+    if ps.len() == 1 && ps[0].kind == cardmirror_core::Kind::Normal {
+        json["openStart"] = 1.into();
+        json["openEnd"] = 1.into();
+    }
+    Some((json, text))
+}
+
+/// The paragraphs to edit for a macro (`docForMacro`): its content, else
+/// its plain text.
+pub fn macro_paras(m: &Macro) -> Vec<cardmirror_core::Para> {
+    if let Some(p) = m.content_json.as_ref().map(cardmirror_core::native::paras_from_slice_json).filter(|p| !p.is_empty()) {
+        return p;
+    }
+    m.text.split('\n').map(|l| cardmirror_core::Para::text_para(cardmirror_core::Kind::Normal, l)).collect()
+}
+
+/// Whether the macro carries formatting (`isFormattedMacro`).
+pub fn is_formatted(m: &Macro) -> bool {
+    m.content_json.as_ref().is_some_and(|c| cardmirror_core::native::paras_from_slice_json(c).iter().any(|p| !p.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +428,30 @@ mod tests {
         assert!(!bindable(&parse("q").unwrap()));
         assert!(bindable(&parse("F3").unwrap()));
         assert!(bindable(&parse("Alt-q").unwrap()));
+    }
+
+    #[test]
+    fn macro_content_rules() {
+        use cardmirror_core::{Evidence, Kind, Marks, Para, Run};
+        let ul = Marks { evidence: Some(Evidence::Underline), ..Default::default() };
+        // One plain paragraph: inline, and it reads back the same.
+        let one = vec![Para::new(Kind::Normal, vec![Run::plain("they "), Run::new("conceded", ul.clone())]), Para::text_para(Kind::Normal, "")];
+        let (json, text) = macro_content(&one).unwrap();
+        assert_eq!((json["openStart"].as_u64(), json["openEnd"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(text, "they conceded");
+        let m = Macro { id: "m".into(), key: "Alt-q".into(), text, content_json: Some(json) };
+        assert!(is_formatted(&m));
+        assert_eq!(macro_paras(&m)[0].runs, one[0].runs);
+        // A tag and a body: blocks.
+        let shell = vec![Para::text_para(Kind::Tag, "Tag here"), Para::text_para(Kind::Normal, "body")];
+        let (json, text) = macro_content(&shell).unwrap();
+        assert_eq!(json["openStart"].as_u64(), Some(0));
+        assert_eq!(text, "Tag here\nbody");
+        // Nothing typed: no content.
+        assert!(macro_content(&[Para::text_para(Kind::Normal, "  ")]).is_none());
+        // A plain macro edits as its text, one paragraph per line.
+        let plain = Macro { text: "a\nb".into(), ..Default::default() };
+        assert!(!is_formatted(&plain));
+        assert_eq!(macro_paras(&plain).len(), 2);
     }
 }

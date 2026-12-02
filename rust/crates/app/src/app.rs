@@ -288,6 +288,8 @@ pub struct App {
     key_filter: String,
     /// A note under the keyboard list ("Took Ctrl+X from …").
     key_note: Option<String>,
+    /// The formatted-macro editor: (macro id, its editor).
+    macro_editor: Option<(String, Editor)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -482,6 +484,7 @@ impl App {
             key_capture: None,
             key_filter: String::new(),
             key_note: None,
+            macro_editor: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -2435,6 +2438,17 @@ impl App {
         // keyboard: a find box or comment field keeps its own keys.
         let map = crate::keymap::bindings(&self.settings.key_overrides, &self.settings.keyboard_macros);
         let focused = ctx.memory(|m| m.focused());
+        // The formatted-macro editor has the keyboard: its style and mark
+        // keys format it; nothing else runs.
+        if let Some((_, me)) = self.macro_editor.as_mut().filter(|(_, me)| Some(me.id) == focused) {
+            let strip = self.settings.strip_highlight_on_clear;
+            while let Some(a) = crate::keymap::take(ctx, &map) {
+                if let crate::keymap::Action::Command(id) = a {
+                    edit_cmd(me, id, strip);
+                }
+            }
+            return;
+        }
         let editor_keys = focused.is_none() || self.tabs.iter().any(|t| Some(t.editor.id) == focused);
         let map: std::collections::HashMap<_, _> = map.into_iter().filter(|(_, a)| editor_keys || matches!(a, crate::keymap::Action::Command(id) if !editor_scoped(id))).collect();
         while let Some(a) = crate::keymap::take(ctx, &map) {
@@ -2451,8 +2465,11 @@ impl App {
         let Some(m) = self.settings.keyboard_macros.get(i).cloned() else { return };
         let e = &mut self.tabs[self.active].editor;
         let paras = m.content_json.as_ref().map(cardmirror_core::native::paras_from_slice_json).filter(|p| p.iter().any(|x| !x.is_empty()));
+        // An inline slice types into the line; a closed one goes in as blocks.
+        let inline = m.content_json.as_ref().is_some_and(|j| j["openStart"].as_u64().unwrap_or(0) > 0);
         match paras {
-            Some(p) => e.paste_paras(&p),
+            Some(p) if inline => e.paste_paras(&p),
+            Some(p) => e.insert_blocks_at_cursor(&p),
             None if !m.text.is_empty() => e.insert_text(&m.text),
             None => {}
         }
@@ -2466,55 +2483,11 @@ impl App {
         let mut say: Option<String> = None;
         let mut copy: Option<RichClipboard> = None;
         let normal = self.settings.display.body_pt;
+        if edit_cmd(&mut self.tabs[a].editor, id, self.settings.strip_highlight_on_clear) {
+            return;
+        }
         match id {
-            // Structure and formatting.
-            "setPocket" => self.tabs[a].editor.set_kind(Kind::Pocket),
-            "setHat" => self.tabs[a].editor.set_kind(Kind::Hat),
-            "setBlock" => self.tabs[a].editor.set_kind(Kind::Block),
-            "setTag" => self.tabs[a].editor.set_kind(Kind::Tag),
-            "setAnalytic" => self.tabs[a].editor.set_kind(Kind::Analytic),
-            "setUndertag" => self.tabs[a].editor.set_kind(Kind::Undertag),
-            "undo" => self.tabs[a].editor.undo(),
-            "redo" => self.tabs[a].editor.redo(),
-            "toggleBold" => {
-                let e = &mut self.tabs[a].editor;
-                if e.doc.paras[e.sel.head.para].kind.bold_by_default() {
-                    e.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
-                } else {
-                    e.toggle_mark(|m| m.bold, |m, on| m.bold = on);
-                }
-            }
-            "toggleItalic" => self.tabs[a].editor.toggle_mark(|m| m.italic, |m, on| m.italic = on),
-            "toggleSuperscript" => self.tabs[a].editor.toggle_mark(|m| m.superscript, |m, on| {
-                m.superscript = on;
-                if on {
-                    m.subscript = false;
-                }
-            }),
-            "toggleSubscript" => self.tabs[a].editor.toggle_mark(|m| m.subscript, |m, on| {
-                m.subscript = on;
-                if on {
-                    m.superscript = false;
-                }
-            }),
-            "applyCite" => self.tabs[a].editor.toggle_evidence(Evidence::Cite),
-            "applyUnderline" | "toggleUnderlineTyping" => self.tabs[a].editor.toggle_evidence(Evidence::Underline),
-            "applyEmphasis" => self.tabs[a].editor.toggle_evidence(Evidence::Emphasis),
-            "applyHighlight" => {
-                let e = &mut self.tabs[a].editor;
-                let c = e.highlight_pen.clone();
-                e.toggle_highlight(c.as_deref());
-            }
-            // Highlight with white: covers any other highlight; again removes it.
-            "applyHighlightWhite" => self.tabs[a].editor.toggle_highlight(Some("white")),
-            "applyShading" => {
-                self.tabs[a].editor.toggle_shading();
-            }
             "toggleReadingMarker" => self.tabs[a].editor.toggle_reading_marker(),
-            "clearToNormal" => {
-                let strip = self.settings.strip_highlight_on_clear;
-                self.tabs[a].editor.clear_formatting(strip);
-            }
             "condenseDefault" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Default).map(Into::into),
             "condenseNoIntegrity" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Spaces).map(Into::into),
             "condenseNoIntegrityWithPilcrows" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Pilcrows).map(Into::into),
@@ -4451,6 +4424,7 @@ impl App {
         self.card_cutter(ctx);
         self.zone_windows(ctx);
         self.collab_windows(ctx);
+        self.macro_editor_window(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.open_guards(ctx);
@@ -4790,7 +4764,7 @@ impl App {
             }
         }
         let mut act: Option<(KeyTarget, Option<String>, bool)> = None; // (target, key to remove, reset)
-        egui::ScrollArea::vertical().id_salt("keyboard-list").max_height(360.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("keyboard-list").min_scrolled_height(300.0).max_height(360.0).show(ui, |ui| {
             for g in &groups {
                 let rows: Vec<_> = crate::keymap::commands()
                     .filter(|c| c.2 == *g)
@@ -4843,9 +4817,18 @@ impl App {
         ui.label(RichText::new("Keyboard macros").strong());
         ui.label(RichText::new("A macro types its text when you press its key.").small().weak());
         let mut remove = None;
+        let mut format = None;
         for (i, m) in self.settings.keyboard_macros.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut m.text).hint_text("Text to type").desired_width(240.0));
+                let formatted = crate::keymap::is_formatted(m);
+                if formatted {
+                    macro_preview(ui, m, 240.0);
+                } else {
+                    ui.add(egui::TextEdit::singleline(&mut m.text).hint_text("Text to type").desired_width(240.0));
+                }
+                if ui.small_button(if formatted { "Edit formatting" } else { "Format…" }).on_hover_text("Type it with styles and emphasis").clicked() {
+                    format = Some(m.id.clone());
+                }
                 if m.key.is_empty() {
                     if self.key_capture == Some(KeyTarget::Macro(i)) {
                         ui.label(RichText::new("Press a key… (Esc cancels)").italics());
@@ -4865,9 +4848,184 @@ impl App {
             self.settings.keyboard_macros.remove(i);
             self.key_capture = None;
         }
+        if let Some(id) = format {
+            if let Some(m) = self.settings.keyboard_macros.iter().find(|m| m.id == id) {
+                let mut e = Editor::new(Doc::new(crate::keymap::macro_paras(m)), egui::Id::new(("macro-editor", id.clone())));
+                e.request_focus = true;
+                self.macro_editor = Some((id, e));
+            }
+        }
         if ui.button("+ Add macro").clicked() {
             let id = format!("m{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
             self.settings.keyboard_macros.push(crate::keymap::Macro { id, ..Default::default() });
+        }
+    }
+}
+
+/// The style and mark commands, on any editor: the document's, or the
+/// formatted-macro editor's (whose buttons and keys run the same commands).
+fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> bool {
+    match id {
+            "setPocket" => e.set_kind(Kind::Pocket),
+            "setHat" => e.set_kind(Kind::Hat),
+            "setBlock" => e.set_kind(Kind::Block),
+            "setTag" => e.set_kind(Kind::Tag),
+            "setAnalytic" => e.set_kind(Kind::Analytic),
+            "setUndertag" => e.set_kind(Kind::Undertag),
+            "undo" => e.undo(),
+            "redo" => e.redo(),
+            "toggleBold" => {
+                                if e.doc.paras[e.sel.head.para].kind.bold_by_default() {
+                    e.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
+                } else {
+                    e.toggle_mark(|m| m.bold, |m, on| m.bold = on);
+                }
+            }
+            "toggleItalic" => e.toggle_mark(|m| m.italic, |m, on| m.italic = on),
+            "toggleSuperscript" => e.toggle_mark(|m| m.superscript, |m, on| {
+                m.superscript = on;
+                if on {
+                    m.subscript = false;
+                }
+            }),
+            "toggleSubscript" => e.toggle_mark(|m| m.subscript, |m, on| {
+                m.subscript = on;
+                if on {
+                    m.superscript = false;
+                }
+            }),
+            "applyCite" => e.toggle_evidence(Evidence::Cite),
+            "applyUnderline" | "toggleUnderlineTyping" => e.toggle_evidence(Evidence::Underline),
+            "applyEmphasis" => e.toggle_evidence(Evidence::Emphasis),
+            "applyHighlight" => {
+                                let c = e.highlight_pen.clone();
+                e.toggle_highlight(c.as_deref());
+            }
+            // Highlight with white: covers any other highlight; again removes it.
+            "applyHighlightWhite" => e.toggle_highlight(Some("white")),
+            "applyShading" => {
+                e.toggle_shading();
+            }
+            "clearToNormal" => e.clear_formatting(strip_highlight),
+            _ => return false,
+    }
+    true
+}
+
+/// A formatted macro's one-line preview (`renderMacroPreview`): its text
+/// with the marks it will type, lines joined by ¶ (⏎ in the desktop; the UI
+/// font has no ⏎), headings and tags bold.
+fn macro_preview(ui: &mut egui::Ui, m: &crate::keymap::Macro, width: f32) {
+    use cardmirror_core::Evidence;
+    let mut job = egui::text::LayoutJob::default();
+    let base = egui::TextFormat { font_id: egui::FontId::proportional(13.0), color: ui.visuals().text_color(), ..Default::default() };
+    for (k, p) in crate::keymap::macro_paras(m).iter().enumerate() {
+        if k > 0 {
+            job.append(" ¶ ", 0.0, egui::TextFormat { color: ui.visuals().weak_text_color(), ..base.clone() });
+        }
+        let structural = p.kind.is_structural();
+        for r in &p.runs {
+            let mut f = base.clone();
+            let ev = r.marks.evidence;
+            if structural || r.marks.bold || matches!(ev, Some(Evidence::Emphasis | Evidence::Cite)) {
+                f.font_id = egui::FontId::new(13.0, egui::FontFamily::Name("bold".into()));
+                if !ui.fonts(|fo| fo.families().contains(&egui::FontFamily::Name("bold".into()))) {
+                    f.font_id = egui::FontId::proportional(13.0);
+                    f.color = ui.visuals().strong_text_color();
+                }
+            }
+            if matches!(ev, Some(Evidence::Underline | Evidence::Emphasis)) {
+                f.underline = egui::Stroke::new(1.0_f32, f.color);
+            }
+            f.italics = r.marks.italic;
+            if let Some(h) = r.marks.highlight.as_deref() {
+                if let Some(c) = cardmirror_core::docx_import::highlight_hex(h).and_then(crate::display::hex) {
+                    f.background = c;
+                }
+            }
+            job.append(&r.text, 0.0, f);
+        }
+    }
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.add_sized([width, 18.0], egui::Label::new(job).truncate());
+}
+
+impl App {
+    /// The formatted-macro editor (`macro-editor-ui.ts`): type the macro,
+    /// style it with the buttons or the usual keys, Save macro (Ctrl+Enter)
+    /// or Cancel (Esc).
+    fn macro_editor_window(&mut self, ctx: &egui::Context) {
+        let Some((id, _)) = self.macro_editor.as_ref() else { return };
+        let id = id.clone();
+        let key = self.settings.keyboard_macros.iter().find(|m| m.id == id).map(|m| m.key.clone()).unwrap_or_default();
+        let display = self.settings.display.clone();
+        let strip = self.settings.strip_highlight_on_clear;
+        let hints: Vec<(&str, &str, String)> = [
+            ("setPocket", "Pocket"), ("setHat", "Hat"), ("setBlock", "Block"), ("setTag", "Tag"), ("setAnalytic", "Analytic"), ("setUndertag", "Undertag"),
+            ("applyCite", "Cite"), ("applyUnderline", "Underline"), ("applyEmphasis", "Emphasis"), ("applyHighlight", "Highlight"),
+            ("toggleBold", "B"), ("toggleItalic", "I"), ("clearToNormal", "Clear"),
+        ]
+        .into_iter()
+        .map(|(c, l)| (c, l, crate::keymap::keys_for(c, &self.settings.key_overrides).first().map(|k| format!("{l} ({})", crate::keymap::display(k))).unwrap_or_else(|| l.to_string())))
+        .collect();
+        let (mut save, mut cancel, mut open) = (false, false, true);
+        let mut clip = RichClipboard::default();
+        egui::Window::new("Formatted macro").collapsible(false).resizable(true).default_size([560.0, 300.0]).open(&mut open).show(ctx, |ui| {
+            let e = &mut self.macro_editor.as_mut().unwrap().1;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Type what this macro should type. Use the buttons or your usual shortcuts to style it.");
+                if key.is_empty() {
+                    ui.label("No shortcut yet; set one in the list when you are done.");
+                } else {
+                    ui.label(format!("Shortcut: {}", crate::keymap::display(&key)));
+                }
+            });
+            for (title, range) in [("Style", 0..6), ("Emphasis and marks", 6..13)] {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).small().weak());
+                    for (c, l, tip) in &hints[range] {
+                        if ui.button(*l).on_hover_text(tip).clicked() {
+                            edit_cmd(e, c, strip);
+                            e.request_focus = true;
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            ui.allocate_ui(egui::vec2(ui.available_width(), 160.0), |ui| {
+                ui.set_min_height(160.0);
+                e.ui(ui, &display, &mut clip);
+            });
+            ui.separator();
+            ui.label(RichText::new("A single plain paragraph types into the line you are on. With styles or several lines, it is inserted the way a paste would be.").small().weak());
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                save = ui.button("Save macro").clicked();
+            });
+            let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter) && i.modifiers.command, i.key_pressed(Key::Escape)));
+            save |= enter;
+            cancel |= esc;
+        });
+        if save {
+            let paras = self.macro_editor.as_ref().unwrap().1.doc.paras.clone();
+            if let Some(m) = self.settings.keyboard_macros.iter_mut().find(|m| m.id == id) {
+                match crate::keymap::macro_content(&paras) {
+                    Some((json, text)) => {
+                        m.content_json = Some(json);
+                        m.text = text;
+                    }
+                    // Nothing typed: back to an empty plain-text macro.
+                    None => {
+                        m.content_json = None;
+                        m.text.clear();
+                    }
+                }
+            }
+            self.macro_editor = None;
+        } else if cancel || !open {
+            self.macro_editor = None;
         }
     }
 }

@@ -2315,6 +2315,19 @@ impl Editor {
         self.insert_paras_unlocked(paras);
     }
 
+    /// A block macro (`replaceSelection` of a closed slice): split at the
+    /// caret and put the paragraphs in whole, styles kept.
+    pub fn insert_blocks_at_cursor(&mut self, paras: &[Para]) {
+        if self.locked() || paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let end = self.doc.insert_blocks(at, paras);
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
     /// Received cards in read mode go to the end of the document
     /// (`insertReceivedItem` lets them through read mode's lock); the
     /// Reading view and read-only documents still refuse.

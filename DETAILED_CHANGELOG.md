@@ -725,8 +725,28 @@ parity. `rust/README.md` lists what works and what doesn't.
   makes a hat), a macro on Alt+Q typing its text and nothing else, the
   backtick no longer typed when it runs Send to Speech. **Not verified:**
   macOS (⌘ vs Control, the reserved-key warning), Windows. **Not ported
-  yet:** the keyboard map picture, the formatted-macro editor, and the
-  desktop commands this edition doesn't have.
+  yet:** the keyboard map picture and the desktop commands this edition
+  doesn't have.
+- **Formatted keyboard macros.** `macro-editor-ui.ts` / `macro-content.ts`
+  / `macro-preview.ts`: **Format…** opens a dialog with a real editor (the
+  document's `Editor`) and the Style / Emphasis-and-marks buttons; while it
+  has the keyboard, the key table sends style and mark commands to it
+  (`edit_cmd`, shared with the document so both run the same code) and
+  nothing else. Saving follows `macroContentFromDoc`: trailing empty
+  paragraph dropped, nothing typed = back to an empty plain macro, one
+  plain paragraph saved as an inline slice (open 1/1), anything else as
+  blocks. Running one: an inline slice goes in like a paste; a closed slice
+  splits the paragraph at the caret and goes in whole, which is what
+  `replaceSelection` does in the desktop (checked with a tsx run of the
+  real schema: mid-body it splits the card around the macro's tag and
+  body; ProseMirror also adds an empty-tag card for the tail, which the
+  flat model has no need for). The list shows a styled one-line preview
+  (marks, highlight, bold headings), lines joined by ¶ (the desktop uses
+  ⏎, which the UI font lacks). **Checked:** a unit test of the save / load
+  rules; in the GUI: Format…, F7 / F9 / the Highlight button formatting the
+  macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
+  a body paragraph around a tag + highlighted body.
+
 - **Carets in centered paragraphs were drawn half a line to the right.**
   Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
   out the row's own x, which is negative for centered and right-aligned
@@ -894,7 +914,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 116 core tests and 44 app tests (also the key table, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 116 core tests and 45 app tests (also the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
