@@ -232,6 +232,8 @@ pub enum Action {
     /// A custom style ("custom-style.<id>" command).
     Style(String),
     Macro(usize),
+    /// A plugin's command (`<pluginId>.<name>`).
+    Plugin(String),
 }
 
 /// Custom-style command ids with keys (they have no defaults).

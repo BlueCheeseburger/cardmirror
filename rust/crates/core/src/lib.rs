@@ -7,6 +7,7 @@ pub mod cleanup;
 pub mod clipboard_html;
 pub mod custom_styles;
 pub mod named;
+pub mod plugin_extract;
 pub mod colors;
 pub mod collab;
 pub mod condense;

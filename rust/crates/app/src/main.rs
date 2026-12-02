@@ -24,6 +24,7 @@ mod learn;
 mod pairing;
 mod palette;
 mod persist;
+mod plugins;
 mod print;
 mod cutter;
 mod quick_cards;

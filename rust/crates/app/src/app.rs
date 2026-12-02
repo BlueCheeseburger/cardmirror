@@ -99,6 +99,10 @@ pub struct Settings {
     pub heading_mode: cardmirror_core::condense::HeadingMode,
     /// Start the Verbatim Flow connection at launch (`flowHostOnLaunch`).
     pub flow_host_on_launch: bool,
+    /// Plugins switched on (by id; `file:<path>` for a bundle loaded from a
+    /// file) and bundles loaded from files.
+    pub plugins_enabled: Vec<String>,
+    pub plugin_files: Vec<PathBuf>,
     /// Up to 10 ribbon buttons after the comment buttons, each running a
     /// command (`ribbonCustomButtons`): (command id, label; empty = the
     /// command's own name). The desktop's pick an icon; here they're text.
@@ -244,6 +248,14 @@ pub struct App {
     /// Verbatim Flow (Windows): the bridge once used, and a send waiting on
     /// "overwrite?" (its cells, the cell it would start at).
     flow: Option<crate::flow::Bridge>,
+    /// Plugins: the runtime with the enabled ones loaded, what's installed,
+    /// load errors by plugin, what they were loaded for, the last timer
+    /// state handed to listeners.
+    plugins: Option<crate::plugins::Host>,
+    plugin_list: Vec<crate::plugins::Installed>,
+    plugin_errors: std::collections::HashMap<String, String>,
+    plugins_key: Option<(Vec<String>, Vec<PathBuf>)>,
+    plugin_timer_last: Option<String>,
     flow_confirm: Option<(Vec<String>, String)>,
     find_open: bool,
     /// The spellchecker, built the first time spellcheck is on.
@@ -478,6 +490,11 @@ impl App {
             refocus_editor: false,
             beeper: Default::default(),
             flow: None,
+            plugins: None,
+            plugin_list: Vec::new(),
+            plugin_errors: Default::default(),
+            plugins_key: None,
+            plugin_timer_last: None,
             flow_confirm: None,
             find_open: false,
             speller: None,
@@ -2645,6 +2662,19 @@ impl App {
             return;
         }
         let editor_keys = focused.is_none() || self.tabs.iter().any(|t| Some(t.editor.id) == focused);
+        // Plugin commands: your key, else the plugin's default when free.
+        let mut map = map;
+        for c in self.plugin_commands() {
+            let keys = match self.settings.key_overrides.get(&c.id) {
+                Some(v) => v.clone(),
+                None => c.default_keys.clone(),
+            };
+            for k in keys {
+                if let Some(combo) = crate::keymap::parse(&k) {
+                    map.entry(combo).or_insert(crate::keymap::Action::Plugin(c.id.clone()));
+                }
+            }
+        }
         let map: std::collections::HashMap<_, _> = map.into_iter().filter(|(_, a)| editor_keys || matches!(a, crate::keymap::Action::Command(id) if !editor_scoped(id))).collect();
         let _ = &self.settings.custom_styles;
         while let Some(a) = crate::keymap::take(ctx, &map) {
@@ -2652,8 +2682,156 @@ impl App {
                 crate::keymap::Action::Command(id) => self.exec(id, ctx),
                 crate::keymap::Action::Style(id) => self.run_style(&id, ctx),
                 crate::keymap::Action::Macro(i) => self.run_macro(i),
+                crate::keymap::Action::Plugin(id) => self.run_plugin(&id, ctx),
             }
         }
+    }
+
+    /// Every registered plugin command.
+    fn plugin_commands(&self) -> Vec<crate::plugins::Command> {
+        self.plugins.as_ref().map(|h| h.registered().into_iter().flat_map(|r| r.commands).collect()).unwrap_or_default()
+    }
+
+    /// (Re)load the enabled plugins when the choice changed (`loadPlugins`).
+    fn sync_plugins(&mut self) {
+        let key = (self.settings.plugins_enabled.clone(), self.settings.plugin_files.clone());
+        if self.plugins_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.plugins_key = Some(key);
+        self.plugin_list = crate::plugins::list(APP_VERSION, &self.settings.plugin_files);
+        self.plugin_errors.clear();
+        if self.settings.plugins_enabled.is_empty() {
+            self.plugins = None;
+            return;
+        }
+        let storage = eframe::storage_dir("CardMirror").map(|d| d.join("plugin-storage.json"));
+        let Some(host) = crate::plugins::Host::new(APP_VERSION, storage) else { return };
+        for p in &self.plugin_list {
+            if !self.settings.plugins_enabled.contains(&p.id) || p.incompatible.is_some() {
+                continue;
+            }
+            match std::fs::read_to_string(&p.bundle) {
+                Ok(src) => match host.load(&src) {
+                    Ok(ids) if ids.is_empty() => {
+                        self.plugin_errors.insert(p.id.clone(), "the bundle registered no plugin".into());
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        self.plugin_errors.insert(p.id.clone(), e);
+                    }
+                },
+                Err(e) => {
+                    self.plugin_errors.insert(p.id.clone(), e.to_string());
+                }
+            }
+        }
+        self.plugins = Some(host);
+    }
+
+    /// What plugin code sees: the focused document first, then the others.
+    fn plugin_docs(&self) -> Vec<crate::plugins::DocView> {
+        let mut order: Vec<usize> = vec![self.active];
+        order.extend((0..self.tabs.len()).filter(|&i| i != self.active));
+        order
+            .into_iter()
+            .map(|i| {
+                let t = &self.tabs[i];
+                crate::plugins::DocView { tab: i, doc_id: t.editor.doc.doc_id.clone(), title: t.title.clone(), doc: t.editor.doc.clone(), sel: (t.editor.sel.from(), t.editor.sel.to()) }
+            })
+            .collect()
+    }
+
+    fn run_plugin(&mut self, id: &str, ctx: &egui::Context) {
+        let Some(host) = self.plugins.as_ref() else { return };
+        let docs = self.plugin_docs();
+        let snap = crate::plugins::timer_snapshot(&self.settings.reading, crate::reading::now_ms());
+        let (effects, errors) = host.run(id, docs, snap);
+        self.apply_plugin_effects(effects, errors, ctx);
+    }
+
+    fn apply_plugin_effects(&mut self, effects: Vec<crate::plugins::Effect>, errors: Vec<String>, ctx: &egui::Context) {
+        use crate::plugins::Effect;
+        let now = crate::reading::now_ms();
+        for e in effects {
+            match e {
+                Effect::Toast(m) => self.say(m, ctx),
+                Effect::Jump { tab, para } => {
+                    if let Some(t) = self.tabs.get_mut(tab) {
+                        t.editor.sel = cardmirror_core::Selection::caret(cardmirror_core::Pos::new(para.min(t.editor.doc.paras.len().saturating_sub(1)), 0));
+                        t.editor.scroll_to_cursor = true;
+                        self.active = tab;
+                        self.refocus_editor = true;
+                    }
+                }
+                Effect::SetDocId { tab, id } => {
+                    if let Some(t) = self.tabs.get_mut(tab) {
+                        if t.editor.doc.doc_id.is_none() {
+                            t.editor.doc.doc_id = Some(id.clone());
+                            if let Some(p) = t.path.clone() {
+                                self.stamp_doc_id(&p, &id);
+                            }
+                        }
+                    }
+                }
+                Effect::Timer(op, arg) => {
+                    use cardmirror_core::timer::Mode;
+                    let rs = &mut self.settings.reading;
+                    match op.as_str() {
+                        "start" if !rs.timer.running => rs.timer.start(now),
+                        "pause" if rs.timer.running => rs.timer.pause(now),
+                        "reset" => rs.timer.reset((rs.prep_minutes * 60_000.0) as i64),
+                        "selectMode" => {
+                            let m = match arg.as_str() {
+                                Some("speech") => Some(Mode::Speech),
+                                Some("affPrep") => Some(Mode::AffPrep),
+                                Some("negPrep") => Some(Mode::NegPrep),
+                                _ => None,
+                            };
+                            if let Some(m) = m {
+                                rs.timer.select(m, now);
+                            }
+                        }
+                        "loadPreset" => {
+                            if let Some(m) = arg.as_f64().filter(|m| *m > 0.0 && *m <= 600.0) {
+                                rs.timer.load_preset(m, now);
+                            }
+                        }
+                        "setActiveMs" => {
+                            if let Some(ms) = arg.as_f64().filter(|v| *v >= 0.0 && *v <= 600.0 * 60_000.0) {
+                                rs.timer.set_active_ms(ms as i64);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(e) = errors.into_iter().last() {
+            self.say(format!("Plugin error — {e}"), ctx);
+        }
+    }
+
+    /// Timer `onChanged` listeners: a new snapshot whenever it changes.
+    fn plugin_timer_tick(&mut self, ctx: &egui::Context) {
+        let Some(host) = self.plugins.as_ref().filter(|h| h.wants_timer()) else { return };
+        let now = crate::reading::now_ms();
+        let mut snap = crate::plugins::timer_snapshot(&self.settings.reading, now);
+        // Compare without the clock reading, at whole seconds while running.
+        let mut probe = snap.clone();
+        probe["at"] = serde_json::Value::Null;
+        for k in ["speechMs", "affPrepMs", "negPrepMs"] {
+            probe[k] = serde_json::json!(probe[k].as_i64().unwrap_or(0) / 1000);
+        }
+        let key = probe.to_string();
+        if self.plugin_timer_last.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.plugin_timer_last = Some(key);
+        snap["at"] = serde_json::json!(now);
+        let docs = self.plugin_docs();
+        let (effects, errors) = host.notify_timer(snap, docs);
+        self.apply_plugin_effects(effects, errors, ctx);
     }
 
     /// Run a custom style by its command id (`custom-style.<id>`) or id.
@@ -2689,6 +2867,9 @@ impl App {
         let mut say: Option<String> = None;
         let mut copy: Option<RichClipboard> = None;
         let normal = self.settings.display.body_pt;
+        if id.contains('.') && self.plugin_commands().iter().any(|c| c.id == id) {
+            return self.run_plugin(id, ctx);
+        }
         // Select Similar's shadow up and nothing selected: format commands
         // act on every match at once (`getOperatingRanges`).
         if self.on_shadow(id) {
@@ -3346,8 +3527,9 @@ impl App {
             if !self.settings.ribbon_buttons.is_empty() {
                 ui.separator();
                 let mut run = None;
+                let plugin_cmds = self.plugin_commands();
                 for (cmd, label) in self.settings.ribbon_buttons.iter().take(MAX_RIBBON_BUTTONS) {
-                    let name = crate::keymap::label(cmd);
+                    let name = plugin_cmds.iter().find(|c| &c.id == cmd).map_or_else(|| crate::keymap::label(cmd), |c| c.label.as_str());
                     let text = if label.trim().is_empty() { name.to_string() } else { label.clone() };
                     let text = if text.chars().count() > 18 { format!("{}…", text.chars().take(17).collect::<String>()) } else { text };
                     if ui.button(text).on_hover_text(self.with_key(name, cmd)).clicked() {
@@ -4516,6 +4698,8 @@ impl App {
                 }
             });
             ui.separator();
+            head(ui, "Plugins");
+            self.plugin_settings(ui);
             if cfg!(windows) {
                 head(ui, "Verbatim Flow");
                 ui.checkbox(&mut self.settings.flow_host_on_launch, "Keep a Verbatim Flow connection warm").on_hover_text("Start the background connection to Excel when CardMirror launches, so your first Send to Flow is fast instead of waiting a second or two for it to spin up. Leave off to start it on demand the first time you use a Flow command. You can also start it any time with the \"Start Flow Connection\" command.");
@@ -4873,6 +5057,8 @@ impl App {
             });
         }
         self.flow_answers(ctx);
+        self.sync_plugins();
+        self.plugin_timer_tick(ctx);
         for act in self.learn.ui(ctx) {
             match act {
                 crate::learn::LearnAction::Say(m) => self.say(m, ctx),
@@ -4988,6 +5174,7 @@ impl App {
         }
         let display = self.settings.display.clone();
         let doc_dir = self.tabs[self.active].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let plugin_commands = self.plugin_commands();
         let src = Sources {
             quick: &self.qc.cards,
             dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
@@ -4996,6 +5183,7 @@ impl App {
             doc_dir,
             key_overrides: &self.settings.key_overrides,
             custom_styles: &self.settings.custom_styles,
+            plugin_commands: &plugin_commands,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
@@ -5010,6 +5198,7 @@ impl App {
             }
             Action::Run(c) => self.run_cmd(c, ctx),
             Action::RunStyle(id) => self.run_style(&id, ctx),
+            Action::RunPlugin(id) => self.run_plugin(&id, ctx),
             Action::OpenSettings(section) => {
                 self.show_settings = true;
                 self.settings_jump = Some(section);
@@ -6000,19 +6189,132 @@ impl App {
         }
     }
 
+    /// Settings → Plugins: what's installed (by the desktop app, or loaded
+    /// from a file), on / off, load errors, and each plugin's own settings.
+    fn plugin_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Plugins add commands (Search Everything, keys, custom ribbon buttons). Install them in the desktop app (they show up here), or load a bundle from a file.").small().weak());
+        let list = self.plugin_list.clone();
+        if list.is_empty() {
+            ui.label(RichText::new("No plugins installed.").weak());
+        }
+        let mut remove_file = None;
+        for p in &list {
+            ui.horizontal(|ui| {
+                let mut on = self.settings.plugins_enabled.contains(&p.id);
+                let label = if p.version.is_empty() { p.name.clone() } else { format!("{} {}", p.name, p.version) };
+                if ui.add_enabled(p.incompatible.is_none(), egui::Checkbox::new(&mut on, label)).changed() {
+                    if on {
+                        self.settings.plugins_enabled.push(p.id.clone());
+                    } else {
+                        self.settings.plugins_enabled.retain(|x| x != &p.id);
+                    }
+                }
+                if let Some(v) = &p.incompatible {
+                    ui.label(RichText::new(format!("needs CardMirror {v}")).small().weak());
+                }
+                if p.from_file && ui.small_button("Remove").clicked() {
+                    remove_file = Some(p.bundle.clone());
+                }
+            });
+            if !p.description.is_empty() {
+                ui.label(RichText::new(&p.description).small().weak());
+            }
+            if let Some(e) = self.plugin_errors.get(&p.id) {
+                ui.label(RichText::new(format!("Couldn't load: {e}")).small().color(egui::Color32::from_rgb(0xC0, 0x40, 0x30)));
+            }
+        }
+        if let Some(f) = remove_file {
+            let id = format!("file:{}", f.display());
+            self.settings.plugin_files.retain(|x| x != &f);
+            self.settings.plugins_enabled.retain(|x| x != &id);
+        }
+        if ui.small_button("Load a plugin bundle from a file…").clicked() {
+            if let Some(f) = rfd::FileDialog::new().add_filter("Plugin bundle", &["js"]).pick_file() {
+                if !self.settings.plugin_files.contains(&f) {
+                    self.settings.plugins_enabled.push(format!("file:{}", f.display()));
+                    self.settings.plugin_files.push(f);
+                }
+            }
+        }
+        // Each loaded plugin's own settings (`plugin-settings-modal.ts`).
+        let Some(host) = self.plugins.as_ref() else { return };
+        for r in host.registered() {
+            if r.settings.is_empty() {
+                continue;
+            }
+            ui.label(RichText::new(format!("{} settings", r.name)).strong());
+            for d in &r.settings {
+                let key = d["key"].as_str().unwrap_or("").to_string();
+                let label = d["label"].as_str().unwrap_or("");
+                let cur = host.setting(&r.id, d);
+                let mut new = None;
+                match d["type"].as_str().unwrap_or("") {
+                    "boolean" => {
+                        let mut b = cur.as_bool().unwrap_or(false);
+                        if ui.checkbox(&mut b, label).changed() {
+                            new = Some(serde_json::json!(b));
+                        }
+                    }
+                    "number" => {
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            let mut n = cur.as_f64().unwrap_or(0.0);
+                            if ui.add(egui::DragValue::new(&mut n)).changed() {
+                                new = Some(serde_json::json!(n));
+                            }
+                        });
+                    }
+                    "select" => {
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            for o in d["options"].as_array().into_iter().flatten().filter_map(|o| o.as_str()) {
+                                if ui.selectable_label(cur.as_str() == Some(o), o).clicked() {
+                                    new = Some(serde_json::json!(o));
+                                }
+                            }
+                        });
+                    }
+                    "text" | "multiline" => {
+                        ui.label(label);
+                        let mut t = cur.as_str().unwrap_or("").to_string();
+                        let w = if d["type"] == "multiline" { egui::TextEdit::multiline(&mut t).desired_rows(3) } else { egui::TextEdit::singleline(&mut t) };
+                        if ui.add(w.desired_width(360.0)).changed() {
+                            new = Some(serde_json::json!(t));
+                        }
+                    }
+                    _ => {
+                        egui::CollapsingHeader::new(label).id_salt((&r.id, &key)).show(ui, |ui| {
+                            ui.label(RichText::new(d["body"].as_str().unwrap_or("")).small());
+                        });
+                    }
+                }
+                if let Some(desc) = d["description"].as_str() {
+                    ui.label(RichText::new(desc).small().weak());
+                }
+                if let Some(v) = new {
+                    host.set_setting(&r.id, &key, v);
+                }
+            }
+        }
+    }
+
     /// Settings → Appearance → Custom ribbon buttons (`ribbonCustomButtons`).
     fn ribbon_button_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Custom ribbon buttons").strong()).on_hover_text("Up to 10 buttons to the right of the comments buttons, each running a command of your choice. With none configured the section is hidden.");
+        let plugin_cmds: Vec<(String, String)> = self.plugin_commands().into_iter().map(|c| (c.id, c.label)).collect();
         let list = &mut self.settings.ribbon_buttons;
         let (mut remove, mut up) = (None, None);
         for (k, (cmd, label)) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 let current = crate::keymap::label(cmd);
-                egui::ComboBox::from_id_salt(("ribbon-btn", k)).width(260.0).selected_text(if current.is_empty() { "Choose a command…" } else { current }).show_ui(ui, |ui| {
-                    let mut all: Vec<_> = crate::keymap::commands().collect();
-                    all.sort_by_key(|c| c.1);
-                    for c in all {
-                        ui.selectable_value(cmd, c.0.to_string(), c.1);
+                let plugin_label = plugin_cmds.iter().find(|c| &c.0 == cmd).map(|c| c.1.clone());
+                let shown = plugin_label.unwrap_or_else(|| if current.is_empty() { "Choose a command…".into() } else { current.to_string() });
+                egui::ComboBox::from_id_salt(("ribbon-btn", k)).width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                    let mut all: Vec<(String, String)> = crate::keymap::commands().map(|c| (c.0.to_string(), c.1.to_string())).collect();
+                    all.extend(plugin_cmds.iter().cloned());
+                    all.sort_by(|a, b| a.1.cmp(&b.1));
+                    for (id, label) in all {
+                        ui.selectable_value(cmd, id, label);
                     }
                 });
                 ui.add(egui::TextEdit::singleline(label).hint_text("label (optional)").desired_width(120.0));

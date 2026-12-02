@@ -1308,7 +1308,44 @@ parity. `rust/README.md` lists what works and what doesn't.
   two buttons from the settings file, the Select Similar one outlining
   matches. Not verified: the settings list in the GUI.
 
-**Verified:** 137 core tests and 55 app tests (also Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Plugins.** The desktop's plugin system (`plugin-registry.ts`,
+  `plugin-api.ts`, `plugin-settings.ts`, `plugin-extract.ts`,
+  `plugin-source-token.ts`, `plugin-source-range.ts`, `plugin-jump.ts`,
+  the install list / read of `plugin-manager.ts` and the cross-app
+  `bridge-handshake.ts`). Bundles run in one long-lived QuickJS context
+  with a prelude providing `window.__registerCardMirrorPlugin` (with the
+  registry's checks: id, API version 1, `<id>.` command ids, labels, a
+  `run`, the settings declarations), `activate`, and an API object whose
+  calls go to one native dispatcher working on a snapshot of the open
+  documents (the focused one first); what they ask for (notices, timer
+  actions, jumps, a document id minted on first extraction) is applied
+  afterwards, and promise jobs are drained after every call. Storage and
+  settings values live in `plugin-storage.json` (the desktop's
+  `plugin:<id>` bag shape, settings under `__settings`); setting changes
+  reach `settings.onChanged`, timer changes reach `timer.onChanged` (only
+  while someone listens; compared at whole seconds). Flow apps come from
+  the shared `cardmirror-bridge` folder (identity and session files, a
+  `/ping` with the token, a 3 s POST); tokens never reach plugin code.
+  Plugins are the desktop's own installs (its `userData/plugins/<id>/`
+  folder, manifests checked, newer-app-only ones listed but not loaded) or
+  a bundle picked from a file; switched on in Settings → Plugins, which
+  also shows load errors and each plugin's settings. Commands appear in
+  Search Everything, on keys (the default key when free, or your own) and
+  as custom ribbon buttons. Checked: 8 extract / jump cases against the
+  desktop's functions (items, decoded tokens, where each token resolves);
+  a test running a bundle (registration, a rejected bad id, an async
+  command using extract, jump, storage, settings, a notice and the timer;
+  stored values); a test reading the bridge folder (a flow app listed as
+  not running, an editor entry skipped, the two errors); in the GUI, a
+  demo plugin from the install folder in Search Everything reporting the
+  card's tag and cite. Not ported: installing from GitHub, the community
+  directory and update checks (the desktop app does those; its installs
+  appear here), rebinding plugin keys in Settings → Keyboard (overrides in
+  the settings file work), and plugin commands in the Ctrl-key map
+  picture. Not verified: a real flow app on the bridge, and plugins
+  written for the desktop that touch the browser DOM (they can't run here).
+
+**Verified:** 138 core tests and 57 app tests (also plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

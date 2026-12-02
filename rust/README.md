@@ -259,6 +259,14 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- Plugins (**Settings → Plugins**): the plugins installed in the desktop app
+  show up here to switch on, or load a plugin bundle from a file. Their
+  commands go in Search Everything, on keys (their default keys work) and
+  on custom ribbon buttons; their own settings show under the list. They
+  get the same API as in the desktop app: extract the selection's
+  headings, tags, cites and undertags with links back to the source, jump
+  back, send to running flow apps, notices, storage, settings and the
+  timer.
 - **Settings → Appearance → Custom ribbon buttons**: up to 10 buttons after
   the comment buttons, each running a command you pick, with your own label
   (the desktop app's buttons show an icon you choose instead).
@@ -571,7 +579,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 ## Not ported yet
 
 **Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown, voice commands, plugins, several
+review breakdown, voice commands, installing plugins from GitHub (install
+them in the desktop app; they show up here), several
 windows / move to window, the auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.

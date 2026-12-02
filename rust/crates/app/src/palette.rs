@@ -174,6 +174,8 @@ enum Row {
     Command(Cmd),
     /// A custom style's "Style: …" command (its id).
     Style(String),
+    /// A plugin command (its id).
+    Plugin(String),
     Setting(&'static str, &'static str),
     File(FileEntry),
     Folder(PathBuf),
@@ -189,6 +191,8 @@ pub enum Action {
     Run(Cmd),
     /// Run a custom style (its id).
     RunStyle(String),
+    /// Run a plugin command (its id).
+    RunPlugin(String),
     OpenSettings(&'static str),
     OpenFile(PathBuf),
 }
@@ -203,6 +207,8 @@ pub struct Sources<'a> {
     /// Settings → Keyboard, for the shortcuts shown beside commands.
     pub key_overrides: &'a std::collections::HashMap<String, Vec<String>>,
     pub custom_styles: &'a [cardmirror_core::custom_styles::CustomStyle],
+    /// Loaded plugins' commands: (id, label, keywords, default keys).
+    pub plugin_commands: &'a [crate::plugins::Command],
 }
 
 #[derive(Default)]
@@ -274,6 +280,8 @@ impl Palette {
             let mut rows: Vec<Row> = search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect();
             let styles: Vec<usize> = (0..src.custom_styles.len()).collect();
             rows.extend(search::rank(&styles, query, |&i| format!("style: {}", src.custom_styles[i].name.to_lowercase()), |_| "custom style format".to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Style(src.custom_styles[i].id.clone())));
+            let pcs: Vec<usize> = (0..src.plugin_commands.len()).collect();
+            rows.extend(search::rank(&pcs, query, |&i| src.plugin_commands[i].label.to_lowercase(), |&i| src.plugin_commands[i].keywords.join(" ").to_lowercase(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Plugin(src.plugin_commands[i].id.clone())));
             rows
         };
         let sets = |query: &str| -> Vec<Row> {
@@ -485,6 +493,10 @@ impl Palette {
                     self.open = false;
                     Action::RunStyle(id.clone())
                 }
+                Row::Plugin(id) => {
+                    self.open = false;
+                    Action::RunPlugin(id.clone())
+                }
                 Row::Setting(_, section) => {
                     self.open = false;
                     Action::OpenSettings(section)
@@ -578,6 +590,14 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
             let cid = format!("{}{id}", cardmirror_core::custom_styles::COMMAND_PREFIX);
             let keys = crate::keymap::keys_for(&cid, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
             ("CMD  ", format!("Style: {name}"), keys)
+        }
+        Row::Plugin(id) => {
+            let c = src.plugin_commands.iter().find(|c| c.id == *id);
+            let keys = match src.key_overrides.get(id) {
+                Some(v) => v.first().cloned(),
+                None => c.and_then(|c| c.default_keys.first().cloned()),
+            };
+            ("CMD  ", c.map(|c| c.label.clone()).unwrap_or_default(), keys.map(|k| crate::keymap::display(&k)).unwrap_or_default())
         }
         Row::Setting(l, s) => ("SET  ", l.to_string(), format!("Settings → {s}")),
         Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),
