@@ -339,10 +339,35 @@ impl LearnUi {
                 if ui.button("Export").on_hover_text("Save all flashcards to a file").clicked() {
                     set(Box::new(|l, out| l.export(out)));
                 }
-                if ui.button("Review all due").clicked() {
-                    set(Box::new(|l, _| l.start_session(Scope::All, "Review — all")));
-                }
             });
+            // The review breakdown (the desktop's Home screen card): review everything
+            // due, then every file and custom deck with cards due, most due first.
+            let total_all = st.total_count(&Scope::All);
+            if total_all == 0 {
+                ui.add_enabled(false, egui::Button::new("Review all"));
+                ui.label(RichText::new("No flashcards yet — select text in a document and choose Create Flashcard.").weak());
+            } else {
+                let due_all = st.due_count(&Scope::All, &today);
+                ui.horizontal(|ui| {
+                    let label = if due_all > 0 { format!("Review all due ({due_all})") } else { "Review all".to_string() };
+                    if ui.button(label).clicked() {
+                        set(Box::new(|l, _| l.start_session(Scope::All, "Review — all")));
+                    }
+                    ui.label(RichText::new(if due_all > 0 { format!("{due_all} due · {total_all} total") } else { format!("All caught up · {total_all} total") }).weak());
+                });
+                let rows = st.review_breakdown(&today);
+                if !rows.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for r in rows {
+                            let name = learn::strip_known_ext(&r.label);
+                            if ui.button(format!("{}  {}", r.due, name)).on_hover_text(format!("Review {} ({} due)", r.label, r.due)).clicked() {
+                                let title = format!("Review — {name}");
+                                set(Box::new(move |l, _| l.start_session(r.scope, &title)));
+                            }
+                        }
+                    });
+                }
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter cards…").desired_width(260.0));
                 let mut show = !self.hide_suspended;
@@ -353,7 +378,6 @@ impl LearnUi {
             ui.separator();
             let st = &self.store;
             if st.cards.is_empty() {
-                ui.label(RichText::new("No flashcards yet. Select text in a document and choose Create Flashcard.").weak());
                 return;
             }
             let tokens: Vec<String> = self.filter.to_lowercase().split_whitespace().map(str::to_string).collect();

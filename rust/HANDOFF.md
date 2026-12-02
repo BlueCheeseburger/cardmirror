@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 121 core-lib + 96 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 124 core-lib + 96 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -332,6 +332,18 @@ naming two assets), run the app with `CARDMIRROR_PLUGIN_API=http://127.0.0.1:POR
 `relay_url` in `~/.local/share/cardmirror/app.ron` (an escaped string inside the
 settings blob: `sed 's#relay_url:\\"[^"\\]*\\"#...#'`) with the app closed. Restore
 it afterwards. Settings → Plugins is reachable with Search Everything's `s plugins`.
+
+**Custom flashcard decks: done (2026-12-02),** which on the desktop means only
+the review side: no desktop UI makes, renames or fills a deck (see the DETAILED
+changelog), so there is no editor to port. The breakdown is at the top of the
+Flashcards window (`app/src/learn.rs`, `core::learn::review_breakdown`).
+Test it with `CARDMIRROR_LEARN_STORE=<json>` (camelCase store; `decks` and
+`docs` arrays) and Search Everything's `c manage flashcards`.
+
+With this, group 5's list in `rust/README.md` is down to: a second live view
+of one document, Arrange Windows with Panes on, code signing, the updater
+replacing the app in place, automatic plugin updates and the community-plugin
+switch.
 
 ## After group 1 (agreed order)
 

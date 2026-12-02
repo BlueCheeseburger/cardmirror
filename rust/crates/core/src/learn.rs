@@ -116,6 +116,25 @@ pub enum Scope {
     Deck(String),
 }
 
+/// One row of the review breakdown: a file or deck with cards due.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BreakdownRow {
+    pub label: String,
+    pub due: usize,
+    pub scope: Scope,
+}
+
+/// `stripKnownExt`: a name without a trailing `.cmir` / `.docx` (any case).
+pub fn strip_known_ext(name: &str) -> String {
+    let lower = name.to_lowercase();
+    for ext in [".cmir", ".docx"] {
+        if lower.ends_with(ext) {
+            return name[..name.len() - ext.len()].to_string();
+        }
+    }
+    name.to_string()
+}
+
 /// A card in an export file (`ExportedCard`): no id (an import always
 /// adds), its schedule (or none to start fresh) and its file groundings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -220,6 +239,30 @@ impl LearnStore {
         ids.sort();
         ids.dedup();
         ids.len()
+    }
+
+    /// The review breakdown (`renderLearn`): every file and every custom deck
+    /// with something due today, the most due first (ties keep files before
+    /// decks, each in the store's order). Scopes with nothing due are left out
+    /// to keep the list short and actionable.
+    pub fn review_breakdown(&self, today: &str) -> Vec<BreakdownRow> {
+        let mut rows = Vec::new();
+        for d in &self.docs {
+            let scope = Scope::File(d.doc_id.clone());
+            let due = self.due_count(&scope, today);
+            if due > 0 {
+                rows.push(BreakdownRow { label: d.last_name.clone(), due, scope });
+            }
+        }
+        for d in &self.decks {
+            let scope = Scope::Deck(d.deck_id.clone());
+            let due = self.due_count(&scope, today);
+            if due > 0 {
+                rows.push(BreakdownRow { label: d.name.clone(), due, scope });
+            }
+        }
+        rows.sort_by(|a, b| b.due.cmp(&a.due));
+        rows
     }
 
     pub fn total_count(&self, scope: &Scope) -> usize {
@@ -737,5 +780,80 @@ mod tests {
         // Its surroundings gone: unanchored rather than grounded elsewhere.
         let other = Doc::new(vec![Para::text_para(Kind::Normal, "Something entirely different about warming policy in general terms here.")]);
         assert!(resolve(&flatten(&other), &a).is_none());
+    }
+
+    #[test]
+    fn decks_are_scopes_with_their_own_counts_and_survive_the_store() {
+        let mut st = LearnStore::default();
+        for (id, front) in [("a", "A"), ("b", "B"), ("c", "C")] {
+            st.upsert_card(CardDef { id: id.into(), ty: CardType::Qa, front: front.into(), back: String::new() }, "2026-12-01");
+        }
+        st.create_deck("Impacts", "d1", "2026-12-01");
+        st.set_deck_membership("d1", "a", true);
+        st.set_deck_membership("d1", "b", true);
+        // Adding twice, and to a deck that isn't there, changes nothing.
+        st.set_deck_membership("d1", "a", true);
+        st.set_deck_membership("nope", "c", true);
+        assert_eq!(st.total_count(&Scope::Deck("d1".into())), 2);
+        assert_eq!(st.total_count(&Scope::Deck("nope".into())), 0);
+        assert_eq!(st.due_count(&Scope::Deck("d1".into()), "2026-12-01"), 2);
+        assert_eq!(st.queue(&Scope::Deck("d1".into()), "2026-12-01").len(), 2);
+        st.set_deck_membership("d1", "b", false);
+        assert_eq!(st.total_count(&Scope::Deck("d1".into())), 1);
+        st.rename_deck("d1", "Impact cards");
+        // A deleted card leaves its decks; a deleted deck leaves the cards.
+        st.set_deck_membership("d1", "b", true);
+        st.delete_card("b");
+        assert_eq!(st.total_count(&Scope::Deck("d1".into())), 1);
+        let back = LearnStore::from_json(&st.to_json()).unwrap();
+        assert_eq!(back.decks.len(), 1);
+        assert_eq!((back.decks[0].name.as_str(), back.decks[0].card_ids.as_slice()), ("Impact cards", ["a".to_string()].as_slice()));
+        st.delete_deck("d1");
+        assert!(st.decks.is_empty());
+        assert_eq!(st.total_count(&Scope::All), 2);
+    }
+
+    #[test]
+    fn the_breakdown_lists_files_and_decks_with_something_due_most_first() {
+        let mut st = LearnStore::default();
+        for id in ["a", "b", "c", "d", "e"] {
+            st.upsert_card(CardDef { id: id.into(), ty: CardType::Qa, front: id.into(), back: String::new() }, "2026-12-01");
+        }
+        st.register_doc("doc-1", Some("/x/Case.docx"), "Case.docx", Some("docx"));
+        st.register_doc("doc-2", Some("/x/Neg.cmir"), "Neg.cmir", Some("cmir"));
+        st.register_doc("doc-3", Some("/x/Empty.docx"), "Empty.docx", Some("docx"));
+        let anchor = || Some(Anchor { quote: "q".into(), prefix: String::new(), suffix: String::new(), approx_pos: 0.0 });
+        st.set_anchor("a", "doc-1", anchor());
+        st.set_anchor("b", "doc-2", anchor());
+        st.set_anchor("c", "doc-2", anchor());
+        st.set_anchor("d", "doc-3", anchor());
+        st.create_deck("Fast", "dk", "2026-12-01");
+        for id in ["a", "b", "c"] {
+            st.set_deck_membership("dk", id, true);
+        }
+        st.create_deck("Later", "dl", "2026-12-01");
+        st.set_deck_membership("dl", "e", true);
+        // Everything is new, so due today: doc-3's lone card too.
+        let today = "2026-12-01";
+        let rows = st.review_breakdown(today);
+        let got: Vec<(&str, usize)> = rows.iter().map(|r| (r.label.as_str(), r.due)).collect();
+        // Most due first; ties keep files before decks in store order.
+        assert_eq!(got, vec![("Fast", 3), ("Neg.cmir", 2), ("Case.docx", 1), ("Empty.docx", 1), ("Later", 1)]);
+        assert_eq!(rows[0].scope, Scope::Deck("dk".into()));
+        assert_eq!(rows[1].scope, Scope::File("doc-2".into()));
+        // A scope with nothing due is left out: grade the doc-3 card away.
+        st.grade("d", Grade::Remembered, today, "t", 0.5);
+        assert!(!st.review_breakdown(today).iter().any(|r| r.label == "Empty.docx"));
+        assert!(LearnStore::default().review_breakdown(today).is_empty());
+    }
+
+    #[test]
+    fn names_lose_a_known_extension_only() {
+        assert_eq!(strip_known_ext("Case.docx"), "Case");
+        assert_eq!(strip_known_ext("Neg.CMIR"), "Neg");
+        assert_eq!(strip_known_ext("notes.txt"), "notes.txt");
+        assert_eq!(strip_known_ext("a.docx.bak"), "a.docx.bak");
+        assert_eq!(strip_known_ext("Untitled"), "Untitled");
+        assert_eq!(strip_known_ext(".docx"), "");
     }
 }

@@ -367,9 +367,16 @@ To build locally: `cargo install cargo-packager --locked`, then
   which then shows a blue wash in the document; the file gets its document
   id on disk right away so the card finds it again. **Manage Flashcards**
   lists cards by file with filter, **Show suspended**, **New card**,
-  **Import** / **Export** (the desktop app's JSON), **Review all due**, a
-  **Review** per file, and Edit / Suspend / Delete (click twice) per card;
-  an unanchored card also has **Link…** to tie it to a file.
+  **Import** / **Export** (the desktop app's JSON), and Edit / Suspend /
+  Delete (click twice) per card; an unanchored card also has **Link…** to tie
+  it to a file. At the top is the review breakdown (the desktop's Home
+  screen card, since this edition has no Home screen): **Review all due
+  (N)** with "N due · M total" or "All caught up", then a button for every
+  file and every **custom deck** that has cards due (the due count and its
+  name, most due first), each reviewing just that file or deck; a **Review**
+  per file is under it too. Custom decks are read from the shared store and
+  kept intact; the desktop app has no screen for making, renaming or
+  filling a deck, so neither does this edition.
   The review shows the question, Space reveals, 1 = Forgot, 2 =
   Remembered, 3 = **Show in context** (opens the file and selects the
   text); forgotten cards come back later in the session. The library and
@@ -663,9 +670,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-**Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown; the rest of multi-window (a second live view of the same
-document, and Arrange Windows when Panes is on); code signing, and the
+**Group 5, still to come:** the rest of multi-window (a second live view of
+the same document, and Arrange Windows when Panes is on); code signing, and the
 updater replacing the app itself (it downloads and opens the installer);
 automatic plugin update checks and the desktop's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the

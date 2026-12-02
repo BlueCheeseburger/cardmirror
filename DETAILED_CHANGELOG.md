@@ -1593,7 +1593,36 @@ parity. `rust/README.md` lists what works and what doesn't.
   loading after install (the Demo bundle registered nothing), and
   Windows/macOS paths.
 
-**Verified:** 157 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Custom flashcard decks and the review breakdown.** The finding first:
+  the desktop app has no UI that creates, renames, deletes or fills a custom
+  deck. `createDeck` / `renameDeck` / `deleteDeck` / `setDeckMembership` exist
+  on the store (and in the `LearnMutation` list) but nothing outside the store
+  calls them, and `learn-manage-ui.ts` says "Decks are a later increment".
+  What a deck is on the desktop is data in the shared `learn-store.json`, a
+  review scope (`{ kind: 'deck' }`), and a row in the Home screen's review
+  breakdown. So that is what is ported, not a deck editor (nothing to be a
+  one-to-one replica of); a deck editor would be a new feature for the
+  desktop first. The store side was already ported (typed `decks`, the four
+  operations, `Scope::Deck` counts and queue); it had no tests, so it has
+  them now (counts, membership idempotence, a deleted card leaving its decks,
+  surviving a round trip). New in core: `review_breakdown` (`renderLearn`:
+  every file in the registry's order then every deck, only those with cards
+  due, a stable sort by due count, most first) and `strip_known_ext`
+  (`stripKnownExt`). In the app the breakdown sits at the top of the
+  Flashcards window, as there is no Home screen: **Review all due (N)** (or
+  "Review all" with "All caught up · M total", or disabled with "No flashcards
+  yet — select text in a document and choose Create Flashcard." and Import
+  still live), then one button per row, each starting that scope's session
+  titled "Review — <name without .docx / .cmir>". The old toolbar's duplicate
+  **Review all due** moved into it. **Verified:** the core tests, and in the GUI
+  with a store holding two files, an unanchored card and a deck (the rows read
+  `4 Impact cards`, `3 Case`, `1 Neg`; the deck's session shows "4 left";
+  an empty store shows the disabled state). **Not verified:** a store written
+  by the desktop app with real decks (none could be made, see above), "All
+  caught up" in the GUI, and rows for a very long list of files (the buttons
+  wrap).
+
+**Verified:** 160 core tests and 96 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
