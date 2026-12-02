@@ -747,6 +747,21 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **In-round commands (group 5 batch).** Heading jumps port
+  `moveToHeadingOfType` (the start of the nearest heading of that kind past
+  the cursor); Select / Copy / Delete Current Heading use the cursor's
+  container (`container_at`, the `unitRangeAtPos` port), ignoring the
+  selection, and Delete takes the whole range (no empty card left; linked
+  copies refused). Timer commands follow `timerCommand` (no-op while the
+  timer is hidden): Start / Pause, Start Speech Preset 1–3 (load + start; a
+  zero preset does nothing), Start Aff / Neg Prep (select + start), Reset,
+  and Cycle Timer Preset through the three profiles. The desktop's ids,
+  labels, groups and defaults (Alt-A for Select Current Heading; the rest
+  unbound). Timer keys work outside the document too. **Checked:** a unit
+  test (jumps, Alt+A on a card body, deleting a block's section) and the GUI
+  (Alt+2 bound to Preset 2 loaded 6:00 and started it). **Not ported:** the
+  timer's beeps (they need an audio library and its system packages on the
+  Linux build).
 - **Highlighting, the paintbrush, "Highlight underlined text only", Move
   Container (group 5 batch, card cutting).** `named.rs` adds
   `apply_paint` (`applyHighlight` / `applyShading`: same-colour-only toggle,
@@ -1040,7 +1055,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 124 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 124 core tests and 48 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

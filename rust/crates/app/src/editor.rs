@@ -988,6 +988,66 @@ impl Editor {
         );
     }
 
+    /// Go to Next / Previous Pocket, Hat, Block or Tag (`moveToHeadingOfType`):
+    /// the start of the nearest heading of that kind past the cursor.
+    pub fn go_to_heading(&mut self, kind: Kind, next: bool) -> bool {
+        let caret = self.sel.head;
+        let found = if next {
+            (0..self.doc.paras.len()).find(|&i| self.doc.paras[i].kind == kind && Pos::new(i, 0) > caret)
+        } else {
+            (0..self.doc.paras.len()).rev().find(|&i| self.doc.paras[i].kind == kind && Pos::new(i, 0) < caret)
+        };
+        let Some(i) = found else { return false };
+        self.sel = Selection::caret(Pos::new(i, 0));
+        self.scroll_to_para = Some(i);
+        self.goal_x = None;
+        self.typing_marks = None;
+        true
+    }
+
+    /// The cursor's card or heading section, ignoring any selection
+    /// (`resolveCursorStructureRange`): [start, end) paragraphs.
+    pub fn cursor_structure(&self) -> Option<(usize, usize)> {
+        self.doc.container_at(self.sel.head.para).map(|(a, b, _)| (a, b))
+    }
+
+    /// Select Current Heading (Alt+A).
+    pub fn select_current_heading(&mut self) -> bool {
+        let Some((a, b)) = self.cursor_structure() else { return false };
+        let last = b - 1;
+        self.sel = Selection { anchor: Pos::new(a, 0), head: Pos::new(last, self.doc.paras[last].len()) };
+        self.scroll_to_cursor = true;
+        true
+    }
+
+    /// The cursor's structure as a clipboard (Copy Current Heading).
+    pub fn current_heading_clip(&self) -> Option<RichClipboard> {
+        let (a, b) = self.cursor_structure()?;
+        let paras: Vec<Para> = self.doc.paras[a..b].to_vec();
+        let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
+        Some(RichClipboard { text, paras })
+    }
+
+    /// Delete Current Heading: the whole card or section, no shell left.
+    pub fn delete_current_heading(&mut self) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let Some((a, b)) = self.cursor_structure() else { return false };
+        if self.doc.paras[a..b].iter().any(|p| p.zone.is_some()) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras.drain(a..b);
+        if self.doc.paras.is_empty() {
+            self.doc.paras.push(Para::text_para(Kind::Normal, ""));
+        }
+        let at = a.min(self.doc.paras.len() - 1);
+        self.sel = Selection::caret(Pos::new(at, 0));
+        self.moved();
+        true
+    }
+
     /// Move Container Up / Down (Ctrl+Alt+↑ / ↓): the card or section at the
     /// cursor moves one spot; the cursor stays in it so the key repeats.
     pub fn move_container(&mut self, up: bool) -> bool {
@@ -3612,4 +3672,30 @@ mod cleanup_tests {
 /// windows there).
 fn strip_key_held(ui: &Ui) -> bool {
     ui.input(|i| if cfg!(target_os = "macos") { i.modifiers.ctrl } else { i.modifiers.alt })
+}
+
+#[cfg(test)]
+mod round_tests {
+    use super::*;
+
+    #[test]
+    fn heading_navigation_and_current_heading() {
+        let t = |k: Kind, s: &str| Para::text_para(k, s);
+        let doc = Doc::new(vec![t(Kind::Pocket, "P"), t(Kind::Block, "B"), t(Kind::Tag, "T1"), t(Kind::Normal, "b1"), t(Kind::Tag, "T2"), t(Kind::Normal, "b2"), t(Kind::Block, "B2")]);
+        let mut e = Editor::new(doc, egui::Id::new("nav"));
+        e.sel = Selection::caret(Pos::new(3, 1));
+        assert!(e.go_to_heading(Kind::Tag, true));
+        assert_eq!(e.sel.head, Pos::new(4, 0));
+        assert!(e.go_to_heading(Kind::Tag, false));
+        assert_eq!(e.sel.head, Pos::new(2, 0));
+        assert!(!e.go_to_heading(Kind::Pocket, true), "none after");
+        // Alt+A on card body selects the card.
+        e.sel = Selection::caret(Pos::new(5, 0));
+        assert!(e.select_current_heading());
+        assert_eq!((e.sel.from(), e.sel.to()), (Pos::new(4, 0), Pos::new(5, 2)));
+        // Delete Current Heading on the block line takes its section.
+        e.sel = Selection::caret(Pos::new(1, 0));
+        assert!(e.delete_current_heading());
+        assert_eq!(e.doc.paras.iter().map(|p| p.text()).collect::<Vec<_>>(), ["P", "B2"]);
+    }
 }

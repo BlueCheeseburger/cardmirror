@@ -452,6 +452,13 @@ To build locally: `cargo install cargo-packager --locked`, then
 - **Move Container Up / Down** (Ctrl+Alt+↑ / ↓): the card or section at
   the cursor moves one spot in the outline; a card next to a heading moves
   into that section, a block hops a whole sibling block.
+- **In round**: **Go to Next / Previous Pocket, Hat, Block, Tag**;
+  **Select Current Heading** (Alt+A), **Copy Current Heading** and **Delete
+  Current Heading** act on the card or section at the cursor; and the timer
+  commands **Start / Pause**, **Start Speech Preset 1–3**, **Start Aff / Neg
+  Prep**, **Reset** (they act while the timer shows) and **Cycle Timer
+  Preset** (College → High School → Pomodoro). Give any of them a key in
+  **Settings → Keyboard**.
 - **Custom styles** (**Settings → Editing → Custom styles**): your own
   named character styles, up to 24. Each opens to its controls (bold,
   italic, strikethrough, super/subscript, a text colour, a highlight, a
@@ -506,8 +513,7 @@ the "distinguish background from highlighting" cue, rich (HTML) copies to
 other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
 (both need multi-range selection), the Shrink All and Text size items, spell
-check in the Reading view, the timer's beeps, keyboard commands for the
-timer, printing straight to the print dialog without the browser, Custom Save's private notes and AI comments boxes (this app has neither layer yet), the unread-red-after-marker bake, the dropzone and
+check in the Reading view, the timer's beeps, printing straight to the print dialog without the browser, Custom Save's private notes and AI comments boxes (this app has neither layer yet), the unread-red-after-marker bake, the dropzone and
 printing, the
 auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
 

@@ -2640,6 +2640,54 @@ impl App {
             "togglePaintbrushShading" => return self.toggle_paintbrush(true, ctx),
             _ => {}
         }
+        // The timer's keys act only while it shows (`timerCommand`).
+        if id.starts_with("timer") && id != "timerToggleVisible" || id == "cycleTimerPreset" {
+            let now = crate::reading::now_ms();
+            let rs = &mut self.settings.reading;
+            if id == "cycleTimerPreset" {
+                let ids: Vec<&str> = cardmirror_core::timer::PROFILES.iter().map(|p| p.0).collect();
+                let k = ids.iter().position(|p| *p == rs.timer_profile).map_or(0, |k| (k + 1) % ids.len());
+                rs.apply_profile(ids[k]);
+                let label = cardmirror_core::timer::PROFILES[k].1;
+                self.say(format!("Timer preset: {label}"), ctx);
+                return;
+            }
+            if !rs.timer.visible {
+                return;
+            }
+            match id {
+                "timerStartPause" => rs.timer.toggle(now),
+                "timerPreset1" | "timerPreset2" | "timerPreset3" => {
+                    let k = (id.as_bytes()[11] - b'1') as usize;
+                    if let Some(&m) = rs.speech_presets.get(k).filter(|m| **m > 0.0) {
+                        rs.timer.load_preset(m, now);
+                        rs.timer.start(now);
+                    }
+                }
+                "timerStartAffPrep" | "timerStartNegPrep" => {
+                    let mode = if id == "timerStartAffPrep" { cardmirror_core::timer::Mode::AffPrep } else { cardmirror_core::timer::Mode::NegPrep };
+                    rs.timer.select(mode, now);
+                    rs.timer.start(now);
+                }
+                "timerReset" => {
+                    let total = (rs.prep_minutes * 60_000.0) as i64;
+                    rs.timer.reset(total);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if id == "copyCurrentHeading" {
+            match self.tabs[a].editor.current_heading_clip() {
+                Some(c) => {
+                    ctx.copy_text(c.text.clone());
+                    self.clipboard = c;
+                    self.say("Copied!", ctx);
+                }
+                None => self.say("Put the cursor in a card or under a heading first.", ctx),
+            }
+            return;
+        }
         if id == "applyEmphasisAndShading" {
             let pen = self.settings.colors.shading.clone();
             self.tabs[a].editor.emphasis_and_shading(pen.as_deref());
@@ -4900,7 +4948,9 @@ fn editor_scoped(id: &str) -> bool {
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"
-            | "refreshFileSearchIndex" | "manageQuickCards" | "openCardCutter"
+            | "refreshFileSearchIndex" | "manageQuickCards" | "openCardCutter" | "timerStartPause" | "timerPreset1" | "timerPreset2"
+            | "timerPreset3" | "timerStartAffPrep" | "timerStartNegPrep" | "timerReset" | "cycleTimerPreset" | "togglePaintbrushHighlight"
+            | "togglePaintbrushShading"
     )
 }
 
@@ -5169,6 +5219,21 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
             "applyEmphasis" => e.toggle_evidence(Evidence::Emphasis),
             "removeEmphasis" => {
                 e.remove_emphasis();
+            }
+            "nextPocket" | "prevPocket" | "nextHat" | "prevHat" | "nextBlock" | "prevBlock" | "nextTag" | "prevTag" => {
+                let kind = match &id[4..] {
+                    "Pocket" => Kind::Pocket,
+                    "Hat" => Kind::Hat,
+                    "Block" => Kind::Block,
+                    _ => Kind::Tag,
+                };
+                e.go_to_heading(kind, id.starts_with("next"));
+            }
+            "selectCurrentHeading" => {
+                e.select_current_heading();
+            }
+            "deleteCurrentHeading" => {
+                e.delete_current_heading();
             }
             "moveContainerUp" => {
                 e.move_container(true);
