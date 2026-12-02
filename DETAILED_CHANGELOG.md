@@ -747,6 +747,32 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **F8 / F9 / F10 now follow the desktop app; acronym commands, Remove
+  Emphasis, Emphasis + Background.** The Rust edition's F8 and F10 toggled
+  (a second press removed the style), applied inside tags and headings, and
+  left direct formatting alone; its F9 didn't count emphasis as underline,
+  replaced emphasis when adding, kept formatting on toggle-off, and used
+  the Underline style in structural paragraphs; its word rule split
+  "they're". `core/src/named.rs` ports the desktop's rules
+  (`applyBodyMark`, `applyUnderline`, `removeEmphasis`,
+  `acronymTargetRanges`, `emphasizeAcronym` / `underlineAcronym` /
+  `highlightAcronym`, `applyEmphasisAndShading`, `wordRangeAtCursor`,
+  `trimRangesForFormatting`, the strip lists, `NAMED_STYLE_SKIP_BLOCKS`).
+  The editor's `toggle_evidence` routes to them, so the keys, the ribbon
+  buttons and the macro editor all run them; Ctrl+U is
+  `toggleUnderlineTyping`. New commands with the desktop's keys: Remove
+  Emphasis (Mod-F10), Emphasize Acronym (Alt-F10), Highlight Acronym
+  (Alt-F11), Underline Acronym, Emphasis + Background Color. New settings:
+  F9 toggle-off also clears direct formatting (on, as in the desktop) and
+  Custom acronym letters (phrase + clicked letters, `sanitizeAcronymPattern`
+  rules). **Checked:** 4 unit tests, and 13 scenarios run through the
+  desktop's own commands (a tsx script over `ribbon-commands.ts`, gap
+  bridging off on both sides) and through the port (`examples/named_check.rs`
+  over the same JSON): all 13 identical, among them F10 twice, F9 twice, F9
+  in a tag, a caret on "they're", a selection across a tag and its body,
+  and the three acronym commands; in the GUI, F10 twice then Ctrl+F10.
+  **Not ported:** shadow (Select Similar) ranges, which need multi-range
+  selection.
 - **A damaged settings file no longer resets every setting.** eframe's
   `get_value` deserializes the whole settings record or nothing: one field
   that didn't parse (a crash mid-write, a file from another version, a
@@ -987,7 +1013,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 118 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 122 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

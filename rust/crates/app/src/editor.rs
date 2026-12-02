@@ -218,6 +218,11 @@ pub struct Editor {
     hl_stash: Vec<(cardmirror_core::colors::HighlightStash, usize)>,
     /// Bridge formatting across the gaps at a format command's edges.
     pub gap_bridge: bool,
+    /// F9 on underlined text also clears direct formatting (Verbatim's
+    /// "F9 twice"; Settings → Editing).
+    pub f9_clears: bool,
+    /// Settings → Editing → Acronym marking.
+    pub acronyms: Vec<cardmirror_core::named::AcronymPattern>,
     pub gap_class: cardmirror_core::cleanup::GapClass,
     /// Extract Undertag wraps the excerpt in quotes.
     pub undertag_quotes: bool,
@@ -319,6 +324,8 @@ impl Editor {
             cite_nearest_only: true,
             hl_stash: Vec::new(),
             gap_bridge: true,
+            f9_clears: true,
+            acronyms: Vec::new(),
             gap_class: cardmirror_core::cleanup::GapClass::Both,
             undertag_quotes: false,
             link_request: None,
@@ -911,27 +918,112 @@ impl Editor {
         true
     }
 
-    /// Apply a named evidence style (F8 cite / F9 underline / F10 emphasis)
-    /// to the selection or the word at the cursor.
+    /// The range a named-style command works on (`getOperatingRanges`):
+    /// the selection less a trailing space, else the word at the cursor.
+    fn op_range(&self) -> Option<(Pos, Pos)> {
+        if self.sel.is_empty() {
+            self.doc.word_range(self.sel.head)
+        } else {
+            Some(self.doc.formatting_range(self.sel.from(), self.sel.to()))
+        }
+    }
+
+    /// F8 Cite / F9 Underline / F10 Emphasis, as the desktop app runs them
+    /// (`named.rs`): Cite and Emphasis apply to body text (again re-applies;
+    /// Ctrl+F10 removes emphasis), F9 toggles.
     pub fn toggle_evidence(&mut self, e: Evidence) {
         if self.locked() {
             return;
         }
-        let (a, b) = self.target_range();
-        if a == b {
+        let Some((a, b)) = self.op_range() else { return };
+        let mut d = self.doc.clone();
+        let changed = match e {
+            Evidence::Underline => d.apply_underline(a, b, self.f9_clears),
+            ev => d.apply_body_mark(a, b, ev, None),
+        };
+        if changed {
+            self.checkpoint(EditKind::Other);
+            self.doc = d;
+            self.bridge(a, b, true);
+        }
+    }
+
+    /// Ctrl+U (`toggleUnderlineTyping`): like F9 on a selection; at a bare
+    /// cursor it turns underline on or off for what's typed next.
+    pub fn underline_typing(&mut self) {
+        if self.locked() {
             return;
         }
-        let on = !self.doc.all_marks(a, b, |m| {
-            m.evidence == Some(e) || (e == Evidence::Underline && m.underline_direct)
-        });
+        if !self.sel.is_empty() {
+            self.toggle_evidence(Evidence::Underline);
+            return;
+        }
+        let st = cardmirror_core::named::structural(self.doc.paras[self.sel.head.para].kind);
+        self.toggle_mark(
+            |m| m.underline_direct || matches!(m.evidence, Some(Evidence::Underline | Evidence::Emphasis)),
+            |m, on| {
+                if on {
+                    if st {
+                        m.underline_direct = true;
+                    } else {
+                        m.evidence = Some(Evidence::Underline);
+                    }
+                } else {
+                    m.underline_direct = false;
+                    if matches!(m.evidence, Some(Evidence::Underline | Evidence::Emphasis)) {
+                        m.evidence = None;
+                    }
+                }
+            },
+        );
+    }
+
+    /// Ctrl+F10: emphasis back to underline over the selection (no word at
+    /// a bare cursor). False when nothing there is emphasized.
+    pub fn remove_emphasis(&mut self) -> bool {
+        if self.locked() || self.sel.is_empty() {
+            return false;
+        }
+        let (a, b) = self.doc.formatting_range(self.sel.from(), self.sel.to());
+        let mut d = self.doc.clone();
+        if !d.remove_emphasis(a, b) {
+            return false;
+        }
         self.checkpoint(EditKind::Other);
-        self.doc.apply_marks(a, b, |m| {
-            if e == Evidence::Underline {
-                m.underline_direct = false;
-            }
-            m.evidence = if on { Some(e) } else { None };
-        });
+        self.doc = d;
         self.bridge(a, b, true);
+        true
+    }
+
+    /// Emphasis + Background Color: F10, then the background pen over the
+    /// same text (None = the "No background" pen).
+    pub fn emphasis_and_shading(&mut self, pen: Option<&str>) {
+        if self.locked() {
+            return;
+        }
+        let Some((a, b)) = self.op_range() else { return };
+        let mut d = self.doc.clone();
+        if d.apply_body_mark(a, b, Evidence::Emphasis, Some(pen)) {
+            self.checkpoint(EditKind::Other);
+            self.doc = d;
+            self.bridge(a, b, true);
+        }
+    }
+
+    /// Alt+F10 / Underline Acronym / Alt+F11 on the selection. False when
+    /// there's no selection or no letter to mark.
+    pub fn acronym(&mut self, how: cardmirror_core::named::AcronymMark) -> bool {
+        if self.locked() || self.sel.is_empty() {
+            return false;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let mut d = self.doc.clone();
+        if !d.mark_acronym(a, b, &how, &self.acronyms) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc = d;
+        true
     }
 
     /// The automatic gap bridge after a format command on `[a, b)`

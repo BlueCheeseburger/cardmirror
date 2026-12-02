@@ -153,6 +153,11 @@ pub struct Settings {
     pub keyboard_macros: Vec<crate::keymap::Macro>,
     /// Settings → Editing → Custom styles.
     pub custom_styles: Vec<cardmirror_core::custom_styles::CustomStyle>,
+    /// F9 on underlined text leaves direct formatting alone (the desktop's
+    /// `clearFormattingOnNamedStyleToggleOff`, inverted so it defaults on).
+    pub f9_keeps_formatting: bool,
+    /// Settings → Editing → Acronym marking.
+    pub acronym_patterns: Vec<cardmirror_core::named::AcronymPattern>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -2618,6 +2623,11 @@ impl App {
         if edit_cmd(&mut self.tabs[a].editor, id, self.settings.strip_highlight_on_clear) {
             return;
         }
+        if id == "applyEmphasisAndShading" {
+            let pen = self.settings.colors.shading.clone();
+            self.tabs[a].editor.emphasis_and_shading(pen.as_deref());
+            return;
+        }
         match id {
             "toggleReadingMarker" => self.tabs[a].editor.toggle_reading_marker(),
             "condenseDefault" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Default).map(Into::into),
@@ -3033,7 +3043,7 @@ impl App {
             }
             self.color_controls(ui, ctx);
             let e = &mut self.tabs[self.active].editor;
-            if b(ui, "Clear", "F12 (Shift+F12 also strips highlighting)") {
+            if b(ui, "Clear", "F12") {
                 e.clear_formatting(self.settings.strip_highlight_on_clear);
             }
             if b(ui, "Condense", "F3: clean up whitespace (merges paragraphs when paragraph integrity is off). Alt+F3 merge with spaces, Ctrl+Alt+F3 with pilcrows, Ctrl+Alt+Shift+F3 uncondense, Shift+F3 case") {
@@ -4059,6 +4069,12 @@ impl App {
             self.color_settings(ui);
             ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
             ui.separator();
+            let mut f9 = !self.settings.f9_keeps_formatting;
+            if ui.checkbox(&mut f9, "F9 toggle-off also clears direct formatting").on_hover_text("When on, pressing F9 to toggle underlining off also strips direct formatting in the range (highlight included). When off, only the underline is removed.").changed() {
+                self.settings.f9_keeps_formatting = !f9;
+            }
+            ui.label(RichText::new("Custom acronym letters").strong());
+            self.acronym_settings(ui);
             ui.label(RichText::new("Custom styles").strong());
             self.custom_styles_settings(ui);
             ui.separator();
@@ -4506,6 +4522,10 @@ impl App {
             t.editor.shading_pen = self.settings.colors.shading.clone();
             t.editor.cite_nearest_only = self.settings.colors.cite_nearest_only;
             t.editor.gap_bridge = !self.settings.gap_bridge_off;
+            t.editor.f9_clears = !self.settings.f9_keeps_formatting;
+            if t.editor.acronyms != self.settings.acronym_patterns {
+                t.editor.acronyms = self.settings.acronym_patterns.clone();
+            }
             t.editor.gap_class = if self.settings.gap_whitespace_only { cardmirror_core::cleanup::GapClass::Whitespace } else { cardmirror_core::cleanup::GapClass::Both };
             t.editor.undertag_quotes = self.settings.undertag_quotes;
             t.editor.spell_skip_names = !self.settings.spell_check_names;
@@ -5124,8 +5144,22 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
                 }
             }),
             "applyCite" => e.toggle_evidence(Evidence::Cite),
-            "applyUnderline" | "toggleUnderlineTyping" => e.toggle_evidence(Evidence::Underline),
+            "applyUnderline" => e.toggle_evidence(Evidence::Underline),
+            "toggleUnderlineTyping" => e.underline_typing(),
             "applyEmphasis" => e.toggle_evidence(Evidence::Emphasis),
+            "removeEmphasis" => {
+                e.remove_emphasis();
+            }
+            "emphasizeAcronym" => {
+                e.acronym(cardmirror_core::named::AcronymMark::Emphasis);
+            }
+            "underlineAcronym" => {
+                e.acronym(cardmirror_core::named::AcronymMark::Underline);
+            }
+            "highlightAcronym" => {
+                let pen = e.highlight_pen.clone();
+                e.acronym(cardmirror_core::named::AcronymMark::Highlight(pen));
+            }
             "applyHighlight" => {
                                 let c = e.highlight_pen.clone();
                 e.toggle_highlight(c.as_deref());
@@ -5516,5 +5550,51 @@ mod settings_tests {
         assert_eq!(back.key_overrides.get("setHat").map(Vec::len), Some(2));
         assert!(back.custom_styles.is_empty());
         assert!(settings_from_ron("not ron at all").is_none());
+    }
+}
+
+impl App {
+    /// Settings → Editing → Custom acronym letters (`buildAcronymPatternsEditor`):
+    /// a phrase per row, and its letters to click; the picked letters are
+    /// what Alt+F10 / Alt+F11 / Underline Acronym mark when the selection is
+    /// exactly that phrase.
+    fn acronym_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Type a phrase, then click its letters: pick the w, m and d of \"weapons of mass destruction\" and the acronym commands mark \"WMD\". Used when the selection is exactly that phrase (any case).").small().weak());
+        let mut remove = None;
+        for (i, p) in self.settings.acronym_patterns.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.add(egui::TextEdit::singleline(&mut p.phrase).hint_text("phrase").desired_width(220.0)).changed() {
+                    *p = p.sanitized();
+                }
+                if ui.small_button("🗑").on_hover_text("Remove").clicked() {
+                    remove = Some(i);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                let chars: Vec<char> = p.phrase.chars().collect();
+                for (k, c) in chars.iter().enumerate() {
+                    if c.is_whitespace() {
+                        ui.label(" ");
+                        continue;
+                    }
+                    let on = p.chars.contains(&k);
+                    if ui.selectable_label(on, RichText::new(c.to_string()).monospace().strong()).clicked() {
+                        if on {
+                            p.chars.retain(|&x| x != k);
+                        } else {
+                            p.chars.push(k);
+                        }
+                        *p = p.sanitized();
+                    }
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.settings.acronym_patterns.remove(i);
+        }
+        if ui.small_button("+ Add phrase").clicked() {
+            self.settings.acronym_patterns.push(Default::default());
+        }
     }
 }

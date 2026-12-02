@@ -425,6 +425,20 @@ To build locally: `cargo install cargo-packager --locked`, then
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
   what highlights become, Gray-50% text).
 
+- **F8 / F9 / F10 work as in the desktop app**: Cite (F8) and Emphasis
+  (F10) apply, so pressing again keeps them, and **Ctrl+F10** (**Remove
+  Emphasis**) takes emphasis back to underline; they skip tags, analytics,
+  undertags and headings, and clear direct formatting but keep highlight.
+  F9 toggles; on underlined text it removes the underline and, by default,
+  the direct formatting too (**Settings → Editing → F9 toggle-off also
+  clears direct formatting**). A bare cursor acts on the word under it
+  (apostrophes count as part of a word), and a double-click's trailing
+  space is left out. **Ctrl+U** underlines what you type next. **Emphasize
+  Acronym** (Alt+F10), **Highlight Acronym** (Alt+F11) and **Underline
+  Acronym** mark each selected word's first letter, or the letters you
+  picked for that phrase under **Settings → Editing → Custom acronym
+  letters**. **Emphasis + Background Color** does F10 and the background pen
+  in one step.
 - **Custom styles** (**Settings → Editing → Custom styles**): your own
   named character styles, up to 24. Each opens to its controls (bold,
   italic, strikethrough, super/subscript, a text colour, a highlight, a
@@ -463,7 +477,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+Move Container Up / Down, card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a
@@ -474,8 +488,8 @@ decorations in the Reading view, other AI features and AI providers besides Anth
 commands, the workspace's wide-scroll layout, dragging selected text between panes,
 several windows / move to window, keybinding editor, Shrink to N pt and
 your own Shrink protection rules, Condense's strict / demolish heading modes,
-Format Cite (AI), Emphasis + Background Color, the highlighter paintbrush
-mode, the acronym highlight variants, "Highlight underlined text only",
+Format Cite (AI), the highlighter paintbrush
+mode, "Highlight underlined text only",
 the "distinguish background from highlighting" cue, rich (HTML) copies to
 other apps (Create Reference and other copies reach Word as plain text),
 Select Similar Formatting and the right-click "select every instance"
