@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 82 core-lib + 46 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 82 core-lib + 47 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -242,9 +242,9 @@ To add a command: implement it in `exec`, add its id to the generator's
 subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Formatted
 macros are done too (`macro_editor_window`, `keymap::macro_content`).
 Custom styles: done (`core/src/custom_styles.rs`, `custom_styles_settings`,
-`run_style`). Next in group 5: flashcards. Careful editing `app.ron` by
-hand: a field that doesn't parse (e.g. an `Option` written without
-`Some(...)`) makes eframe drop ALL settings to defaults, silently.
+`run_style`). Next in group 5: flashcards. Editing `app.ron` by hand: an `Option`
+is `Some(...)`; a field that doesn't parse now only resets that field
+(`load_settings`), with a notice and `settings-damaged.ron`.
 
 Group 4 leftovers: "AI is editing here" lease ads, a live check with a desktop-app peer and
 the official relay (needs the user's machine). Saved sessions and

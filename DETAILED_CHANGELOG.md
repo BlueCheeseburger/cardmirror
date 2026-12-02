@@ -747,6 +747,21 @@ parity. `rust/README.md` lists what works and what doesn't.
   macro (not the document), Ctrl+Enter saving, the preview, Alt+Q splitting
   a body paragraph around a tag + highlighted body.
 
+- **A damaged settings file no longer resets every setting.** eframe's
+  `get_value` deserializes the whole settings record or nothing: one field
+  that didn't parse (a crash mid-write, a file from another version, a
+  hand edit) silently put every setting back to its default, keys, macros,
+  styles, relay and recipients included. `load_settings` now reads the
+  record whole when it can, and otherwise splits its top-level
+  `name: value` pieces (string- and bracket-aware) and tests each on its
+  own, keeping every piece that reads (a trip through `ron::Value` was
+  tried first and rejected: it loses enums and number kinds, so sound
+  fields like the reading and colour settings failed). The damaged text is
+  kept as `settings-damaged.ron`, and the bottom bar names the fields that
+  went back to defaults. **Checked:** a unit test (a mistyped field and a
+  bad custom style among good ones), and the real app with a broken
+  `relay_token`: the notice named only it, and the display name and custom
+  styles were still there after the app saved again.
 - **Custom styles (group 5).** `core/src/custom_styles.rs` ports
   `custom-styles-model.ts` (format fields, `sanitizeCustomStyleFormat`,
   `sanitizeCustomStyles`, `parseCustomStylesJson`, the 24 cap, ids) and
@@ -972,7 +987,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 118 core tests and 46 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 118 core tests and 47 app tests (also custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

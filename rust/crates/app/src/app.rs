@@ -406,7 +406,7 @@ const SETTINGS_KEY: &str = "cardmirror-settings";
 impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> Self {
         let mut settings: Settings =
-            cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_else(|| Settings {
+            load_settings(cc.storage).unwrap_or_else(|| Settings {
                 outline_max_level: 4,
                 show_outline: true,
                 export_font: "Calibri".into(),
@@ -465,7 +465,10 @@ impl App {
             find_text: String::new(),
             replace_text: String::new(),
             focus_find: false,
-            status: None,
+            // Settings that didn't read last launch: say so once.
+            status: SETTINGS_TROUBLE.lock().ok().filter(|t| !t.is_empty()).map(|t| {
+                (format!("Some settings couldn't be read and went back to their defaults: {}. The old settings were kept in settings-damaged.ron.", t.join(", ")), f64::MAX)
+            }),
             show_settings: false,
             font_family: loaded.family,
             next_id: 0,
@@ -5407,5 +5410,111 @@ impl App {
                 ui.label(RichText::new(format!("Up to {}.", cs::MAX_CUSTOM_STYLES)).small().weak());
             }
         });
+    }
+}
+
+/// The fields of a settings file that didn't read last launch (shown once).
+static SETTINGS_TROUBLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Read the settings, keeping every field that parses. eframe's own
+/// `get_value` drops the whole struct to defaults when any one field is bad
+/// (a damaged file, or one written by another version); here only the bad
+/// fields fall back to their defaults, the damaged text is kept beside the
+/// settings file, and the app says which settings were reset.
+fn load_settings(storage: Option<&dyn eframe::Storage>) -> Option<Settings> {
+    let raw = storage?.get_string(SETTINGS_KEY)?;
+    let (settings, bad) = settings_from_ron(&raw)?;
+    if !bad.is_empty() {
+        if let Some(d) = eframe::storage_dir("CardMirror") {
+            let _ = std::fs::write(d.join("settings-damaged.ron"), &raw);
+        }
+        if let Ok(mut t) = SETTINGS_TROUBLE.lock() {
+            *t = bad;
+        }
+    }
+    Some(settings)
+}
+
+/// Settings from RON text, field by field: (settings, the fields that
+/// didn't read). None when the text isn't a settings record at all. The
+/// record's top-level `name: value` pieces are tested as written (a trip
+/// through `ron::Value` would lose enums and number kinds).
+fn settings_from_ron(raw: &str) -> Option<(Settings, Vec<String>)> {
+    if let Ok(s) = ron::from_str::<Settings>(raw) {
+        return Some((s, Vec::new()));
+    }
+    let fields = ron_fields(raw)?;
+    let mut good = Vec::new();
+    let mut bad = Vec::new();
+    for (name, piece) in fields {
+        if ron::from_str::<Settings>(&format!("({piece})")).is_ok() {
+            good.push(piece);
+        } else {
+            bad.push(name);
+        }
+    }
+    let s = ron::from_str::<Settings>(&format!("({})", good.join(","))).ok()?;
+    Some((s, bad))
+}
+
+/// The top-level fields of a RON struct `( a: …, b: … )`: (name, "a: …").
+fn ron_fields(raw: &str) -> Option<Vec<(String, String)>> {
+    let t = raw.trim();
+    let body = t.strip_prefix('(')?.strip_suffix(')')?;
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut in_str, mut esc) = (0i32, 0usize, false, false);
+    let push = |piece: &str, out: &mut Vec<(String, String)>| {
+        let piece = piece.trim();
+        if piece.is_empty() {
+            return;
+        }
+        let name = piece.split(':').next().unwrap_or("").trim().to_string();
+        out.push((name, piece.to_string()));
+    };
+    for (i, c) in body.char_indices() {
+        if in_str {
+            match (esc, c) {
+                (true, _) => esc = false,
+                (false, '\\') => esc = true,
+                (false, '"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                push(&body[start..i], &mut out);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    push(&body[start..], &mut out);
+    (depth == 0 && !in_str).then_some(out)
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn one_bad_field_keeps_the_rest() {
+        let mut s = Settings { pairing_name: "Sam".into(), relay_token: "tok".into(), ..Default::default() };
+        s.key_overrides.insert("setHat".into(), vec!["F5".into(), "F4".into()]);
+        let good = ron::to_string(&s).unwrap();
+        assert_eq!(settings_from_ron(&good).unwrap().1, Vec::<String>::new());
+        // An Option written without Some(...): eframe alone would reset everything.
+        let broken = good.replacen("relay_url:\"\"", "relay_url:42", 1).replacen("custom_styles:[]", "custom_styles:[(id:\"x\",name:\"X\",format:(color:\"C00000\"))]", 1);
+        assert!(ron::from_str::<Settings>(&broken).is_err());
+        let (back, bad) = settings_from_ron(&broken).unwrap();
+        assert_eq!(bad, ["relay_url", "custom_styles"]);
+        assert_eq!(back.pairing_name, "Sam");
+        assert_eq!(back.relay_token, "tok");
+        assert_eq!(back.key_overrides.get("setHat").map(Vec::len), Some(2));
+        assert!(back.custom_styles.is_empty());
+        assert!(settings_from_ron("not ron at all").is_none());
     }
 }
