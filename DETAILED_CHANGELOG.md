@@ -1512,7 +1512,44 @@ parity. `rust/README.md` lists what works and what doesn't.
   fallback "speech" name and with the side set to Left (the arithmetic is
   unit-tested, the GUI path was not run).
 
-**Verified:** 141 core tests and 80 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Auto-update.** The desktop lets electron-updater read `latest.yml` and
+  swap the app in (`mac-swap-update.ts` for macOS); none of that exists for
+  the native edition, which ships only as CI artifacts. What is ported is the
+  user-facing contract of `main.ts`' flow and `auto-check-schedule.ts`: a silent
+  check at launch and at most every 15 minutes while focused (none with an
+  update already waiting, none while paused, none in development builds
+  unless a feed is set), the chip in the status bar instead of a dialog for
+  automatic finds, a dialog with the release notes for a manual one, "latest"
+  and error answers on manual checks only, **Check for updates** in Settings
+  that works whatever the toggles say, and the week-long pause. Rules
+  (`core/src/update.rs`): releases tagged `native-vX.Y.Z` (so the desktop
+  app's tags are never offered), drafts skipped, semver order with
+  prereleases below their release, the installer picked by OS and CPU (AppImage
+  over .deb; a file naming another CPU is out), and a SHA-256 from the
+  installer's own `.sha256` or a `SHA256SUMS` file. **Decision: no hash, no
+  install.** electron-updater verifies against `latest.yml`'s hash; the
+  builds here are unsigned, so a published SHA-256 is the one integrity check
+  available. A release without it shows the dialog with a link to the release
+  page instead of a Download button. Assets must come over https (plain http
+  only to this computer, for tests). **Rejected:** replacing the running app in
+  place (a platform-specific swap on three OSes, and the builds are unsigned
+  and unnotarized, so macOS would refuse it anyway); it downloads, verifies and
+  opens the installer instead. **Verified:** unit tests for the version, asset
+  and checksum rules and the schedule; tests against a real local HTTP feed (a
+  newer release is found, downloaded with progress, hashed and kept; a wrong
+  hash is thrown away and leaves no file; a missing hash, a checksum file that
+  doesn't name the installer, and a 404 feed all fail cleanly); and in the GUI
+  with a local feed (the chip appeared by itself after launch, the dialog showed
+  the notes, Download fetched and verified the installer, Open installer ran
+  it, Settings → Updates shows). **Not verified:** against api.github.com (no
+  native release exists to find), the .dmg / .exe / .deb launch paths (only
+  the AppImage branch ran), the 15-minute repeat and the pause countdown in a
+  live session, and behavior behind a proxy that needs a login. **Privacy:**
+  each check sends GitHub the IP address and an app-version User-Agent
+  (`CardMirror-Native/<version>`), on by default like the desktop's;
+  `PRIVACY.md` describes the desktop app's checks only.
+
+**Verified:** 148 core tests and 87 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

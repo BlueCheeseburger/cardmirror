@@ -184,6 +184,7 @@ impl App {
             self.beeper = Default::default();
         }
         self.job_results(ctx);
+        self.updater.tick(ctx, !self.settings.no_auto_update_check, self.settings.update_checks_paused_until);
         let t = ctx.input(|i| i.time);
         self.recovery_due = t - self.last_recovery_tick > 20.0;
         if self.recovery_due {

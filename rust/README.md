@@ -171,6 +171,22 @@ To build locally: `cargo install cargo-packager --locked`, then
   **Minimize Window** (Ctrl+M). All three are commands, so they can be
   rebound and found in Search Everything.
 
+- **Updates** (**Settings → Updates**): a silent check at launch and about
+  every 15 minutes while the app has focus puts an **Update 0.2.0 available**
+  chip in the status bar (never a dialog); click it for the release notes and
+  **Download and open installer**. Automatic checks can be turned off or paused
+  for a week (tournament mode); **Check for updates** always works. It reads
+  this repository's GitHub Releases for tags named `native-vX.Y.Z` (the
+  desktop app's `v…-bcb.N` releases are ignored), picks the installer for your
+  OS and CPU, and **only installs a release that publishes a SHA-256** for it
+  (a `<installer>.sha256` or a `SHA256SUMS` file): the download is hashed as it
+  streams and thrown away if it doesn't match. It then opens the installer (an
+  .exe or AppImage runs, a .dmg mounts, a .deb goes to the package installer);
+  it does not replace the running app itself, so quit first if the installer
+  asks. Nothing is offered until such a release exists. Development builds
+  don't check unless `CARDMIRROR_UPDATE_FEED` points at a feed (a URL for a
+  GitHub-shaped releases list).
+
 - **Move / Snap Window** (no keys by default; **Search Everything**, **Settings
   → Keyboard** or a custom ribbon button): **Move Window Left / Right / Up /
   Down** step a window through the desktop's Win+Arrow table (halves, then
@@ -639,7 +655,8 @@ To build locally: `cargo install cargo-packager --locked`, then
 review breakdown, installing plugins from GitHub (install
 them in the desktop app; they show up here), several
 the rest of multi-window (a second live view of the same document, and
-Arrange Windows when Panes is on), the auto-updater and code signing. The other AI
+Arrange Windows when Panes is on), code signing, and the updater replacing the app itself (it downloads and
+opens the installer). The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
 

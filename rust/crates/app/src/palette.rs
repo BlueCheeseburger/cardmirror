@@ -168,6 +168,10 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
 
 /// (setting, its Settings section). Picking one opens Settings at the section.
 pub const SETTINGS: &[(&str, &str)] = &[
+    ("Updates", "Updates"),
+    ("Check for updates", "Updates"),
+    ("Check for updates automatically", "Updates"),
+    ("Pause automatic checks for 1 week", "Updates"),
     ("Arrange Windows: speech doc side", "Workspace"),
     ("Arrange Windows: speech doc share of the screen (%)", "Workspace"),
     ("Appearance", "Appearance"),
@@ -623,7 +627,7 @@ impl Palette {
                 }
                 Row::Note(_) => {
                     self.open = false;
-                    Action::OpenSettings("Appearance")
+                    Action::OpenSettings("Updates")
                 }
                 Row::Window(id) => {
                     self.open = false;

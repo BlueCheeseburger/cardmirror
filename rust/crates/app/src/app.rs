@@ -129,6 +129,11 @@ pub struct Settings {
     /// never set: 50).
     pub arrange_speech_left: bool,
     pub arrange_speech_pct: u32,
+    /// Updates: automatic checks are on unless this is set (the desktop's
+    /// `checkForUpdatesOnLaunch`, on by default), and the time (epoch ms)
+    /// until which they are paused (`updateChecksPausedUntil`).
+    pub no_auto_update_check: bool,
+    pub update_checks_paused_until: u64,
     /// Collaboration relay (Settings → Collaboration).
     pub relay_url: String,
     pub relay_token: String,
@@ -256,6 +261,8 @@ pub struct App {
     main_win: u64,
     /// Set during a window's draw when it should close (handled after it).
     close_win: bool,
+    /// Update checks, the chip and the dialog (`update.rs`).
+    updater: crate::update::Updater,
     /// The Ctrl-Tab doc switcher over the focused pane (this window's).
     doc_switcher: Option<windows::DocSwitcher>,
     /// Rectangles waiting for a window to leave maximized / minimized.
@@ -527,6 +534,7 @@ impl App {
             close_win: false,
             pending_move: None,
             doc_switcher: None,
+            updater: Default::default(),
             pending_bounds: Vec::new(),
             win_info: Default::default(),
             name_prompt: None,
@@ -4468,6 +4476,7 @@ impl App {
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
             }
+            self.updater.chip(ui);
             if let Some((msg, until)) = &self.status {
                 if now < *until {
                     ui.separator();
@@ -4823,6 +4832,9 @@ impl App {
             {
                 self.settings.hide_partner_cursors = !show;
             }
+            ui.separator();
+            head(ui, "Updates");
+            self.updater.settings_ui(ui, ctx, &mut self.settings.no_auto_update_check, &mut self.settings.update_checks_paused_until);
             ui.separator();
             head(ui, "Workspace");
             ui.horizontal(|ui| {
@@ -5262,6 +5274,7 @@ impl App {
         if dialogs {
             self.dialog_windows(ctx);
             self.name_prompt_ui(ctx);
+            self.updater.dialog(ctx);
         }
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);

@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 105 core-lib + 80 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 112 core-lib + 87 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -308,6 +308,20 @@ app-wide must go inside the `if dialogs` parts of `frame_inner` or it draws in
 every window. GUI test of windows: a second OS window appears under Xvfb;
 `xdotool windowmove` it aside, and close one with a `WM_DELETE_WINDOW`
 client message (python-xlib; there is no window manager).
+
+**Auto-update: done (2026-12-02),** minus replacing the app in place:
+`core/src/update.rs` (rules), `app/src/update.rs` (check / download / verify
+workers, chip, dialog, Settings → Updates). It reads GitHub Releases for tags
+`native-vX.Y.Z` and refuses an installer with no published SHA-256, and no
+such release exists yet (the Rust workflow only uploads artifacts, and "no
+releases" is the standing rule here), so it offers nothing until the user
+publishes one. To try it: serve a `feed.json` shaped like GitHub's releases
+list with a local `python3 -m http.server`, a script named like
+`N_9.9.9_amd64.AppImage` plus its `.sha256`, and run the app with
+`CARDMIRROR_UPDATE_FEED=http://127.0.0.1:8765/feed.json` and the proxy env
+vars unset (ureq ignores NO_PROXY, so it would send localhost to the proxy;
+the tests use a proxy-free agent for the same reason). The app also needs
+focus for the silent check (`xdotool windowfocus`).
 
 ## After group 1 (agreed order)
 

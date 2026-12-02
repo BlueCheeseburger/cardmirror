@@ -17,6 +17,7 @@ scraper = "0.20"
 ego-tree = "0.6"
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
+semver = "1"
 spellbook = "0.4.2"
 aes = "0.8"
 

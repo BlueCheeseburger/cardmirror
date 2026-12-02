@@ -32,6 +32,7 @@ mod quick_cards;
 mod reading;
 mod save_as;
 mod sessions;
+mod update;
 mod voice;
 
 fn main() -> eframe::Result<()> {
