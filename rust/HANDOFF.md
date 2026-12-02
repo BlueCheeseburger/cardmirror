@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 98 core-lib + 51 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 98 core-lib + 53 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 

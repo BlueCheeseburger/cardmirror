@@ -102,6 +102,10 @@ pub struct Shadow {
     pub scope: Option<(Pos, Pos)>,
     /// Waiting for a click inside the scope to pick the sample.
     pub awaiting: bool,
+    /// Built with Ctrl/Cmd clicks: drawn like a normal selection.
+    pub selection_look: bool,
+    /// The range a Ctrl/Cmd drag would add, shown while dragging.
+    pub pending: Option<(Pos, Pos)>,
     /// The selection the shadow last saw (a change re-checks it).
     seen: Option<Selection>,
 }
@@ -261,6 +265,9 @@ pub struct Editor {
     /// Mac) was held at release. The app paints it when the brush is armed.
     pub paint_stroke: Option<bool>,
     drag_shift: bool,
+    /// A Ctrl/Cmd drag adding to the selection: (start, click count, the
+    /// ranges it adds to).
+    disc_drag: Option<(Pos, u8, Vec<(Pos, Pos)>)>,
     /// Settings → Editing → Acronym marking.
     pub acronyms: Vec<cardmirror_core::named::AcronymPattern>,
     pub gap_class: cardmirror_core::cleanup::GapClass,
@@ -373,6 +380,7 @@ impl Editor {
             underlined_only: false,
             paint_stroke: None,
             drag_shift: false,
+            disc_drag: None,
             acronyms: Vec::new(),
             gap_class: cardmirror_core::cleanup::GapClass::Both,
             undertag_quotes: false,
@@ -815,12 +823,12 @@ impl Editor {
             if matches.is_empty() {
                 return Some("Put the cursor in some text first.");
             }
-            self.shadow = Shadow { matches, scope: None, awaiting: false, seen: Some(self.sel) };
+            self.shadow = Shadow { matches, seen: Some(self.sel), ..Default::default() };
             return None;
         }
         let scope = (self.sel.from(), self.sel.to());
         self.sel = Selection::caret(scope.0);
-        self.shadow = Shadow { matches: Vec::new(), scope: Some(scope), awaiting: true, seen: Some(self.sel) };
+        self.shadow = Shadow { scope: Some(scope), awaiting: true, seen: Some(self.sel), ..Default::default() };
         Some("Click in the highlighted area to select similar.")
     }
 
@@ -838,7 +846,7 @@ impl Editor {
                 self.sel = Selection::caret(s.0);
             }
         }
-        self.shadow = Shadow { matches, scope, awaiting: false, seen: Some(self.sel) };
+        self.shadow = Shadow { matches, scope, seen: Some(self.sel), ..Default::default() };
         true
     }
 
@@ -942,6 +950,71 @@ impl Editor {
             p.touch();
         }
         true
+    }
+
+    /// The range a Ctrl/Cmd gesture adds (`discontinuousRangeFor`): a click
+    /// adds the word, a triple-click the paragraph; a drag adds what it
+    /// covered, snapped out to whole words after a double-click and to whole
+    /// paragraphs after a triple-click.
+    fn disc_range(&self, start: Pos, end: Option<Pos>, count: u8) -> (Pos, Pos) {
+        let word = |p: Pos| self.doc.word_range(p).unwrap_or_else(|| self.doc.word_at(p));
+        let para = |p: Pos| (Pos::new(p.para, 0), Pos::new(p.para, self.doc.paras[p.para].len()));
+        let unit = |p: Pos| if count >= 3 { para(p) } else { word(p) };
+        match end.filter(|e| *e != start) {
+            None => unit(start),
+            Some(e) => {
+                let (lo, hi) = (start.min(e), start.max(e));
+                if count >= 2 {
+                    (unit(lo).0.min(lo), unit(hi).1.max(hi))
+                } else {
+                    (lo, hi)
+                }
+            }
+        }
+    }
+
+    /// A Ctrl/Cmd click: a click on a word already picked takes its piece
+    /// out (`selectedRangeIndexForUnit`); otherwise the word or paragraph
+    /// is added.
+    fn disc_click(&mut self, p: Pos, count: u8, mut base: Vec<(Pos, Pos)>) {
+        if count == 1 {
+            let (a, b) = self.disc_range(p, None, 1);
+            let word: String = self.doc.text_in(a, b);
+            let core_b = Pos::new(a.para, a.offset + word.trim_end().chars().count());
+            if a.para == b.para && core_b > a {
+                if let Some(i) = base.iter().position(|&(x, y)| x < core_b && y > a) {
+                    base.remove(i);
+                    self.set_pieces(base, Some(p));
+                    return;
+                }
+            }
+        }
+        base.push(self.disc_range(p, None, count));
+        self.set_pieces(base, None);
+    }
+
+    /// `setManualShadowSelection`: the pieces merged (empty ones dropped),
+    /// the caret inside the first so the shadow stays up; none left clears
+    /// it, the caret going to `caret_when_empty`.
+    fn set_pieces(&mut self, mut ranges: Vec<(Pos, Pos)>, caret_when_empty: Option<Pos>) {
+        ranges.retain(|(a, b)| b > a);
+        ranges.sort();
+        let mut merged: Vec<(Pos, Pos)> = Vec::new();
+        for r in ranges {
+            match merged.last_mut() {
+                Some(last) if r.0 <= last.1 => last.1 = last.1.max(r.1),
+                _ => merged.push(r),
+            }
+        }
+        if merged.is_empty() {
+            self.shadow = Shadow::default();
+            if let Some(c) = caret_when_empty {
+                self.sel = Selection::caret(c);
+            }
+            return;
+        }
+        self.sel = Selection::caret(merged[0].0);
+        self.shadow = Shadow { matches: merged, selection_look: true, seen: Some(self.sel), ..Default::default() };
     }
 
     /// Copy with the shadow up and nothing selected: every match, in order
@@ -2250,6 +2323,7 @@ impl Editor {
             });
 
             // ---- mouse ----
+            let mut return_disc = false;
             if let Some(pointer) = resp.interact_pointer_pos() {
                 let local = (pointer - origin).to_pos2();
                 let p = self.pos_from_point(local, display);
@@ -2263,7 +2337,32 @@ impl Editor {
                     if resp.drag_started() {
                         self.drag_shift = shift;
                     }
-                    if resp.drag_started() || count == 1 {
+                    // Ctrl/Cmd: add to a selection of separate pieces
+                    // (`beginDiscontinuousSelect`). A link still opens.
+                    let disc = ui.input(|i| i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt) && !(resp.clicked() && self.link_at(p).is_some());
+                    if disc {
+                        let base: Vec<(Pos, Pos)> = if !self.shadow.matches.is_empty() {
+                            self.shadow.matches.clone()
+                        } else if !self.sel.is_empty() {
+                            vec![(self.sel.from(), self.sel.to())]
+                        } else {
+                            Vec::new()
+                        };
+                        self.last_click = Some((now, p, if resp.drag_started() { 1 } else { count }));
+                        if resp.drag_started() {
+                            if !base.is_empty() {
+                                self.set_pieces(base.clone(), None);
+                            }
+                            self.disc_drag = Some((p, 1, base));
+                        } else {
+                            self.disc_click(p, count, base);
+                        }
+                        self.typing_marks = None;
+                        self.goal_x = None;
+                        return_disc = true;
+                    }
+                    if return_disc {
+                    } else if resp.drag_started() || count == 1 {
                         if shift {
                             self.sel.head = p;
                         } else {
@@ -2285,6 +2384,13 @@ impl Editor {
                     }
                     self.typing_marks = None;
                     self.goal_x = None;
+                } else if let Some((start, count, _)) = self.disc_drag.clone().filter(|_| resp.dragged()) {
+                    self.shadow.pending = Some(self.disc_range(start, Some(p), count));
+                    if resp.drag_stopped() {
+                        let (_, _, mut base) = self.disc_drag.take().unwrap();
+                        base.push(self.disc_range(start, Some(p), count));
+                        self.set_pieces(base, None);
+                    }
                 } else if resp.dragged() {
                     self.sel.head = p;
                     if resp.drag_stopped() && !self.drag_shift {
@@ -2295,15 +2401,23 @@ impl Editor {
                         ui.scroll_to_rect(Rect::from_center_size(pointer, Vec2::splat(40.0)), None);
                     }
                 }
-                // Ctrl/Cmd-click follows links.
-                if resp.clicked() && ui.input(|i| i.modifiers.command) {
+                // Ctrl/Cmd-click on a link follows it.
+                if resp.clicked() && ui.input(|i| i.modifiers.command) && !return_disc {
                     if let Some(href) = self.link_at(p) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(href));
                     }
                 }
             }
             // A drag ends on a frame with no pointer position: check here.
-            if resp.drag_stopped() && !self.drag_shift && self.paint_stroke.is_none() {
+            if resp.drag_stopped() {
+                if let Some((start, count, mut base)) = self.disc_drag.take() {
+                    let end = self.shadow.pending.map(|(a, b)| if a == start { b } else { a });
+                    base.push(self.disc_range(start, end, count));
+                    self.set_pieces(base, None);
+                    return_disc = true;
+                }
+            }
+            if resp.drag_stopped() && !self.drag_shift && self.paint_stroke.is_none() && !return_disc {
                 self.paint_stroke = Some(strip_key_held(ui));
             }
             if resp.hovered() {
@@ -2591,7 +2705,15 @@ impl Editor {
                 }
                 // Select Similar matches, outlined over the text (highlight
                 // backgrounds paint with it).
-                for &(a, b) in self.shadow.matches.iter().filter(|(a, _)| a.para == i) {
+                let pieces: Vec<(Pos, Pos)> = if self.shadow.selection_look { self.shadow.matches.iter().copied().chain(self.shadow.pending).collect() } else { self.shadow.pending.into_iter().collect() };
+                for &(a, b) in pieces.iter().filter(|(a, b)| a.para <= i && i <= b.para) {
+                    let x = if a.para == i { a.offset } else { 0 };
+                    let y = if b.para == i { b.offset } else { p.len() };
+                    for r in range_rects(&g, x + pre, y + pre) {
+                        painter.rect_filled(r.translate(o.to_vec2()), 0.0, pal.selection);
+                    }
+                }
+                for &(a, b) in self.shadow.matches.iter().filter(|(a, _)| a.para == i && !self.shadow.selection_look) {
                     for r in range_rects(&g, a.offset + pre, b.offset + pre) {
                         let r = r.translate(o.to_vec2());
                                                 let c = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xD0, 0x70, 0x00));
@@ -4171,5 +4293,40 @@ mod shrink_tests {
         assert_eq!(p.doc.paras.iter().map(|x| x.text()).collect::<Vec<_>>(), ["Tag", "first line second line third"]);
         p.undo();
         assert_eq!(p.doc.paras[1].text(), "");
+    }
+}
+
+#[cfg(test)]
+mod pieces_tests {
+    use super::*;
+
+    #[test]
+    fn ctrl_clicks_build_and_trim_a_multi_piece_selection() {
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::text_para(Kind::Normal, "alpha beta gamma delta"), Para::text_para(Kind::Normal, "second para")]), egui::Id::new("dp"));
+        // An existing selection becomes the first piece; a click adds a word.
+        e.sel = Selection { anchor: Pos::new(1, 0), head: Pos::new(1, 5) };
+        e.disc_click(Pos::new(1, 13), 1, vec![(e.sel.from(), e.sel.to())]);
+        assert_eq!(e.shadow.matches.len(), 2);
+        assert!(e.shadow.selection_look && e.sel.is_empty());
+        // A triple click adds the paragraph.
+        let base = e.shadow.matches.clone();
+        e.disc_click(Pos::new(2, 2), 3, base);
+        assert_eq!(e.shadow.matches.last(), Some(&(Pos::new(2, 0), Pos::new(2, 11))));
+        // Clicking a picked word takes its piece out.
+        let base = e.shadow.matches.clone();
+        e.disc_click(Pos::new(1, 2), 1, base);
+        assert_eq!(e.shadow.matches.len(), 2);
+        assert!(e.shadow.matches.iter().all(|&(a, _)| a != Pos::new(1, 0)));
+        // A drag after a double click snaps to whole words.
+        assert_eq!(e.disc_range(Pos::new(1, 2), Some(Pos::new(1, 8)), 2).0, Pos::new(1, 0));
+        // Format commands act on every piece; copy takes them all.
+        assert!(e.run_on_shadow(|e| e.toggle_mark(|m| m.bold, |m, on| m.bold = on)));
+        assert!(e.doc.paras[2].runs.iter().all(|r| r.marks.bold));
+        let c = e.shadow_copy(&Display::default());
+        assert_eq!(c.text.lines().count(), 2);
+        // Removing the last piece clears the shadow and leaves the caret.
+        let one = vec![e.shadow.matches[0]];
+        e.disc_click(e.shadow.matches[0].0, 1, one);
+        assert!(!e.shadow.is_active());
     }
 }

@@ -279,6 +279,11 @@ To build locally: `cargo install cargo-packager --locked`, then
   pickers) act on all of them as one undo step, and copy copies them all.
   Pressing a heading key on its own outlined headings resets their indent,
   size and color. Esc, a click elsewhere or an ordinary edit dismisses them.
+- Selecting separate pieces: **Ctrl+click** (⌘ on a Mac) adds a word,
+  Ctrl+triple-click a paragraph, Ctrl+drag the dragged range (snapped to
+  words after a double-click); Ctrl+click a picked word to drop its piece.
+  An existing selection becomes the first piece. The format commands and
+  copy then act on all the pieces. Ctrl+click on a link still opens it.
 - Doc menu → Cleanup: **Convert Analytics to Tags**, **Convert Cited
   Analytics to Tags** (only analytics with a cite), **Fix Formatting
   Gaps**, **Remove Hyperlinks**, **Link URLs** (the selection, or the whole
@@ -553,8 +558,7 @@ besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
 ribbon buttons, several windows / move to window, the auto-updater and code
 signing.
 
-**Cutting cards:** the Ctrl/Cmd-drag discontinuous selection (Select
-Similar and "select every instance" are in), comment threads travelling with a copy (a paste
+**Cutting cards:** comment threads travelling with a copy (a paste
 from the desktop app drops the comment anchors), and the card cutter's AI
 tools (refine, omissions, bulk, play-up / play-down flags), which aren't
 planned.
