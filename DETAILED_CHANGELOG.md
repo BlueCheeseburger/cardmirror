@@ -1238,7 +1238,26 @@ parity. `rust/README.md` lists what works and what doesn't.
   the same document comes back as a duplicate there too, since the cut
   removes the thread here as the desktop's GC does).
 
-**Verified:** 135 core tests and 53 app tests (also comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Timer beeps** (`timer-audio.ts`, `timerSoundEnabled` /
+  `timerSoundVolume`, off by default, 70): a short 880 Hz beep when the
+  running countdown crosses an alert point, a double 988 Hz beep at 0:00,
+  synthesized like the desktop's Web Audio (sine, 15 ms attack, held to
+  120 ms, exponential fade by 180 ms, peak volume² × 0.35). Output is cpal
+  on one audio thread that mixes queued tones; when no device opens, beeps
+  are skipped quietly. Crossings are checked every frame from the app (not
+  the timer panel, so a hidden timer still beeps), repainting every 100 ms
+  while it runs with sound on; the stopwatch never beeps. The desktop
+  schedules beeps on the audio clock in advance; here they can come up to
+  ~100 ms late. Linux now links ALSA: the packaging job installs
+  `libasound2-dev`, and the .deb / pacman packages depend on the ALSA
+  library. Checked: tests for the tone (pitch from zero crossings, peak,
+  silence after 200 ms, the double pulse, the volume curve) and for the
+  crossings of a simulated 7 s countdown (5, 3, 1 s, then 0:00). Not
+  verified: hearing it (this container has no sound device), the
+  packaging change in CI, and the one-sound-across-windows rule (the Rust
+  edition has a single window; its popped-out timer is part of it).
+
+**Verified:** 135 core tests and 55 app tests (also timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

@@ -233,6 +233,8 @@ pub struct App {
     /// Give the document keyboard focus at the start of the next frame
     /// (after a menu that would take it back as it closes).
     refocus_editor: bool,
+    /// Timer beeps: the last reading, to see alert points crossed.
+    beeper: crate::beep::Beeper,
     find_open: bool,
     /// The spellchecker, built the first time spellcheck is on.
     speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
@@ -464,6 +466,7 @@ impl App {
             clipboard: RichClipboard::default(),
             learn: crate::learn::LearnUi::load(),
             refocus_editor: false,
+            beeper: Default::default(),
             find_open: false,
             speller: None,
             link_dialog: None,
@@ -4701,7 +4704,17 @@ impl App {
             t.editor.pace = if k == target { self.settings.reading.pace_for(&t.editor, now) } else { None };
         }
         if self.settings.reading.timer.running {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            let rs = &self.settings.reading;
+            // Beeps don't wait for the timer panel to be drawn.
+            if let Some(kind) = self.beeper.tick(&rs.timer, now, &rs.flash_secs) {
+                if rs.sound {
+                    crate::beep::play(kind, rs.sound_volume);
+                }
+            }
+            let every = if rs.sound { 100 } else { 250 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(every));
+        } else {
+            self.beeper = Default::default();
         }
         // Auto-Scroll stops when the clock is paused (with the link on) or
         // when another pane or tab takes focus.

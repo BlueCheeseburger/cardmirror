@@ -26,6 +26,7 @@ loro = "1.19"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rquickjs = "0.9"
 ureq = { version = "2", default-features = false, features = ["tls", "json", "native-certs"] }
+cpal = "0.15"
 
 # Installers: `cargo packager --release -p cardmirror` (needs cargo-packager).
 # Separate identifier and name from the Electron app so both can be installed.
@@ -53,11 +54,14 @@ minimum-system-version = "11.0"
 [package.metadata.packager.deb]
 desktop-template = "../../packaging/cardmirror.desktop"
 section = "editors"
+# Timer beeps play through ALSA (cpal).
+depends = ["libasound2 | libasound2t64"]
 # Teaches the desktop that *.cmir is application/x-cardmirror (dpkg's
 # shared-mime-info trigger rebuilds the database on install).
 files = { "../../packaging/cardmirror-mime.xml" = "usr/share/mime/packages/cardmirror-native.xml" }
 
 [package.metadata.packager.pacman]
+depends = ["alsa-lib"]
 files = { "../../packaging/cardmirror-mime.xml" = "usr/share/mime/packages/cardmirror-native.xml" }
 
 [package.metadata.packager.nsis]

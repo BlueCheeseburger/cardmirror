@@ -323,7 +323,9 @@ To build locally: `cargo install cargo-packager --locked`, then
   to type a time, `8:00` or `800`), start / pause, three speech presets
   (four if you like) from the College / High school / Pomodoro profile,
   and Aff / Neg prep. It flashes red at the alert points and stays red when
-  time runs out; at 0:00 Start counts up instead. **Pop out** moves it to a
+  time runs out; at 0:00 Start counts up instead. **Settings → Timer →
+  Audible timer alerts** (off by default) also beeps at each alert point
+  and double-beeps at 0:00, with a volume slider and a Test button. **Pop out** moves it to a
   small always-on-top window. With the speech clock started, a blue bar in
   the margin of the speech doc shows where you should be reading, and with
   "Left" on, a line under the clock shows the time left and a colored dot
@@ -564,7 +566,7 @@ signing.
 **Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
 play-up / play-down flags), which aren't planned.
 
-**In round:** the timer's beeps, spell check and pictures in the Reading
+**In round:** spell check and pictures in the Reading
 view, the unread-red-after-marker bake, printing straight to the print
 dialog without the browser.
 

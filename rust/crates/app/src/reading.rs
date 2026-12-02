@@ -43,6 +43,10 @@ pub struct ReadingSettings {
     pub prep_minutes: f64,
     pub flash: bool,
     pub flash_secs: Vec<u32>,
+    /// Audible alerts at the same points, and a double beep at 0:00
+    /// (`timerSoundEnabled`, off by default; `timerSoundVolume` 0–100).
+    pub sound: bool,
+    pub sound_volume: f32,
     pub pace_guides: bool,
     /// "both", "text" (A: / N:) or "color".
     pub prep_label: String,
@@ -73,6 +77,8 @@ impl Default for ReadingSettings {
             prep_minutes: 10.0,
             flash: true,
             flash_secs: vec![5, 3, 1],
+            sound: false,
+            sound_volume: 70.0,
             pace_guides: true,
             prep_label: "both".into(),
             auto_scroll_with_timer: false,
@@ -459,6 +465,13 @@ pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
         let mut s = rs.flash_secs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
         if ui.add_enabled(rs.flash, egui::TextEdit::singleline(&mut s).desired_width(120.0)).changed() {
             rs.flash_secs = s.split([',', ' ']).filter_map(|x| x.trim().parse().ok()).collect();
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut rs.sound, "Audible timer alerts").on_hover_text("Play a short beep when the running clock crosses each alert point above (the same points the flash uses), and a double beep when time runs out.");
+        ui.add_enabled(rs.sound, egui::Slider::new(&mut rs.sound_volume, 0.0..=100.0).text("volume"));
+        if ui.add_enabled(rs.sound, egui::Button::new("Test")).clicked() {
+            crate::beep::play(crate::beep::Kind::End, rs.sound_volume);
         }
     });
     ui.checkbox(&mut rs.pace_guides, "Show pace guides (the blue reading-position bar and the time left under the timer)");

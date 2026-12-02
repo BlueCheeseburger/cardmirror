@@ -63,7 +63,7 @@ jobs:
         with:
           tool: cargo-packager@0.11.8
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfuse2
+        run: sudo apt-get update && sudo apt-get install -y libfuse2 libasound2-dev
       # cargo-packager downloads AppRun with mode 0764 (0744 after the
       # runner's umask) and copies it into the AppDir; the appimagetool in
       # linuxdeploy-plugin-appimage's continuous build (since 2026-11) refuses
