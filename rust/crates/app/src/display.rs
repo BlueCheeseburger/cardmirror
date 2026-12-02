@@ -41,6 +41,9 @@ pub struct Display {
     /// A faint dot grid over background color so it can be told apart
     /// from highlighting (`distinguishShading`, on by default).
     pub distinguish_shading: bool,
+    /// Card body after a reading marker drawn red (`markUnreadAfterMarker`,
+    /// off by default); written into Send / Read / Marked Docs saved to Word.
+    pub mark_unread: bool,
 }
 
 impl Default for Display {
@@ -65,6 +68,7 @@ impl Default for Display {
             sub_caps: false,
             sub_bold: true,
             distinguish_shading: true,
+            mark_unread: false,
         }
     }
 }

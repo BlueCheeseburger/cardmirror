@@ -686,6 +686,50 @@ pub const READING_MARKER_COLOR: &str = "FF0000";
 
 /// A run is a reading marker when it's red and reads `Marked h:mm` or
 /// `Marked at m:ss` (`READING_MARKER_TEXT_RE`).
+impl Doc {
+    /// Body text after a reading marker, per card (`computeUnreadDecorations`
+    /// for `markUnreadAfterMarker`): in each card or analytic unit, every
+    /// text run of its body paragraphs and undertags after the first marker
+    /// (a marker in the tag or cite counts too). Tags and cites aren't
+    /// reddened; a marker never reaches the next card.
+    pub fn unread_ranges(&self) -> Vec<(Pos, Pos)> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.paras.len() {
+            if !matches!(self.paras[i].kind, Kind::Tag | Kind::Analytic) {
+                i += 1;
+                continue;
+            }
+            let card = self.card_range(i);
+            let mut seen = false;
+            for k in card.clone() {
+                let p = &self.paras[k];
+                let body = (p.kind == Kind::Normal && !p.has_cite()) || p.kind == Kind::Undertag;
+                let mut at = 0;
+                for r in &p.runs {
+                    let n = r.text.chars().count();
+                    if is_marker_run(r) {
+                        seen = true;
+                    } else if seen && body && r.image.is_none() && r.note.is_none() && n > 0 {
+                        out.push((Pos::new(k, at), Pos::new(k, at + n)));
+                    }
+                    at += n;
+                }
+            }
+            i = card.end;
+        }
+        out
+    }
+
+    /// `bakeUnreadRed`: that text in real red (`READING_MARKER_COLOR`), for
+    /// copies saved for others to read in Word.
+    pub fn bake_unread_red(&mut self) {
+        for (a, b) in self.unread_ranges() {
+            self.apply_marks(a, b, |m| m.color = Some("FF0000".into()));
+        }
+    }
+}
+
 pub fn is_marker_run(r: &Run) -> bool {
     r.marks.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(READING_MARKER_COLOR)) && is_marker_text(&r.text)
 }
@@ -791,5 +835,30 @@ mod insert_slot_tests {
         d.insert_blocks_before(i, &card);
         let texts: Vec<String> = d.paras.iter().map(|p| p.text()).collect();
         assert_eq!(texts, ["Block", "New", "x", "Card A", "body of A", "Card B", "body of B that is long"]);
+    }
+}
+
+#[cfg(test)]
+mod unread_tests {
+    use super::*;
+
+    #[test]
+    fn red_after_the_marker_bounded_by_the_card() {
+        let marker = Run::new("Marked 1:23", Marks { color: Some("FF0000".into()), ..Default::default() });
+        let mut doc = Doc::new(vec![
+            Para::text_para(Kind::Tag, "Tag one"),
+            Para::new(Kind::Normal, vec![Run::new("Smith 24", Marks { evidence: Some(Evidence::Cite), ..Default::default() })]),
+            Para::new(Kind::Normal, vec![Run::plain("read part "), marker, Run::plain(" unread part")]),
+            Para::text_para(Kind::Normal, "next paragraph unread"),
+            Para::text_para(Kind::Undertag, "undertag unread"),
+            Para::text_para(Kind::Tag, "Tag two"),
+            Para::text_para(Kind::Normal, "other card untouched"),
+        ]);
+        let r = doc.unread_ranges();
+        assert_eq!(r, vec![(Pos::new(2, 21), Pos::new(2, 33)), (Pos::new(3, 0), Pos::new(3, 21)), (Pos::new(4, 0), Pos::new(4, 15))]);
+        doc.bake_unread_red();
+        assert_eq!(doc.paras[3].runs[0].marks.color.as_deref(), Some("FF0000"));
+        assert_eq!(doc.paras[2].runs[0].marks.color, None, "before the marker stays");
+        assert_eq!(doc.paras[6].runs[0].marks.color, None, "the next card stays");
     }
 }

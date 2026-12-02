@@ -74,6 +74,8 @@ struct Layout {
     prefix: usize,
     /// First paragraph of a linked copy (has the header above it).
     zone_start: bool,
+    /// Char ranges drawn red as unread after a reading marker.
+    unread: Vec<(usize, usize)>,
     galley: Arc<Galley>,
     /// Space above the text.
     above: f32,
@@ -2195,6 +2197,13 @@ impl Editor {
         } else {
             vec![None; self.doc.paras.len()]
         };
+        // Turn text after a mark red (`markUnreadAfterMarker`): which runs.
+        let mut unread: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.doc.paras.len()];
+        if display.mark_unread {
+            for (a, b) in self.doc.unread_ranges() {
+                unread[a.para].push((a.offset, b.offset));
+            }
+        }
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
             self.notes_before.push((fns, ens));
@@ -2209,10 +2218,21 @@ impl Editor {
             }
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs);
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i]);
             if !fresh {
                 let w = (wrap - indent_px(p, display)).max(80.0);
-                let job = display.layout_job_numbered(p, w, self.read_mode, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
+                let red;
+                let shown = if unread[i].is_empty() {
+                    p
+                } else {
+                    let mut one = Doc::new(vec![p.clone()]);
+                    for &(a, b) in &unread[i] {
+                        one.apply_marks(Pos::new(0, a), Pos::new(0, b), |m| m.color = Some("FF0000".into()));
+                    }
+                    red = one.paras.remove(0);
+                    &red
+                };
+                let job = display.layout_job_numbered(shown, w, self.read_mode, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
@@ -2225,7 +2245,7 @@ impl Editor {
                     _ => 0.0,
                 };
                 let height = above + galley.size().y + pad;
-                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, galley, above, height });
+                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
@@ -3844,12 +3864,14 @@ impl Editor {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, pal.page);
         let page = self.reader_page;
-        for &(i, r, c, y) in &self.reader_rows {
+        let reader_rows = self.reader_rows.clone();
+        for &(i, r, c, y) in &reader_rows {
             if c / count != page {
                 continue;
             }
             let l = self.layouts[i].as_ref().unwrap();
-            let g = &l.galley;
+            let (g, prefix) = (l.galley.clone(), l.prefix);
+            let g = &g;
             let row = &g.rows[r];
             let ind = indent_px(&self.doc.paras[i], display);
             let shift = match g.job.halign {
@@ -3861,9 +3883,58 @@ impl Editor {
             let origin = Pos2::new(x, top + y - row.pos.y);
             let band = Rect::from_min_size(Pos2::new(col_x(c, page) - 4.0, top + y), Vec2::new(col_w + 8.0, row.size.y));
             painter.with_clip_rect(band).galley(origin, g.clone(), pal.text);
+            let in_row = |r: Rect| (r.center().y - row.rect().center().y).abs() < row.size.y / 2.0;
+            // Misspellings on this line (the edit view's red wave).
+            if self.spell.is_some() && !self.read_mode {
+                for (a, b) in self.misspellings(i) {
+                    for rr in range_rects(g, a + prefix, b + prefix).into_iter().filter(|r| in_row(*r)) {
+                        let rr = rr.translate(origin.to_vec2());
+                        let (wy, step) = (rr.bottom() - 1.0, 2.5 * display.zoom.max(0.8));
+                        let mut pts = Vec::new();
+                        let (mut wx, mut up) = (rr.left(), true);
+                        while wx <= rr.right() {
+                            pts.push(Pos2::new(wx, if up { wy - step / 2.0 } else { wy + step / 2.0 }));
+                            wx += step;
+                            up = !up;
+                        }
+                        if pts.len() > 1 {
+                            painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, egui::Color32::from_rgb(0xE0, 0x30, 0x30))));
+                        }
+                    }
+                }
+            }
+            // Pictures on this line, in the boxes the layout reserved.
+            let mut ci = 0usize;
+            let pics: Vec<(usize, Arc<cardmirror_core::Image>)> = self.doc.paras[i]
+                .runs
+                .iter()
+                .filter_map(|run| {
+                    let at = ci;
+                    ci += run.text.chars().count();
+                    run.image.clone().map(|im| (at, im))
+                })
+                .collect();
+            for (at, im) in pics {
+                let glyph = caret_rect(g, CCursor::new(at + prefix));
+                if !in_row(glyph) {
+                    continue;
+                }
+                let glyph = glyph.translate(origin.to_vec2());
+                let (w, h) = display.image_size(&im, col_w - ind);
+                let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
+                match self.texture(ui.ctx(), &im) {
+                    Some(tex) => {
+                        painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+                    }
+                    None => {
+                        painter.rect_filled(r, 2.0, pal.raw_bg);
+                        painter.text(r.center(), egui::Align2::CENTER_CENTER, format!("[{}]", im.content_type), egui::FontId::proportional(12.0), pal.muted);
+                    }
+                }
+            }
             // Caret, so a marker lands where you clicked.
             if i == self.sel.head.para && ui.memory(|m| m.has_focus(self.id)) {
-                let cr = caret_rect(g, CCursor::new(self.sel.head.offset + l.prefix));
+                let cr = caret_rect(g, CCursor::new(self.sel.head.offset + prefix));
                 if (cr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {
                     let cr = cr.translate(origin.to_vec2());
                     painter.line_segment([cr.left_top(), cr.left_bottom()], Stroke::new(1.5_f32, pal.cursor));

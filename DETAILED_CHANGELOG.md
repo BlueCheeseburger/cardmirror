@@ -1257,7 +1257,24 @@ parity. `rust/README.md` lists what works and what doesn't.
   packaging change in CI, and the one-sound-across-windows rule (the Rust
   edition has a single window; its popped-out timer is part of it).
 
-**Verified:** 135 core tests and 55 app tests (also timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Turn text after a mark red, and the Reading view's pictures.**
+  `markUnreadAfterMarker` (off by default): `Doc::unread_ranges` is
+  `computeUnreadDecorations` (per card or analytic unit, every body /
+  undertag text run after the first marker, a marker in the tag or cite
+  counting); the editor lays those runs out red, and the layout cache keys
+  on each paragraph's ranges so moving a marker refreshes the paragraphs it
+  affects. `bakesUnreadRedOnSave`: Send, Read and Marked copies saved as
+  .docx (from the Save As dialog or the preset commands) get the red as
+  real font colour; never Save, As-Is, Custom, Starred or .cmir. The Rust
+  writer drops the marker `role`, which the desktop restores on load
+  (`normalizeReadingMarkers`) for any red `Marked h:mm`. The paged Reading
+  view now draws pictures (in the boxes the layout reserves, per line) and
+  spelling squiggles. Checked: a core test (bounded by the card, the cite
+  untouched, the bake); in the GUI, a picture on its page in the Reading
+  view. Not verified: the red in the GUI and in a saved Send Doc, the
+  squiggles in the Reading view, and the walk against the desktop's.
+
+**Verified:** 136 core tests and 55 app tests (also the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

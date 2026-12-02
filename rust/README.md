@@ -193,6 +193,10 @@ To build locally: `cargo install cargo-packager --locked`, then
   names are missing. Pasting from a web page, Google Docs or Word text with
   no debate structure keeps bold, italic, underline, strikethrough,
   super/subscript and links in plain paragraphs. F2 still pastes plain text.
+- **Settings → Display → Turn text after a mark red** (off by default):
+  a card's body text after a reading marker shows red, the part you didn't
+  read; Send, Read and Marked Docs saved as Word files carry the red.
+  The paged Reading view shows pictures and spelling squiggles too.
 - Background color shows a faint dot grid so it can be told apart from
   highlighting (**Settings → Display → Distinguish background color from
   highlighting**, on by default; display only).
@@ -566,9 +570,8 @@ signing.
 **Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
 play-up / play-down flags), which aren't planned.
 
-**In round:** spell check and pictures in the Reading
-view, the unread-red-after-marker bake, printing straight to the print
-dialog without the browser.
+**In round:** printing straight to the print dialog without the
+browser.
 
 **Files and search:** Search Everything's Logos search (`e g`), author
 search (`e a`), searching inside one file (the Tab dive), folder priorities

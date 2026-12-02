@@ -799,6 +799,10 @@ impl App {
             if matches!(c.mode, Mode::Marked | Mode::Starred) && !c.comments {
                 out = export::send_doc(&out, false, true, true);
             }
+            // `bakesUnreadRedOnSave`: only the copies for others, only to Word.
+            if self.settings.display.mark_unread && c.format == Format::Docx && matches!(c.mode, Mode::Send | Mode::Read | Mode::Marked) {
+                out.bake_unread_red();
+            }
             let out = cardmirror_core::Doc { doc_id: None, ..out };
             let bytes = if c.format == Format::Cmir {
                 serialize_native(&out, APP_VERSION)
@@ -3731,6 +3735,10 @@ impl App {
             Preset::Marked => export::marked_doc(&base),
             Preset::Starred => export::starred_doc(&base),
         };
+        let mut out = out;
+        if self.settings.display.mark_unread && !cmir && matches!(p, Preset::Send | Preset::Read | Preset::Marked) {
+            out.bake_unread_red();
+        }
         // A copy is its own file: it doesn't share the original's id (and history).
         let out = cardmirror_core::Doc { doc_id: None, ..out };
         let bytes = if cmir { serialize_native(&out, APP_VERSION) } else { export_docx(&out, &ExportOptions { default_font: self.settings.export_font.clone() }) };
@@ -4178,6 +4186,7 @@ impl App {
             ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
             ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
             ui.checkbox(&mut d.dim_unread, "Read mode dims text that isn't highlighted");
+            ui.checkbox(&mut d.mark_unread, "Turn text after a mark red").on_hover_text("When on, all card body text after a mark turns red, which visually denotes portions you didn't read. This is bounded per card. The red is written into Send Docs, Read Docs and Marked Docs saved as Word files; your own document and other saves do not carry it.");
             ui.checkbox(&mut d.distinguish_shading, "Distinguish background color from highlighting").on_hover_text("When on, background color gets a faint dot grid over its fill so it can be told apart from highlighting at a glance. Display-only: the file and exports are untouched.");
             ui.checkbox(&mut d.show_numbering, "Show card numbering");
             let seps = [("period", "1."), ("paren", "1)"), ("dash", "1 -"), ("colon", "1:"), ("emdash", "1—"), ("endash", "1–"), ("doublehyphen", "1--"), ("triplehyphen", "1---"), ("bracket", "1]"), ("brackets", "[1]")];
