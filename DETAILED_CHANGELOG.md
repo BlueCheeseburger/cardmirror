@@ -1297,6 +1297,17 @@ parity. `rust/README.md` lists what works and what doesn't.
   dialog already, and a native one per platform (GTK, AppKit, Win32) would
   add a lot of code for no visible gain.
 
+- **Custom ribbon buttons** (`ribbonCustomButtons`, at most 10): after
+  the comment buttons, each runs a command from the key table through the
+  same path as its key. The desktop's pick an icon from its icon set; the
+  Rust edition has no icon set, so each shows the command's name or a label
+  you type (cut to 18 characters; the hover shows the full name and key).
+  Settings → Appearance lists them with a command picker, a label, Up and
+  Remove. Plugin commands and the `toggle:` / `cycle:` setting commands
+  aren't offered (no plugins or setting commands here). Checked in the GUI:
+  two buttons from the settings file, the Select Similar one outlining
+  matches. Not verified: the settings list in the GUI.
+
 **Verified:** 137 core tests and 55 app tests (also Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,

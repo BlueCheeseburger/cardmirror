@@ -99,6 +99,10 @@ pub struct Settings {
     pub heading_mode: cardmirror_core::condense::HeadingMode,
     /// Start the Verbatim Flow connection at launch (`flowHostOnLaunch`).
     pub flow_host_on_launch: bool,
+    /// Up to 10 ribbon buttons after the comment buttons, each running a
+    /// command (`ribbonCustomButtons`): (command id, label; empty = the
+    /// command's own name). The desktop's pick an icon; here they're text.
+    pub ribbon_buttons: Vec<(String, String)>,
     /// When F3 merges, it joins with spaces instead of pilcrows.
     pub no_pilcrows: bool,
     /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
@@ -3338,6 +3342,22 @@ impl App {
             if ui.selectable_label(!self.settings.hide_comments, "Comments").on_hover_text("Show the comments sidebar").clicked() {
                 self.settings.hide_comments = !self.settings.hide_comments;
             }
+            // Your own buttons (Settings → Appearance → Custom ribbon buttons).
+            if !self.settings.ribbon_buttons.is_empty() {
+                ui.separator();
+                let mut run = None;
+                for (cmd, label) in self.settings.ribbon_buttons.iter().take(MAX_RIBBON_BUTTONS) {
+                    let name = crate::keymap::label(cmd);
+                    let text = if label.trim().is_empty() { name.to_string() } else { label.clone() };
+                    let text = if text.chars().count() > 18 { format!("{}…", text.chars().take(17).collect::<String>()) } else { text };
+                    if ui.button(text).on_hover_text(self.with_key(name, cmd)).clicked() {
+                        run = Some(cmd.clone());
+                    }
+                }
+                if let Some(id) = run {
+                    self.exec(&id, ctx);
+                }
+            }
             let on = self.tabs[self.active].editor.auto_scroll.is_some();
             if ui.selectable_label(on, "Auto-Scroll").on_hover_text("Scroll at the pace the text takes to read aloud (Esc, a scroll or a click stops it)").clicked() {
                 self.toggle_auto_scroll(ctx);
@@ -4217,8 +4237,9 @@ impl App {
         let mut pick_root = false;
         let mut pick_exclusion = false;
         egui::Window::new("Settings").open(&mut open).resizable(false).vscroll(true).max_height(max_h).show(ctx, |ui| {
-            let d = &mut self.settings.display;
             head(ui, "Appearance");
+            self.ribbon_button_settings(ui);
+            let d = &mut self.settings.display;
             ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
             ui.add(egui::Slider::new(&mut d.page_width, 500.0..=1400.0).text("Text width (px)"));
             ui.add(egui::Slider::new(&mut d.pocket_pt, 12.0..=40.0).text("Pocket size (pt)"));
@@ -5185,6 +5206,9 @@ fn editor_scoped(id: &str) -> bool {
     )
 }
 
+/// Custom ribbon buttons (`MAX_RIBBON_CUSTOM_BUTTONS`).
+const MAX_RIBBON_BUTTONS: usize = 10;
+
 /// The default warning lines around "Shrink to N pt" text.
 const SHRINK_TO_BEFORE: &str = "<<TEXT CONDENSED, NONE OMITTED>>";
 const SHRINK_TO_AFTER: &str = "<<PARAGRAPH BREAKS RESUME>>";
@@ -5973,6 +5997,41 @@ impl App {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.path.as_deref() == Some(path)) {
                 t.disk_base = crate::disk::baseline_of(path, &out);
             }
+        }
+    }
+
+    /// Settings → Appearance → Custom ribbon buttons (`ribbonCustomButtons`).
+    fn ribbon_button_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Custom ribbon buttons").strong()).on_hover_text("Up to 10 buttons to the right of the comments buttons, each running a command of your choice. With none configured the section is hidden.");
+        let list = &mut self.settings.ribbon_buttons;
+        let (mut remove, mut up) = (None, None);
+        for (k, (cmd, label)) in list.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let current = crate::keymap::label(cmd);
+                egui::ComboBox::from_id_salt(("ribbon-btn", k)).width(260.0).selected_text(if current.is_empty() { "Choose a command…" } else { current }).show_ui(ui, |ui| {
+                    let mut all: Vec<_> = crate::keymap::commands().collect();
+                    all.sort_by_key(|c| c.1);
+                    for c in all {
+                        ui.selectable_value(cmd, c.0.to_string(), c.1);
+                    }
+                });
+                ui.add(egui::TextEdit::singleline(label).hint_text("label (optional)").desired_width(120.0));
+                if k > 0 && ui.small_button("Up").clicked() {
+                    up = Some(k);
+                }
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(k);
+                }
+            });
+        }
+        if let Some(k) = up {
+            list.swap(k - 1, k);
+        }
+        if let Some(k) = remove {
+            list.remove(k);
+        }
+        if list.len() < MAX_RIBBON_BUTTONS && ui.small_button("Add a button").clicked() {
+            list.push((String::new(), String::new()));
         }
     }
 

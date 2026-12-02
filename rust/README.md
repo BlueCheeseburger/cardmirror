@@ -259,6 +259,9 @@ To build locally: `cargo install cargo-packager --locked`, then
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
+- **Settings → Appearance → Custom ribbon buttons**: up to 10 buttons after
+  the comment buttons, each running a command you pick, with your own label
+  (the desktop app's buttons show an icon you choose instead).
 - Verbatim Flow (Windows): **Send to Flow** (one cell per line, or a
   single cell), **Send Headings to Flow** (tags, headings and the short
   cite only), **Pull Selection from Flow**, **Create New Flow** and **Start
@@ -568,7 +571,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 ## Not ported yet
 
 **Group 5, still to come:** flashcards' custom decks and the home-screen
-review breakdown, voice commands, plugins, custom ribbon buttons, several
+review breakdown, voice commands, plugins, several
 windows / move to window, the auto-updater and code signing. The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,
 credibility) and other AI providers aren't planned.
