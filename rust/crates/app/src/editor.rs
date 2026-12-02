@@ -2425,7 +2425,8 @@ impl Editor {
                     red = one.paras.remove(0);
                     &red
                 };
-                let job = display.layout_job_numbered(shown, w, self.read_mode, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
+                let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);

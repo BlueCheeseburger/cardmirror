@@ -4846,7 +4846,10 @@ impl App {
             ui.add(egui::Slider::new(&mut d.cite_pt, 8.0..=24.0).text("Cite size (pt)"));
             ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
             ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
-            ui.checkbox(&mut d.dim_unread, "Read mode dims text that isn't highlighted");
+            ui.checkbox(&mut d.read.keep_entire_cite, "Read mode: keep entire cite").on_hover_text("A cite with anything read aloud in it shows whole (qualifications, source, date), not just the cite-marked and highlighted parts.");
+            ui.checkbox(&mut d.read.bold_cites, "Read mode: treat bold as a cite").on_hover_text("Hand-bolded text right after a tag, with no underline, is read like a cite.");
+            ui.checkbox(&mut d.read.show_undertags, "Read mode: show undertags");
+            ui.checkbox(&mut d.read.show_background, "Read mode: show background color").on_hover_text("Text with a background color stays visible next to highlighted text.");
             ui.checkbox(&mut d.mark_unread, "Turn text after a mark red").on_hover_text("When on, all card body text after a mark turns red, which visually denotes portions you didn't read. This is bounded per card. The red is written into Send Docs, Read Docs and Marked Docs saved as Word files; your own document and other saves do not carry it.");
             ui.checkbox(&mut d.distinguish_shading, "Distinguish background color from highlighting").on_hover_text("When on, background color gets a faint dot grid over its fill so it can be told apart from highlighting at a glance. Display-only: the file and exports are untouched.");
             ui.checkbox(&mut d.show_numbering, "Show card numbering");

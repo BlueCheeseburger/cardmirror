@@ -92,7 +92,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 - Outline panel with a level filter (also **Navigation Pane: Show Level 1–4**); **Ctrl-click** or **Shift-click** headings to select several (Shift takes the headings at that level in between), right-click for **Cut / Copy / Delete heading and contents** and, with two or more selected, **Alphabetize** (numeric-aware: Card 2 before Card 10; the sections are written back into the places the selected ones held, so unselected ones never move; also a command, **Alphabetize Selected Headings**); click to jump, drag a heading onto
   another to move its section.
 - Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
-  and dims text that isn't highlighted, zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
+  and hides everything but the read-aloud text (see below), zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
 - Settings (File → Settings…): sizes per paragraph kind, un-underlined text
   scale, display font, text width, the font written into exported .docx.
 - Drag files onto the window, or pass them on the command line.
@@ -760,10 +760,11 @@ boxes.
 kept verbatim today), Morph Mode, Find Without Category Grouping, the
 outline's search, collapse and Doc / Card submenus, Convert Cards to Read Mode, Add Note to Selection, the
 colour / size / highlight / shading picker commands, Chrome Scale,
-**read mode itself** (the desktop hides everything but the read-aloud text
-and has five settings for it, Keep entire cite, Bold as cite, Show
-undertags, Show background and Paragraph integrity; here it dims what isn't
-highlighted), the UI tour, Memory and CPU Use, the shortcuts reference,
+**read mode's fused flow** (read mode hides everything but the read-aloud
+text with the Keep entire cite, Bold as cite, Show undertags and Show
+background settings, but a card's body paragraphs are not yet fused into one
+paragraph, so hidden paragraphs leave a hairline gap and Paragraph integrity
+has nothing to do; Convert Cards to Read Mode is still missing), the UI tour, Memory and CPU Use, the shortcuts reference,
 Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 New Speech Document and Mark Active as Speech Doc, Insert Live View / Unlink

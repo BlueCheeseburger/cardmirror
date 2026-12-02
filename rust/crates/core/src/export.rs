@@ -114,7 +114,7 @@ pub fn send_doc(doc: &Doc, comments: bool, analytics: bool, undertags: bool) -> 
 
 /// `isBoldCiteParagraph`: a paragraph right after a tag or undertag whose
 /// bold text (with a number, in a body paragraph) reads as the cite.
-fn bold_cite(p: &Para, prev: Option<&Para>) -> bool {
+pub fn bold_cite(p: &Para, prev: Option<&Para>) -> bool {
     if !prev.is_some_and(|q| matches!(q.kind, Kind::Tag | Kind::Undertag)) || p.kind != Kind::Normal {
         return false;
     }

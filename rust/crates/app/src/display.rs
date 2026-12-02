@@ -28,8 +28,8 @@ pub struct Display {
     pub page_width: f32,
     /// Default highlight color for F11.
     pub highlight: String,
-    /// Read mode: dim text that isn't read aloud.
-    pub dim_unread: bool,
+    /// Read mode: which text stays visible (the five desktop settings).
+    pub read: cardmirror_core::readmode::ReadOpts,
     /// Preferred display font family.
     pub font: Option<String>,
     /// Card numbering display (`showCardNumbering` and friends).
@@ -60,7 +60,7 @@ impl Default for Display {
             small_body_ratio: 1.0,
             page_width: 780.0,
             highlight: "cyan".into(),
-            dim_unread: true,
+            read: Default::default(),
             font: None,
             show_numbering: true,
             num_format: "period".into(),
@@ -186,8 +186,8 @@ impl Display {
     }
 
     /// Lay out a paragraph, with a card number drawn first when given.
-    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, number: Option<(&str, bool)>) -> LayoutJob {
-        let mut job = self.layout_job_inner(p, wrap, read_mode);
+    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, number: Option<(&str, bool)>) -> LayoutJob {
+        let mut job = self.layout_job_inner(p, wrap, read_mode, hidden);
         if let Some((text, bold)) = number {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
@@ -209,7 +209,7 @@ impl Display {
         job
     }
 
-    fn layout_job_inner(&self, p: &Para, wrap: f32, read_mode: bool) -> LayoutJob {
+    fn layout_job_inner(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>) -> LayoutJob {
         let pal = self.palette();
         let mut job = LayoutJob::default();
         job.wrap.max_width = wrap;
@@ -237,7 +237,15 @@ impl Display {
             job.append("", 0.0, self.format(p.kind, &Marks::default(), base_pt, read_mode));
             return job;
         }
-        for r in &p.runs {
+        for (ri, r) in p.runs.iter().enumerate() {
+            if hidden.is_some_and(|h| h.get(ri).copied().unwrap_or(false)) {
+                // Read mode hides this text. It stays in the galley (one char
+                // each, so positions line up) at a size too small to see.
+                let t: String = r.text.chars().map(|_| ' ').collect();
+                let f = TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
+                job.append(&t, 0.0, f);
+                continue;
+            }
             if r.note.is_some() {
                 // Reserve room for a superscript number; the editor paints it.
                 let w = self.note_width();
@@ -287,7 +295,7 @@ impl Display {
         (w.max(4.0), h.max(4.0))
     }
 
-    fn format(&self, kind: Kind, m: &Marks, base_pt: f32, read_mode: bool) -> TextFormat {
+    fn format(&self, kind: Kind, m: &Marks, base_pt: f32, _read_mode: bool) -> TextFormat {
         let pal = self.palette();
         let structural = kind.bold_by_default();
         let mut bold = (structural || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
@@ -348,9 +356,6 @@ impl Display {
             || m.underline_direct
             || m.link.is_some();
         let stroke_w = if m.evidence == Some(Evidence::Emphasis) { 2.0 } else { 1.0 } * self.zoom;
-        if read_mode && self.dim_unread && kind == Kind::Normal && !m.is_highlighted() {
-            color = pal.muted.gamma_multiply(0.7);
-        }
         TextFormat {
             font_id: FontId::new(size, fonts::family(bold, italic)),
             color,

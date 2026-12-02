@@ -25,6 +25,7 @@ pub mod html_paste;
 pub mod learn;
 pub mod model;
 pub mod native;
+pub mod readmode;
 pub mod readtime;
 pub mod search;
 pub mod shrink;
