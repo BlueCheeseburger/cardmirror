@@ -418,9 +418,23 @@ To build locally: `cargo install cargo-packager --locked`, then
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
   what highlights become, Gray-50% text).
 
+- **Keyboard** (**Settings → Keyboard**): every command's keys, grouped as
+  in the desktop app, with search. **+** captures a new key (Esc cancels),
+  **×** removes one, **↺** restores a command's defaults, **Restore all
+  defaults** resets everything. A key already used by another command is
+  taken from it (a note says so); letters, numbers and symbols need Ctrl,
+  ⌘ or Alt. On macOS, binding one of the system's own keys (Quit, Hide,
+  Log Out, screenshots) warns. The defaults are the desktop app's (so
+  **New** is Ctrl+Alt+N, **Find and Replace** is also Ctrl+H, **Settings**
+  is Ctrl+,); this edition keeps Ctrl+Shift+R for Read Mode, Ctrl+0 for
+  zoom reset and Ctrl+Tab for the next tab. Menus and Search Everything
+  show your current keys. **Keyboard macros**: **+ Add macro**, type the
+  text, set its key with **+**; pressing it types the text, and a macro key
+  beats a command on the same key.
+
 ## Not ported yet
 
-card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+the keyboard map picture, formatted keyboard macros (**Format…**), Move Container Up / Down, the acronym and Remove Emphasis commands, card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

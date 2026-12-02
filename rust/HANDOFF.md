@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 80 core-lib + 41 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 80 core-lib + 44 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -229,7 +229,21 @@ cardmirror-core --example comments_interop -- write|read <snap>` against a
 tsx script that writes / reads the `comments` map the way
 `collab-comments.ts` does.
 
-**Group 4 is done.** Next: group 5 (below). Group 4 leftovers: the home
+**Group 4 is done.**
+
+## Current work: group 5
+
+**Keys and macros: in progress.** Done: the key table (`keymap.rs`,
+`keymap_table.rs` generated from a tsx dump of the desktop's
+`RIBBON_COMMAND_IDS` / `commandLabelFor` / `DEFAULT_RIBBON_KEYS` /
+`RIBBON_GROUPS`; regenerate the same way when commands are added), all
+command keys through it, `exec(id)`, Settings → Keyboard, plain macros.
+To add a command: implement it in `exec`, add its id to the generator's
+subset (or `EXTRA_COMMANDS` for one the desktop doesn't have). Next: the
+formatted-macro editor (`macro-editor-ui.ts`, `macro-content.ts`,
+`macro-preview.ts`), then the keyboard map picture (`keyboard-map.ts`).
+
+Group 4 leftovers: the home
 screen's Sessions list (rejoin, spectator rows), "AI is editing here"
 lease ads, a live check with a desktop-app peer and the official relay.
 

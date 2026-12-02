@@ -2834,51 +2834,8 @@ impl Editor {
                 self.find_current = None;
             }
             Key::A if m.command => self.select_all(),
-            Key::Z if m.command && m.shift => self.redo(),
-            Key::Z if m.command => self.undo(),
-            Key::Y if m.command => self.redo(),
-            Key::B if m.command => {
-                let structural = self.doc.paras[self.sel.head.para].kind.bold_by_default();
-                if structural {
-                    self.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
-                } else {
-                    self.toggle_mark(|m| m.bold, |m, on| m.bold = on);
-                }
-            }
-            Key::I if m.command => self.toggle_mark(|m| m.italic, |m, on| m.italic = on),
-            Key::K if m.command && !m.shift && !m.alt => self.last_message = self.toggle_link(),
-            Key::D if m.command && m.alt && !m.shift => self.last_message = self.mark_card(),
-            Key::U if m.command => self.toggle_evidence(Evidence::Underline),
-            Key::F3 => {
-                let mode = match (m.command, m.alt, m.shift) {
-                    (true, true, true) => CondenseMode::Uncondense,
-                    (true, true, false) => CondenseMode::Pilcrows,
-                    (false, true, false) => CondenseMode::Spaces,
-                    (false, false, true) => CondenseMode::ToggleCase,
-                    _ => CondenseMode::Default,
-                };
-                self.last_message = self.condense_cmd(mode);
-            }
-            Key::F4 => self.set_kind(Kind::Pocket),
-            Key::F5 => self.set_kind(Kind::Hat),
-            Key::F6 => self.set_kind(Kind::Block),
-            Key::F7 if m.command => self.set_kind(Kind::Analytic),
-            Key::F7 => self.set_kind(Kind::Tag),
-            Key::F8 if m.alt && m.shift => self.last_message = Some(self.extract_card()),
-            Key::F8 if m.alt => self.last_message = self.copy_previous_cite(),
-            Key::F8 => self.toggle_evidence(Evidence::Cite),
-            Key::F9 => self.toggle_evidence(Evidence::Underline),
-            Key::F10 => self.toggle_evidence(Evidence::Emphasis),
-            Key::F11 if m.command && m.shift => {
-                self.toggle_shading();
-            }
-            // Highlight with white: covers any other highlight; again removes it.
-            Key::F11 if m.command => self.toggle_highlight(Some("white")),
-            Key::F11 => {
-                let c = self.highlight_pen.clone();
-                self.toggle_highlight(c.as_deref());
-            }
-            Key::F12 => self.clear_formatting(m.shift),
+            // Command keys (undo, formatting, F3–F12 …) come through the key
+            // table (keymap.rs), so they can be rebound.
             _ => {}
         }
         let _ = ui;

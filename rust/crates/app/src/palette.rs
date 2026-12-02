@@ -66,56 +66,56 @@ pub enum Cmd {
     InsertLatestReceived,
 }
 
-/// (command, label, shortcut, extra search words).
+/// (command, label, key-table id for its shortcut, extra search words).
 pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
-    (Cmd::New, "New Document", "Ctrl+N", "blank"),
-    (Cmd::Open, "Open…", "Ctrl+O", "file"),
-    (Cmd::Save, "Save", "Ctrl+S", ""),
-    (Cmd::SaveAs, "Save As…", "Ctrl+Shift+S", "copy format"),
-    (Cmd::SaveSend, "Save Send Doc", "Ctrl+Alt+S", "send"),
-    (Cmd::SaveRead, "Save Read Doc", "", ""),
-    (Cmd::SaveMarked, "Save Marked Cards", "Ctrl+Alt+M", "marked"),
-    (Cmd::SaveStarred, "Save Starred Doc", "", "stars"),
-    (Cmd::Print, "Print…", "Ctrl+Alt+P", "pdf"),
-    (Cmd::Reload, "Reload From Disk", "Ctrl+R", "refresh revert"),
-    (Cmd::Recover, "Recover Previous Version", "", "history versions backup"),
+    (Cmd::New, "New Document", "newDocument", "blank"),
+    (Cmd::Open, "Open…", "openFile", "file"),
+    (Cmd::Save, "Save", "save", ""),
+    (Cmd::SaveAs, "Save As…", "saveAs", "copy format"),
+    (Cmd::SaveSend, "Save Send Doc", "saveSendDoc", "send"),
+    (Cmd::SaveRead, "Save Read Doc", "saveReadDoc", ""),
+    (Cmd::SaveMarked, "Save Marked Cards", "saveMarkedCards", "marked"),
+    (Cmd::SaveStarred, "Save Starred Doc", "saveStarredDoc", "stars"),
+    (Cmd::Print, "Print…", "printDocument", "pdf"),
+    (Cmd::Reload, "Reload From Disk", "reloadFromDisk", "refresh revert"),
+    (Cmd::Recover, "Recover Previous Version", "recoverPreviousVersion", "history versions backup"),
     (Cmd::Compare, "Compare Documents", "", "diff merge"),
     (Cmd::Clean, "Clean .docx Files", "", "stylepox styles"),
-    (Cmd::CloseTab, "Close Tab", "Ctrl+W", ""),
-    (Cmd::Settings, "Settings", "", "preferences options"),
-    (Cmd::AddQuickCard, "Add Quick Card", "", ""),
+    (Cmd::CloseTab, "Close Tab", "closeDocOrWindow", ""),
+    (Cmd::Settings, "Settings", "openSettings", "preferences options"),
+    (Cmd::AddQuickCard, "Add Quick Card", "addQuickCard", ""),
     (Cmd::QuickCards, "Quick Cards (with tags)", "", "search"),
-    (Cmd::ManageQuickCards, "Manage Quick Cards", "", ""),
-    (Cmd::InsertFootnote, "Insert Footnote", "", "note"),
+    (Cmd::ManageQuickCards, "Manage Quick Cards", "manageQuickCards", ""),
+    (Cmd::InsertFootnote, "Insert Footnote", "insertFootnote", "note"),
     (Cmd::InsertEndnote, "Insert Endnote", "", "note"),
-    (Cmd::LinkedCopyFromFile, "Insert Linked Copy from a File", "", "transclusion"),
-    (Cmd::RefreshLinkedCopies, "Refresh All Linked Copies", "", "transclusion"),
-    (Cmd::ReadMode, "Read Mode", "Ctrl+Shift+R", "dim"),
-    (Cmd::ReadingView, "Reading View", "", "paged columns"),
-    (Cmd::Timer, "Timer", "", "speech prep clock"),
-    (Cmd::AutoScroll, "Auto-Scroll", "", "teleprompter"),
-    (Cmd::SendToSpeech, "Send to Speech", "Alt+`", "speech doc"),
-    (Cmd::Find, "Find and Replace", "Ctrl+F", "search"),
-    (Cmd::Outline, "Show / Hide Outline", "", "navigation"),
+    (Cmd::LinkedCopyFromFile, "Insert Linked Copy from a File", "insertLiveZone", "transclusion"),
+    (Cmd::RefreshLinkedCopies, "Refresh All Linked Copies", "refreshAllLiveZones", "transclusion"),
+    (Cmd::ReadMode, "Read Mode", "toggleReadMode", "dim"),
+    (Cmd::ReadingView, "Reading View", "toggleReaderView", "paged columns"),
+    (Cmd::Timer, "Timer", "timerToggleVisible", "speech prep clock"),
+    (Cmd::AutoScroll, "Auto-Scroll", "toggleAutoScroll", "teleprompter"),
+    (Cmd::SendToSpeech, "Send to Speech", "sendToSpeechAtCursor", "speech doc"),
+    (Cmd::Find, "Find and Replace", "openFindReplace", "search"),
+    (Cmd::Outline, "Show / Hide Outline", "toggleNavPane", "navigation"),
     (Cmd::Panes, "Three-Pane Workspace", "", "slots"),
     (Cmd::DarkMode, "Dark Mode", "", "theme light"),
     (Cmd::CardNumbering, "Show Card Numbering", "", "numbers"),
-    (Cmd::Comments, "Show Comments", "", "sidebar"),
+    (Cmd::Comments, "Show Comments", "toggleCommentsVisible", "sidebar"),
     (Cmd::Dropzone, "Dropzone Shelf", "", "parked"),
-    (Cmd::MarkCard, "Mark Card", "Ctrl+Alt+D", "reading marker"),
-    (Cmd::CopyPreviousCite, "Copy Previous Cite", "Alt+F8", ""),
-    (Cmd::ExtractCard, "Extract Card", "Alt+Shift+F8", ""),
-    (Cmd::ExtractUndertag, "Extract Undertag", "", ""),
-    (Cmd::LockHighlighting, "Lock Highlighting", "", ""),
-    (Cmd::ConvertAnalytics, "Convert Analytics to Tags", "", ""),
-    (Cmd::FixFormattingGaps, "Fix Formatting Gaps", "", ""),
-    (Cmd::RemoveHyperlinks, "Remove Hyperlinks", "", "links"),
-    (Cmd::LinkUrls, "Link URLs", "", "links"),
-    (Cmd::RebuildIndex, "Rebuild File Search Index", "", "refresh files cards"),
-    (Cmd::SendToStarred, "Send to Starred", "", "share card recipient"),
-    (Cmd::SendToRecipient, "Send to Recipient", "", "share card"),
-    (Cmd::OpenInbox, "Open Inbox", "", "received cards"),
-    (Cmd::InsertLatestReceived, "Insert Latest Received Card", "Ctrl+P", "receive"),
+    (Cmd::MarkCard, "Mark Card", "markCards", "reading marker"),
+    (Cmd::CopyPreviousCite, "Copy Previous Cite", "copyPreviousCite", ""),
+    (Cmd::ExtractCard, "Extract Card", "extractCard", ""),
+    (Cmd::ExtractUndertag, "Extract Undertag", "extractUndertag", ""),
+    (Cmd::LockHighlighting, "Lock Highlighting", "lockHighlighting", ""),
+    (Cmd::ConvertAnalytics, "Convert Analytics to Tags", "convertAnalyticsToTags", ""),
+    (Cmd::FixFormattingGaps, "Fix Formatting Gaps", "fixFormattingGaps", ""),
+    (Cmd::RemoveHyperlinks, "Remove Hyperlinks", "removeHyperlinks", "links"),
+    (Cmd::LinkUrls, "Link URLs", "linkUrls", "links"),
+    (Cmd::RebuildIndex, "Rebuild File Search Index", "refreshFileSearchIndex", "refresh files cards"),
+    (Cmd::SendToStarred, "Send to Starred", "sendToStarred", "share card recipient"),
+    (Cmd::SendToRecipient, "Send to Recipient", "sendToRecipient", "share card"),
+    (Cmd::OpenInbox, "Open Inbox", "openInbox", "received cards"),
+    (Cmd::InsertLatestReceived, "Insert Latest Received Card", "insertReceivedAtCursor", "receive"),
 ];
 
 /// (setting, its Settings section). Picking one opens Settings at the section.
@@ -177,6 +177,8 @@ pub struct Sources<'a> {
     pub alphabetical: bool,
     /// The active document's folder (`/c`).
     pub doc_dir: Option<PathBuf>,
+    /// Settings → Keyboard, for the shortcuts shown beside commands.
+    pub key_overrides: &'a std::collections::HashMap<String, Vec<String>>,
 }
 
 #[derive(Default)]
@@ -536,8 +538,9 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
         }
         Row::Dropzone(id) => ("DROP ", src.dropzone.and_then(|d| d.items.iter().find(|i| i.id == *id)).map(|i| i.label.clone()).unwrap_or_default(), String::new()),
         Row::Command(c) => {
-            let (_, label, keys, _) = COMMANDS.iter().find(|x| x.0 == *c).unwrap();
-            ("CMD  ", label.to_string(), keys.to_string())
+            let (_, label, id, _) = COMMANDS.iter().find(|x| x.0 == *c).unwrap();
+            let keys = crate::keymap::keys_for(id, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
+            ("CMD  ", label.to_string(), keys)
         }
         Row::Setting(l, s) => ("SET  ", l.to_string(), format!("Settings → {s}")),
         Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),

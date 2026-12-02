@@ -146,6 +146,11 @@ pub struct Settings {
     /// (nor broadcast yours). The desktop app's `collabShowCursors`, inverted
     /// so it defaults on.
     pub hide_partner_cursors: bool,
+    /// Settings → Keyboard: command id → keys, replacing its defaults (an
+    /// empty list = unbound), as the desktop's `ribbonKeyOverrides`.
+    pub key_overrides: std::collections::HashMap<String, Vec<String>>,
+    /// Settings → Keyboard → Keyboard macros.
+    pub keyboard_macros: Vec<crate::keymap::Macro>,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -278,6 +283,11 @@ pub struct App {
     collab_share_open: bool,
     /// The session was full: (tab uid, view link) to offer "Watch instead".
     watch_offer: Option<(u64, String)>,
+    /// Settings → Keyboard: the next key press binds to this.
+    key_capture: Option<KeyTarget>,
+    key_filter: String,
+    /// A note under the keyboard list ("Took Ctrl+X from …").
+    key_note: Option<String>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -469,6 +479,9 @@ impl App {
             collab_join: None,
             collab_share_open: false,
             watch_offer: None,
+            key_capture: None,
+            key_filter: String::new(),
+            key_note: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -1057,7 +1070,7 @@ impl App {
         }
     }
 
-    /// Reload From Disk (Ctrl+R): the document as its file has it.
+    /// Reload From Disk: the document as its file has it.
     fn reload_from_disk_cmd(&mut self, ctx: &egui::Context) {
         let idx = self.active;
         let tab = &self.tabs[idx];
@@ -2412,117 +2425,329 @@ impl App {
                 self.repair_focus = true;
             }
         }
-        let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
-        // Before Ctrl+S, which would otherwise take Ctrl+Alt+S too.
-        let cmd_alt = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, k);
-        // Before Ctrl+Alt+P (Print), which would otherwise match it too.
-        if self.settings.pairing_enabled && ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT, Key::P))) {
-            self.insert_latest_received(true, ctx);
+        // Settings → Keyboard is waiting for a key: take it before anything runs.
+        if self.key_capture.is_some() {
+            self.capture_key(ctx);
+            return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::P))) {
-            self.print_doc(ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::S))) {
-            self.save_preset(Preset::Send, ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_alt(Key::M))) {
-            self.save_preset(Preset::Marked, ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
-            self.request_save(self.active, true, ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::S))) {
-            self.request_save(self.active, false, ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
-            self.open_dialog();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::N))) {
-            self.new_tab();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::W))) {
-            self.request_close_tab(self.active);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::F))) {
-            self.find_open = true;
-            self.focus_find = true;
-            let sel = self.tabs[self.active].editor.selected_text();
-            if !sel.is_empty() && !sel.contains('\n') {
-                self.find_text = sel;
-            }
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Plus)) || i.consume_shortcut(&cmd(Key::Equals))) {
-            self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Minus))) {
-            self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num0))) {
-            self.settings.display.zoom = 1.0;
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Backtick))) {
-            self.send_to_dropzone(ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::ALT, Key::Backtick))) {
-            self.send_to_speech_at(true, ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::Backtick))) {
-            self.send_to_speech(ctx);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Space))) {
-            self.open_palette(ctx);
-        }
-        for (mods, mode) in [
-            (Modifiers::COMMAND, crate::editor::ShrinkMode::Cycle),
-            (Modifiers::COMMAND | Modifiers::ALT, crate::editor::ShrinkMode::Smart),
-            (Modifiers::COMMAND | Modifiers::SHIFT, crate::editor::ShrinkMode::Regrow),
-        ] {
-            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, Key::Num8))) {
-                let normal = self.settings.display.body_pt;
-                let protect = !self.settings.shrink_unprotected;
-                if let Some(msg) = self.tabs[self.active].editor.shrink(mode, normal, protect) {
-                    self.say(msg, ctx);
-                }
-            }
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::D))) {
-            self.tabs[self.active].editor.toggle_reading_marker();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::R))) {
-            let e = &mut self.tabs[self.active].editor;
-            e.read_mode = !e.read_mode;
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::R))) {
-            self.reload_from_disk_cmd(ctx);
-        }
-        // The newest received card: Ctrl+P at the cursor, Ctrl+Alt+Shift+P at the end.
-        if self.settings.pairing_enabled {
-            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::P))) {
-                self.insert_latest_received(false, ctx);
-            }
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab))) {
-            self.active = (self.active + 1) % self.tabs.len();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::F2))) {
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                if let Ok(t) = cb.get_text() {
-                    self.tabs[self.active].editor.paste_plain(&t);
-                }
+        // Every command key goes through the key table (Settings → Keyboard).
+        // Editing commands act on the document only while it has the
+        // keyboard: a find box or comment field keeps its own keys.
+        let map = crate::keymap::bindings(&self.settings.key_overrides, &self.settings.keyboard_macros);
+        let focused = ctx.memory(|m| m.focused());
+        let editor_keys = focused.is_none() || self.tabs.iter().any(|t| Some(t.editor.id) == focused);
+        let map: std::collections::HashMap<_, _> = map.into_iter().filter(|(_, a)| editor_keys || matches!(a, crate::keymap::Action::Command(id) if !editor_scoped(id))).collect();
+        while let Some(a) = crate::keymap::take(ctx, &map) {
+            match a {
+                crate::keymap::Action::Command(id) => self.exec(id, ctx),
+                crate::keymap::Action::Macro(i) => self.run_macro(i),
             }
         }
     }
 
+    /// A keyboard macro: its formatted content goes in the way a paste
+    /// would; plain text is typed as is (no typing aids).
+    fn run_macro(&mut self, i: usize) {
+        let Some(m) = self.settings.keyboard_macros.get(i).cloned() else { return };
+        let e = &mut self.tabs[self.active].editor;
+        let paras = m.content_json.as_ref().map(cardmirror_core::native::paras_from_slice_json).filter(|p| p.iter().any(|x| !x.is_empty()));
+        match paras {
+            Some(p) => e.paste_paras(&p),
+            None if !m.text.is_empty() => e.insert_text(&m.text),
+            None => {}
+        }
+    }
+
+    /// Run a command by its id (keys, the Card and Doc menus).
+    fn exec(&mut self, id: &str, ctx: &egui::Context) {
+        use crate::editor::{CondenseMode, ShrinkMode};
+        use crate::palette::Cmd;
+        let a = self.active;
+        let mut say: Option<String> = None;
+        let mut copy: Option<RichClipboard> = None;
+        let normal = self.settings.display.body_pt;
+        match id {
+            // Structure and formatting.
+            "setPocket" => self.tabs[a].editor.set_kind(Kind::Pocket),
+            "setHat" => self.tabs[a].editor.set_kind(Kind::Hat),
+            "setBlock" => self.tabs[a].editor.set_kind(Kind::Block),
+            "setTag" => self.tabs[a].editor.set_kind(Kind::Tag),
+            "setAnalytic" => self.tabs[a].editor.set_kind(Kind::Analytic),
+            "setUndertag" => self.tabs[a].editor.set_kind(Kind::Undertag),
+            "undo" => self.tabs[a].editor.undo(),
+            "redo" => self.tabs[a].editor.redo(),
+            "toggleBold" => {
+                let e = &mut self.tabs[a].editor;
+                if e.doc.paras[e.sel.head.para].kind.bold_by_default() {
+                    e.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
+                } else {
+                    e.toggle_mark(|m| m.bold, |m, on| m.bold = on);
+                }
+            }
+            "toggleItalic" => self.tabs[a].editor.toggle_mark(|m| m.italic, |m, on| m.italic = on),
+            "toggleSuperscript" => self.tabs[a].editor.toggle_mark(|m| m.superscript, |m, on| {
+                m.superscript = on;
+                if on {
+                    m.subscript = false;
+                }
+            }),
+            "toggleSubscript" => self.tabs[a].editor.toggle_mark(|m| m.subscript, |m, on| {
+                m.subscript = on;
+                if on {
+                    m.superscript = false;
+                }
+            }),
+            "applyCite" => self.tabs[a].editor.toggle_evidence(Evidence::Cite),
+            "applyUnderline" | "toggleUnderlineTyping" => self.tabs[a].editor.toggle_evidence(Evidence::Underline),
+            "applyEmphasis" => self.tabs[a].editor.toggle_evidence(Evidence::Emphasis),
+            "applyHighlight" => {
+                let e = &mut self.tabs[a].editor;
+                let c = e.highlight_pen.clone();
+                e.toggle_highlight(c.as_deref());
+            }
+            // Highlight with white: covers any other highlight; again removes it.
+            "applyHighlightWhite" => self.tabs[a].editor.toggle_highlight(Some("white")),
+            "applyShading" => {
+                self.tabs[a].editor.toggle_shading();
+            }
+            "toggleReadingMarker" => self.tabs[a].editor.toggle_reading_marker(),
+            "clearToNormal" => {
+                let strip = self.settings.strip_highlight_on_clear;
+                self.tabs[a].editor.clear_formatting(strip);
+            }
+            "condenseDefault" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Default).map(Into::into),
+            "condenseNoIntegrity" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Spaces).map(Into::into),
+            "condenseNoIntegrityWithPilcrows" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Pilcrows).map(Into::into),
+            "uncondense" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Uncondense).map(Into::into),
+            "toggleCase" => say = self.tabs[a].editor.condense_cmd(CondenseMode::ToggleCase).map(Into::into),
+            "condenseWithWarning" => say = self.tabs[a].editor.condense_cmd(CondenseMode::Warning).map(Into::into),
+            "shrink" | "smartShrink" | "regrow" => {
+                let mode = match id {
+                    "shrink" => ShrinkMode::Cycle,
+                    "smartShrink" => ShrinkMode::Smart,
+                    _ => ShrinkMode::Regrow,
+                };
+                let protect = !self.settings.shrink_unprotected;
+                say = self.tabs[a].editor.shrink(mode, normal, protect).map(Into::into);
+            }
+            "toggleLink" => say = self.tabs[a].editor.toggle_link().map(Into::into),
+            "pasteAsText" => {
+                if let Ok(mut cb) = arboard::Clipboard::new() {
+                    if let Ok(t) = cb.get_text() {
+                        self.tabs[a].editor.paste_plain(&t);
+                    }
+                }
+            }
+            "toggleNumberRole" | "toggleSubRole" | "toggleNumRestart" => {
+                let e = &mut self.tabs[a].editor;
+                let ok = match id {
+                    "toggleNumberRole" => e.toggle_num_role(cardmirror_core::NumRole::Number),
+                    "toggleSubRole" => e.toggle_num_role(cardmirror_core::NumRole::Sub),
+                    _ => e.toggle_num_restart(),
+                };
+                if !ok {
+                    say = Some("Put the cursor on a heading first.".into());
+                }
+            }
+            // Card tools.
+            "copyCardsWithMatchingCite" => match self.tabs[a].editor.matching_cite_cards() {
+                Ok((c, m)) => {
+                    copy = Some(c);
+                    say = Some(m);
+                }
+                Err(m) => say = Some(m.into()),
+            },
+            "createReference" => {
+                let opts = self.settings.colors.reference.clone();
+                match self.tabs[a].editor.create_reference(&opts, normal) {
+                    Some(c) => {
+                        copy = Some(c);
+                        say = Some("Copied!".into());
+                    }
+                    None => say = Some("Create Reference: select body text inside a single card first.".into()),
+                }
+            }
+            "unhighlightCard" => {
+                if !self.tabs[a].editor.unhighlight_card() {
+                    say = Some("Nothing highlighted in this card".into());
+                }
+            }
+            "rehighlightCard" => {
+                self.tabs[a].editor.rehighlight_card();
+            }
+            "highlightToShading" => {
+                if !self.tabs[a].editor.convert_highlight(true) {
+                    say = Some("No highlighting to convert here".into());
+                }
+            }
+            "shadingToHighlight" => {
+                if !self.tabs[a].editor.convert_highlight(false) {
+                    say = Some("No background color to convert here".into());
+                }
+            }
+            // Doc tools.
+            "convertCitedAnalyticsToTags" => say = self.tabs[a].editor.analytics_to_tags(true).map(Into::into),
+            "repairParagraphIntegrity" => match self.tabs[a].editor.repair_open() {
+                Ok(()) => {
+                    self.repair_text.clear();
+                    self.repair_focus = true;
+                }
+                Err(m) => say = Some(m.into()),
+            },
+            "standardizeHighlight" | "standardizeShading" | "standardizeHighlightExcept" | "standardizeShadingExcept" => {
+                let shading = id.contains("Shading");
+                let c = self.settings.colors.clone();
+                let except = id.ends_with("Except").then(|| if shading { c.shading_exception.clone() } else { c.highlight_exception.clone() });
+                if !self.tabs[a].editor.standardize(shading, except.as_deref()) {
+                    say = Some(if shading { "No background color to standardize" } else { "No highlighting to standardize" }.into());
+                }
+            }
+            "resetDefaultColors" => {
+                let c = self.settings.colors.clone();
+                self.settings.display.highlight = c.default_highlight.clone();
+                self.settings.colors.no_highlight = false;
+                self.settings.colors.shading = Some(c.default_shading.clone());
+            }
+            // Files, view, sending.
+            "openFind" | "openFindReplace" => {
+                self.find_open = true;
+                self.focus_find = true;
+                let sel = self.tabs[a].editor.selected_text();
+                if !sel.is_empty() && !sel.contains('\n') {
+                    self.find_text = sel;
+                }
+            }
+            "zoomIn" => self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0),
+            "zoomOut" => self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5),
+            "zoomReset" => self.settings.display.zoom = 1.0,
+            "sendToSpeechAtEnd" => self.send_to_speech_at(true, ctx),
+            "sendToDropzone" => self.send_to_dropzone(ctx),
+            "insertReceivedAtCursor" | "insertReceivedAtEnd" => {
+                if self.settings.pairing_enabled {
+                    self.insert_latest_received(id.ends_with("End"), ctx);
+                }
+            }
+            "openQuickCardSearch" => self.open_palette(ctx),
+            "openCardCutter" => self.open_cut_panel(ctx),
+            "addCommentToSelection" => self.new_comment(ctx),
+            "insertImage" => {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp"]).pick_file() {
+                    self.insert_image_file(&p, ctx);
+                }
+            }
+            "insertInDocCopy" => self.pick_zone_source(ctx, false),
+            "checkLiveZoneSources" => {
+                self.check_zones(a);
+                say = Some("Checked linked copies.".into());
+            }
+            "cycleDocNext" => self.active = (self.active + 1) % self.tabs.len(),
+            // Collaboration.
+            "collabStartSession" => {
+                if self.tabs[a].collab.is_none() {
+                    self.start_session(ctx);
+                }
+            }
+            "collabJoinSession" => self.collab_join = Some(String::new()),
+            "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" => match self.tabs[a].collab.as_ref() {
+                None => say = Some("This document has no active session".into()),
+                Some(h) => {
+                    let text = match id {
+                        "collabCopyShareCode" => Some(h.share_code.clone()),
+                        "collabCopyInviteLink" => Some(h.join_link.clone()),
+                        "collabCopyViewCode" => Some(h.view_code()),
+                        _ => h.view_link(),
+                    };
+                    match text {
+                        Some(t) => {
+                            ctx.copy_text(t);
+                            say = Some(if id.contains("View") { "Copied: whoever joins with it watches, without editing." } else { "Copied." }.into());
+                        }
+                        None => {
+                            self.collab_share_open = true; // shows the view link once the pass arrives
+                        }
+                    }
+                }
+            },
+            "collabEndSession" => {
+                if let Some(h) = self.tabs[a].collab.as_ref() {
+                    let host = h.host;
+                    self.leave_session(a, host);
+                }
+            }
+            // The rest are the palette's commands.
+            other => {
+                let cmd = match other {
+                    "newDocument" => Cmd::New,
+                    "openFile" => Cmd::Open,
+                    "save" => Cmd::Save,
+                    "saveAs" => Cmd::SaveAs,
+                    "saveSendDoc" => Cmd::SaveSend,
+                    "saveReadDoc" => Cmd::SaveRead,
+                    "saveMarkedCards" => Cmd::SaveMarked,
+                    "saveStarredDoc" => Cmd::SaveStarred,
+                    "printDocument" => Cmd::Print,
+                    "reloadFromDisk" => Cmd::Reload,
+                    "recoverPreviousVersion" => Cmd::Recover,
+                    "closeDocOrWindow" => Cmd::CloseTab,
+                    "openSettings" => Cmd::Settings,
+                    "addQuickCard" => Cmd::AddQuickCard,
+                    "manageQuickCards" => Cmd::ManageQuickCards,
+                    "insertFootnote" => Cmd::InsertFootnote,
+                    "insertLiveZone" => Cmd::LinkedCopyFromFile,
+                    "refreshAllLiveZones" => Cmd::RefreshLinkedCopies,
+                    "toggleReadMode" => Cmd::ReadMode,
+                    "toggleReaderView" => Cmd::ReadingView,
+                    "timerToggleVisible" => Cmd::Timer,
+                    "toggleAutoScroll" => Cmd::AutoScroll,
+                    "sendToSpeechAtCursor" => Cmd::SendToSpeech,
+                    "toggleNavPane" => Cmd::Outline,
+                    "toggleCommentsVisible" => Cmd::Comments,
+                    "markCards" => Cmd::MarkCard,
+                    "copyPreviousCite" => Cmd::CopyPreviousCite,
+                    "extractCard" => Cmd::ExtractCard,
+                    "extractUndertag" => Cmd::ExtractUndertag,
+                    "lockHighlighting" => Cmd::LockHighlighting,
+                    "convertAnalyticsToTags" => Cmd::ConvertAnalytics,
+                    "fixFormattingGaps" => Cmd::FixFormattingGaps,
+                    "removeHyperlinks" => Cmd::RemoveHyperlinks,
+                    "linkUrls" => Cmd::LinkUrls,
+                    "refreshFileSearchIndex" => Cmd::RebuildIndex,
+                    "sendToStarred" => Cmd::SendToStarred,
+                    "sendToRecipient" => Cmd::SendToRecipient,
+                    "openInbox" => Cmd::OpenInbox,
+                    _ => return,
+                };
+                self.run_cmd(cmd, ctx);
+            }
+        }
+        if let Some(c) = copy {
+            ctx.copy_text(c.text.clone());
+            self.clipboard = c;
+        }
+        if let Some(m) = say {
+            self.say(m, ctx);
+        }
+    }
+
     fn ribbon(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Menu labels carry each command's current key.
+        let hint: std::collections::HashMap<&str, String> = [
+            ("newDocument", "New"), ("openFile", "Open…"), ("reloadFromDisk", "Reload From Disk"), ("printDocument", "Print…"),
+            ("saveSendDoc", "Save Send Doc"), ("saveReadDoc", "Save Read Doc"), ("saveMarkedCards", "Save Marked Cards"),
+            ("saveStarredDoc", "Save Starred Doc"), ("save", "Save"), ("saveAs", "Save As…"), ("openQuickCardSearch", "Search Everything"),
+            ("closeDocOrWindow", "Close tab"),
+        ]
+        .into_iter()
+        .map(|(id, l)| (id, self.with_key(l, id)))
+        .collect();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.menu_button("File", |ui| {
-                if ui.button("New  (Ctrl+N)").clicked() {
+                if ui.button(&hint["newDocument"]).clicked() {
                     self.new_tab();
                     ui.close();
                 }
-                if ui.button("Open…  (Ctrl+O)").clicked() {
+                if ui.button(&hint["openFile"]).clicked() {
                     ui.close();
                     self.open_dialog();
                 }
@@ -2538,7 +2763,7 @@ impl App {
                         }
                     }
                 });
-                if ui.button("Reload From Disk  (Ctrl+R)").on_hover_text("Replace the document with what's saved in its file").clicked() {
+                if ui.button(&hint["reloadFromDisk"]).on_hover_text("Replace the document with what's saved in its file").clicked() {
                     ui.close();
                     self.reload_from_disk_cmd(ctx);
                 }
@@ -2558,29 +2783,29 @@ impl App {
                     ui.close();
                     self.clean.open = true;
                 }
-                if ui.button("Print…  (Ctrl+Alt+P)").clicked() {
+                if ui.button(&hint["printDocument"]).clicked() {
                     ui.close();
                     self.print_doc(ctx);
                 }
                 ui.menu_button("Save a copy", |ui| {
                     for (p, label) in [
-                        (Preset::Send, "Save Send Doc  (Ctrl+Alt+S)"),
-                        (Preset::Read, "Save Read Doc"),
-                        (Preset::Marked, "Save Marked Cards  (Ctrl+Alt+M)"),
-                        (Preset::Starred, "Save Starred Doc"),
+                        (Preset::Send, &hint["saveSendDoc"]),
+                        (Preset::Read, &hint["saveReadDoc"]),
+                        (Preset::Marked, &hint["saveMarkedCards"]),
+                        (Preset::Starred, &hint["saveStarredDoc"]),
                     ] {
-                        if ui.button(label).clicked() {
+                        if ui.button(label.as_str()).clicked() {
                             ui.close();
                             self.save_preset(p, ctx);
                         }
                     }
                 });
                 ui.separator();
-                if ui.button("Save  (Ctrl+S)").clicked() {
+                if ui.button(&hint["save"]).clicked() {
                     ui.close();
                     self.request_save(self.active, false, ctx);
                 }
-                if ui.button("Save As…  (Ctrl+Shift+S)").clicked() {
+                if ui.button(&hint["saveAs"]).clicked() {
                     ui.close();
                     self.request_save(self.active, true, ctx);
                 }
@@ -2589,7 +2814,7 @@ impl App {
                     ui.close();
                     self.open_qc_add(ctx);
                 }
-                if ui.button("Search Everything  (Ctrl+Shift+Space)").clicked() {
+                if ui.button(&hint["openQuickCardSearch"]).clicked() {
                     ui.close();
                     self.open_palette(ctx);
                 }
@@ -2639,7 +2864,7 @@ impl App {
                     self.show_settings = true;
                     ui.close();
                 }
-                if ui.button("Close tab  (Ctrl+W)").clicked() {
+                if ui.button(&hint["closeDocOrWindow"]).clicked() {
                     ui.close();
                     self.request_close_tab(self.active);
                 }
@@ -2987,169 +3212,90 @@ impl App {
 
     /// The Card menu: citation, excerpt and highlighting commands for the
     /// card at the cursor (or the selection).
-    fn card_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut say: Option<String> = None;
-        let mut copy: Option<RichClipboard> = None;
-        ui.menu_button("Card", |ui| {
-            let normal = self.settings.display.body_pt;
-            let opts = self.settings.colors.reference.clone();
-            let e = &mut self.tabs[self.active].editor;
-            ui.label(RichText::new("Citations").small().weak());
-            if ui.button("Copy Previous Cite  (Alt+F8)").clicked() {
-                say = e.copy_previous_cite().map(Into::into);
-                ui.close();
-            }
-            if ui.button("Extract Card  (Alt+Shift+F8)").clicked() {
-                say = Some(e.extract_card().into());
-                ui.close();
-            }
-            if ui.button("Copy All Cards With Matching Cite").clicked() {
-                match e.matching_cite_cards() {
-                    Ok((c, m)) => {
-                        copy = Some(c);
-                        say = Some(m);
-                    }
-                    Err(m) => say = Some(m.into()),
-                }
-                ui.close();
-            }
-            ui.separator();
-            ui.label(RichText::new("Excerpt").small().weak());
-            if ui.button("Extract Undertag").clicked() {
-                say = e.extract_undertag().map(Into::into);
-                ui.close();
-            }
-            if ui.button("Create Reference").clicked() {
-                match e.create_reference(&opts, normal) {
-                    Some(c) => {
-                        copy = Some(c);
-                        say = Some("Copied!".into());
-                    }
-                    None => say = Some("Create Reference: select body text inside a single card first.".into()),
-                }
-                ui.close();
-            }
-            ui.separator();
-            ui.label(RichText::new("Highlighting").small().weak());
-            if ui.button("Lock Highlighting").clicked() {
-                if !e.lock_highlighting() {
-                    say = Some("Nothing highlighted to lock here".into());
-                }
-                ui.close();
-            }
-            if e.offers_rehighlight() {
-                if ui.button("Rehighlight Card").clicked() {
-                    e.rehighlight_card();
-                    ui.close();
-                }
-            } else if ui.button("Unhighlight Card").clicked() {
-                if !e.unhighlight_card() {
-                    say = Some("Nothing highlighted in this card".into());
-                }
-                ui.close();
-            }
-            if ui.button("Highlight to Background").clicked() {
-                if !e.convert_highlight(true) {
-                    say = Some("No highlighting to convert here".into());
-                }
-                ui.close();
-            }
-            if ui.button("Background to Highlight").clicked() {
-                if !e.convert_highlight(false) {
-                    say = Some("No background color to convert here".into());
-                }
-                ui.close();
-            }
-        });
-        if let Some(c) = copy {
-            ctx.copy_text(c.text.clone());
-            self.clipboard = c;
-        }
-        if let Some(m) = say {
-            self.say(m, ctx);
+    /// A menu label with the command's current key, if it has one.
+    fn with_key(&self, label: &str, id: &str) -> String {
+        match crate::keymap::keys_for(id, &self.settings.key_overrides).first() {
+            Some(k) => format!("{label}  ({})", crate::keymap::display(k)),
+            None => label.to_string(),
         }
     }
 
-    /// The Doc menu: Standardize Highlighting / Background (with exception).
-    fn doc_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut said = None;
-        let mut said_s: Option<String> = None;
-        ui.menu_button("Doc", |ui| {
-            let c = self.settings.colors.clone();
-            let e = &mut self.tabs[self.active].editor;
-            let scope = if e.sel.is_empty() { "document" } else { "selection" };
-            ui.label(RichText::new(format!("Cleanup (whole {scope})")).small().weak());
-            if ui.button("Convert Analytics to Tags").clicked() {
-                said_s = e.analytics_to_tags(false).map(Into::into);
-                ui.close();
-            }
-            if ui.button("Convert Cited Analytics to Tags").clicked() {
-                said_s = e.analytics_to_tags(true).map(Into::into);
-                ui.close();
-            }
-            if ui.button("Fix Formatting Gaps").clicked() {
-                let d = self.settings.display.clone();
-                said_s = e.fix_formatting_gaps(&|m| d.run_pt(Kind::Normal, m)).map(Into::into);
-                ui.close();
-            }
-            if ui.button("Repair Paragraph Integrity…").clicked() {
-                match e.repair_open() {
-                    Ok(()) => {
-                        self.repair_text.clear();
-                        self.repair_focus = true;
+    fn card_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut run: Option<&'static str> = None;
+        let rehighlight = self.tabs[self.active].editor.offers_rehighlight();
+        let items: Vec<(Option<&str>, &'static str, &str)> = vec![
+            (Some("Citations"), "copyPreviousCite", "Copy Previous Cite"),
+            (None, "extractCard", "Extract Card"),
+            (None, "copyCardsWithMatchingCite", "Copy All Cards With Matching Cite"),
+            (Some("Excerpt"), "extractUndertag", "Extract Undertag"),
+            (None, "createReference", "Create Reference"),
+            (Some("Highlighting"), "lockHighlighting", "Lock Highlighting"),
+            if rehighlight { (None, "rehighlightCard", "Rehighlight Card") } else { (None, "unhighlightCard", "Unhighlight Card") },
+            (None, "highlightToShading", "Highlight to Background"),
+            (None, "shadingToHighlight", "Background to Highlight"),
+        ];
+        let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
+        ui.menu_button("Card", |ui| {
+            for (k, (head, id, _)) in items.iter().enumerate() {
+                if let Some(h) = head {
+                    if k > 0 {
+                        ui.separator();
                     }
-                    Err(m) => said_s = Some(m.into()),
+                    ui.label(RichText::new(*h).small().weak());
                 }
-                ui.close();
-            }
-            if ui.button("Remove Hyperlinks").clicked() {
-                said_s = e.remove_links().map(Into::into);
-                ui.close();
-            }
-            if ui.button("Link URLs").clicked() {
-                said_s = Some(e.link_urls());
-                ui.close();
-            }
-            if ui.button("Add / Remove Hyperlink  (Ctrl+K)").clicked() {
-                said_s = e.toggle_link().map(Into::into);
-                ui.close();
-            }
-            ui.separator();
-            ui.label(RichText::new(format!("Standardize (whole {scope})")).small().weak());
-            let mut run = |e: &mut crate::editor::Editor, shading: bool, except: Option<&str>| {
-                if !e.standardize(shading, except) {
-                    said = Some(if shading { "No background color to standardize" } else { "No highlighting to standardize" });
+                if ui.button(&labels[k]).clicked() {
+                    run = Some(id);
+                    ui.close();
                 }
-            };
-            if ui.button("Standardize Highlighting").clicked() {
-                run(e, false, None);
-                ui.close();
-            }
-            if ui.button("Standardize Background Color").clicked() {
-                run(e, true, None);
-                ui.close();
-            }
-            if ui.button(format!("Standardize Highlighting (except {})", cardmirror_core::colors::highlight_label(&c.highlight_exception))).clicked() {
-                run(e, false, Some(&c.highlight_exception));
-                ui.close();
-            }
-            if ui.button(format!("Standardize Background Color (except {})", cardmirror_core::colors::shading_label(&c.shading_exception))).clicked() {
-                run(e, true, Some(&c.shading_exception));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Reset to Default Colors").clicked() {
-                self.settings.display.highlight = c.default_highlight.clone();
-                self.settings.colors.no_highlight = false;
-                self.settings.colors.shading = Some(c.default_shading.clone());
-                ui.close();
             }
         });
-        if let Some(m) = said {
-            self.say(m, ctx);
+        if let Some(id) = run {
+            self.exec(id, ctx);
         }
-        if let Some(m) = said_s {
-            self.say(m, ctx);
+    }
+
+    /// The Doc menu: cleanup and Standardize Highlighting / Background.
+    fn doc_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut run: Option<&'static str> = None;
+        let c = self.settings.colors.clone();
+        let scope = if self.tabs[self.active].editor.sel.is_empty() { "document" } else { "selection" };
+        let hl_except = format!("Standardize Highlighting (except {})", cardmirror_core::colors::highlight_label(&c.highlight_exception));
+        let sh_except = format!("Standardize Background Color (except {})", cardmirror_core::colors::shading_label(&c.shading_exception));
+        let cleanup = format!("Cleanup (whole {scope})");
+        let standardize = format!("Standardize (whole {scope})");
+        let items: Vec<(Option<&str>, &'static str, &str)> = vec![
+            (Some(&cleanup), "convertAnalyticsToTags", "Convert Analytics to Tags"),
+            (None, "convertCitedAnalyticsToTags", "Convert Cited Analytics to Tags"),
+            (None, "fixFormattingGaps", "Fix Formatting Gaps"),
+            (None, "repairParagraphIntegrity", "Repair Paragraph Integrity…"),
+            (None, "removeHyperlinks", "Remove Hyperlinks"),
+            (None, "linkUrls", "Link URLs"),
+            (None, "toggleLink", "Add / Remove Hyperlink"),
+            (Some(&standardize), "standardizeHighlight", "Standardize Highlighting"),
+            (None, "standardizeShading", "Standardize Background Color"),
+            (None, "standardizeHighlightExcept", &hl_except),
+            (None, "standardizeShadingExcept", &sh_except),
+            (Some(""), "resetDefaultColors", "Reset to Default Colors"),
+        ];
+        let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
+        ui.menu_button("Doc", |ui| {
+            for (k, (head, id, _)) in items.iter().enumerate() {
+                if let Some(h) = head {
+                    if k > 0 {
+                        ui.separator();
+                    }
+                    if !h.is_empty() {
+                        ui.label(RichText::new(*h).small().weak());
+                    }
+                }
+                if ui.button(&labels[k]).clicked() {
+                    run = Some(id);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(id) = run {
+            self.exec(id, ctx);
         }
     }
 
@@ -3390,12 +3536,12 @@ impl App {
                         ui.close();
                     }
                 });
-                if ui.small_button("×").on_hover_text("Close (Ctrl+W)").clicked() {
+                if ui.small_button("×").on_hover_text("Close").clicked() {
                     close = Some(i);
                 }
                 ui.add_space(6.0);
             }
-            if ui.button("+").on_hover_text("New document (Ctrl+N)").clicked() {
+            if ui.button("+").on_hover_text("New document").clicked() {
                 self.new_tab();
             }
             if let Some(i) = make_speech {
@@ -3992,6 +4138,9 @@ impl App {
                 self.settings.hide_partner_cursors = !show;
             }
             ui.separator();
+            head(ui, "Keyboard");
+            self.keyboard_settings(ui);
+            ui.separator();
             head(ui, "Card cutter");
             ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");
             if self.settings.card_cutter_enabled {
@@ -4356,6 +4505,7 @@ impl App {
             index: &self.file_index,
             alphabetical: self.settings.file_search_alphabetical,
             doc_dir,
+            key_overrides: &self.settings.key_overrides,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
@@ -4543,4 +4693,181 @@ impl App {
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+}
+
+/// Commands that edit or move in the document: their keys belong to the
+/// document only while it has the keyboard.
+fn editor_scoped(id: &str) -> bool {
+    !matches!(
+        id,
+        "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
+            | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
+            | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
+            | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "openInbox" | "collabStartSession" | "collabJoinSession"
+            | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"
+            | "refreshFileSearchIndex" | "manageQuickCards" | "openCardCutter"
+    )
+}
+
+/// What a captured key binds to (Settings → Keyboard).
+#[derive(Clone, Debug, PartialEq)]
+enum KeyTarget {
+    Command(&'static str),
+    Macro(usize),
+}
+
+impl App {
+    /// Settings → Keyboard is listening: the next key press binds (Esc cancels).
+    fn capture_key(&mut self, ctx: &egui::Context) {
+        let pressed = ctx.input_mut(|i| {
+            let pos = i.events.iter().position(|e| matches!(e, egui::Event::Key { pressed: true, key, .. } if !matches!(key, Key::F35)))?;
+            let egui::Event::Key { key, modifiers, .. } = i.events.remove(pos) else { return None };
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+            Some((key, modifiers))
+        });
+        let Some((key, m)) = pressed else { return };
+        let target = self.key_capture.take().unwrap();
+        if key == Key::Escape && !m.any() {
+            return;
+        }
+        let combo = crate::keymap::combo_of(key, m);
+        if !crate::keymap::bindable(&combo) {
+            self.key_note = Some("Letters, numbers and symbols need Ctrl, ⌘ or Alt (on their own they'd stop you typing them).".into());
+            self.key_capture = Some(target);
+            return;
+        }
+        let spec = crate::keymap::spec(&combo);
+        let shown = crate::keymap::display(&spec);
+        let mut notes = Vec::new();
+        match target {
+            KeyTarget::Command(id) => {
+                let taken = crate::keymap::assign(&mut self.settings.key_overrides, &mut self.settings.keyboard_macros, id, &spec);
+                for t in taken {
+                    notes.push(format!("Took {shown} from {}.", crate::keymap::label(t)));
+                }
+            }
+            KeyTarget::Macro(i) => {
+                // A macro key wins over a command; take it from any command (and other macro).
+                let mut o = self.settings.key_overrides.clone();
+                let ids: Vec<&str> = crate::keymap::commands().filter(|c| crate::keymap::keys_for(c.0, &o).iter().any(|k| crate::keymap::parse(k) == Some(combo))).map(|c| c.0).collect();
+                for id in ids {
+                    crate::keymap::unbind(&mut o, id, &spec);
+                    notes.push(format!("Took {shown} from {}.", crate::keymap::label(id)));
+                }
+                self.settings.key_overrides = o;
+                for (k, m) in self.settings.keyboard_macros.iter_mut().enumerate() {
+                    if k != i && crate::keymap::parse(&m.key) == Some(combo) {
+                        m.key.clear();
+                        notes.push(format!("Took {shown} from another macro."));
+                    }
+                }
+                if let Some(m) = self.settings.keyboard_macros.get_mut(i) {
+                    m.key = spec.clone();
+                }
+            }
+        }
+        if let Some(w) = crate::keymap::mac_reserved_warning(&combo) {
+            notes.push(format!("{w} It may not reach CardMirror unless you remap it in System Settings."));
+        }
+        self.key_note = (!notes.is_empty()).then(|| notes.join(" "));
+    }
+
+    /// Settings → Keyboard: every command with its keys, and the macros.
+    fn keyboard_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label("Click + to add a key, × to remove one, ↺ to restore a command's defaults. A macro's key beats a command on the same key.");
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(egui::TextEdit::singleline(&mut self.key_filter).hint_text("command or key").desired_width(240.0));
+        });
+        if let Some(n) = &self.key_note {
+            ui.label(RichText::new(n).small().color(Color32::from_rgb(0xB0, 0x6A, 0x00)));
+        }
+        let q = self.key_filter.trim().to_lowercase();
+        let mut groups: Vec<&str> = Vec::new();
+        for c in crate::keymap::commands() {
+            if !groups.contains(&c.2) {
+                groups.push(c.2);
+            }
+        }
+        let mut act: Option<(KeyTarget, Option<String>, bool)> = None; // (target, key to remove, reset)
+        egui::ScrollArea::vertical().id_salt("keyboard-list").max_height(360.0).show(ui, |ui| {
+            for g in &groups {
+                let rows: Vec<_> = crate::keymap::commands()
+                    .filter(|c| c.2 == *g)
+                    .map(|c| (c, crate::keymap::keys_for(c.0, &self.settings.key_overrides)))
+                    .filter(|(c, keys)| q.is_empty() || c.1.to_lowercase().contains(&q) || keys.iter().any(|k| crate::keymap::display(k).to_lowercase().contains(&q)))
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                ui.label(RichText::new(*g).strong());
+                for (c, keys) in rows {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(280.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(280.0);
+                            ui.add(egui::Label::new(c.1).truncate());
+                        });
+                        for k in &keys {
+                            if ui.small_button(format!("{} ×", crate::keymap::display(k))).on_hover_text("Remove this key").clicked() {
+                                act = Some((KeyTarget::Command(c.0), Some(k.clone()), false));
+                            }
+                        }
+                        let listening = self.key_capture == Some(KeyTarget::Command(c.0));
+                        if listening {
+                            ui.label(RichText::new("Press a key… (Esc cancels)").italics());
+                        } else if ui.small_button("+").on_hover_text("Add a key").clicked() {
+                            self.key_capture = Some(KeyTarget::Command(c.0));
+                            self.key_note = None;
+                        }
+                        if self.settings.key_overrides.contains_key(c.0) && ui.small_button("↺").on_hover_text("Restore this command's default keys").clicked() {
+                            act = Some((KeyTarget::Command(c.0), None, true));
+                        }
+                    });
+                }
+            }
+        });
+        if let Some((KeyTarget::Command(id), key, reset)) = act {
+            if reset {
+                self.settings.key_overrides.remove(id);
+            } else if let Some(k) = key {
+                crate::keymap::unbind(&mut self.settings.key_overrides, id, &k);
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Restore all defaults").clicked() {
+                self.settings.key_overrides.clear();
+                self.key_note = None;
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(RichText::new("Keyboard macros").strong());
+        ui.label(RichText::new("A macro types its text when you press its key.").small().weak());
+        let mut remove = None;
+        for (i, m) in self.settings.keyboard_macros.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut m.text).hint_text("Text to type").desired_width(240.0));
+                if m.key.is_empty() {
+                    if self.key_capture == Some(KeyTarget::Macro(i)) {
+                        ui.label(RichText::new("Press a key… (Esc cancels)").italics());
+                    } else if ui.small_button("+").on_hover_text("Set its key").clicked() {
+                        self.key_capture = Some(KeyTarget::Macro(i));
+                        self.key_note = None;
+                    }
+                } else if ui.small_button(format!("{} ×", crate::keymap::display(&m.key))).on_hover_text("Remove its key").clicked() {
+                    m.key.clear();
+                }
+                if ui.small_button("🗑").on_hover_text("Delete this macro").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.settings.keyboard_macros.remove(i);
+            self.key_capture = None;
+        }
+        if ui.button("+ Add macro").clicked() {
+            let id = format!("m{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+            self.settings.keyboard_macros.push(crate::keymap::Macro { id, ..Default::default() });
+        }
+    }
 }

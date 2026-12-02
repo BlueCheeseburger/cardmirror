@@ -14,6 +14,8 @@ mod editor;
 mod file_index;
 mod fonts;
 mod history;
+mod keymap;
+mod keymap_table;
 mod pairing;
 mod palette;
 mod persist;

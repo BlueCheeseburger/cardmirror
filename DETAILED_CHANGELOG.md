@@ -686,6 +686,47 @@ parity. `rust/README.md` lists what works and what doesn't.
   thread's whole frame (to select the thread) sat on top of the buttons
   inside it in egui 0.32's hit-testing. Selecting is now on the thread's
   header line and comment text.
+- **Rebindable keys and keyboard macros (group 5, first item).**
+  `app/src/keymap_table.rs` is generated from the desktop's
+  `ribbon-commands.ts` / `ribbon-groups.ts` (a tsx dump of
+  `RIBBON_COMMAND_IDS`, `commandLabelFor`, `DEFAULT_RIBBON_KEYS`,
+  `RIBBON_GROUPS`): the 116 commands this edition implements, with the
+  desktop's ids, labels, groups and default keys. `app/src/keymap.rs`
+  parses ProseMirror key strings, resolves `ribbonKeyOverrides`-style
+  overrides (an override replaces the defaults; `[""]` = unbound, the same
+  shape on disk), and takes bound key presses from the frame's input
+  before anything else sees them, with the text event the press produced
+  (Alt+Q's "q", the backtick), as a handled keypress is in the desktop. All
+  command keys now go through it: the editor's hard-coded F3–F12, Ctrl+B /
+  I / K / U / Z / Y and Ctrl+Alt+D and the app's `consume_shortcut` list
+  are gone, so rebinding or unbinding a default takes effect. Editing
+  commands act only while the document has the keyboard (a find box or
+  comment field keeps its keys); file / view / session commands work from
+  anywhere, as before. `exec(id)` runs a command; the Card and Doc menus
+  call it too, and menus and Search Everything show the live keys. The
+  editor (Settings → Keyboard) follows `keybindings-editor.ts`: capture
+  with Esc to cancel, bare modifiers and unmodified letters / digits /
+  symbols refused, a captured key taken from whichever command (or macro)
+  had it, per-command reset, Restore all defaults, the fork's macOS
+  reserved-key warning. Macros follow `keyboard-macros.ts`
+  (`{id, key, text, contentJson?}`; a macro beats a command; plain text is
+  inserted as is; `contentJson` is inserted like a paste).
+  Defaults changed to the desktop's: New Document is now Ctrl+Alt+N (was
+  Ctrl+N), Find and Replace also Ctrl+H, Settings Ctrl+,, Mod-F8 Undertag
+  (it used to fall through to Cite), Clear (F12) follows the
+  strip-highlight setting like the ribbon button (Shift+F12's variant is
+  gone; the desktop has none). Kept as this edition's own defaults where the
+  desktop has no key: Ctrl+Shift+R Read Mode (the desktop's is an AI
+  command this edition lacks), Ctrl+0 zoom reset, Ctrl+Tab next tab.
+  **Checked:** 3 unit tests (every default parses, no default key is
+  shared, round trips of key strings, override / steal / unbind rules,
+  what may be bound); in the GUI: F7 and Ctrl+Z through the table, Settings
+  by Ctrl+,, rebinding F4 to Hat (Pocket loses it, the note says so, F4
+  makes a hat), a macro on Alt+Q typing its text and nothing else, the
+  backtick no longer typed when it runs Send to Speech. **Not verified:**
+  macOS (⌘ vs Control, the reserved-key warning), Windows. **Not ported
+  yet:** the keyboard map picture, the formatted-macro editor, and the
+  desktop commands this edition doesn't have.
 - **Carets in centered paragraphs were drawn half a line to the right.**
   Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
   out the row's own x, which is negative for centered and right-aligned
@@ -853,7 +894,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 116 core tests and 41 app tests (also comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 116 core tests and 44 app tests (also the key table, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a
