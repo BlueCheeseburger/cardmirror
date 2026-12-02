@@ -2545,6 +2545,38 @@ impl Editor {
                     }
                 }
                 painter.galley(o, g.clone(), pal.text);
+                // Background color's dot grid (`data-shading-cue="dots"`): 4 px
+                // apart, in the fill mixed toward the text color over it.
+                // Not where a highlight covers it.
+                if display.distinguish_shading {
+                    let mut at = 0usize;
+                    for r in &p.runs {
+                        let n = r.text.chars().count();
+                        let visible_hl = r.marks.highlight.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none"));
+                        if let (Some(fill), false) = (r.marks.shading.as_deref().and_then(crate::display::hex), visible_hl) {
+                            let light = crate::display::luma(fill) >= 0.4;
+                            let (fg, k) = if light { (egui::Color32::BLACK, 0.11) } else { (egui::Color32::WHITE, 0.20) };
+                            let mix = |a: u8, b: u8| (a as f32 * (1.0 - k) + b as f32 * k).round() as u8;
+                            let dot = egui::Color32::from_rgb(mix(fill.r(), fg.r()), mix(fill.g(), fg.g()), mix(fill.b(), fg.b()));
+                            let step = 4.0 * display.zoom.max(0.5);
+                            for rr in range_rects(&g, at + pre, at + n + pre) {
+                                let rr = rr.translate(o.to_vec2());
+                                let mut y = (rr.top() / step).floor() * step + step / 2.0;
+                                while y < rr.bottom() {
+                                    let mut x = (rr.left() / step).floor() * step + step / 2.0;
+                                    while x < rr.right() {
+                                        if x >= rr.left() && y >= rr.top() {
+                                            painter.circle_filled(egui::pos2(x, y), 0.65, dot);
+                                        }
+                                        x += step;
+                                    }
+                                    y += step;
+                                }
+                            }
+                        }
+                        at += n;
+                    }
+                }
                 // Flashcard anchors: a soft blue wash over the text (`learn-highlight-plugin`;
                 // drawn after it so highlight backgrounds don't hide it).
                 for &(a, b) in self.learn_ranges.iter().filter(|(a, b)| a.para <= i && i <= b.para) {

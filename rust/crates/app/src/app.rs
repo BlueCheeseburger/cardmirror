@@ -4175,6 +4175,7 @@ impl App {
             ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
             ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
             ui.checkbox(&mut d.dim_unread, "Read mode dims text that isn't highlighted");
+            ui.checkbox(&mut d.distinguish_shading, "Distinguish background color from highlighting").on_hover_text("When on, background color gets a faint dot grid over its fill so it can be told apart from highlighting at a glance. Display-only: the file and exports are untouched.");
             ui.checkbox(&mut d.show_numbering, "Show card numbering");
             let seps = [("period", "1."), ("paren", "1)"), ("dash", "1 -"), ("colon", "1:"), ("emdash", "1—"), ("endash", "1–"), ("doublehyphen", "1--"), ("triplehyphen", "1---"), ("bracket", "1]"), ("brackets", "[1]")];
             ui.horizontal(|ui| {

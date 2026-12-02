@@ -1194,6 +1194,15 @@ parity. `rust/README.md` lists what works and what doesn't.
   are added to the protections. Not verified: the Card menu row in the GUI
   (the click landed on the Shrink row above it).
 
+- **Background color cue** (`distinguishShading`, on by default): the
+  desktop's `data-shading-cue="dots"` CSS, a 4 px grid of 0.65 px dots in
+  the fill mixed 11 % toward black (light fills) or 20 % toward white
+  (dark ones), drawn only where no highlight covers the shading. Drawn
+  after the text, since egui paints run backgrounds with the glyphs. Checked
+  in the GUI on a light grey and a navy fill, with a highlighted shaded run
+  and a plain highlight left clean. Not verified: the look at other zooms
+  next to the desktop's (the dots follow zoom, the desktop's are CSS px).
+
 **Verified:** 134 core tests and 51 app tests (also Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,

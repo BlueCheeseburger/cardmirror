@@ -38,6 +38,9 @@ pub struct Display {
     pub sub_format: String,
     pub sub_caps: bool,
     pub sub_bold: bool,
+    /// A faint dot grid over background color so it can be told apart
+    /// from highlighting (`distinguishShading`, on by default).
+    pub distinguish_shading: bool,
 }
 
 impl Default for Display {
@@ -61,6 +64,7 @@ impl Default for Display {
             sub_format: "period".into(),
             sub_caps: false,
             sub_bold: true,
+            distinguish_shading: true,
         }
     }
 }
@@ -364,6 +368,6 @@ pub fn hex(s: &str) -> Option<Color32> {
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
-fn luma(c: Color32) -> f32 {
+pub fn luma(c: Color32) -> f32 {
     (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
 }

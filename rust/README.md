@@ -190,6 +190,9 @@ To build locally: `cargo install cargo-packager --locked`, then
   names are missing. Pasting from a web page, Google Docs or Word text with
   no debate structure keeps bold, italic, underline, strikethrough,
   super/subscript and links in plain paragraphs. F2 still pastes plain text.
+- Background color shows a faint dot grid so it can be told apart from
+  highlighting (**Settings → Display → Distinguish background color from
+  highlighting**, on by default; display only).
 - Shrink: **Ctrl+8** (or **Shrink** on the ribbon) makes the unread text of
   the card at the cursor (or the selection) smaller, one step a press:
   8, 7, 6, 5, 4 pt, then back to normal. **Ctrl+Alt+8** is Smart Shrink
@@ -551,8 +554,7 @@ ribbon buttons, several windows / move to window, the auto-updater and code
 signing.
 
 **Cutting cards:** the Ctrl/Cmd-drag discontinuous selection (Select
-Similar and "select every instance" are in), the "distinguish background
-from highlighting" cue, comment threads travelling with a copy (a paste
+Similar and "select every instance" are in), comment threads travelling with a copy (a paste
 from the desktop app drops the comment anchors), and the card cutter's AI
 tools (refine, omissions, bulk, play-up / play-down flags), which aren't
 planned.
