@@ -497,25 +497,43 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-card sharing's groups, the home screen (sessions are listed under Collaborate → Join or rejoin instead), opening a session's saved file asking to rejoin, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
-live views (read in and saved back, but not kept in sync or read-only),
-library-root source paths, collaboration's live cursors and presence,
-shared comment threads, collaborative undo, live streaming (it polls once a
-second), snapshot compaction, signed-in relay accounts, rejoin and history
-recovery, the card cutter's refine / omissions / bulk tools and
-play-up / play-down flags, quick cards from a file (live re-read), pictures and
-decorations in the Reading view, other AI features and AI providers besides Anthropic, voice
-commands, the workspace's wide-scroll layout, dragging selected text between panes,
-several windows / move to window, keybinding editor, Shrink to N pt and
-your own Shrink protection rules, Condense's strict / demolish heading modes,
-Format Cite (AI),
-the "distinguish background from highlighting" cue, rich (HTML) copies to
-other apps (Create Reference and other copies reach Word as plain text),
-Select Similar Formatting and the right-click "select every instance"
-(both need multi-range selection), the Shrink All and Text size items, spell
-check in the Reading view, the timer's beeps, printing straight to the print dialog without the browser, Custom Save's private notes and AI comments boxes (this app has neither layer yet), the unread-red-after-marker bake, the dropzone and
-printing, the
-auto-updater and code signing. See `DETAILED_CHANGELOG.md` for details.
+**Group 5, still to come:** flashcards, the other AI features (Format Cite,
+Ask AI, translate, repair, cross-ex practice, credibility) and providers
+besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
+ribbon buttons, several windows / move to window, the auto-updater and code
+signing.
+
+**Cutting cards:** Select Similar Formatting and the right-click "select
+every instance" (both need multi-range selection), Shrink to N pt, Shrink
+All and the Text size items, your own Shrink protection rules, Condense's
+strict / demolish heading modes, the "distinguish background from
+highlighting" cue, rich (HTML) copies to other apps (Create Reference and
+other copies reach Word as plain text), the card cutter's refine / omissions
+/ bulk tools and play-up / play-down flags.
+
+**In round:** the timer's beeps, spell check and pictures in the Reading
+view, the unread-red-after-marker bake, printing straight to the print
+dialog without the browser.
+
+**Files and search:** Search Everything's Logos search (`e g`), author
+search (`e a`), searching inside one file (the Tab dive), folder priorities
+and the other-windows source (`w`); Standard (older) Office encryption; the
+cloud-provider badge; numbering indent options; the "On close" version
+snapshot and a shared session's change history in Recover Previous Version;
+Compare's narrow-window layout; quick cards from a file (live re-read);
+live views kept in sync or read-only (they're read in and saved back);
+library-root source paths; Custom Save's private notes and AI comments
+boxes.
+
+**Sharing and sessions:** the home screen (sessions are listed under
+Collaborate → Join or rejoin instead), opening a session's saved file
+asking to rejoin, card-sharing groups, drag-and-drop sending, the arrival
+flash, blocking senders, tags on inbox items, the "AI is editing here"
+notices, collaborative undo, snapshot compaction, signed-in relay accounts.
+
+**Workspace:** the wide-scroll layout, dragging selected text between panes.
+
+See `DETAILED_CHANGELOG.md` for details.
 
 ## Speed
 
