@@ -64,7 +64,10 @@ To build locally: `cargo install cargo-packager --locked`, then
   underlines, boxes and highlights), and a paste into the desktop app (or
   from it into this one) keeps cards, cites and highlighting. This covers
   copy and cut, **Copy Current Heading**, **Copy All Cards With Matching
-  Cite**, **Create Reference**, and the Dropzone and Inbox copies.
+  Cite**, **Create Reference**, and the Dropzone and Inbox copies. Comments
+  come along: pasted into another document (either app) the comment and
+  its replies arrive with the text; pasted where the comment already is,
+  it's duplicated as a new comment, as Word does.
 - Verbatim keys: F3 condense (below), F4 Pocket, F5 Hat, F6 Block, F7 Tag,
   Ctrl+F7 Analytic, F8 Cite, F9 Underline, F10 Emphasis, F11 Highlight,
   Ctrl+F11 highlight with white, Ctrl+Shift+F11 background color, F12 Clear (Shift+F12 also strips
@@ -558,10 +561,8 @@ besides Anthropic, Send to Verbatim Flow, voice commands, plugins, custom
 ribbon buttons, several windows / move to window, the auto-updater and code
 signing.
 
-**Cutting cards:** comment threads travelling with a copy (a paste
-from the desktop app drops the comment anchors), and the card cutter's AI
-tools (refine, omissions, bulk, play-up / play-down flags), which aren't
-planned.
+**Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
+play-up / play-down flags), which aren't planned.
 
 **In round:** the timer's beeps, spell check and pictures in the Reading
 view, the unread-red-after-marker bake, printing straight to the print

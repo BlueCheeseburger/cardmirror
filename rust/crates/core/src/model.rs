@@ -842,6 +842,68 @@ impl Doc {
         Some((first?, last?))
     }
 
+    /// Take in the comment threads that came with pasted paragraphs
+    /// (`transformPasted` in `comment-clipboard.ts`): a thread new to this
+    /// document joins it under its own id; one already here is duplicated
+    /// under fresh ids (Word's behaviour) and the pasted anchors renamed. An
+    /// anchor whose thread is neither here nor carried is dropped.
+    pub fn adopt_pasted_threads(&mut self, paras: &mut [Para], carried: &[Thread]) {
+        let mut rename: Vec<(String, String)> = Vec::new();
+        let mut keep: Vec<String> = Vec::new();
+        let used: Vec<String> = paras.iter().flat_map(|p| p.runs.iter()).flat_map(|r| r.marks.comments.iter().cloned()).collect();
+        for id in used {
+            if keep.contains(&id) || rename.iter().any(|(a, _)| *a == id) {
+                continue;
+            }
+            match carried.iter().find(|t| t.id == id) {
+                Some(t) if self.threads.iter().any(|x| x.id == id) => {
+                    // `cloneThreadUnder`: every comment gets a fresh id.
+                    let mut map: Vec<(String, String)> = Vec::new();
+                    for c in &t.comments {
+                        let n = self.next_comment_id_after(&map);
+                        map.push((c.id.clone(), n));
+                    }
+                    let get = |old: &str| map.iter().find(|(a, _)| a == old).map(|(_, b)| b.clone());
+                    let new_id = get(&t.id).unwrap_or_else(|| self.next_comment_id());
+                    let comments = t
+                        .comments
+                        .iter()
+                        .map(|c| Comment { id: get(&c.id).unwrap_or_default(), parent_id: c.parent_id.as_deref().and_then(get), ..c.clone() })
+                        .collect();
+                    self.threads.push(Thread { id: new_id.clone(), comments });
+                    rename.push((id, new_id));
+                }
+                Some(t) => {
+                    self.threads.push(t.clone());
+                    keep.push(id);
+                }
+                None if self.threads.iter().any(|x| x.id == id) => keep.push(id),
+                None => {}
+            }
+        }
+        for p in paras.iter_mut() {
+            for r in &mut p.runs {
+                r.marks.comments = r
+                    .marks
+                    .comments
+                    .iter()
+                    .filter_map(|c| match rename.iter().find(|(a, _)| a == c) {
+                        Some((_, n)) => Some(n.clone()),
+                        None => keep.contains(c).then(|| c.clone()),
+                    })
+                    .collect();
+            }
+            p.normalize();
+        }
+    }
+
+    /// The next free comment id, also skipping ids handed out in `taken`.
+    fn next_comment_id_after(&self, taken: &[(String, String)]) -> String {
+        let base: u64 = self.next_comment_id().parse().unwrap_or(1);
+        let max_taken = taken.iter().filter_map(|(_, n)| n.parse::<u64>().ok()).max().map_or(0, |m| m + 1);
+        base.max(max_taken).to_string()
+    }
+
     /// Next free numeric comment id (Word wants integers).
     pub fn next_comment_id(&self) -> String {
         let max = self

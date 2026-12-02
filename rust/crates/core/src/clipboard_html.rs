@@ -13,7 +13,7 @@
 
 use serde_json::Value;
 
-use crate::model::{Doc, Kind, Para};
+use crate::model::{Doc, Kind, Para, Thread};
 use crate::Pos;
 use crate::native::slice_json;
 
@@ -75,12 +75,12 @@ impl Default for Appearance {
 /// HTML for whole copied nodes, as the desktop's command copies write it
 /// (`serializeRangesForClipboard`: Copy Current Heading, Copy Matching
 /// Cite, Create Reference, the outline's copy). No slice header.
-pub fn clipboard_html(paras: &[Para], app: &Appearance) -> String {
+pub fn clipboard_html(paras: &[Para], threads: &[Thread], app: &Appearance) -> String {
     if paras.is_empty() {
         return String::new();
     }
     let content = slice_json(paras)["content"].as_array().cloned().unwrap_or_default();
-    render(content, None, app)
+    render(content, None, threads, app)
 }
 
 /// HTML for a text selection `[from, to)`, as the desktop's own copy
@@ -90,7 +90,7 @@ pub fn clipboard_html(paras: &[Para], app: &Appearance) -> String {
 /// they land in.
 pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String {
     match cut(doc, from, to) {
-        Some((content, open)) => render(content, Some(open), app),
+        Some((content, open)) => render(content, Some(open), &doc.threads, app),
         None => String::new(),
     }
 }
@@ -98,7 +98,7 @@ pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String
 /// HTML for several ranges (a shadow selection's matches), concatenated in
 /// order with no slice header, as `serializeRangesForClipboard` writes them.
 pub fn ranges_html(doc: &Doc, ranges: &[(Pos, Pos)], app: &Appearance) -> String {
-    ranges.iter().filter_map(|&(a, b)| cut(doc, a, b)).map(|(content, _)| render(content, None, app)).collect()
+    ranges.iter().filter_map(|&(a, b)| cut(doc, a, b)).map(|(content, _)| render(content, None, &doc.threads, app)).collect()
 }
 
 /// `doc.slice(from, to)`: the cut content and its (openStart, openEnd).
@@ -160,7 +160,7 @@ fn container_head(doc: &Doc, i: usize) -> Option<usize> {
 /// Serialize `content`; `open` = a selection slice's (openStart, openEnd),
 /// written as the `data-pm-slice` header after `serializeForClipboard`
 /// peels single-child wrappers into its context.
-fn render(mut content: Vec<Value>, open: Option<(usize, usize)>, app: &Appearance) -> String {
+fn render(mut content: Vec<Value>, open: Option<(usize, usize)>, threads: &[Thread], app: &Appearance) -> String {
     let (mut open_start, mut open_end) = open.unwrap_or((0, 0));
     let mut context: Vec<Value> = Vec::new();
     while open_start > 1 && open_end > 1 && content.len() == 1 && content[0]["content"].as_array().map_or(0, Vec::len) == 1 {
@@ -173,10 +173,10 @@ fn render(mut content: Vec<Value>, open: Option<(usize, usize)>, app: &Appearanc
     }
     let mut out: Vec<Html> = Vec::new();
     if content.first().is_some_and(|k| matches!(k["type"].as_str(), Some("text" | "image" | "footnote"))) {
-        serialize_inline(&content, &mut out);
+        serialize_inline(&content, threads, &mut out);
     } else {
         for n in &content {
-            serialize_node(n, &mut out);
+            serialize_node(n, threads, &mut out);
         }
     }
     for h in &mut out {
@@ -438,7 +438,7 @@ fn block_el(n: &Value) -> Option<El> {
     })
 }
 
-fn mark_el(m: &Value) -> Option<El> {
+fn mark_el(m: &Value, threads: &[Thread]) -> Option<El> {
     let ty = m["type"].as_str()?;
     Some(match ty {
         "font_size" => {
@@ -480,7 +480,16 @@ fn mark_el(m: &Value) -> Option<El> {
             e
         }
         "font_family" => El::new("span").attr("data-font-family", s(m, "name").unwrap_or("")),
-        "comment_range" => El::new("span").attr("class", "pmd-comment-range").attr("data-comment-id", s(m, "threadId").unwrap_or("")),
+        "comment_range" => {
+            // The thread rides along as JSON (`comment-clipboard.ts`'s
+            // `data-pmd-thread`), so a paste elsewhere keeps the comment.
+            let id = s(m, "threadId").unwrap_or("");
+            let mut e = El::new("span").attr("class", "pmd-comment-range").attr("data-comment-id", id);
+            if let Some(t) = threads.iter().find(|t| t.id == id) {
+                e = e.attr("data-pmd-thread", serde_json::to_string(t).unwrap_or_default());
+            }
+            e
+        }
         _ => return None,
     })
 }
@@ -536,7 +545,7 @@ fn sorted_marks(n: &Value) -> Vec<&Value> {
 
 /// `DOMSerializer.serializeFragment`: marks shared with the previous inline
 /// node stay open (outermost first), the rest close and reopen.
-fn serialize_inline(kids: &[Value], out: &mut Vec<Html>) {
+fn serialize_inline(kids: &[Value], threads: &[Thread], out: &mut Vec<Html>) {
     // The open mark stack: (mark JSON, element being filled).
     let mut stack: Vec<(Value, El)> = Vec::new();
     fn close_to(stack: &mut Vec<(Value, El)>, keep: usize, out: &mut Vec<Html>) {
@@ -556,7 +565,7 @@ fn serialize_inline(kids: &[Value], out: &mut Vec<Html>) {
         }
         close_to(&mut stack, keep, out);
         for m in &marks[keep..] {
-            if let Some(el) = mark_el(m) {
+            if let Some(el) = mark_el(m, threads) {
                 stack.push(((*m).clone(), el));
             }
         }
@@ -569,15 +578,15 @@ fn serialize_inline(kids: &[Value], out: &mut Vec<Html>) {
     close_to(&mut stack, 0, out);
 }
 
-fn serialize_node(n: &Value, out: &mut Vec<Html>) {
+fn serialize_node(n: &Value, threads: &[Thread], out: &mut Vec<Html>) {
     let Some(mut el) = block_el(n) else { return };
     let kids: Vec<Value> = n["content"].as_array().cloned().unwrap_or_default();
     let inline = kids.first().is_some_and(|k| matches!(k["type"].as_str(), Some("text" | "image" | "footnote")));
     if inline {
-        serialize_inline(&kids, &mut el.kids);
+        serialize_inline(&kids, threads, &mut el.kids);
     } else {
         for k in &kids {
-            serialize_node(k, &mut el.kids);
+            serialize_node(k, threads, &mut el.kids);
         }
     }
     if el.tag == "table" {
@@ -737,7 +746,7 @@ mod tests {
                 run(" this", Marks { evidence: Some(Evidence::Underline), ..Default::default() }),
             ],
         );
-        let h = clipboard_html(&[tag, cite, body], &Appearance::default());
+        let h = clipboard_html(&[tag, cite, body], &[], &Appearance::default());
         assert!(h.starts_with("<div class=\"pmd-card\" style=\"contain-intrinsic-height: auto"), "{h}");
         assert!(!h.contains("data-pm-slice"), "{h}");
         assert!(h.contains("<h4 class=\"pmd-tag\""), "{h}");
@@ -795,12 +804,49 @@ mod tests {
             ps.into_iter().map(|p| (p.kind, p.runs.into_iter().map(|r| (r.text, r.marks)).collect(), p.num_role)).collect()
         };
         let all = (Pos::new(0, 0), Pos::new(4, 5));
-        let back = crate::html_paste::convert(&clipboard_html(&doc.slice(all.0, all.1), &Appearance::default()));
+        let back = crate::html_paste::convert(&clipboard_html(&doc.slice(all.0, all.1), &[], &Appearance::default()));
         assert_eq!(strip(back), strip(doc.slice(all.0, all.1)));
         let (a, b) = (Pos::new(2, 2), Pos::new(3, 9));
         let back = crate::html_paste::convert(&selection_html(&doc, a, b, &Appearance::default()));
         assert_eq!(strip(back), strip(doc.slice(a, b)));
         let back = crate::html_paste::convert(&selection_html(&doc, Pos::new(3, 2), Pos::new(3, 12), &Appearance::default()));
         assert_eq!(strip(back), strip(doc.slice(Pos::new(3, 2), Pos::new(3, 12))));
+    }
+
+    /// A comment's thread rides along and is adopted on paste: new to the
+    /// target it keeps its id; already there it is duplicated fresh.
+    #[test]
+    fn comments_travel_with_a_copy() {
+        use crate::model::{Comment, Thread};
+        let thread = Thread {
+            id: "7".into(),
+            comments: vec![
+                serde_json::from_value::<Comment>(serde_json::json!({ "id": "7", "author": "A", "text": "root" })).unwrap(),
+                serde_json::from_value::<Comment>(serde_json::json!({ "id": "8", "author": "B", "text": "reply", "parentId": "7" })).unwrap(),
+            ],
+        };
+        let mut doc = Doc::new(vec![Para::new(Kind::Normal, vec![run("plain ", Marks::default()), run("commented", Marks { comments: vec!["7".into()], ..Default::default() })])]);
+        doc.threads.push(thread.clone());
+        let h = selection_html(&doc, Pos::new(0, 0), Pos::new(0, 15), &Appearance::default());
+        assert!(h.contains("data-pmd-thread="), "{h}");
+        let (mut paras, threads) = crate::html_paste::convert_with_threads(&h);
+        assert_eq!(threads, vec![thread.clone()]);
+        // Into another document: same id.
+        let mut other = Doc::new(vec![Para::text_para(Kind::Normal, "x")]);
+        let mut p2 = paras.clone();
+        other.adopt_pasted_threads(&mut p2, &threads);
+        assert_eq!(other.threads, vec![thread.clone()]);
+        assert!(p2[0].runs.iter().any(|r| r.marks.comments == vec!["7".to_string()]));
+        // Back into the same document: a duplicate under fresh ids.
+        doc.adopt_pasted_threads(&mut paras, &threads);
+        assert_eq!(doc.threads.len(), 2);
+        let dup = &doc.threads[1];
+        assert_ne!(dup.id, "7");
+        assert_eq!(dup.comments[1].parent_id.as_deref(), Some(dup.id.as_str()));
+        assert!(paras[0].runs.iter().any(|r| r.marks.comments == vec![dup.id.clone()]));
+        // An anchor with no thread anywhere is dropped.
+        let mut lone = vec![Para::new(Kind::Normal, vec![run("x", Marks { comments: vec!["99".into()], ..Default::default() })])];
+        Doc::new(vec![Para::text_para(Kind::Normal, "")]).adopt_pasted_threads(&mut lone, &[]);
+        assert!(lone[0].runs[0].marks.comments.is_empty());
     }
 }

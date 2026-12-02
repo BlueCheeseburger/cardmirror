@@ -1219,7 +1219,26 @@ parity. `rust/README.md` lists what works and what doesn't.
   Ctrl+clicks in three cards, F10 on all of them, and a Ctrl+click
   dropping one. Not verified: a Ctrl+drag in the GUI.
 
-**Verified:** 134 core tests and 53 app tests (also the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Comments travel with a copy** (`comment-clipboard.ts`): the
+  clipboard HTML puts each comment span's thread on it as JSON
+  (`data-pmd-thread`, the desktop's attribute and field names), and the
+  in-app clipboard carries the threads too. On paste, `convert_with_threads`
+  reads them back and `Doc::adopt_pasted_threads` follows `transformPasted`:
+  a thread new to the document joins under its own id; one already there is
+  duplicated with every comment id re-minted (parent links re-pointed) and
+  the pasted anchors renamed; an anchor whose thread is neither carried nor
+  present is dropped (before, a paste from the desktop dropped all comment
+  anchors). Checked: a core test for the round trip, a paste into another
+  document, a duplicate into the same one and an orphan anchor; the Rust
+  comment JSON uses the desktop's field names. Not verified: an actual
+  paste between the two apps with a comment (the HTML path was checked
+  byte for byte before threads were added; the thread attribute's key order
+  differs from the desktop's `JSON.stringify`, which its parser ignores).
+  Not ported: the desktop's tombstone (a comment cut and pasted back into
+  the same document comes back as a duplicate there too, since the cut
+  removes the thread here as the desktop's GC does).
+
+**Verified:** 135 core tests and 53 app tests (also comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

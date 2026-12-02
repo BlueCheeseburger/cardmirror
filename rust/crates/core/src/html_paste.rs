@@ -574,6 +574,29 @@ pub fn convert_generic(html: &str) -> Vec<Para> {
 /// styles are ignored, as the schema ignores them. Comment anchors are
 /// dropped: their threads live in the source document.
 pub fn convert_cardmirror(html: &str) -> Vec<Para> {
+    convert_with_threads(html).0
+}
+
+thread_local! {
+    /// Threads lifted off comment spans during one conversion.
+    static PASTED_THREADS: std::cell::RefCell<Vec<Thread>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Clipboard HTML to paragraphs plus the comment threads that came with
+/// it (`data-pmd-thread`, `comment-clipboard.ts`). A comment anchor keeps
+/// its mark only when its thread came along; the caller adopts the threads
+/// into the document (`Doc::adopt_pasted_threads`).
+pub fn convert_with_threads(html: &str) -> (Vec<Para>, Vec<Thread>) {
+    if detect(html) != Dialect::CardMirror {
+        return (convert(html), Vec::new());
+    }
+    PASTED_THREADS.with(|t| t.borrow_mut().clear());
+    let paras = convert_cardmirror_inner(html);
+    let threads = PASTED_THREADS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    (paras, threads)
+}
+
+fn convert_cardmirror_inner(html: &str) -> Vec<Para> {
     let doc = Html::parse_document(html);
     let body_sel = scraper::Selector::parse("body").unwrap();
     let root = doc.select(&body_sel).next().unwrap_or_else(|| doc.root_element());
@@ -819,6 +842,19 @@ fn cm_inline_el(c: ElementRef, marks: &[serde_json::Value], out: &mut Vec<serde_
                 mark = Some(json!({ "type": "font_color", "attrs": { "color": col } }));
             } else if let Some(f) = v.attr("data-font-family") {
                 mark = Some(json!({ "type": "font_family", "attrs": { "name": f } }));
+            } else if has_class(&c, "pmd-comment-range") {
+                let thread = v.attr("data-pmd-thread").and_then(|j| serde_json::from_str::<Thread>(j).ok());
+                if let (Some(t), Some(id)) = (thread, v.attr("data-comment-id")) {
+                    if t.id == id {
+                        PASTED_THREADS.with(|p| {
+                            let mut p = p.borrow_mut();
+                            if !p.iter().any(|x| x.id == t.id) {
+                                p.push(t);
+                            }
+                        });
+                        mark = Some(json!({ "type": "comment_range", "attrs": { "threadId": id } }));
+                    }
+                }
             }
         }
         _ => {}

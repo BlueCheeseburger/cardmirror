@@ -91,6 +91,9 @@ pub struct RichClipboard {
     /// The clipboard HTML of a text selection (open at both ends, so a
     /// paste merges in). None = whole paragraphs, built when published.
     pub html: Option<String>,
+    /// The comment threads the copied text is anchored to, so they come
+    /// along into another document.
+    pub threads: Vec<cardmirror_core::Thread>,
 }
 
 /// A shadow selection (`similar-selection-plugin.ts`): ranges the format
@@ -1024,14 +1027,21 @@ impl Editor {
         let paras: Vec<Para> = m.iter().flat_map(|&(a, b)| self.doc.slice(a, b)).collect();
         let text = m.iter().map(|&(a, b)| self.doc.text_in(a, b)).collect::<Vec<_>>().join("\n");
         let html = cardmirror_core::clipboard_html::ranges_html(&self.doc, m, &crate::clip::appearance(display));
-        RichClipboard { text, paras, html: Some(html) }
+        RichClipboard { threads: self.threads_for(&paras), text, paras, html: Some(html) }
+    }
+
+    /// The threads `paras` carry comment anchors for.
+    pub fn threads_for(&self, paras: &[Para]) -> Vec<cardmirror_core::Thread> {
+        let ids: Vec<&String> = paras.iter().flat_map(|p| p.runs.iter()).flat_map(|r| r.marks.comments.iter()).collect();
+        self.doc.threads.iter().filter(|t| ids.contains(&&t.id)).cloned().collect()
     }
 
     pub fn copy(&self) -> Option<RichClipboard> {
         if self.sel.is_empty() {
             return None;
         }
-        Some(RichClipboard { text: self.selected_text(), paras: self.doc.slice(self.sel.from(), self.sel.to()), html: None })
+        let paras = self.doc.slice(self.sel.from(), self.sel.to());
+        Some(RichClipboard { text: self.selected_text(), threads: self.threads_for(&paras), paras, html: None })
     }
 
     pub fn cut(&mut self) -> Option<RichClipboard> {
@@ -1056,7 +1066,9 @@ impl Editor {
             Some(r) => {
                 self.checkpoint(EditKind::Other);
                 let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
-                let end = self.doc.insert_slice(at, &r.paras);
+                let mut paras = r.paras.clone();
+                self.doc.adopt_pasted_threads(&mut paras, &r.threads);
+                let end = self.doc.insert_slice(at, &paras);
                 self.sel = Selection::caret(end);
                 self.moved();
             }
@@ -1064,8 +1076,8 @@ impl Editor {
                 // From another app: its HTML, if it offers some (Word, web
                 // pages), keeps formatting and debate structure.
                 let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty());
-                match html.map(|h| cardmirror_core::html_paste::convert(&h)).filter(|p| !p.is_empty()) {
-                    Some(paras) => self.paste_paras(&paras),
+                match html.map(|h| cardmirror_core::html_paste::convert_with_threads(&h)).filter(|(p, _)| !p.is_empty()) {
+                    Some((paras, threads)) => self.paste_paras_with(paras, &threads),
                     None => self.paste_plain(text),
                 }
             }
@@ -1135,6 +1147,19 @@ impl Editor {
     }
 
     /// Paste converted paragraphs (smart paste from Word or the web).
+    /// Paste converted paragraphs with the comment threads they carry.
+    pub fn paste_paras_with(&mut self, mut paras: Vec<Para>, threads: &[cardmirror_core::Thread]) {
+        if self.locked() || paras.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        self.doc.adopt_pasted_threads(&mut paras, threads);
+        let end = self.doc.insert_slice(at, &paras);
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
     pub fn paste_paras(&mut self, paras: &[Para]) {
         if self.locked() || paras.is_empty() {
             return;
@@ -1310,7 +1335,7 @@ impl Editor {
         let (a, b) = self.cursor_structure()?;
         let paras: Vec<Para> = self.doc.paras[a..b].to_vec();
         let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-        Some(RichClipboard { text, paras, html: None })
+        Some(RichClipboard { threads: self.threads_for(&paras), text, paras, html: None })
     }
 
     /// Delete Current Heading: the whole card or section, no shell left.
@@ -1484,13 +1509,13 @@ impl Editor {
         }
         let text = paras.iter().map(|p| if p.kind == Kind::Raw { p.raw_label.clone() } else { p.text() }).collect::<Vec<_>>().join("\n");
         let what = if q.whole { "with this cite" } else { "whose cite contains the selection" };
-        Ok((RichClipboard { text, paras, html: None }, format!("Copied {n} card{} {what}.", if n == 1 { "" } else { "s" })))
+        Ok((RichClipboard { threads: self.threads_for(&paras), text, paras, html: None }, format!("Copied {n} card{} {what}.", if n == 1 { "" } else { "s" })))
     }
 
     /// Create Reference: the excerpt for the clipboard.
     pub fn create_reference(&self, o: &cardmirror_core::cites::RefOptions, normal_pt: f32) -> Option<RichClipboard> {
         let paras = cardmirror_core::cites::reference_paras(&self.doc, self.sel.from(), self.sel.to(), normal_pt, o)?;
-        Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras, html: None })
+        Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras, html: None, threads: Vec::new() })
     }
 
     /// Run a document edit as one undo step if it changed anything.

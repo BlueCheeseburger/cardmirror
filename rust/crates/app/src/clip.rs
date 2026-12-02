@@ -35,7 +35,7 @@ pub fn appearance(d: &Display) -> Appearance {
 /// with the text as the plain-text fallback. Falls back to text alone
 /// through egui when the system clipboard can't be opened.
 pub fn publish(ctx: &eframe::egui::Context, c: &RichClipboard, d: &Display) {
-    let html = c.html.clone().or_else(|| (!c.paras.is_empty()).then(|| clipboard_html(&c.paras, &appearance(d)))).filter(|h| !h.is_empty());
+    let html = c.html.clone().or_else(|| (!c.paras.is_empty()).then(|| clipboard_html(&c.paras, &c.threads, &appearance(d)))).filter(|h| !h.is_empty());
     if let Some(html) = html {
         let mut board = BOARD.lock().unwrap_or_else(|e| e.into_inner());
         if board.is_none() {
