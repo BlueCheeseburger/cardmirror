@@ -553,13 +553,28 @@ To build locally: `cargo install cargo-packager --locked`, then
   cards; **Regenerate** cuts off old shares), your display name, and your
   **Recipients** (name + their code; ☆ marks the one **Send to Starred**
   uses; hidden ones stay out of the Send pill), plus recent senders to add.
+  **Groups** are named sets of recipients (tick the members): the Send pill
+  lists them under **Groups**, a send reaches every member, the group's name
+  rides on the card (the receiver sees "Ann · Team"), ✏ sends with a subject,
+  **Invite** / **Spectate** invite every member, and ★ can star a group
+  instead of one recipient (one star in all). **Blocked senders** drops a
+  code's cards and invitations from your inbox without deleting them
+  (unblock and they are back; paste a code, or block anyone from **Recent
+  senders**, a ledger of the last ten who sent you a card or invitation,
+  kept after the message is gone). **When a card arrives, the Receive pill**
+  flashes once (the default), not at all, or keeps flashing every ten
+  seconds until you open it. **Drag a heading out of the outline** and the
+  Send list opens: drop it on a recipient or group to send that section.
   The bottom bar gets **Send** (the card at the cursor to a recipient, with
   ✏ for a subject, **Send custom…** for several recipients or a pasted
   code, **Invite** into the document's session) and **Receive · N · M new**
   (click a card to insert it near the cursor, Alt+click at the end; Preview,
   Archive, Delete, Clear; a session invite has **Join**). **Inbox** shows
-  everything received, with an Archive tab, search, an editable subject, a
-  note, Make quick card and Copy. **Ctrl+P** inserts the newest received
+  everything received, with an Archive tab, search (it looks in your tags and
+  note too), an editable subject, a note, **Tags** (a pop-up to find or
+  create a tag and tick the ones that apply, Enter takes the first row;
+  the **Tags** menu in the header keeps messages with any ticked tag), Make
+  quick card (tags come along) and Copy. **Ctrl+P** inserts the newest received
   card (Ctrl+Alt+Shift+P at the end). Cards are end-to-end encrypted to the
   recipient's code and travel through the relay set under Collaboration;
   the format is the desktop app's, so the two can send to each other.
@@ -729,9 +744,11 @@ library-root source paths; Custom Save's private notes and AI comments
 boxes.
 
 **Sharing and sessions:** opening a session's saved file
-asking to rejoin, card-sharing groups, drag-and-drop sending, the arrival
-flash, blocking senders, tags on inbox items, the "AI is editing here"
-notices, collaborative undo, snapshot compaction, signed-in relay accounts.
+asking to rejoin, the "AI is editing here" notices, collaborative undo
+(a partner's edit still clears your undo history; the desktop's is the Loro
+undo manager plus a guard against undoing into a partner's text, which needs
+multi-peer testing to port safely), snapshot compaction, signed-in relay
+accounts.
 
 **Workspace:** the wide-scroll layout, dragging selected text between panes.
 

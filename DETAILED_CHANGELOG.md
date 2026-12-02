@@ -1700,7 +1700,50 @@ parity. `rust/README.md` lists what works and what doesn't.
   Home screen's record with two views of one file (the second is a second
   entry for the same path, which de-duplicates on its fold).
 
-**Verified:** 181 core tests and 102 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+- **Card sharing: groups, blocked senders, inbox tags, the arrival flash and
+  drag-to-send.** Ports `PairingGroup` / `sanitizePairingGroups`,
+  `resolveStarredTarget`, `filterBlockedItems`, the recent-senders ledger,
+  `cleanInboxTag(s)` / `allTags` and the tag filter (rules in
+  `core/src/sharing.rs`, 7 tests), and the screens in `app/src/app/sharing.rs`.
+  All of it is client-side over the existing mailbox, so nothing changes on
+  the relay or the wire except that a group send puts the group's name in the
+  sealed payload as `via` (the field the receiver already read). **Groups:** a
+  group needs a label (80 characters), a unique id and members that are known
+  recipients, once each; a send reaches its reachable members in the group's
+  order; one star across recipients and groups (`pairingStarred`), cleared
+  when its target goes; removing a recipient takes it out of every group. A
+  group is not sanitized while you type in its name (an empty label would make
+  it vanish mid-edit); that happens at startup. **Blocking:** codes compared
+  after trimming and removing spaces; an unsigned message is never matched by a
+  blank entry; blocked messages stay in the saved inbox (so unblocking brings
+  them back) and are left out of the pill's count, the unread number, the
+  popup, the Inbox, Ctrl+P and the flash. The recent-senders ledger (ten,
+  newest first, newest name wins) is filled as items arrive and from the inbox
+  at start, so someone whose invitation was consumed can still be blocked. The
+  desktop keeps it in localStorage; it is in the settings file here. **Tags:**
+  40 characters, 30 per message, one of each ignoring case; an inbox-wide tag
+  list; the filter needs at least one ticked tag; search looks in tags.
+  **Flash:** once is a 0.7 s green fill, repeat re-pulses every 10 s while
+  something is unread and the pill is closed. **Drag-to-send:** the outline
+  already carries a (tab, heading) payload for moving sections; while one is
+  in flight the Send list opens and its rows take the drop (a section is the
+  heading's whole section, labelled like a dropzone item). **Differs:** the
+  desktop's drop targets are on the expanding pill itself and also take cards
+  dragged from the editor body; here only outline headings can be dragged,
+  and the unread count comes from the existing read flag (the desktop marks
+  everything read when the pill opens). **Verified:** the core tests, and in
+  the GUI with a seeded inbox: groups and recipients added from the Settings
+  editors and kept across a restart; the Send list's Groups section with the
+  starred group; "Bo · Team" and tags in the Receive popup and Inbox; blocking
+  Bo from Recent senders dropped the pill to "Receive · 1" and moved him to
+  Blocked senders; the tag pop-up created tags by click and by Enter (saved to
+  the inbox file); dragging a heading opened the Send list and the drop sent
+  to Ann (the sandbox has no relay, so it reported "Couldn't reach Ann").
+  **Not verified:** a send reaching a group's members through a real relay,
+  the arrival flash (it needs a card to arrive), the Tags filter menu in the
+  GUI, unblocking, and starring a group then using Send to Starred.
+
+**Verified:** 188 core tests and 102 app tests (also voice control against the desktop vocabulary and dictation text and with the real recognizer, plugins against the desktop extract / jump, Verbatim Flow cells, the unread-after-marker red, timer beeps, comments travelling with a copy, the Ctrl/Cmd multi-piece selection, Shrink to Size, Shrink All and the condense heading modes against the desktop, flashcards against the desktop store, scheduler and anchors, Select Similar against the desktop matcher, rich copy against the desktop serializer, custom styles, saved sessions resuming with offline edits, the key table and formatted macros, comment-thread sync through a local relay and against the TS layout, spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

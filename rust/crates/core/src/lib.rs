@@ -29,6 +29,7 @@ pub mod readtime;
 pub mod search;
 pub mod shrink;
 pub mod similar;
+pub mod sharing;
 pub mod spell;
 pub mod style_clean;
 pub mod plugin_install;

@@ -172,6 +172,10 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
 
 /// (setting, its Settings section). Picking one opens Settings at the section.
 pub const SETTINGS: &[(&str, &str)] = &[
+    ("Groups of recipients", "Collaboration"),
+    ("Blocked senders", "Collaboration"),
+    ("Recent senders", "Collaboration"),
+    ("Receive pill flash", "Collaboration"),
     ("Plugins", "Plugins"),
     ("Install a plugin from GitHub", "Plugins"),
     ("Browse plugins", "Plugins"),

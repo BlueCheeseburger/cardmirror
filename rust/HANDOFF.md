@@ -55,7 +55,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 145 core-lib + 102 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 152 core-lib + 102 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -358,6 +358,12 @@ next launch folds it (`load_home`). Home is per-window state (`Win.home_open`),
 and `frame_inner` swaps the editor for it with `home`. To test: a launcher
 with `CARDMIRROR_HOME_STORE=<tmp>` and `WM_DELETE_WINDOW` closes (python-xlib)
 so `on_exit` runs; a kill leaves the live record for the next rollover.
+
+Sharing cluster done (groups, blocking + ledger, inbox tags, flash, drag-to-send;
+`core/src/sharing.rs`, `app/src/app/sharing.rs`). A caution for GUI tests: hand
+patching `~/.local/share/cardmirror/app.ron` (an RON string inside RON) did not
+load, so seed contacts and groups through the Settings editors; the inbox is a
+separate JSON (`pairing-inbox.json`) and can be seeded directly.
 
 Biggest left, in my order: collaborative undo, card-sharing groups / blocking
 senders / tags on inbox items / drag-and-drop sending, Search Everything's

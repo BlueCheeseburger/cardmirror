@@ -190,6 +190,19 @@ pub struct Settings {
     pub pairing_enabled: bool,
     pub pairing_name: String,
     pub contacts: Vec<crate::pairing::Contact>,
+    /// Named sets of recipients (`pairingGroups`): sending to one fans the card
+    /// out to every member. The starred group (`pairingStarred`, one of a
+    /// recipient or a group) is by id; a starred recipient is `Contact.starred`.
+    pub groups: Vec<cardmirror_core::sharing::Group>,
+    pub starred_group: Option<String>,
+    /// Senders whose cards and invites are hidden (`pairingBlockedCodes`), and
+    /// the ledger of recent senders that can still be blocked once their
+    /// message is gone.
+    pub blocked_codes: Vec<String>,
+    pub recent_senders: Vec<cardmirror_core::sharing::RecentSender>,
+    /// How the Receive pill flashes when a card arrives (`pairingReceiveFlash`):
+    /// "" or "once" (the default), "off", or "repeat" (every 10 s until opened).
+    pub receive_flash: String,
     /// Settings → Collaboration: don't show partners' cursors in sessions
     /// (nor broadcast yours). The desktop app's `collabShowCursors`, inverted
     /// so it defaults on.
@@ -666,6 +679,22 @@ impl App {
             last_recovery_tick: 0.0,
             recovery_due: false,
         };
+        // Groups keep a label, a unique id and only recipients that still exist.
+        {
+            let known: Vec<String> = app.settings.contacts.iter().map(|c| c.code.clone()).collect();
+            let mut n = 0u32;
+            let stamp = crate::reading::now_ms();
+            let groups = std::mem::take(&mut app.settings.groups);
+            app.settings.groups = cardmirror_core::sharing::sanitize_groups(groups, &known, &mut || {
+                n += 1;
+                format!("grp-{stamp:x}-{n}")
+            });
+            if let Some(id) = &app.settings.starred_group {
+                if !app.settings.groups.iter().any(|g| &g.id == id) {
+                    app.settings.starred_group = None;
+                }
+            }
+        }
         // The previous session's record becomes the last workspace.
         app.load_home();
         for f in files {
