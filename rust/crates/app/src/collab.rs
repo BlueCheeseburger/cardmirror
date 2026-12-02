@@ -12,8 +12,14 @@
 //!
 //! A worker thread owns the Loro document. The UI sends it the editor's
 //! document whenever it changes; the worker reconciles that into Loro,
-//! sends the new ops, polls for remote ones, and sends back the merged
-//! document, tagged with the local change it already includes.
+//! sends the new ops, takes remote ones from the room stream (with a
+//! catch-up fetch on every connect, and polling while the stream is down),
+//! and sends back the merged document, tagged with the local change it
+//! already includes.
+//!
+//! Presence (`collab-cursors.ts`): each caret is a loro `EphemeralStore`
+//! entry `{anchor, focus, user}` sent as encrypted `0x01` frames through
+//! `POST /rooms/{id}/presence` and delivered over the stream.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -22,6 +28,7 @@ use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Key, Nonce};
 use base64::Engine;
 use cardmirror_core::collab::{config_text_style, read_doc, update_doc};
+use cardmirror_core::Pos;
 use loro::{ExportMode, LoroDoc, VersionVector};
 use serde_json::Value;
 
@@ -243,6 +250,34 @@ impl Relay {
         Ok((snap, ups, v["more"].as_bool().unwrap_or(false), v["lastSeq"].as_u64().unwrap_or(after)))
     }
 
+    /// The room's push stream (`GET /rooms/{id}/stream?sid=`): server-sent
+    /// `hello`, then update / presence / end frames, a heartbeat every 25 s.
+    pub fn open_room_stream(&self, room: &str, sid: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
+        let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
+        match agent
+            .get(&format!("{}/rooms/{room}/stream?sid={}", self.base, url_encode(sid)))
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .set("X-CardMirror-Version", PROTOCOL_VERSION)
+            .set("Accept", "text/event-stream")
+            .call()
+        {
+            Ok(r) => Ok(Box::new(r.into_reader())),
+            Err(ureq::Error::Status(410, _)) => Err("ended".into()),
+            Err(ureq::Error::Status(c @ (404 | 405 | 501), _)) => Err(format!("no stream ({c})")),
+            Err(e) => Err(Self::err(e)),
+        }
+    }
+
+    /// Presence fan-out (`POST /rooms/{id}/presence?from=<sid>`): never
+    /// stored, not echoed to our own stream.
+    pub fn post_presence(&self, room: &str, sid: &str, sealed: &[u8]) -> Result<(), String> {
+        self.req("POST", &format!("/rooms/{room}/presence?from={}", url_encode(sid)))
+            .set("Content-Type", "application/octet-stream")
+            .send_bytes(sealed)
+            .map_err(Self::err)?;
+        Ok(())
+    }
+
     pub fn delete_room(&self, room: &str) -> Result<(), String> {
         self.req("DELETE", &format!("/rooms/{room}")).call().map_err(Self::err)?;
         Ok(())
@@ -253,13 +288,43 @@ impl Relay {
 pub enum ToWorker {
     /// The editor's document (full-attribute PM JSON) at change counter `n`.
     Local(u64, Value),
+    /// The local selection (anchor, head), for partners' cursor overlay.
+    Cursor(Pos, Pos),
+    /// Show / broadcast cursors, and the name partners see.
+    Presence { show: bool, name: String },
     Leave { end_room: bool },
+    /// From the stream thread.
+    Stream(StreamEvent),
+}
+
+/// What the room stream delivers.
+pub enum StreamEvent {
+    Hello,
+    Update(Vec<u8>),
+    Presence(Vec<u8>),
+    Down(String),
+    /// The relay has no stream: stay on polling.
+    Unsupported,
+    Ended(String),
+}
+
+/// A partner in the room (`presence()` in collab-cursors.ts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub peer: String,
+    pub name: String,
+    /// `peerColor`'s hue (`hsl(hue, 70%, 45%)`).
+    pub hue: u32,
+    pub anchor: Option<Pos>,
+    pub head: Option<Pos>,
 }
 
 /// Worker → UI.
 pub enum FromWorker {
     /// The merged document, which includes local change `n`.
     Remote(u64, Value),
+    /// Everyone else in the room, with their cursors where known.
+    Peers(Vec<Peer>),
     Status(String),
     Error(String),
     Ended(String),
@@ -274,6 +339,14 @@ pub struct Handle {
     /// Last local change counter sent to the worker.
     pub sent: u64,
     pub status: String,
+    /// Partners (self excluded), refreshed by the worker.
+    pub peers: Vec<Peer>,
+    /// Our own peer id and hue, for the "who's here" dots.
+    pub me: (String, u32),
+    /// Last selection sent, so an unchanged caret isn't re-sent.
+    pub sent_sel: Option<(Pos, Pos)>,
+    /// What the worker was last told about presence.
+    pub presence_cfg: Option<(bool, String)>,
 }
 
 fn new_doc() -> LoroDoc {
@@ -326,23 +399,290 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
 fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u64, share: String, link: String, host: bool, ctx: eframe::egui::Context) -> Handle {
     let (tx, wrx) = channel::<ToWorker>();
     let (wtx, rx) = channel::<FromWorker>();
-    std::thread::spawn(move || worker(relay, room, key, doc, seq, n, wrx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into() }
+    let me = doc.peer_id().to_string();
+    let hue = cardmirror_core::collab::peer_hue(&me);
+    let stream_tx = tx.clone();
+    std::thread::spawn(move || worker(relay, room, key, doc, seq, n, wrx, stream_tx, wtx, ctx));
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None }
+}
+
+// collab-cursors.ts timings.
+const FRAME_CURSOR: u8 = 0x01;
+const CURSOR_THROTTLE: Duration = Duration::from_millis(250);
+const KEEPALIVE: Duration = Duration::from_secs(15);
+const STORE_TIMEOUT_MS: i64 = 45_000;
+/// Catch-up poll while the stream is live (it delivers updates itself),
+/// and while it's down (the desktop app's fallback cadence).
+const POLL_LIVE: Duration = Duration::from_secs(15);
+const POLL_DOWN: Duration = Duration::from_millis(900);
+
+/// Read the room stream, reconnecting with backoff, until `stop`.
+///
+/// `gate` is held from connecting until `hello`, and the worker holds it
+/// for each catch-up fetch, so this client never opens its stream while
+/// its own fetch is in flight: the relay's stream handler updates the room
+/// row on its event loop, and a fetch holding that row's share lock until
+/// its response is written would freeze the relay.
+fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, gate: std::sync::Arc<std::sync::Mutex<()>>) {
+    use std::io::BufRead;
+    use std::sync::atomic::Ordering;
+    let mut backoff = 1u64;
+    let ev = |e: StreamEvent| tx.send(ToWorker::Stream(e)).is_ok();
+    while !stop.load(Ordering::SeqCst) {
+        let mut held = Some(gate.lock().unwrap_or_else(|e| e.into_inner()));
+        match relay.open_room_stream(&room, &sid) {
+            Ok(r) => {
+                let mut event = String::new();
+                let mut helloed = false;
+                for line in std::io::BufReader::new(r).lines() {
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(line) = line else { break };
+                    if let Some(e) = line.strip_prefix("event:") {
+                        event = e.trim().to_string();
+                    } else if let Some(d) = line.strip_prefix("data:") {
+                        let d = d.trim();
+                        if event == "hello" {
+                            helloed = true;
+                            held = None;
+                            backoff = 1;
+                            if !ev(StreamEvent::Hello) {
+                                return;
+                            }
+                        } else if let Ok(f) = serde_json::from_str::<Value>(d) {
+                            let blob = || f["blob"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+                            let ok = match f["t"].as_str() {
+                                Some("u") => blob().is_none_or(|b| ev(StreamEvent::Update(b))),
+                                Some("p") => blob().is_none_or(|b| ev(StreamEvent::Presence(b))),
+                                Some("end") => {
+                                    ev(StreamEvent::Ended("the host ended the session".into()));
+                                    return;
+                                }
+                                _ => true,
+                            };
+                            if !ok {
+                                return;
+                            }
+                        }
+                    } else if line.is_empty() {
+                        event.clear();
+                    }
+                }
+                drop(held.take());
+                if !ev(StreamEvent::Down(if helloed { "stream closed".into() } else { "stream refused".into() })) {
+                    return;
+                }
+            }
+            Err(e) if e == "ended" => {
+                ev(StreamEvent::Ended("that session has ended".into()));
+                return;
+            }
+            Err(e) if e.starts_with("no stream") => {
+                ev(StreamEvent::Unsupported);
+                return;
+            }
+            Err(e) => {
+                if !ev(StreamEvent::Down(e)) {
+                    return;
+                }
+            }
+        }
+        drop(held);
+        for _ in 0..backoff * 4 {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        backoff = (backoff * 2).min(60);
+    }
+}
+
+/// The cursor overlay's state inside the worker (`installCursorPresence`).
+struct Presence {
+    store: loro::awareness::EphemeralStore,
+    me: String,
+    show: bool,
+    name: String,
+    /// Bytes of the store's latest local update (what goes on the wire).
+    outbox: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+    _sub: loro::Subscription,
+    send_at: Option<Instant>,
+    last_sent: Option<Vec<u8>>,
+    last_keepalive: Instant,
+    last_value: Option<loro::LoroValue>,
+    peers_sent: Vec<Peer>,
+    last_expire: Instant,
+}
+
+impl Presence {
+    fn new(me: String) -> Self {
+        let store = loro::awareness::EphemeralStore::new(STORE_TIMEOUT_MS);
+        let outbox = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let o = outbox.clone();
+        let sub = store.subscribe_local_updates(Box::new(move |b: &Vec<u8>| {
+            if let Ok(mut g) = o.lock() {
+                *g = Some(b.clone());
+            }
+            true
+        }));
+        Presence { store, me, show: true, name: "Partner".into(), outbox, _sub: sub, send_at: None, last_sent: None, last_keepalive: Instant::now(), last_value: None, peers_sent: Vec::new(), last_expire: Instant::now() }
+    }
+
+    fn color(&self) -> String {
+        format!("hsl({}, 70%, 45%)", cardmirror_core::collab::peer_hue(&self.me))
+    }
+
+    /// Our caret moved: set the store entry and schedule a (throttled) send.
+    fn set_cursor(&mut self, ix: &cardmirror_core::collab::BlockIndex, anchor: Pos, head: Pos) {
+        if !self.show {
+            return;
+        }
+        let a = ix.cursor_at(anchor.para, anchor.offset);
+        let f = if head == anchor { a.clone() } else { ix.cursor_at(head.para, head.offset) };
+        let v = cardmirror_core::collab::presence_value(a.as_ref(), f.as_ref(), &self.name, &self.color());
+        if self.last_value.as_ref() == Some(&v) {
+            return;
+        }
+        self.store.set(&self.me, v.clone());
+        self.last_value = Some(v);
+        self.send_at.get_or_insert(Instant::now() + CURSOR_THROTTLE);
+    }
+
+    /// Re-announce (keepalive, stream reconnect): clears the dedupe so the
+    /// byte-identical refresh goes out.
+    fn rebroadcast(&mut self) {
+        if !self.show {
+            return;
+        }
+        if let Some(v) = self.last_value.clone() {
+            self.last_sent = None;
+            self.store.set(&self.me, v);
+            self.send_at.get_or_insert(Instant::now() + CURSOR_THROTTLE);
+        }
+        self.last_keepalive = Instant::now();
+    }
+
+    /// The pending frame, if one is due and differs from the last sent.
+    fn due_frame(&mut self) -> Option<Vec<u8>> {
+        if self.last_keepalive.elapsed() >= KEEPALIVE {
+            self.rebroadcast();
+        }
+        let at = self.send_at?;
+        if Instant::now() < at {
+            return None;
+        }
+        self.send_at = None;
+        let bytes = self.outbox.lock().ok()?.take()?;
+        if !self.show || self.last_sent.as_ref() == Some(&bytes) {
+            return None;
+        }
+        self.last_sent = Some(bytes.clone());
+        let mut f = Vec::with_capacity(bytes.len() + 1);
+        f.push(FRAME_CURSOR);
+        f.extend(bytes);
+        Some(f)
+    }
+
+    /// Departure: delete our entry; the delete's bytes, if any.
+    fn farewell(&mut self) -> Option<Vec<u8>> {
+        if !self.show || self.last_value.is_none() {
+            return None;
+        }
+        if let Ok(mut g) = self.outbox.lock() {
+            *g = None;
+        }
+        self.store.delete(&self.me);
+        self.last_value = None;
+        let bytes = self.outbox.lock().ok()?.take()?;
+        let mut f = vec![FRAME_CURSOR];
+        f.extend(bytes);
+        Some(f)
+    }
+
+    fn apply_remote(&mut self, frame: &[u8]) -> bool {
+        if frame.len() < 2 || frame[0] != FRAME_CURSOR {
+            return false; // 0x02 lease ads: not shown in this edition
+        }
+        self.store.apply(&frame[1..]).is_ok()
+    }
+
+    /// Everyone else, with cursors resolved against the current document.
+    fn peers(&mut self, doc: &LoroDoc, ix: &cardmirror_core::collab::BlockIndex) -> Vec<Peer> {
+        if self.last_expire.elapsed() >= Duration::from_secs(3) {
+            self.store.remove_outdated();
+            self.last_expire = Instant::now();
+        }
+        let mut out: Vec<Peer> = self
+            .store
+            .get_all_states()
+            .into_iter()
+            .filter(|(k, _)| *k != self.me)
+            .map(|(k, v)| {
+                let (a, f, name, _color) = cardmirror_core::collab::read_presence(&v);
+                let loc = |c: Option<loro::cursor::Cursor>| c.and_then(|c| ix.locate(doc, &c)).map(|(p, o)| Pos::new(p, o));
+                let anchor = loc(a);
+                let head = loc(f).or(anchor);
+                Peer {
+                    hue: cardmirror_core::collab::peer_hue(&k),
+                    name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Partner".into()),
+                    peer: k,
+                    anchor,
+                    head,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.peer.cmp(&b.peer));
+        out
+    }
+}
+
+fn random_sid() -> String {
+    use aes_gcm::aead::rand_core::RngCore;
+    let mut b = [0u8; 12];
+    OsRng.fill_bytes(&mut b);
+    b64url(&b)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, rx: Receiver<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
+fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
     let mut sent_vv: VersionVector = doc.oplog_vv();
     let mut pending: Vec<Vec<u8>> = Vec::new();
-    let mut last_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_poll = Instant::now() - Duration::from_secs(60);
     let mut failures = 0u32;
     let send = |m: FromWorker| {
         let _ = tx.send(m);
         ctx.request_repaint();
     };
+    let sid = random_sid();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+    {
+        let (r, room, sid, stop, gate) = (Relay::new(&relay.base, &relay.token), room.clone(), sid.clone(), stop.clone(), gate.clone());
+        std::thread::spawn(move || stream_thread(r, room, sid, self_tx, stop, gate));
+    }
+    // The first catch-up waits for the stream's hello (as the desktop
+    // app's does), or a few seconds if it doesn't come.
+    let started = Instant::now();
+    let mut first_hello = false;
+    let _stop_guard = StopOnDrop(stop.clone());
+    let mut live = false;
+    let mut pres = Presence::new(doc.peer_id().to_string());
+    let mut ix = cardmirror_core::collab::BlockIndex::build(&doc);
+    let mut ix_vv = doc.oplog_vv();
+    let mut peers_dirty = false;
+    let mut last_peers = Instant::now();
+    // Imports remote bytes; true when the document changed.
+    let import = |b: &[u8]| -> Result<bool, String> {
+        let p = open(&key, b)?;
+        let before = doc.oplog_vv();
+        doc.import(&p).map_err(|e| e.to_string())?;
+        Ok(doc.oplog_vv() != before)
+    };
     loop {
-        // Local changes: reconcile, queue the new ops.
-        match rx.recv_timeout(Duration::from_millis(150)) {
+        let mut remote_changed = false;
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
                 update_doc(&doc, &pm);
@@ -352,9 +692,39 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                         pending.push(seal(&key, &b));
                     }
                     sent_vv = vv;
+                    peers_dirty = true;
+                }
+            }
+            Ok(ToWorker::Cursor(anchor, head)) => {
+                if ix_vv != doc.oplog_vv() {
+                    ix = cardmirror_core::collab::BlockIndex::build(&doc);
+                    ix_vv = doc.oplog_vv();
+                }
+                pres.set_cursor(&ix, anchor, head);
+            }
+            Ok(ToWorker::Presence { show, name }) => {
+                if !show && pres.show {
+                    if let Some(f) = pres.farewell() {
+                        let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
+                    }
+                }
+                pres.show = show;
+                let name = name.trim();
+                pres.name = if name.is_empty() { "Partner".into() } else { name.to_string() };
+                if !show {
+                    pres.last_value = None;
+                    send(FromWorker::Peers(Vec::new()));
+                    pres.peers_sent.clear();
+                } else {
+                    // A new name goes out with the next caret move.
+                    pres.last_value = None;
+                    peers_dirty = true;
                 }
             }
             Ok(ToWorker::Leave { end_room }) => {
+                if let Some(f) = pres.farewell() {
+                    let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
+                }
                 // Flush what's queued, then go.
                 for b in pending.drain(..) {
                     let _ = relay.post_update(&room, &b);
@@ -364,6 +734,38 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 }
                 return;
             }
+            Ok(ToWorker::Stream(e)) => match e {
+                StreamEvent::Hello => {
+                    live = true;
+                    first_hello = true;
+                    last_poll = Instant::now() - Duration::from_secs(60); // catch up now
+                    pres.rebroadcast();
+                }
+                StreamEvent::Update(b) => match import(&b) {
+                    Ok(c) => remote_changed |= c,
+                    Err(e) => send(FromWorker::Error(e)),
+                },
+                StreamEvent::Presence(b) => {
+                    if let Ok(f) = open(&key, &b) {
+                        if pres.show && pres.apply_remote(&f) {
+                            peers_dirty = true;
+                        }
+                    }
+                }
+                StreamEvent::Down(e) => {
+                    live = false;
+                    first_hello = true;
+                    send(FromWorker::Status(format!("reconnecting: {e}")));
+                }
+                StreamEvent::Unsupported => {
+                    live = false;
+                    first_hello = true;
+                }
+                StreamEvent::Ended(e) => {
+                    send(FromWorker::Ended(e));
+                    return;
+                }
+            },
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
             Err(_) => {}
         }
@@ -382,32 +784,28 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 }
             }
         }
-        // Poll for remote ops (the desktop app also streams; polling every
-        // second is the catch-up path it falls back to).
-        if last_poll.elapsed() >= Duration::from_millis(900) && pending.is_empty() {
+        // Catch-up fetch: on every hello, slowly behind a live stream, and
+        // about once a second while the stream is down.
+        let every = if live { POLL_LIVE } else { POLL_DOWN };
+        let may_poll = first_hello || started.elapsed() >= Duration::from_secs(5);
+        if may_poll && last_poll.elapsed() >= every && pending.is_empty() {
             last_poll = Instant::now();
-            match relay.get_updates(&room, seq) {
+            let fetched = {
+                let _g = gate.lock().unwrap_or_else(|e| e.into_inner());
+                relay.get_updates(&room, seq)
+            };
+            match fetched {
                 Ok((snap, ups, _, last)) => {
-                    let mut changed = false;
                     if let Some(s) = snap {
-                        if let Ok(p) = open(&key, &s) {
-                            changed |= doc.import(&p).is_ok();
-                        }
+                        remote_changed |= import(&s).unwrap_or(false);
                     }
                     for (_, b) in ups {
-                        match open(&key, &b) {
-                            Ok(p) => changed |= doc.import(&p).is_ok(),
+                        match import(&b) {
+                            Ok(c) => remote_changed |= c,
                             Err(e) => send(FromWorker::Error(e)),
                         }
                     }
                     seq = seq.max(last);
-                    if changed && doc.oplog_vv() != sent_vv {
-                        // Remote ops arrived: hand the merged document back.
-                        sent_vv = doc.oplog_vv();
-                        if let Some(pm) = read_doc(&doc) {
-                            send(FromWorker::Remote(local_n, pm));
-                        }
-                    }
                     if failures > 0 {
                         failures = 0;
                     }
@@ -420,6 +818,39 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 Err(e) => send(FromWorker::Status(format!("reconnecting: {e}"))),
             }
         }
+        if remote_changed && doc.oplog_vv() != sent_vv {
+            // Remote ops arrived: hand the merged document back.
+            sent_vv = doc.oplog_vv();
+            if let Some(pm) = read_doc(&doc) {
+                send(FromWorker::Remote(local_n, pm));
+            }
+            peers_dirty = true;
+        }
+        if let Some(f) = pres.due_frame() {
+            let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
+        }
+        // Partners' cursors: after changes, and every few seconds (expiry).
+        if pres.show && (peers_dirty || last_peers.elapsed() >= Duration::from_secs(3)) {
+            peers_dirty = false;
+            last_peers = Instant::now();
+            if ix_vv != doc.oplog_vv() {
+                ix = cardmirror_core::collab::BlockIndex::build(&doc);
+                ix_vv = doc.oplog_vv();
+            }
+            let peers = pres.peers(&doc, &ix);
+            if peers != pres.peers_sent {
+                pres.peers_sent = peers.clone();
+                send(FromWorker::Peers(peers));
+            }
+        }
+    }
+}
+
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -460,6 +891,42 @@ mod e2e {
             }
         }
         None
+    }
+
+    #[test]
+    fn cursors_travel_between_peers() {
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        let ctx = eframe::egui::Context::default();
+        let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx.clone()).unwrap();
+        let code = decode(&host_h.share_code).unwrap();
+        let (guest_h, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        host_h.tx.send(ToWorker::Presence { show: true, name: "Host".into() }).unwrap();
+        guest_h.tx.send(ToWorker::Presence { show: true, name: "Guest".into() }).unwrap();
+        std::thread::sleep(Duration::from_millis(1500)); // both streams up
+        // The guest selects "body"; the host sees it, named and colored.
+        guest_h.tx.send(ToWorker::Cursor(Pos::new(1, 7), Pos::new(1, 11))).unwrap();
+        let wait_peers = |h: &Handle, want: &dyn Fn(&[Peer]) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                if let Ok(FromWorker::Peers(p)) = h.rx.recv_timeout(Duration::from_millis(200)) {
+                    if want(&p) {
+                        return Some(p);
+                    }
+                }
+            }
+            None
+        };
+        let p = wait_peers(&host_h, &|p| p.iter().any(|q| q.head.is_some())).expect("host sees the guest's cursor");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].name, "Guest");
+        assert_eq!((p[0].anchor, p[0].head), (Some(Pos::new(1, 7)), Some(Pos::new(1, 11))));
+        assert_eq!(p[0].hue, cardmirror_core::collab::peer_hue(&guest_h.me.0));
+        // Leaving says goodbye: the host's list empties well before expiry.
+        guest_h.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        wait_peers(&host_h, &|p| p.is_empty()).expect("guest's cursor gone after farewell");
+        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
     }
 
     #[test]

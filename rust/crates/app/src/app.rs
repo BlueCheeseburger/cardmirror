@@ -142,6 +142,10 @@ pub struct Settings {
     pub pairing_enabled: bool,
     pub pairing_name: String,
     pub contacts: Vec<crate::pairing::Contact>,
+    /// Settings → Collaboration: don't show partners' cursors in sessions
+    /// (nor broadcast yours). The desktop app's `collabShowCursors`, inverted
+    /// so it defaults on.
+    pub hide_partner_cursors: bool,
 }
 
 /// Color pens and the citation / color tools' options.
@@ -1924,6 +1928,7 @@ impl App {
 
     fn leave_session(&mut self, tab: usize, end_room: bool) {
         if let Some(h) = self.tabs[tab].collab.take() {
+            self.tabs[tab].editor.remote_cursors.clear();
             let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room });
         }
     }
@@ -1933,11 +1938,24 @@ impl App {
     fn collab_sync(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let mut notices = Vec::new();
+        let presence = (!self.settings.hide_partner_cursors, self.settings.pairing_name.trim().to_string());
         for t in &mut self.tabs {
             let Some(h) = t.collab.as_mut() else { continue };
             let mut ended = None;
+            if h.presence_cfg.as_ref() != Some(&presence) {
+                h.presence_cfg = Some(presence.clone());
+                h.sent_sel = None;
+                let _ = h.tx.send(crate::collab::ToWorker::Presence { show: presence.0, name: presence.1.clone() });
+            }
             while let Ok(m) = h.rx.try_recv() {
                 match m {
+                    crate::collab::FromWorker::Peers(p) => {
+                        t.editor.remote_cursors = p
+                            .iter()
+                            .filter_map(|q| Some(crate::editor::RemoteCaret { name: q.name.clone(), color: crate::editor::hsl(q.hue, 0.7, 0.45), anchor: q.anchor?, head: q.head? }))
+                            .collect();
+                        h.peers = p;
+                    }
                     crate::collab::FromWorker::Remote(n, pm) => {
                         if n == t.editor.changes {
                             t.editor.apply_remote(cardmirror_core::collab::doc_from_pm_json(&pm));
@@ -1953,6 +1971,7 @@ impl App {
             }
             if let Some(e) = ended {
                 t.collab = None;
+                t.editor.remote_cursors.clear();
                 notices.push(format!("The session ended: {e}"));
                 continue;
             }
@@ -1960,6 +1979,13 @@ impl App {
                 h.sent = t.editor.changes;
                 t.collab_last_send = now;
                 let _ = h.tx.send(crate::collab::ToWorker::Local(t.editor.changes, cardmirror_core::collab::pm_doc_json(&t.editor.doc)));
+            }
+            // Our caret, once the worker has the document it refers to (the
+            // worker throttles what goes out).
+            let sel = (t.editor.sel.anchor, t.editor.sel.head);
+            if presence.0 && h.sent == t.editor.changes && h.sent_sel != Some(sel) {
+                h.sent_sel = Some(sel);
+                let _ = h.tx.send(crate::collab::ToWorker::Cursor(sel.0, sel.1));
             }
         }
         if let Some(n) = notices.pop() {
@@ -3441,6 +3467,17 @@ impl App {
             if let Some(h) = &self.tabs[self.active].collab {
                 ui.separator();
                 ui.label(RichText::new(format!("Shared session: {}", h.status)).strong());
+                // Who's here: one dot each, you first (hover for the name).
+                if !self.settings.hide_partner_cursors {
+                    let me = self.settings.pairing_name.trim();
+                    let me = if me.is_empty() { "Partner" } else { me };
+                    let dots = std::iter::once((format!("{me} (you)"), h.me.1)).chain(h.peers.iter().map(|p| (p.name.clone(), p.hue)));
+                    for (name, hue) in dots {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 5.0, crate::editor::hsl(hue, 0.7, 0.45));
+                        resp.on_hover_text(name);
+                    }
+                }
             }
             ui.separator();
             if ui.button("Search").on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
@@ -3797,6 +3834,14 @@ impl App {
                 ui.add(egui::TextEdit::singleline(&mut self.settings.relay_token).password(true).desired_width(300.0));
             });
             ui.label(RichText::new("Needed to start a session. Joining with an invite link works without one.").small().weak());
+            let mut show = !self.settings.hide_partner_cursors;
+            if ui
+                .checkbox(&mut show, "Show partner cursors in sessions")
+                .on_hover_text("Your partners' live cursors and selections. Off keeps the document syncing; it only hides the cursors (and stops broadcasting yours).")
+                .changed()
+            {
+                self.settings.hide_partner_cursors = !show;
+            }
             ui.separator();
             head(ui, "Card cutter");
             ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");

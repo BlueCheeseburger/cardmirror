@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 78 core-lib + 38 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 79 core-lib + 39 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -188,10 +188,33 @@ author search (`e a`), the in-file dive, folder priorities.
   and the proxy env vars unset (`env -u HTTPS_PROXY -u HTTP_PROXY ...`),
   and launch the app with the same `env -u` so it reaches localhost.
 
-**Then the rest of group 4, in order:** cursors / presence in co-editing
-sessions, spectators (`cmview1` view-only codes; Copy view code/link, Watch),
-comment sync in sessions, streaming (the room `/stream` instead of the
-current once-a-second poll). Read MANUAL "Co-editing" and "Spectators" and
+**Cursors / presence and the room stream: done (2026-12-02).**
+- `core/src/collab.rs`: `BlockIndex` (paragraph ↔ Loro container, the
+  loro-prosemirror cursor conversions), `presence_value` / `read_presence`,
+  `peer_hue`. `app/src/collab.rs`: `stream_thread`, `Presence` (the
+  EphemeralStore), `ToWorker::{Cursor, Presence, Stream}`,
+  `FromWorker::Peers`. Editor: `remote_cursors` / `RemoteCaret`, `hsl`,
+  `caret_rect` (also fixed carets in centered paragraphs).
+- Relay tests: `CM_RELAY_URL=http://127.0.0.1:8410/relay
+  CM_RELAY_TOKEN=testtoken cargo test -p cardmirror e2e` (with the proxy env
+  vars unset). **The bundled relay can freeze** when a stream opens while a
+  fetch for the same room is in flight (see DETAILED changelog; a separate
+  task was suggested to the user). Run a patched copy for tests: in
+  `stream_room`, wrap the DB part (`db.get` … `db.commit()`) in a sync
+  `_open()` and `last_seq = await run_in_threadpool(_open)`.
+- Interop: `cargo run -p cardmirror-core --example cursor_interop -- make
+  <dir>`, then a tsx script that imports `snap.bin` into loro-crdt, builds the
+  PM doc with loro-prosemirror's `createNodeFromLoroObj(schema, map, mapping)`,
+  and runs copies of its module-internal `absolutePositionToCursor` /
+  `cursorToAbsolutePosition` over `rust-store.bin` (CursorEphemeralStore),
+  writing `ts-store.bin`; then `… -- check <dir>`.
+- Two app windows under Xvfb: a second instance with `XDG_DATA_HOME=<dir>`
+  (its own settings), Xvfb 2700 px wide, `xdotool windowmove` it to x=1350;
+  host → **Copy code**, guest → Join, Ctrl+V. The host's caret reaches the
+  guest at the next 15 s keepalive if it hasn't moved.
+
+**Then the rest of group 4, in order:** spectators (`cmview1` view-only codes; Copy view code/link, Watch),
+comment sync in sessions (streaming is done, above). Read MANUAL "Co-editing" and "Spectators" and
 `src/editor/collab/*` for each.
 
 ## After group 1 (agreed order)

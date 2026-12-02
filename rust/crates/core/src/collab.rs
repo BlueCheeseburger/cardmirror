@@ -559,6 +559,203 @@ fn update_text(t: &LoroText, nodes: &[&Value]) {
     let _ = t.apply_delta(&delta);
 }
 
+// ---------- presence cursors (loro-prosemirror's cursor plugin) ----------
+
+/// Textblock node names: each is one [`Doc`] paragraph.
+const TEXTBLOCKS: &[&str] = &["pocket", "hat", "block", "tag", "cite_paragraph", "card_body", "analytic", "undertag", "paragraph"];
+
+/// One paragraph's place in the Loro tree.
+#[derive(Clone)]
+pub struct Block {
+    /// The textblock map; None for a table (kept whole) or a head that
+    /// `read_doc` synthesizes for a headless card.
+    map: Option<LoroMap>,
+}
+
+/// The paragraphs of a Loro document in order, plus where each text and
+/// children-list container sits (paragraph, offset of its first character).
+/// Its order matches `doc_from_pm_json(read_doc(doc))`.
+#[derive(Default)]
+pub struct BlockIndex {
+    blocks: Vec<Block>,
+    at: std::collections::HashMap<loro::ContainerID, (usize, usize)>,
+}
+
+impl BlockIndex {
+    pub fn build(doc: &LoroDoc) -> Self {
+        let mut ix = BlockIndex::default();
+        let root = doc.get_map(ROOT_DOC_KEY);
+        if root.get("nodeName").is_some() {
+            if let Some(k) = kids_of_ro(&root) {
+                ix.walk(&k);
+            }
+        }
+        ix
+    }
+
+    pub fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    fn walk(&mut self, kids: &Kids) {
+        for i in 0..kids.len() {
+            let Some(Container::Map(m)) = kids.container(i) else { continue };
+            let name = match m.get("nodeName") {
+                Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(),
+                _ => continue,
+            };
+            if TEXTBLOCKS.contains(&name.as_str()) {
+                let para = self.blocks.len();
+                if let Some(k) = kids_of_ro(&m) {
+                    self.at.insert(kids_id(&k), (para, 0));
+                    let mut off = 0;
+                    for j in 0..k.len() {
+                        match k.container(j) {
+                            Some(Container::Text(t)) => {
+                                self.at.insert(t.id(), (para, off));
+                                off += t.len_unicode();
+                            }
+                            _ => off += 1,
+                        }
+                    }
+                }
+                self.blocks.push(Block { map: Some(m) });
+            } else if name == "table" {
+                let para = self.blocks.len();
+                self.index_all(&m, para);
+                self.blocks.push(Block { map: None });
+            } else if let Some(k) = kids_of_ro(&m) {
+                // card / analytic_unit / transclusion_ref / self_ref / ...
+                let head = match name.as_str() {
+                    "card" => Some("tag"),
+                    "analytic_unit" => Some("analytic"),
+                    _ => None,
+                };
+                if let Some(h) = head {
+                    if k.len() == 0 {
+                        continue; // read_doc drops an empty card
+                    }
+                    let first = match k.container(0) {
+                        Some(Container::Map(f)) => matches!(f.get("nodeName"), Some(ValueOrContainer::Value(LoroValue::String(s))) if s.as_str() == h),
+                        _ => false,
+                    };
+                    if !first {
+                        self.blocks.push(Block { map: None });
+                    }
+                }
+                self.walk(&k);
+            }
+        }
+    }
+
+    /// Everything inside a table points at the table's paragraph.
+    fn index_all(&mut self, m: &LoroMap, para: usize) {
+        if let Some(k) = kids_of_ro(m) {
+            self.at.insert(kids_id(&k), (para, 0));
+            for j in 0..k.len() {
+                match k.container(j) {
+                    Some(Container::Text(t)) => {
+                        self.at.insert(t.id(), (para, 0));
+                    }
+                    Some(Container::Map(c)) => self.index_all(&c, para),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// A stable cursor for (paragraph, offset) — `absolutePositionToCursor`,
+    /// quirks included, so both editions anchor a caret the same way: the
+    /// cursor goes into the paragraph's first text run, at the offset less
+    /// one for each atom before it; an empty paragraph anchors to its
+    /// children list.
+    pub fn cursor_at(&self, para: usize, offset: usize) -> Option<loro::cursor::Cursor> {
+        let map = self.blocks.get(para)?.map.as_ref()?;
+        let kids = kids_of_ro(map)?;
+        if kids.len() == 0 {
+            return match &kids {
+                Kids::List(l) => l.get_cursor(0, loro::cursor::Side::Middle),
+                Kids::Mov(l) => l.get_cursor(0, loro::cursor::Side::Middle),
+            };
+        }
+        let mut index = offset as i64;
+        let mut ci = 0;
+        while index >= 0 && ci < kids.len() {
+            let child = kids.container(ci);
+            ci += 1;
+            if let Some(Container::Text(t)) = child {
+                return t.get_cursor(index as usize, loro::cursor::Side::Middle);
+            }
+            if index == 0 && ci < kids.len() {
+                index += 1;
+            }
+            index -= 1;
+        }
+        None
+    }
+
+    /// Where a cursor is now: (paragraph, offset), or None when its
+    /// container is gone or isn't in the document.
+    pub fn locate(&self, doc: &LoroDoc, c: &loro::cursor::Cursor) -> Option<(usize, usize)> {
+        let &(para, base) = self.at.get(&c.container)?;
+        if matches!(c.container.container_type(), loro::ContainerType::Text) && self.blocks[para].map.is_some() {
+            let pos = doc.get_cursor_pos(c).ok()?;
+            Some((para, base + pos.current.pos))
+        } else {
+            Some((para, base))
+        }
+    }
+}
+
+fn kids_id(k: &Kids) -> loro::ContainerID {
+    match k {
+        Kids::List(l) => l.id(),
+        Kids::Mov(l) => l.id(),
+    }
+}
+
+/// `peerColor` (collab-cursors.ts): a hue from the peer id, `hsl(h, 70%, 45%)`.
+pub fn peer_hue(peer: &str) -> u32 {
+    peer.encode_utf16().fold(0u32, |h, c| (h * 31 + c as u32) % 360)
+}
+
+/// The cursor store entry (`CursorEphemeralStore.setLocal`):
+/// `{anchor, focus, user: {name, color}}`, cursors as encoded bytes.
+pub fn presence_value(anchor: Option<&loro::cursor::Cursor>, focus: Option<&loro::cursor::Cursor>, name: &str, color: &str) -> LoroValue {
+    let enc = |c: Option<&loro::cursor::Cursor>| c.map_or(LoroValue::Null, |c| LoroValue::Binary(c.encode().into()));
+    let mut user = std::collections::HashMap::new();
+    user.insert("name".to_string(), LoroValue::String(name.to_string().into()));
+    user.insert("color".to_string(), LoroValue::String(color.to_string().into()));
+    let mut m = std::collections::HashMap::new();
+    m.insert("anchor".to_string(), enc(anchor));
+    m.insert("focus".to_string(), enc(focus));
+    m.insert("user".to_string(), LoroValue::Map(user.into()));
+    LoroValue::Map(m.into())
+}
+
+/// A partner's entry read back: (anchor, focus, name, color).
+pub fn read_presence(v: &LoroValue) -> (Option<loro::cursor::Cursor>, Option<loro::cursor::Cursor>, Option<String>, Option<String>) {
+    let LoroValue::Map(m) = v else { return (None, None, None, None) };
+    let cur = |k: &str| match m.get(k) {
+        Some(LoroValue::Binary(b)) => loro::cursor::Cursor::decode(b).ok(),
+        _ => None,
+    };
+    let (mut name, mut color) = (None, None);
+    if let Some(LoroValue::Map(u)) = m.get("user") {
+        if let Some(LoroValue::String(s)) = u.get("name") {
+            name = Some(s.to_string());
+        }
+        if let Some(LoroValue::String(s)) = u.get("color") {
+            color = Some(s.to_string());
+        }
+    }
+    (cur("anchor"), cur("focus"), name, color)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,5 +811,42 @@ mod tests {
         assert_eq!(ra.paras[1].text(), "Big Warming bad");
         assert_eq!(ra.paras[3].text(), "very plain read");
         assert_eq!(ra.paras[3].runs.last().unwrap().marks.highlight.as_deref(), Some("cyan"));
+    }
+
+    #[test]
+    fn block_index_matches_paragraphs_and_cursors_follow_edits() {
+        let mut d = sample();
+        d.paras.push(Para::text_para(Kind::Normal, ""));
+        d.paras.push(Para::text_para(Kind::Analytic, "An analytic"));
+        d.paras.push(Para::text_para(Kind::Normal, "after it"));
+        let a = LoroDoc::new();
+        config_text_style(&a);
+        update_doc(&a, &pm_doc_json(&d));
+        let back = doc_from_pm_json(&read_doc(&a).unwrap());
+        let ix = BlockIndex::build(&a);
+        assert_eq!(ix.len(), back.paras.len());
+        for (i, p) in back.paras.iter().enumerate() {
+            let c = ix.cursor_at(i, p.len().min(3)).unwrap_or_else(|| panic!("para {i}"));
+            assert_eq!(ix.locate(&a, &c), Some((i, p.len().min(3))), "para {i}");
+        }
+        // A caret in the body keeps its character when text goes in before it.
+        let c = ix.cursor_at(3, 6).unwrap(); // before "read"
+        let b = LoroDoc::new();
+        config_text_style(&b);
+        b.import(&a.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+        let mut db = doc_from_pm_json(&read_doc(&b).unwrap());
+        db.insert_text(crate::edit::Pos::new(3, 0), "very ", &Marks::default());
+        db.paras.insert(0, Para::text_para(Kind::Hat, "New hat"));
+        update_doc(&b, &pm_doc_json(&db));
+        a.import(&b.export(loro::ExportMode::all_updates()).unwrap()).unwrap();
+        let ix = BlockIndex::build(&a);
+        assert_eq!(ix.locate(&a, &c), Some((4, 11)));
+        // The store entry round-trips.
+        let v = presence_value(Some(&c), None, "Sam", "hsl(1, 70%, 45%)");
+        let (an, fo, name, color) = read_presence(&v);
+        assert_eq!(an.map(|x| x.encode()), Some(c.encode()));
+        assert!(fo.is_none());
+        assert_eq!((name.as_deref(), color.as_deref()), (Some("Sam"), Some("hsl(1, 70%, 45%)")));
+        assert_eq!(peer_hue("12345"), "12345".chars().fold(0u32, |h, ch| (h * 31 + ch as u32) % 360));
     }
 }

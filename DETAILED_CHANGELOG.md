@@ -582,6 +582,52 @@ parity. `rust/README.md` lists what works and what doesn't.
   by default; `insert_slot` takes `forward` for it). Not changed: the
   `schemaVersion` sent is the Rust crate version (0.1.0), which the
   desktop only shows in its version-mismatch message.
+- **Co-editing: the room stream and partners' cursors (group 4, second
+  item).** `app/src/collab.rs` now opens `GET /rooms/{id}/stream?sid=`
+  (server-sent `hello`, `u` update, `p` presence, `end`), imports updates
+  as they arrive, catches up with `GET /updates` on every hello and every
+  15 s behind a live stream, and polls every 0.9 s only while the stream is
+  down (it used to poll always). Presence follows `collab-cursors.ts`: a
+  loro `EphemeralStore` (45 s expiry) whose entry is `{anchor, focus,
+  user: {name, color}}` with encoded loro cursors, sent as AES-GCM `0x01`
+  frames to `POST /rooms/{id}/presence?from=<sid>`, throttled to one per
+  250 ms (trailing edge, identical frames skipped), re-announced every 15 s
+  and on every reconnect, deleted on leave (the farewell frame), colors
+  `hsl(hue, 70%, 45%)` with `peerColor`'s hue. Name: the Settings →
+  Collaboration display name, else "Partner". `core/src/collab.rs`'s
+  `BlockIndex` maps paragraphs to Loro containers and ports
+  `absolutePositionToCursor` / `cursorToAbsolutePosition`, quirks
+  included (a caret after a picture or note anchors at the end of the text
+  before it, in both editions). The editor paints each partner's caret,
+  name tag (below the caret where the top of the view would cut it) and
+  selection tint; the bottom bar shows one dot per person. New setting:
+  **Show partner cursors in sessions** (`hide_partner_cursors`, inverted
+  so it defaults on like `collabShowCursors`). Lease ads (`0x02`, "AI is
+  editing here") are ignored.
+  The worker holds one lock across its stream connect (until hello) and
+  its catch-up fetches, and its first fetch waits for hello as the
+  desktop's does: the bundled relay freezes if a room's stream opens while
+  a fetch for that room still holds the row's share lock (its stream
+  handler runs a blocking UPDATE on the event loop). That is a relay bug
+  hitting any two clients, desktop ones included; it is flagged separately
+  and not fixed on this branch; the tests ran against a copy of the relay
+  with that handler's database work moved to the threadpool.
+  **Checked:** a core test (paragraph count matches `read_doc`, cursors
+  round-trip, a caret keeps its character through a partner's edits);
+  `examples/cursor_interop.rs` against loro-prosemirror's own conversion
+  code and `CursorEphemeralStore` on 17 positions (emoji, both sides of a
+  note, an empty paragraph): all agree both ways; a relay test
+  (`cursors_travel_between_peers`: selection, name, color, farewell) and
+  the existing edit-exchange test, now 2 s instead of waiting on the poll;
+  two app windows in one session under Xvfb (carets, tags, tints, dots).
+  **Not verified:** a desktop-app window in the same session, the official
+  relay.
+- **Carets in centered paragraphs were drawn half a line to the right.**
+  Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
+  out the row's own x, which is negative for centered and right-aligned
+  rows (pockets, hats), so the caret, up/down movement's column, picture
+  boxes and the Reading-view caret were off there. `caret_rect` adds it;
+  clicks were already right (`cursor_from_pos` subtracts it).
 - **Card sharing, not done yet.** Not verified: the official relay (it
   needs a Debate Decoded account token), two real desktop machines. Not ported: groups, drag-and-drop, the arrival flash,
   block sender, tags, the version floor check, spectator (`cmview1`)
@@ -743,7 +789,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 114 core tests and 38 app tests (also card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 115 core tests and 39 app tests (also partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

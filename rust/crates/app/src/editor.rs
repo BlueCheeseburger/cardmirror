@@ -172,6 +172,8 @@ pub struct Editor {
     pub scroll_to_para: Option<usize>,
     pub find_matches: Vec<(Pos, Pos)>,
     pub find_current: Option<usize>,
+    /// Partners' carets and selections in a shared session.
+    pub remote_cursors: Vec<RemoteCaret>,
     pub read_mode: bool,
     /// Paged Reading view (session-only, per document).
     pub reader_view: bool,
@@ -288,6 +290,7 @@ impl Editor {
             scroll_to_para: None,
             find_matches: Vec::new(),
             find_current: None,
+            remote_cursors: Vec::new(),
             read_mode: false,
             reader_view: false,
             reader_page: 0,
@@ -1777,7 +1780,7 @@ impl Editor {
         if self.doc.paras[p.para].kind == Kind::Raw {
             return Rect::from_min_size(o, Vec2::new(1.0, l.galley.size().y));
         }
-        l.galley.pos_from_cursor(CCursor::new(p.offset + l.prefix)).translate(o.to_vec2())
+        caret_rect(&l.galley, CCursor::new(p.offset + l.prefix)).translate(o.to_vec2())
     }
 
     // ---------- the widget ----------
@@ -2160,7 +2163,7 @@ impl Editor {
                         fnum += 1;
                         fnum.to_string()
                     };
-                    let glyph = g.pos_from_cursor(CCursor::new(at + pre)).translate(o.to_vec2());
+                    let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
                     let w = display.note_width();
                     let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y));
                     painter.text(
@@ -2178,7 +2181,7 @@ impl Editor {
                 }
                 for (at, im) in imgs {
                     let (w, h) = display.image_size(&im, self.wrap - indent_px(&self.doc.paras[i], display));
-                    let glyph = g.pos_from_cursor(CCursor::new(at + pre)).translate(o.to_vec2());
+                    let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
                     let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
                     match self.texture(ui.ctx(), &im) {
                         Some(tex) => {
@@ -2216,6 +2219,39 @@ impl Editor {
                     }
                 }
                 i += 1;
+            }
+            // Partners' selections and carets (collab-cursors.ts).
+            for rc in &self.remote_cursors {
+                let (a, h) = (self.doc.clamp(rc.anchor), self.doc.clamp(rc.head));
+                let (sf, st) = if a <= h { (a, h) } else { (h, a) };
+                let visible = |k: usize| self.layouts.get(k).is_some_and(|l| l.is_some()) && self.tops[k] <= vis_bot && self.tops[k] + self.layouts[k].as_ref().unwrap().height >= vis_top;
+                if sf != st {
+                    let tint = rc.color.gamma_multiply(0.22);
+                    for k in sf.para..=st.para {
+                        if !visible(k) || self.doc.paras[k].kind == Kind::Raw {
+                            continue;
+                        }
+                        let l = self.layouts[k].as_ref().unwrap();
+                        let o = origin + self.text_origin(k, display).to_vec2();
+                        let x0 = if k == sf.para { sf.offset } else { 0 };
+                        let x1 = if k == st.para { st.offset } else { self.doc.paras[k].len() };
+                        for r in range_rects(&l.galley, x0 + l.prefix, x1 + l.prefix) {
+                            painter.rect_filled(r.translate(o.to_vec2()), 0.0, tint);
+                        }
+                    }
+                }
+                if visible(h.para) {
+                    let r = self.cursor_rect(h, display).translate(origin.to_vec2());
+                    painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(2.0_f32, rc.color));
+                    let font = egui::FontId::proportional(11.0 * display.zoom.max(0.8));
+                    let galley = painter.layout_no_wrap(rc.name.clone(), font, egui::Color32::WHITE);
+                    let size = galley.size() + Vec2::new(6.0, 2.0);
+                    // Above the caret, or below it where the top of the view would cut it off.
+                    let y = if r.top() - size.y < painter.clip_rect().top() { r.bottom() } else { r.top() - size.y };
+                    let tag = Rect::from_min_size(Pos2::new(r.left() - 1.0, y), size);
+                    painter.rect_filled(tag, 2.0, rc.color);
+                    painter.galley(tag.min + Vec2::new(3.0, 1.0), galley, egui::Color32::WHITE);
+                }
             }
             // Cursor.
             if has_focus && !self.read_mode {
@@ -2840,7 +2876,7 @@ impl Editor {
         let cur = CCursor::new(p.offset + pre);
         let gx = self.goal_x.map(|x| x - o.x);
         let (c, hx) = if down { g.cursor_down_one_row(&cur, gx) } else { g.cursor_up_one_row(&cur, gx) };
-        let x_abs = hx.map(|x| x + o.x).unwrap_or_else(|| g.pos_from_cursor(cur).min.x + o.x);
+        let x_abs = hx.map(|x| x + o.x).unwrap_or_else(|| caret_rect(&g, cur).min.x + o.x);
         self.goal_x = Some(x_abs);
         let rowi = g.layout_from_cursor(cur).row;
         let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
@@ -2870,6 +2906,43 @@ impl Editor {
 
 fn indent_px(p: &Para, display: &Display) -> f32 {
     p.indent as f32 / 15.0 * display.zoom
+}
+
+/// `Galley::pos_from_cursor`, plus the row's own x: epaint 0.32 leaves it
+/// out, which put every caret in a centered or right-aligned paragraph
+/// (pockets, hats) half a line to the right (its `cursor_from_pos` does
+/// subtract it, so clicks were right).
+fn caret_rect(g: &Galley, c: CCursor) -> Rect {
+    let r = g.pos_from_cursor(c);
+    let dx = g.rows.get(g.layout_from_cursor(c).row).map_or(0.0, |row| row.pos.x);
+    r.translate(Vec2::new(dx, 0.0))
+}
+
+/// A partner's caret and selection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemoteCaret {
+    pub name: String,
+    pub color: egui::Color32,
+    pub anchor: Pos,
+    pub head: Pos,
+}
+
+/// `hsl(hue, s%, l%)` to a color (the collab cursor colors).
+pub fn hsl(hue: u32, s: f32, l: f32) -> egui::Color32 {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (hue % 360) as f32 / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let to = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    egui::Color32::from_rgb(to(r), to(g), to(b))
 }
 
 /// Rectangles covering chars `[a, b)` of a galley, one per row.
@@ -3091,7 +3164,7 @@ impl Editor {
             painter.with_clip_rect(band).galley(origin, g.clone(), pal.text);
             // Caret, so a marker lands where you clicked.
             if i == self.sel.head.para && ui.memory(|m| m.has_focus(self.id)) {
-                let cr = g.pos_from_cursor(CCursor::new(self.sel.head.offset + l.prefix));
+                let cr = caret_rect(g, CCursor::new(self.sel.head.offset + l.prefix));
                 if (cr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {
                     let cr = cr.translate(origin.to_vec2());
                     painter.line_segment([cr.left_top(), cr.left_bottom()], Stroke::new(1.5_f32, pal.cursor));
