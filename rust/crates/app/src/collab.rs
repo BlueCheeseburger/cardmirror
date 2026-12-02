@@ -60,6 +60,18 @@ pub fn encode_share_code(room: &str, key: &[u8; 32]) -> String {
     format!("cmshare1.{room}.{}", b64url(key))
 }
 
+/// The view-only twin of a share code (`encodeViewCode`): holders join as
+/// spectators.
+pub fn encode_view_code(room: &str, key: &[u8; 32]) -> String {
+    format!("cmview1.{room}.{}", b64url(key))
+}
+
+/// The desktop release that first runs view-only (`SPECTATOR_MIN_VERSION`).
+pub const SPECTATOR_MIN_VERSION: &str = "1.16.0";
+/// The edit-invite floor for movable-list rooms, which this edition makes
+/// (`MOVABLE_ROOMS_MIN_VERSION`).
+pub const MOVABLE_ROOMS_MIN_VERSION: &str = "1.0.0";
+
 /// A join link the desktop app's "Join" understands.
 pub fn join_link(share: &str, guest_pass: Option<&str>) -> String {
     let mut s = format!("https://cardmirror.app/#join={}", urlencode(share));
@@ -217,10 +229,19 @@ impl Relay {
     }
 
     /// New room: (roomId, guestPass).
-    pub fn create_room(&self) -> Result<(String, Option<String>), String> {
+    /// New room: (roomId, guestPass, viewPass). The passes come only from
+    /// relays that mint them.
+    pub fn create_room(&self) -> Result<(String, Option<String>, Option<String>), String> {
         let v: Value = self.req("POST", "/rooms").call().map_err(Self::err)?.into_json().map_err(|e| e.to_string())?;
         let room = v["roomId"].as_str().ok_or("malformed room response")?.to_string();
-        Ok((room, v["guestPass"].as_str().map(str::to_string)))
+        Ok((room, v["guestPass"].as_str().map(str::to_string), v["viewPass"].as_str().map(str::to_string)))
+    }
+
+    /// A spectator pass for a live room (`fetchViewPass`); None when the
+    /// relay has no spectators.
+    pub fn fetch_view_pass(&self, room: &str) -> Option<String> {
+        let v: Value = self.req("GET", &format!("/rooms/{room}/view-pass")).call().ok()?.into_json().ok()?;
+        v["viewPass"].as_str().map(str::to_string)
     }
 
     pub fn post_update(&self, room: &str, sealed: &[u8]) -> Result<u64, String> {
@@ -252,8 +273,11 @@ impl Relay {
 
     /// The room's push stream (`GET /rooms/{id}/stream?sid=`): server-sent
     /// `hello`, then update / presence / end frames, a heartbeat every 25 s.
+    /// Reads time out every second so the reader can notice it should
+    /// stop (and close the connection, freeing its seat right away); the
+    /// caller treats 60 s without data as a dead stream.
     pub fn open_room_stream(&self, room: &str, sid: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
-        let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
+        let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(Duration::from_secs(20)).timeout_read(STREAM_POLL).build();
         match agent
             .get(&format!("{}/rooms/{room}/stream?sid={}", self.base, url_encode(sid)))
             .set("Authorization", &format!("Bearer {}", self.token))
@@ -263,6 +287,11 @@ impl Relay {
         {
             Ok(r) => Ok(Box::new(r.into_reader())),
             Err(ureq::Error::Status(410, _)) => Err("ended".into()),
+            // Full: the refusal may carry a spectator pass ("watch instead").
+            Err(ureq::Error::Status(409, r)) => {
+                let pass = r.into_json::<Value>().ok().and_then(|v| v["viewPass"].as_str().map(str::to_string));
+                Err(format!("full:{}", pass.unwrap_or_default()))
+            }
             Err(ureq::Error::Status(c @ (404 | 405 | 501), _)) => Err(format!("no stream ({c})")),
             Err(e) => Err(Self::err(e)),
         }
@@ -292,6 +321,8 @@ pub enum ToWorker {
     Cursor(Pos, Pos),
     /// Show / broadcast cursors, and the name partners see.
     Presence { show: bool, name: String },
+    /// Get the room's view pass (for a view link).
+    FetchViewPass,
     Leave { end_room: bool },
     /// From the stream thread.
     Stream(StreamEvent),
@@ -299,7 +330,11 @@ pub enum ToWorker {
 
 /// What the room stream delivers.
 pub enum StreamEvent {
-    Hello,
+    /// Connected; the spectator count if the relay sends one.
+    Hello(Option<u32>),
+    Watchers(u32),
+    /// The room is full on first connect; a view pass if offered.
+    Full(Option<String>),
     Update(Vec<u8>),
     Presence(Vec<u8>),
     Down(String),
@@ -325,6 +360,12 @@ pub enum FromWorker {
     Remote(u64, Value),
     /// Everyone else in the room, with their cursors where known.
     Peers(Vec<Peer>),
+    /// How many spectators are watching.
+    Watchers(u32),
+    /// The room's view pass, or None when the relay has no spectators.
+    ViewPass(Option<String>),
+    /// The room is full; a view pass to watch instead, if offered.
+    Full(Option<String>),
     Status(String),
     Error(String),
     Ended(String),
@@ -347,6 +388,27 @@ pub struct Handle {
     pub sent_sel: Option<(Pos, Pos)>,
     /// What the worker was last told about presence.
     pub presence_cfg: Option<(bool, String)>,
+    /// Joined with a view code: read-only, no cursors, no edits sent.
+    pub spectator: bool,
+    /// The room's id and key (for the view code).
+    pub room: String,
+    pub key: [u8; 32],
+    /// Spectator pass: Some(Some) known, Some(None) the relay has none,
+    /// None not asked yet.
+    pub view_pass: Option<Option<String>>,
+    pub view_asked: bool,
+    pub watchers: u32,
+}
+
+impl Handle {
+    pub fn view_code(&self) -> String {
+        encode_view_code(&self.room, &self.key)
+    }
+
+    /// The view link, once the view pass is known.
+    pub fn view_link(&self) -> Option<String> {
+        self.view_pass.clone().flatten().map(|p| join_link(&self.view_code(), Some(&p)))
+    }
 }
 
 fn new_doc() -> LoroDoc {
@@ -357,7 +419,7 @@ fn new_doc() -> LoroDoc {
 
 /// Host a new session seeded with `pm` (the current document).
 pub fn host(relay: Relay, pm: Value, n: u64, ctx: eframe::egui::Context) -> Result<Handle, String> {
-    let (room, guest) = relay.create_room()?;
+    let (room, guest, view) = relay.create_room()?;
     let mut key = [0u8; 32];
     use aes_gcm::aead::rand_core::RngCore;
     OsRng.fill_bytes(&mut key);
@@ -368,11 +430,16 @@ pub fn host(relay: Relay, pm: Value, n: u64, ctx: eframe::egui::Context) -> Resu
     let seq = relay.post_update(&room, &seal(&key, &snap))?;
     let share = encode_share_code(&room, &key);
     let link = join_link(&share, guest.as_deref());
-    Ok(spawn(relay, room, key, doc, seq, n, share, link, true, ctx))
+    let mut h = spawn(relay, room, key, doc, seq, n, share, link, true, false, ctx);
+    if view.is_some() {
+        h.view_pass = Some(view);
+    }
+    Ok(h)
 }
 
 /// Join a session; returns the handle and the room's document.
 pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<(Handle, Value), String> {
+    let view_token = relay.token.clone();
     let doc = new_doc();
     let mut after = 0;
     loop {
@@ -389,21 +456,34 @@ pub fn join(relay: Relay, code: &Decoded, ctx: eframe::egui::Context) -> Result<
         }
     }
     let pm = read_doc(&doc).ok_or("the session has no document yet")?;
-    let share = encode_share_code(&code.room, &code.key);
-    let link = join_link(&share, code.guest_pass.as_deref());
-    let h = spawn(relay, code.room.clone(), code.key, doc, after, 0, share, link, false, ctx);
+    // A spectator only ever holds the view code: it can't hand out edits.
+    let (share, link) = if code.view {
+        let v = encode_view_code(&code.room, &code.key);
+        let l = join_link(&v, Some(&relay.token));
+        (v, l)
+    } else {
+        let s = encode_share_code(&code.room, &code.key);
+        let l = join_link(&s, code.guest_pass.as_deref());
+        (s, l)
+    };
+    let mut h = spawn(relay, code.room.clone(), code.key, doc, after, 0, share, link, false, code.view, ctx);
+    if code.view {
+        // Its credential is the view pass.
+        h.view_pass = Some(Some(view_token.clone()));
+    }
     Ok((h, pm))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u64, share: String, link: String, host: bool, ctx: eframe::egui::Context) -> Handle {
+fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u64, share: String, link: String, host: bool, spectator: bool, ctx: eframe::egui::Context) -> Handle {
     let (tx, wrx) = channel::<ToWorker>();
     let (wtx, rx) = channel::<FromWorker>();
     let me = doc.peer_id().to_string();
     let hue = cardmirror_core::collab::peer_hue(&me);
     let stream_tx = tx.clone();
-    std::thread::spawn(move || worker(relay, room, key, doc, seq, n, wrx, stream_tx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None }
+    let wroom = room.clone();
+    std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, wrx, stream_tx, wtx, ctx));
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0 }
 }
 
 // collab-cursors.ts timings.
@@ -415,6 +495,10 @@ const STORE_TIMEOUT_MS: i64 = 45_000;
 /// and while it's down (the desktop app's fallback cadence).
 const POLL_LIVE: Duration = Duration::from_secs(15);
 const POLL_DOWN: Duration = Duration::from_millis(900);
+/// The room stream's read timeout, and how long silence means it's dead
+/// (the relay sends a heartbeat every 25 s).
+const STREAM_POLL: Duration = Duration::from_secs(1);
+const STREAM_DEAD: Duration = Duration::from_secs(60);
 
 /// Read the room stream, reconnecting with backoff, until `stop`.
 ///
@@ -427,6 +511,7 @@ fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, 
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
     let mut backoff = 1u64;
+    let mut ever_helloed = false;
     let ev = |e: StreamEvent| tx.send(ToWorker::Stream(e)).is_ok();
     while !stop.load(Ordering::SeqCst) {
         let mut held = Some(gate.lock().unwrap_or_else(|e| e.into_inner()));
@@ -434,20 +519,41 @@ fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, 
             Ok(r) => {
                 let mut event = String::new();
                 let mut helloed = false;
-                for line in std::io::BufReader::new(r).lines() {
+                let mut reader = std::io::BufReader::new(r);
+                let mut buf = String::new();
+                let mut last_data = Instant::now();
+                loop {
                     if stop.load(Ordering::SeqCst) {
-                        return;
+                        return; // dropping the reader closes the connection
                     }
-                    let Ok(line) = line else { break };
+                    // A timeout keeps what was read so far in `buf`.
+                    match reader.read_line(&mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => last_data = Instant::now(),
+                        Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+                            if last_data.elapsed() >= STREAM_DEAD {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                    if !buf.ends_with('\n') {
+                        continue;
+                    }
+                    let line = buf.trim_end_matches(['\n', '\r']).to_string();
+                    buf.clear();
                     if let Some(e) = line.strip_prefix("event:") {
                         event = e.trim().to_string();
                     } else if let Some(d) = line.strip_prefix("data:") {
                         let d = d.trim();
                         if event == "hello" {
                             helloed = true;
+                            ever_helloed = true;
                             held = None;
                             backoff = 1;
-                            if !ev(StreamEvent::Hello) {
+                            let w = serde_json::from_str::<Value>(d).ok().and_then(|v| v["watchers"].as_u64()).map(|n| n as u32);
+                            if !ev(StreamEvent::Hello(w)) {
                                 return;
                             }
                         } else if let Ok(f) = serde_json::from_str::<Value>(d) {
@@ -455,6 +561,7 @@ fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, 
                             let ok = match f["t"].as_str() {
                                 Some("u") => blob().is_none_or(|b| ev(StreamEvent::Update(b))),
                                 Some("p") => blob().is_none_or(|b| ev(StreamEvent::Presence(b))),
+                                Some("w") => f["n"].as_u64().is_none_or(|n| ev(StreamEvent::Watchers(n as u32))),
                                 Some("end") => {
                                     ev(StreamEvent::Ended("the host ended the session".into()));
                                     return;
@@ -476,6 +583,13 @@ fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, 
             }
             Err(e) if e == "ended" => {
                 ev(StreamEvent::Ended("that session has ended".into()));
+                return;
+            }
+            // Full on a first join is final; on a reconnect our own
+            // not-yet-reaped connection may be the one counted: retry.
+            Err(e) if e.starts_with("full:") && !ever_helloed => {
+                let p = e["full:".len()..].to_string();
+                ev(StreamEvent::Full((!p.is_empty()).then_some(p)));
                 return;
             }
             Err(e) if e.starts_with("no stream") => {
@@ -504,6 +618,8 @@ struct Presence {
     store: loro::awareness::EphemeralStore,
     me: String,
     show: bool,
+    /// A spectator: sees cursors, never sends one.
+    silent: bool,
     name: String,
     /// Bytes of the store's latest local update (what goes on the wire).
     outbox: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
@@ -527,7 +643,7 @@ impl Presence {
             }
             true
         }));
-        Presence { store, me, show: true, name: "Partner".into(), outbox, _sub: sub, send_at: None, last_sent: None, last_keepalive: Instant::now(), last_value: None, peers_sent: Vec::new(), last_expire: Instant::now() }
+        Presence { store, me, show: true, silent: false, name: "Partner".into(), outbox, _sub: sub, send_at: None, last_sent: None, last_keepalive: Instant::now(), last_value: None, peers_sent: Vec::new(), last_expire: Instant::now() }
     }
 
     fn color(&self) -> String {
@@ -536,7 +652,7 @@ impl Presence {
 
     /// Our caret moved: set the store entry and schedule a (throttled) send.
     fn set_cursor(&mut self, ix: &cardmirror_core::collab::BlockIndex, anchor: Pos, head: Pos) {
-        if !self.show {
+        if !self.show || self.silent {
             return;
         }
         let a = ix.cursor_at(anchor.para, anchor.offset);
@@ -553,7 +669,7 @@ impl Presence {
     /// Re-announce (keepalive, stream reconnect): clears the dedupe so the
     /// byte-identical refresh goes out.
     fn rebroadcast(&mut self) {
-        if !self.show {
+        if !self.show || self.silent {
             return;
         }
         if let Some(v) = self.last_value.clone() {
@@ -587,7 +703,7 @@ impl Presence {
 
     /// Departure: delete our entry; the delete's bytes, if any.
     fn farewell(&mut self) -> Option<Vec<u8>> {
-        if !self.show || self.last_value.is_none() {
+        if !self.show || self.silent || self.last_value.is_none() {
             return None;
         }
         if let Ok(mut g) = self.outbox.lock() {
@@ -646,7 +762,7 @@ fn random_sid() -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
+fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, spectator: bool, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
     let mut sent_vv: VersionVector = doc.oplog_vv();
     let mut pending: Vec<Vec<u8>> = Vec::new();
     let mut last_poll = Instant::now() - Duration::from_secs(60);
@@ -669,6 +785,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let _stop_guard = StopOnDrop(stop.clone());
     let mut live = false;
     let mut pres = Presence::new(doc.peer_id().to_string());
+    pres.silent = spectator;
     let mut ix = cardmirror_core::collab::BlockIndex::build(&doc);
     let mut ix_vv = doc.oplog_vv();
     let mut peers_dirty = false;
@@ -683,6 +800,10 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     loop {
         let mut remote_changed = false;
         match rx.recv_timeout(Duration::from_millis(100)) {
+            // A spectator's copy never goes out (the relay refuses its
+            // writes too; this is the first lock).
+            Ok(ToWorker::Local(..) | ToWorker::Cursor(..)) if spectator => {}
+            Ok(ToWorker::FetchViewPass) => send(FromWorker::ViewPass(relay.fetch_view_pass(&room))),
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
                 update_doc(&doc, &pm);
@@ -735,7 +856,10 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 return;
             }
             Ok(ToWorker::Stream(e)) => match e {
-                StreamEvent::Hello => {
+                StreamEvent::Hello(w) => {
+                    if let Some(n) = w {
+                        send(FromWorker::Watchers(n));
+                    }
                     live = true;
                     first_hello = true;
                     last_poll = Instant::now() - Duration::from_secs(60); // catch up now
@@ -756,6 +880,11 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     live = false;
                     first_hello = true;
                     send(FromWorker::Status(format!("reconnecting: {e}")));
+                }
+                StreamEvent::Watchers(n) => send(FromWorker::Watchers(n)),
+                StreamEvent::Full(p) => {
+                    send(FromWorker::Full(p));
+                    return;
                 }
                 StreamEvent::Unsupported => {
                     live = false;
@@ -826,8 +955,12 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
             }
             peers_dirty = true;
         }
-        if let Some(f) = pres.due_frame() {
-            let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
+        // Presence is delivered over the stream: nobody sees it while ours
+        // is down (the next hello re-announces).
+        if live {
+            if let Some(f) = pres.due_frame() {
+                let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
+            }
         }
         // Partners' cursors: after changes, and every few seconds (expiry).
         if pres.show && (peers_dirty || last_peers.elapsed() >= Duration::from_secs(3)) {
@@ -891,6 +1024,68 @@ mod e2e {
             }
         }
         None
+    }
+
+    /// Needs a relay with spectators (view passes, `w` frames) and an
+    /// editor cap of 2 (`MAX_STREAMS_PER_ROOM=2`); skipped otherwise.
+    #[test]
+    fn spectators_watch_without_editing() {
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        if std::env::var("CM_RELAY_SPECTATORS").is_err() {
+            return;
+        }
+        let ctx = eframe::egui::Context::default();
+        let next = |h: &Handle, want: &dyn Fn(&FromWorker) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                if let Ok(m) = h.rx.recv_timeout(Duration::from_millis(200)) {
+                    if want(&m) {
+                        return Some(m);
+                    }
+                }
+            }
+            None
+        };
+        let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), 0, ctx.clone()).unwrap();
+        let pass = host_h.view_pass.clone().flatten().expect("the relay minted a view pass");
+        let link = host_h.view_link().unwrap();
+        assert!(link.contains("join=cmview1."), "{link}");
+        // A second editor fills the room (cap 2); a third is refused with a pass.
+        let code = decode(&host_h.share_code).unwrap();
+        let (g2, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let (g3, _) = join(Relay::new(&url, &token), &code, ctx.clone()).unwrap();
+        match next(&g3, &|m| matches!(m, FromWorker::Full(_))) {
+            Some(FromWorker::Full(Some(p))) => assert_eq!(p, pass),
+            _ => panic!("third editor should be told the room is full, with a view pass"),
+        }
+        // Watch instead: the view link joins read-only, past the cap.
+        let vcode = decode(&link).unwrap();
+        assert!(vcode.view);
+        let (sp, pm) = join(Relay::new(&url, vcode.guest_pass.as_deref().unwrap()), &vcode, ctx.clone()).unwrap();
+        assert!(sp.spectator && sp.share_code.starts_with("cmview1."), "a spectator holds only the view code");
+        assert_eq!(doc_from_pm_json(&pm).plain_text(), "Shared tag\nshared body");
+        assert!(matches!(next(&host_h, &|m| matches!(m, FromWorker::Watchers(1))), Some(_)), "host counts one watcher");
+        // The spectator sees edits live...
+        let mut b = a.clone();
+        b.insert_text(Pos::new(1, 0), "host says ", &Marks::default());
+        host_h.tx.send(ToWorker::Local(1, pm_doc_json(&b))).unwrap();
+        let got = next(&sp, &|m| matches!(m, FromWorker::Remote(..))).expect("spectator got the edit");
+        let FromWorker::Remote(_, pm) = got else { unreachable!() };
+        assert_eq!(doc_from_pm_json(&pm).paras[1].text(), "host says shared body");
+        // ...but nothing it does goes out.
+        let mut c = doc_from_pm_json(&pm);
+        c.insert_text(Pos::new(0, 0), "SPECTATOR ", &Marks::default());
+        sp.tx.send(ToWorker::Local(1, pm_doc_json(&c))).unwrap();
+        sp.tx.send(ToWorker::Cursor(Pos::new(0, 1), Pos::new(0, 1))).unwrap();
+        assert!(next(&host_h, &|m| matches!(m, FromWorker::Remote(..)) || matches!(m, FromWorker::Peers(p) if p.len() > 1)).is_none(), "no edit or cursor from the spectator");
+        // Stop watching: the count drops.
+        sp.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        assert!(matches!(next(&host_h, &|m| matches!(m, FromWorker::Watchers(0))), Some(_)), "watcher count back to 0");
+        g2.tx.send(ToWorker::Leave { end_room: false }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
     }
 
     #[test]

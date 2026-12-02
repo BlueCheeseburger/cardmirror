@@ -150,13 +150,24 @@ To build locally: `cargo install cargo-packager --locked`, then
   together. Starting a session needs a relay URL and token
   (**Settings → Collaboration**; the bundled `relay/` server works);
   joining with an invite link doesn't. A view-only (`cmview1`) code joins
-  read-only. Changes arrive over the relay's live stream (with a catch-up
+  read-only (see **Spectators** below). Changes arrive over the relay's live stream (with a catch-up
   on every reconnect, and polling once a second while the stream is down).
   Partners' **cursors** show live: a caret in their color with their name
   (your **Settings → Collaboration** display name), their selection tinted,
   and one colored dot per person next to **Shared session** in the bottom
   bar (hover for the name). **Settings → Collaboration → Show partner
   cursors in sessions** (on by default) hides them and stops sending yours.
+  **Spectators:** **Invite…** also shows a **view link** and **view code**
+  (and **Collaborate → Copy view code**; the Send pill's **Spectate**
+  invites a contact to watch). Whoever joins with one watches every edit
+  live but can't change the document (typing, pasting, comments and
+  reading markers are refused, and the relay refuses their writes); they
+  see editors' cursors, editors see them only as "· N watching". A
+  spectator can pass on view invites only. **Stop watching** leaves; the
+  copy stays as an ordinary document, as it does when the host ends the
+  session. If a session is full, you're offered **Watch instead**. View
+  links need a relay that hands out view passes (the official one does;
+  the bundled `relay/` server doesn't).
 
 - Smart paste: pasting from Word keeps the debate structure (tags, cites,
   underline, emphasis, highlight) by Verbatim style names, or by look
@@ -406,7 +417,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 ## Not ported yet
 
-card sharing's groups, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
+card sharing's groups, spectating from the home screen's Sessions list and rejoining a spectator session, drag-and-drop sending, the "AI is editing here" notices from partners' card cutters, the arrival flash, blocking senders, tags on inbox items, spectator invites, Search Everything's Logos search (`e g`), author search (`e a`), searching inside one file (the TS's Tab dive), folder priorities, the other-windows source (`w`), Standard (older) Office encryption, the cloud-provider badge (Dropbox / OneDrive / iCloud icons, dragging the file out, copying its path), numbering indent options, the "On close" version snapshot and a shared session's change history in Recover Previous Version, Compare's narrow-window stacked layout and its "also open in Compare" notice (one window here),
 live views (read in and saved back, but not kept in sync or read-only),
 library-root source paths, collaboration's live cursors and presence,
 shared comment threads, collaborative undo, live streaming (it polls once a

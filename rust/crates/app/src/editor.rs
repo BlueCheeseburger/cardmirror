@@ -2551,6 +2551,9 @@ impl Editor {
     /// Start a thread on the selection (or the word at the cursor).
     /// Returns the new thread id.
     pub fn add_comment(&mut self, author: &str, initials: &str, text: &str) -> Option<String> {
+        if self.read_only {
+            return None;
+        }
         let (a, b) = self.target_range();
         if a == b {
             return None;
@@ -2581,6 +2584,9 @@ impl Editor {
     }
 
     pub fn reply(&mut self, thread: &str, author: &str, initials: &str, text: &str) {
+        if self.read_only {
+            return;
+        }
         if text.trim().is_empty() {
             return;
         }
@@ -2602,6 +2608,9 @@ impl Editor {
     }
 
     pub fn edit_comment(&mut self, thread: &str, comment: &str, text: &str) {
+        if self.read_only {
+            return;
+        }
         self.checkpoint(EditKind::Typing);
         if let Some(c) = self.doc.threads.iter_mut().find(|t| t.id == thread).and_then(|t| t.comments.iter_mut().find(|c| c.id == comment)) {
             c.text = text.into();
@@ -2609,6 +2618,9 @@ impl Editor {
     }
 
     pub fn set_resolved(&mut self, thread: &str, resolved: bool) {
+        if self.read_only {
+            return;
+        }
         self.checkpoint(EditKind::Other);
         if let Some(c) = self.doc.threads.iter_mut().find(|t| t.id == thread).and_then(|t| t.comments.first_mut()) {
             c.resolved = resolved;
@@ -2617,6 +2629,9 @@ impl Editor {
 
     /// Delete a whole thread, or one reply.
     pub fn delete_comment(&mut self, thread: &str, comment: &str) {
+        if self.read_only {
+            return;
+        }
         self.checkpoint(EditKind::Other);
         if thread == comment {
             let (s, e) = (self.doc.start(), self.doc.end());

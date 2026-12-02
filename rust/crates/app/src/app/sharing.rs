@@ -170,12 +170,18 @@ impl App {
         }
     }
 
-    /// Invite a contact into the active document's session (`room-invite`).
-    fn invite(&mut self, c: &Contact, ctx: &egui::Context) {
+    /// Invite a contact into the active document's session (`room-invite`):
+    /// to edit, or (`view`) to watch with the view code. The envelope
+    /// carries `roomInviteFloor`'s version floor, so a build that can't
+    /// join gets the update notice instead of a Join button.
+    fn invite(&mut self, c: &Contact, view: bool, ctx: &egui::Context) {
         let Some(h) = self.tabs[self.active].collab.as_ref() else { return };
+        let view = view || h.spectator;
+        let code = if view { h.view_code() } else { h.share_code.clone() };
+        let floor = if view { crate::collab::SPECTATOR_MIN_VERSION } else { crate::collab::MOVABLE_ROOMS_MIN_VERSION };
         let title = self.tabs[self.active].title.clone();
-        let item = serde_json::json!({ "shareCode": h.share_code, "title": title });
-        let inner = pairing::inner_payload(&self.sharing.keys, &self.sender_name(), if title.is_empty() { "Collaboration session" } else { &title }, pairing::ROOM_INVITE_ITEM_TYPE, item, "", None);
+        let item = serde_json::json!({ "shareCode": code, "title": title });
+        let inner = pairing::inner_payload(&self.sharing.keys, &self.sender_name(), if title.is_empty() { "Collaboration session" } else { &title }, pairing::ROOM_INVITE_ITEM_TYPE, item, "", Some(floor));
         self.dispatch(vec![(c.name.clone(), c.code.clone())], inner, ctx);
     }
 
@@ -252,6 +258,7 @@ impl App {
                         ui.weak("No recipients yet: add one with its pairing code.");
                     }
                     let in_session = self.tabs[self.active].collab.is_some();
+                    let spectating = self.tabs[self.active].collab.as_ref().is_some_and(|h| h.spectator);
                     for c in &contacts {
                         ui.horizontal(|ui| {
                             let name = format!("{}{}", if c.starred { "★ " } else { "" }, c.name);
@@ -263,8 +270,12 @@ impl App {
                                 self.sharing.subject = Some(SubjectPrompt { targets: vec![(c.name.clone(), c.code.clone())], subject: String::new(), custom: false, code: String::new(), picks: Vec::new() });
                                 close = true;
                             }
-                            if in_session && ui.small_button("Invite").on_hover_text("Invite to collaborate on this document").clicked() {
-                                self.invite(c, &ctx);
+                            if in_session && !spectating && ui.small_button("Invite").on_hover_text("Invite to collaborate on this document").clicked() {
+                                self.invite(c, false, &ctx);
+                                close = true;
+                            }
+                            if in_session && ui.small_button("Spectate").on_hover_text("Invite to spectate: they watch every edit live, without editing").clicked() {
+                                self.invite(c, true, &ctx);
                                 close = true;
                             }
                         });

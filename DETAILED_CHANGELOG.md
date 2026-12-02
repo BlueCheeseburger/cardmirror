@@ -622,6 +622,42 @@ parity. `rust/README.md` lists what works and what doesn't.
   two app windows in one session under Xvfb (carets, tags, tints, dots).
   **Not verified:** a desktop-app window in the same session, the official
   relay.
+- **Co-editing: spectators (group 4, third item).** View code
+  `cmview1.<room>.<key>` (`encodeViewCode`); the view link adds the room's
+  view pass, which the host gets from `POST /rooms` (`viewPass`) and anyone
+  else from `GET /rooms/{id}/view-pass` (asked for when the Invite window
+  opens). Joining with a view code authenticates with the view pass only
+  (minted with own credentials for a pasted code, as in `joinFlow`); the
+  tab is `read_only` (typing, paste, comments, reading markers refused),
+  the worker sends no updates and no cursors but shows editors' cursors,
+  and the handle holds only the view code, so a spectator can't hand out
+  edit invites. Editors see "· N watching" from the hello's `watchers` and
+  `w` frames. A 409 on first connect ends the join with the refusal's view
+  pass and offers **Watch instead**; on a reconnect it retries (our own
+  unreaped stream may be the one counted). **Stop watching** / the end of
+  the session turn the copy into an ordinary document. Invites: the Send
+  pill gets **Spectate**, and both invite kinds now carry
+  `roomInviteFloor`'s `minReceiverVersion` (1.0.0 for an edit invite to a
+  movable room, 1.16.0 to spectate); they had none. Edit joins now prefer
+  own relay credentials over a link's guest pass, as the TS does.
+  Presence posts pause while the stream is down (`sendPresence`).
+  Also: the room stream now reads with a 1 s timeout so leaving closes the
+  connection at once. Before, the stream thread sat in a read until the
+  next heartbeat, so a departed client kept its seat (or watcher count)
+  for up to 25 s.
+  **Checked:** a relay test (`spectators_watch_without_editing`, needs
+  `CM_RELAY_SPECTATORS=1`): the third editor in a two-seat room is refused
+  with the view pass, the view link joins past the cap, the host counts
+  one watcher, the spectator gets the host's edit, its own edit and caret
+  never arrive, the count drops on Stop watching. In the GUI: the Invite
+  window's view link, joining with it, "· 1 watching", typing refused.
+  **Against a stand-in, not the real thing:** the bundled relay has no
+  spectators, so these ran against a scratchpad copy with a minimal
+  stand-in (view passes accepted as credentials and refused for writes,
+  outside the editor cap, `watchers` in hello, `w` frames, the pass in the
+  409 body), written from the TS client's expectations. **Not verified:**
+  the official relay, a desktop-app spectator or editor in the session.
+  Not ported: the home screen's Sessions list (spectator rows, rejoin).
 - **Carets in centered paragraphs were drawn half a line to the right.**
   Found in that GUI check: epaint 0.32's `Galley::pos_from_cursor` leaves
   out the row's own x, which is negative for centered and right-aligned
@@ -789,7 +825,7 @@ parity. `rust/README.md` lists what works and what doesn't.
 - **Rejected:** a separate inline-object list beside the runs (every
   editing op would need to keep two structures in step).
 
-**Verified:** 115 core tests and 39 app tests (also partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
+**Verified:** 115 core tests and 40 app tests (also spectators against a stand-in relay, partners' cursors through a local relay and against loro-prosemirror, card sharing end to end through a local relay and the GUI, insert-at-cursor slots against `nearestValidInsertPos`, card-sharing crypto interop, Search Everything, disk-change detection, the Save As dialog, encrypted .docx, damaged .cmir, version history, compare / merge, stylepox cleaning, smart paste, shrink, condense, the typing aids, the citation and color tools, cleanup, repair and spellcheck) (incl. two relay end-to-end tests run against a local relay) (also the reading marker, linked copies and the column plan) (also card numbering, quick-card slices and search, the card-cutter bridge) (docx and cmir round-trips, pictures, comments
 with replies and resolved state, footnotes and endnotes, legacy templates, import
 classification by style name / alias / outline level, accepted track changes,
 unsafe link schemes refused, table round-trip, editing operations); a

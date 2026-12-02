@@ -51,7 +51,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 79 core-lib + 39 app, plus 1 ignored interop test, as of handoff).
+Tests: `cd rust && cargo test` (36 core + 79 core-lib + 40 app, plus 1 ignored interop test, as of handoff).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 
@@ -213,9 +213,17 @@ author search (`e a`), the in-file dive, folder priorities.
   host → **Copy code**, guest → Join, Ctrl+V. The host's caret reaches the
   guest at the next 15 s keepalive if it hasn't moved.
 
-**Then the rest of group 4, in order:** spectators (`cmview1` view-only codes; Copy view code/link, Watch),
-comment sync in sessions (streaming is done, above). Read MANUAL "Co-editing" and "Spectators" and
-`src/editor/collab/*` for each.
+**Spectators: done (2026-12-02),** against a stand-in relay: the bundled
+relay has no view passes. The scratchpad copy got: `VIEW_PASSES` minted in
+`POST /rooms` and `GET /rooms/{id}/view-pass`, accepted by
+`require_relay_token`, refused (403) on updates / presence / snapshot,
+viewers outside `MAX_STREAMS_PER_ROOM` (made an env var; the test wants 2),
+`watchers` in hello, `{"t":"w","n"}` on viewer connect / leave, and a 409
+body `{"error","viewPass"}`. Run the relay test with `CM_RELAY_SPECTATORS=1`.
+Not ported: the home screen's Sessions list.
+
+**Then the rest of group 4:** comment sync in sessions. Read MANUAL
+"Co-editing" and `src/editor/collab/collab-comments.ts`.
 
 ## After group 1 (agreed order)
 

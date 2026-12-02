@@ -276,6 +276,8 @@ pub struct App {
     /// Join dialog text (code or link), and whether the share dialog is open.
     collab_join: Option<String>,
     collab_share_open: bool,
+    /// The session was full: (tab uid, view link) to offer "Watch instead".
+    watch_offer: Option<(u64, String)>,
     recoverable: Vec<crate::persist::Recovered>,
     last_recovery_tick: f64,
 }
@@ -466,6 +468,7 @@ impl App {
             focused_slot: 0,
             collab_join: None,
             collab_share_open: false,
+            watch_offer: None,
             recoverable: crate::persist::find_recoverable(),
             last_recovery_tick: 0.0,
         };
@@ -1908,19 +1911,36 @@ impl App {
             self.say("That isn't a CardMirror session code or join link.", ctx);
             return;
         };
-        let relay = self.relay(code.guest_pass.as_deref());
+        let relay = if code.view {
+            // A spectator authenticates with the room's view pass and
+            // nothing else (own credentials would be an editor seat). A view
+            // link carries one; for a pasted view code, mint one.
+            let pass = code.guest_pass.clone().or_else(|| self.relay(None).fetch_view_pass(&code.room));
+            match pass {
+                Some(p) => self.relay(Some(&p)),
+                None => {
+                    self.say("Couldn't get a viewer pass for this session. Ask for a fresh view link.", ctx);
+                    return;
+                }
+            }
+        } else if !self.settings.relay_token.trim().is_empty() {
+            // Own credentials outrank a guest pass.
+            self.relay(None)
+        } else {
+            self.relay(code.guest_pass.as_deref())
+        };
         match crate::collab::join(relay, &code, ctx.clone()) {
             Ok((h, pm)) => {
                 let doc = cardmirror_core::collab::doc_from_pm_json(&pm);
                 let id = self.fresh_id();
                 let uid = self.next_id;
                 let mut ed = Editor::new(doc, id);
-                ed.read_mode = code.view;
+                ed.read_only = code.view;
                 let mut t = Tab::new(ed, None, Format::Docx, "Shared session".into(), uid, false);
                 t.collab = Some(h);
                 self.tabs.push(t);
                 self.active = self.tabs.len() - 1;
-                self.say(if code.view { "Joined as a spectator (read-only)." } else { "Joined the session." }, ctx);
+                self.say(if code.view { "Watching: you see every edit live, but can't change the document." } else { "Joined the session." }, ctx);
             }
             Err(e) => self.status = Some((format!("Couldn't join: {e}"), f64::MAX)),
         }
@@ -1929,6 +1949,10 @@ impl App {
     fn leave_session(&mut self, tab: usize, end_room: bool) {
         if let Some(h) = self.tabs[tab].collab.take() {
             self.tabs[tab].editor.remote_cursors.clear();
+            // The copy stays and becomes an ordinary document.
+            if h.spectator {
+                self.tabs[tab].editor.read_only = false;
+            }
             let _ = h.tx.send(crate::collab::ToWorker::Leave { end_room });
         }
     }
@@ -1939,9 +1963,11 @@ impl App {
         let now = ctx.input(|i| i.time);
         let mut notices = Vec::new();
         let presence = (!self.settings.hide_partner_cursors, self.settings.pairing_name.trim().to_string());
+        let mut offer = None;
         for t in &mut self.tabs {
             let Some(h) = t.collab.as_mut() else { continue };
             let mut ended = None;
+            let mut full: Option<Option<String>> = None;
             if h.presence_cfg.as_ref() != Some(&presence) {
                 h.presence_cfg = Some(presence.clone());
                 h.sent_sel = None;
@@ -1956,6 +1982,11 @@ impl App {
                             .collect();
                         h.peers = p;
                     }
+                    crate::collab::FromWorker::Watchers(n) => h.watchers = n,
+                    crate::collab::FromWorker::ViewPass(p) => h.view_pass = Some(p),
+                    crate::collab::FromWorker::Full(p) => {
+                        full = Some(p.map(|p| crate::collab::join_link(&h.view_code(), Some(&p))));
+                    }
                     crate::collab::FromWorker::Remote(n, pm) => {
                         if n == t.editor.changes {
                             t.editor.apply_remote(cardmirror_core::collab::doc_from_pm_json(&pm));
@@ -1969,7 +2000,19 @@ impl App {
                     crate::collab::FromWorker::Ended(e) => ended = Some(e),
                 }
             }
+            if let Some(f) = full {
+                t.collab = None;
+                t.editor.remote_cursors.clear();
+                match f {
+                    Some(link) => offer = Some((t.uid, link)),
+                    None => notices.push("That session is full. A seat opens when someone leaves.".into()),
+                }
+                continue;
+            }
             if let Some(e) = ended {
+                if h.spectator {
+                    t.editor.read_only = false;
+                }
                 t.collab = None;
                 t.editor.remote_cursors.clear();
                 notices.push(format!("The session ended: {e}"));
@@ -1991,12 +2034,16 @@ impl App {
         if let Some(n) = notices.pop() {
             self.status = Some((n, f64::MAX));
         }
+        if offer.is_some() {
+            self.watch_offer = offer;
+        }
         if self.tabs.iter().any(|t| t.collab.is_some()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
     fn collab_windows(&mut self, ctx: &egui::Context) {
+        self.watch_offer_window(ctx);
         if let Some(input) = self.collab_join.as_mut() {
             let mut open = true;
             let mut go = false;
@@ -2019,9 +2066,20 @@ impl App {
                 return;
             };
             let (code, link) = (h.share_code.clone(), h.join_link.clone());
+            let (spectator, view_code, view_link, view_known) = (h.spectator, h.view_code(), h.view_link(), h.view_pass.is_some());
+            if !view_known && !h.view_asked {
+                let _ = h.tx.send(crate::collab::ToWorker::FetchViewPass);
+                if let Some(h) = self.tabs[self.active].collab.as_mut() {
+                    h.view_asked = true;
+                }
+            }
             let mut open = true;
             egui::Window::new("Invite to this session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                ui.label("Send this link (or the code) to the people you're working with. Anyone with it can edit, so share it privately.");
+                if spectator {
+                    ui.label("You're watching. Send this link (or the code) to others who should watch; they can't edit either.");
+                } else {
+                    ui.label("Send this link (or the code) to the people you're working with. Anyone with it can edit, so share it privately.");
+                }
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut link.as_str()).desired_width(380.0));
                     if ui.button("Copy link").clicked() {
@@ -2034,8 +2092,64 @@ impl App {
                         ui.ctx().copy_text(code.clone());
                     }
                 });
+                if !spectator {
+                    ui.separator();
+                    ui.label(RichText::new("Spectators").strong());
+                    ui.label("Whoever joins with these watches every edit live, without editing.");
+                    match &view_link {
+                        Some(l) => {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut l.as_str()).desired_width(380.0));
+                                if ui.button("Copy view link").clicked() {
+                                    ui.ctx().copy_text(l.clone());
+                                }
+                            });
+                        }
+                        None if !view_known => {
+                            ui.label(RichText::new("Getting a view link…").weak());
+                        }
+                        None => {
+                            ui.label(RichText::new("This relay doesn't hand out view links; the view code still works for anyone with their own relay access.").weak());
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut view_code.as_str()).desired_width(380.0));
+                        if ui.button("Copy view code").clicked() {
+                            ui.ctx().copy_text(view_code.clone());
+                        }
+                    });
+                }
             });
             self.collab_share_open = open;
+        }
+    }
+
+    /// "This session is full": offer to watch instead.
+    fn watch_offer_window(&mut self, ctx: &egui::Context) {
+        let Some((uid, link)) = self.watch_offer.clone() else { return };
+        let mut open = true;
+        let mut watch = false;
+        egui::Window::new("This session is full").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+            ui.label("All editing seats are taken. You can watch instead: you'll see every edit live, without editing. A seat opens when someone leaves.");
+            ui.horizontal(|ui| {
+                watch = ui.button("Watch instead").clicked();
+                if ui.button("Not now").clicked() {
+                    self.watch_offer = None;
+                }
+            });
+        });
+        if watch {
+            self.watch_offer = None;
+            // The copy that never connected gives way to the watching one.
+            if let Some(i) = self.tabs.iter().position(|t| t.uid == uid && t.collab.is_none()) {
+                if self.tabs.len() > 1 {
+                    self.tabs.remove(i);
+                    self.active = self.active.min(self.tabs.len() - 1);
+                }
+            }
+            self.join_session(&link, ctx);
+        } else if !open {
+            self.watch_offer = None;
         }
     }
 
@@ -2519,8 +2633,15 @@ impl App {
                         ui.close();
                         self.collab_share_open = true;
                     }
+                    if ui.button("Copy view code (spectators)").on_hover_text("Whoever joins with it watches, without editing").clicked() {
+                        ui.close();
+                        let code = self.tabs[self.active].collab.as_ref().map(|h| h.view_code()).unwrap_or_default();
+                        ctx.copy_text(code);
+                        self.say("View code copied: whoever joins with it watches, without editing.", ctx);
+                    }
                     let host = self.tabs[self.active].collab.as_ref().is_some_and(|h| h.host);
-                    if ui.button(if host { "End session" } else { "Leave session" }).clicked() {
+                    let spectator = self.tabs[self.active].collab.as_ref().is_some_and(|h| h.spectator);
+                    if ui.button(if spectator { "Stop watching" } else if host { "End session" } else { "Leave session" }).clicked() {
                         ui.close();
                         self.leave_session(self.active, host);
                     }
@@ -3466,7 +3587,9 @@ impl App {
             }
             if let Some(h) = &self.tabs[self.active].collab {
                 ui.separator();
-                ui.label(RichText::new(format!("Shared session: {}", h.status)).strong());
+                let what = if h.spectator { "Watching" } else { "Shared session" };
+                let watching = if h.watchers > 0 && !h.spectator { format!(" · {} watching", h.watchers) } else { String::new() };
+                ui.label(RichText::new(format!("{what}: {}{watching}", h.status)).strong());
                 // Who's here: one dot each, you first (hover for the name).
                 if !self.settings.hide_partner_cursors {
                     let me = self.settings.pairing_name.trim();
