@@ -522,6 +522,14 @@ parity. `rust/README.md` lists what works and what doesn't.
   digests, deltas, preview, arrow keys and Open a copy (whose click the row
   had been swallowing, fixed by sensing the row before its children).
   **Not verified:** autosave snapshots and pruning in a long real session.
+- **CI: Linux AppImage.** The installer job failed from 2026-12-01: the
+  appimagetool inside linuxdeploy-plugin-appimage's continuous build (which
+  cargo-packager always fetches) now refuses an `AppRun` that other users
+  can't execute, and cargo-packager 0.11.8 writes it 0764 (0744 after the
+  runner's umask). Read in cargo-packager's source: it downloads each tool
+  only when its cache lacks it and sets the mode only then, so the workflow
+  now puts an executable `AppRun-x86_64` in `~/.cache/.cargo-packager/AppImage`
+  first. Verified only by the next CI run.
 - **Search Everything.** `core/src/search.rs` ports the matcher and file
   ranking of `file-search.ts` (`matchTier`, `searchFiles`, `isPathExcluded`
   with deeper search folders winning over an exclusion), `tagline-search.ts`
