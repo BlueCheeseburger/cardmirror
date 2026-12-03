@@ -15,6 +15,7 @@ use windows::window_menu_items;
 
 mod sharing;
 mod aiui;
+mod aipanels;
 mod home;
 mod linked;
 mod windows;
@@ -479,6 +480,7 @@ pub struct App {
     /// Card cutter launch panel: (intent, read-time cap in seconds).
     cut_panel: Option<(String, String)>,
     ai: aiui::AiState,
+    panels: aipanels::Panels,
     cut_tx: std::sync::mpsc::Sender<crate::cutter::CutEvent>,
     cut_rx: std::sync::mpsc::Receiver<crate::cutter::CutEvent>,
     /// Running cut: (job, tab uid, card, stage).
@@ -832,6 +834,7 @@ impl App {
             qc_edit: None,
             cut_panel: None,
             ai: Default::default(),
+            panels: Default::default(),
             cut_tx,
             cut_rx,
             cut_running: None,
@@ -4031,6 +4034,10 @@ impl App {
             "openQuickCardSearch" => self.open_palette(ctx),
             "openCardCutter" => self.open_cut_panel(ctx),
             "aiCreateCite" => self.ai_create_cite(ctx),
+            "aiCrossEx" => self.open_ai_panel(aipanels::Mode::CrossEx, ctx),
+            "aiCredibility" => self.open_ai_panel(aipanels::Mode::Cred, ctx),
+            "aiCrossExCard" => self.open_ai_panel_for_cursor(aipanels::Mode::CrossEx, ctx),
+            "aiCredibilityCard" => self.open_ai_panel_for_cursor(aipanels::Mode::Cred, ctx),
             "reformatAllCites" => self.ai_reformat_all(ctx),
             "repairText" => self.ai_repair_text(ctx),
             "repairFormatting" => self.ai_repair_formatting(ctx),
@@ -7274,6 +7281,9 @@ impl App {
         let has_notes = self.tabs[self.active].editor.doc.doc_id.as_deref().is_some_and(|d| !self.learn.store.notes_for_doc(d).is_empty());
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some() || has_notes;
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
+        if !home {
+            self.ai_panels_ui(ctx);
+        }
         if !home && !self.settings.hide_comments && has_comments {
             egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
         }

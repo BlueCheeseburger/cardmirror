@@ -137,6 +137,12 @@ fn today() -> (i32, u32, u32) {
     ((y + (m <= 2) as i64) as i32, m as u32, d as u32)
 }
 
+impl AiState {
+    pub fn hub_call(&mut self, cfg: AiConfig, req: Request, temperature: Option<f64>, stream: bool, ctx: &egui::Context) -> u64 {
+        self.hub.call(cfg, req, temperature, stream, ctx)
+    }
+}
+
 impl App {
     /// The client's settings as they stand (the card cutter's key and model
     /// stand in until the AI section has its own).
@@ -374,11 +380,18 @@ impl App {
         while let Ok(ev) = self.ai.hub.rx.try_recv() {
             match ev {
                 AiEvent::Partial(id, s) => {
+                    if self.panel_partial(id, s.clone()) {
+                        continue;
+                    }
                     if let Some(t) = self.ai.tasks.iter_mut().find(|t| t.call == id) {
                         t.streamed = s.chars().count();
                     }
                 }
                 AiEvent::Done(id, res) => {
+                    if self.panel_owns(id) {
+                        self.panel_done(id, res, ctx);
+                        continue;
+                    }
                     let Some(i) = self.ai.tasks.iter().position(|t| t.call == id) else { continue };
                     let task = self.ai.tasks.remove(i);
                     self.ai_done(task, res, ctx);
