@@ -14,6 +14,7 @@ use crate::fonts;
 use windows::window_menu_items;
 
 mod sharing;
+mod aiui;
 mod home;
 mod linked;
 mod windows;
@@ -61,11 +62,13 @@ pub struct Tab {
     link: Option<u64>,
     link_seen: linked::LinkSeen,
     follower: bool,
+    /// Regions AI calls are holding in this document.
+    leases: aiui::Leases,
 }
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None, link: None, link_seen: (0, false, None), follower: false }
+        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None, link: None, link_seen: (0, false, None), follower: false, leases: Default::default() }
     }
 }
 
@@ -165,6 +168,8 @@ pub struct Settings {
     pub card_cutter_engine_path: String,
     pub card_cutter_emphasis: String,
     pub anthropic_api_key: String,
+    /// Settings → AI.
+    pub ai: aiui::AiSettings,
     /// Empty = the TS app's default model.
     pub ai_model: String,
     /// Citation and color tools.
@@ -473,6 +478,7 @@ pub struct App {
     qc_edit: Option<(String, String, String, String)>,
     /// Card cutter launch panel: (intent, read-time cap in seconds).
     cut_panel: Option<(String, String)>,
+    ai: aiui::AiState,
     cut_tx: std::sync::mpsc::Sender<crate::cutter::CutEvent>,
     cut_rx: std::sync::mpsc::Receiver<crate::cutter::CutEvent>,
     /// Running cut: (job, tab uid, card, stage).
@@ -825,6 +831,7 @@ impl App {
             qc_manage: false,
             qc_edit: None,
             cut_panel: None,
+            ai: Default::default(),
             cut_tx,
             cut_rx,
             cut_running: None,
@@ -4023,6 +4030,14 @@ impl App {
             }
             "openQuickCardSearch" => self.open_palette(ctx),
             "openCardCutter" => self.open_cut_panel(ctx),
+            "aiCreateCite" => self.ai_create_cite(ctx),
+            "repairText" => self.ai_repair_text(ctx),
+            "repairFormatting" => self.ai_repair_formatting(ctx),
+            "aiCitePromptDefault" => self.ai_cite_preset(None, ctx),
+            _ if id.starts_with("aiCitePromptPreset") => {
+                let n = id["aiCitePromptPreset".len()..].parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+                self.ai_cite_preset(n, ctx)
+            }
             "addCommentToSelection" => self.new_comment(ctx),
             "addNoteToSelection" => self.add_note(false, ctx),
             "addCutterContext" => self.add_note(true, ctx),
@@ -6746,6 +6761,9 @@ impl App {
                 });
             }
             ui.separator();
+            ui.heading("AI");
+            self.ai_settings_ui(ui);
+            ui.separator();
             ui.heading("Saving");
             ui.horizontal(|ui| {
                 ui.label("Default font written into .docx");
@@ -7296,6 +7314,7 @@ impl App {
         self.note_editor(ctx);
         self.quick_card_windows(ctx);
         self.card_cutter(ctx);
+        self.ai_frame(ctx);
         self.zone_windows(ctx);
         self.collab_windows(ctx);
         self.macro_editor_window(ctx);

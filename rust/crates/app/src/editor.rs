@@ -314,6 +314,14 @@ pub struct Editor {
     fuse_tables: std::collections::HashMap<usize, String>,
     /// Private notes' anchors, tinted green.
     pub note_ranges: Vec<(Pos, Pos)>,
+    /// Text an AI call is working on, tinted purple (`ai-working-plugin`).
+    pub ai_ranges: Vec<(Pos, Pos)>,
+    /// A refused edit inside that text: flashed amber until this time (egui seconds).
+    pub ai_flash: Vec<(Pos, Pos)>,
+    pub ai_flash_until: f64,
+    ai_none: Vec<(Pos, Pos)>,
+    /// Bumped when a collaborator's or another window's document replaces this one.
+    pub remote_gen: u64,
     /// Your own Shrink protections (Settings → Editing).
     pub shrink_rules: Vec<(String, bool)>,
     /// A format command is running once per shadow range: ranges are used
@@ -480,6 +488,11 @@ impl Editor {
             table_read: std::collections::HashMap::new(),
             fuse_tables: std::collections::HashMap::new(),
             note_ranges: Vec::new(),
+            ai_ranges: Vec::new(),
+            ai_flash: Vec::new(),
+            ai_flash_until: 0.0,
+            ai_none: Vec::new(),
+            remote_gen: 0,
             shrink_rules: Vec::new(),
             heading_mode: Default::default(),
             on_shadow: false,
@@ -3565,6 +3578,17 @@ impl Editor {
                         }
                     }
                 }
+                // AI at work: a purple wash; a refused edit flashes amber.
+                let flash_on = ui.input(|inp| inp.time) <= self.ai_flash_until;
+                for (set, color) in [(&self.ai_ranges, egui::Color32::from_rgb(0x8A, 0x4F, 0xE0)), (if flash_on { &self.ai_flash } else { &self.ai_none }, egui::Color32::from_rgb(0xF0, 0xA0, 0x20))] {
+                    for &(a, b) in set.iter().filter(|(a, b)| a.para <= i && i <= b.para) {
+                        let x = if a.para == i { a.offset } else { 0 };
+                        let y = if b.para == i { b.offset } else { p.len() };
+                        for r in range_rects(&g, x + pre, y + pre) {
+                            painter.rect_filled(r.translate(o.to_vec2()), 2.0, color.gamma_multiply(0.28));
+                        }
+                    }
+                }
                 // Select Similar matches, outlined over the text (highlight
                 // backgrounds paint with it).
                 let pieces: Vec<(Pos, Pos)> = if self.shadow.selection_look { self.shadow.matches.iter().copied().chain(self.shadow.pending).collect() } else { self.shadow.pending.into_iter().collect() };
@@ -3945,6 +3969,7 @@ impl Editor {
             p.touch();
         }
         self.doc = d;
+        self.remote_gen += 1;
         self.sel.anchor = self.doc.clamp(self.sel.anchor);
         self.sel.head = self.doc.clamp(self.sel.head);
         self.undo.clear();
@@ -3953,12 +3978,38 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// An AI call's write: one undo step, every paragraph's layout redone.
+    pub fn ai_write<R>(&mut self, f: impl FnOnce(&mut Doc) -> R) -> R {
+        self.checkpoint(EditKind::Other);
+        let r = f(&mut self.doc);
+        self.doc.ensure_nonempty();
+        for p in &mut self.doc.paras {
+            p.touch();
+        }
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        r
+    }
+
+    /// Put the text back as it was (an edit inside text an AI call holds is
+    /// refused).
+    pub fn refuse_edit(&mut self, paras: Vec<Para>) {
+        self.doc.paras = paras;
+        for p in &mut self.doc.paras {
+            p.touch();
+        }
+        self.sel.anchor = self.doc.clamp(self.sel.anchor);
+        self.sel.head = self.doc.clamp(self.sel.head);
+        self.changes += 1;
+    }
+
     /// Take the other view's document (a second window on the same document):
     /// the cursor keeps its paragraph and offset (clamped), the dirty flag is
     /// the other view's, and the undo history goes, since it describes a
     /// document that has since changed in the other window.
     pub fn follow(&mut self, d: Doc, dirty: bool) {
         self.doc = d;
+        self.remote_gen += 1;
         for p in &mut self.doc.paras {
             p.touch();
         }
