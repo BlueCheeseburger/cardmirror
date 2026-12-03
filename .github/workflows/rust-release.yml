@@ -53,7 +53,10 @@ jobs:
     name: Linux installers
     needs: check
     if: needs.check.outputs.release == 'true'
-    runs-on: ubuntu-latest
+    # Built on the oldest supported Ubuntu, not ubuntu-latest: a binary only
+    # runs where glibc is at least as new as the one it was linked against.
+    # 0.2.0 was built on ubuntu-latest, needed glibc 2.43 and launched nowhere.
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +84,19 @@ jobs:
       - name: Build installers
         working-directory: rust/crates/app
         run: cargo packager --release -f deb,appimage,pacman
+      - name: Check the binary runs on older Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=rust/target/release/cardmirror-native
+          need=$(objdump -T "$bin" | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
+          echo "needs $need"
+          # Ubuntu 22.04 / Debian 12 era: glibc 2.35 or older.
+          if [ "$(printf '%s\n' "$need" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+            echo "::error::the Linux binary needs $need (newer than glibc 2.35)"; exit 1
+          fi
+          # It starts: no missing libraries.
+          ! ldd "$bin" | grep -q 'not found'
       - name: Collect files
         shell: bash
         run: |

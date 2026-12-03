@@ -18,6 +18,11 @@ needed.
 
 - **A Mac build for Apple Silicon (M1 and later).** Download the **.dmg** and drag **CardMirror Native** to Applications. It isn't notarized yet, so open it the first time with right-click → **Open**. Macs on this build update themselves from later releases like Linux does.
 
+### Fixed
+
+- **The Linux downloads now start.** 0.2.0's AppImage, .deb and Arch package installed but did nothing when opened: they were built against a newer system library (glibc 2.43) than almost any Linux has. They're now built to run on Ubuntu 22.04, Debian 12, Fedora 36, Arch and anything newer. If you installed 0.2.0, install this one by hand; 0.2.0 can't run, so it can't update itself.
+- **Installs beside the regular CardMirror app without clashing.** The program is now called `cardmirror-native` (menu entry **CardMirror Native**), so it no longer takes over the regular app's `cardmirror` command and menu entry on Linux.
+
 ### Known gaps
 
 - No Intel Mac or Windows build yet.

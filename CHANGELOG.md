@@ -12,6 +12,8 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
+- **Rust edition: the Linux downloads now start.** On the `cardmirror-rust` branch only. The first Linux preview installed but never opened, because it was built against a newer system library than most Linux systems have; it's now built to run on Ubuntu 22.04 and newer. Its command is now `cardmirror-native`, so it doesn't clash with the regular app.
+
 - **Rust edition: an Apple Silicon Mac build.** On the `cardmirror-rust` branch only. The Rust edition's preview releases now include a **.dmg** for M1-and-later Macs next to the Linux installers. It isn't notarized, so open it the first time with right-click → **Open**.
 
 - **Rust edition: Linux preview releases that update themselves.** On the `cardmirror-rust` branch only. The Rust edition now ships as GitHub pre-releases tagged `native-v…` with an AppImage, .deb and pacman package for Linux, and its update check offers every such release, pre-releases included, that has an installer for your system. The regular app never sees them.

@@ -86,7 +86,7 @@ Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
   `SwapBuffers` under Xvfb** (main thread never processes input). Tried
   `LP_NUM_THREADS=0`, `vblank_mode=0`, `LIBGL_DRI3_DISABLE=1`: no fix. If a
   fresh container still hangs, verify with unit tests instead (as done for
-  smart paste). Kill test instances with `pkill -f target/debug/cardmirror`
+  smart paste). Kill test instances with `pkill -f target/debug/cardmirror-native`
   (no trailing space; an earlier pattern missed instances and stacked windows).
 - Example binaries in `crates/core/examples/` generate fixtures (sample,
   bench, numbered, zone_files, notes_sample, loro_interop, inspect, kinds…).

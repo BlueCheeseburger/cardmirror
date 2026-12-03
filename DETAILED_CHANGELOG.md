@@ -12,6 +12,14 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Rust edition: Linux builds that start, and a distinct binary name
+
+Reported by a tester: the 0.2.0 .deb installed but didn't open, and the AppImage and pacman package didn't work. Running the released binary gives `libm.so.6: version 'GLIBC_2.43' not found`. `ubuntu-latest` has moved to an image with glibc 2.43, and a binary only runs on a glibc at least that new. The Linux jobs in `rust-release.yml` and `rust.yml` now run on `ubuntu-22.04` (glibc 2.35), and the release job checks with `objdump -T` that nothing needs a symbol newer than GLIBC_2.35 and that `ldd` finds every library, failing the release otherwise. Rejected: building with `cargo-zigbuild` against an older glibc target (more moving parts, and the static sherpa-onnx archive would still need checking) and a musl build (eframe/winit and the dlopen'd GL/X11 libraries don't work statically).
+
+Second bug found while looking: the binary was `cardmirror`, so the .deb installed `/usr/bin/cardmirror` and `cardmirror.desktop`, the same names as the Electron app's Linux packages. A `[[bin]] name = "cardmirror-native"` (the crate stays `cardmirror`) renames the executable, and cargo-packager derives the installed binary, .desktop and icon names from it; the NSIS .docx registry entries point at `cardmirror-native.exe`.
+
+The scheduled retry of the 0.2.1 run was cancelled (it would have published the broken Linux build). 0.2.1 hadn't been published, so it carries this fix. 0.2.0 stays up (older releases are never deleted) but can't run, so its users have to install 0.2.1 by hand. Not verified: launching on a real 22.04 machine (the check is symbol versions, not a run).
+
 ### Rust edition: Apple Silicon release build
 
 `rust-release.yml` is now check → `linux` + `mac` → `publish`. The Linux job is the old one minus the publish; the `mac` job runs on `macos-15` (arm64; it fails if `uname -m` isn't arm64), builds the bundle with `cargo packager -f app`, signs it ad hoc (`codesign --deep -s -`; an unsigned arm64 bundle downloaded from the web is reported as "damaged"), and builds the `.dmg` with `hdiutil` itself (bundle plus an Applications link) so the dmg holds the signed bundle; cargo-packager's own dmg step would rebuild the bundle unsigned. `publish` downloads both, writes one `SHA256SUMS` over everything and creates the pre-release. The dmg is named `CardMirror-Native_X.Y.Z_aarch64.dmg`, which the updater's macOS/aarch64 rule picks. Version bumped to 0.2.1 because 0.2.0 already exists and the workflow only releases a new version; Linux users on 0.2.0 get 0.2.1 with no Linux change. Rejected: adding the dmg to the existing 0.2.0 release (it would need a separate backfill path and an edited `SHA256SUMS`). No Developer ID or notarization, so Gatekeeper still warns on first open; Intel Macs and Windows are not built. Not verified: opening the downloaded dmg on a real Mac.

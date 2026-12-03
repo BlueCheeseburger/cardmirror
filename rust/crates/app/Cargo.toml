@@ -5,6 +5,13 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+# The executable is `cardmirror-native`, not `cardmirror`: the Electron app's
+# Linux packages install /usr/bin/cardmirror and cardmirror.desktop, and
+# cargo-packager names the installed binary, desktop file and icon after it.
+[[bin]]
+name = "cardmirror-native"
+path = "src/main.rs"
+
 [dependencies]
 cardmirror-core = { path = "../core" }
 eframe = { version = "0.32", features = ["persistence"] }
@@ -46,7 +53,7 @@ publisher = "CardMirror"
 category = "Productivity"
 out-dir = "../../target/installers"
 before-packaging-command = "cargo build --release -p cardmirror"
-binaries = [{ path = "cardmirror", main = true }]
+binaries = [{ path = "cardmirror-native", main = true }]
 icons = ["../../packaging/icons/32x32.png", "../../packaging/icons/128x128.png", "../../packaging/icons/256x256.png", "../../packaging/icons/512x512.png", "../../packaging/icons/icon.ico"]
 # Only .cmir is a full association. .docx must never become the default
 # (on Windows that stamps Word's ProgId and breaks New > Word Document;
@@ -76,8 +83,8 @@ installer-icon = "../../packaging/icons/icon.ico"
 preinstall-section = """
 Section CardMirrorDocxOpenWith
   WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx" "" "Word Document (CardMirror Native)"
-  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\DefaultIcon" "" "$INSTDIR\\cardmirror.exe,0"
-  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\shell\\open\\command" "" '"$INSTDIR\\cardmirror.exe" "%1"'
+  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\DefaultIcon" "" "$INSTDIR\\cardmirror-native.exe,0"
+  WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\shell\\open\\command" "" '"$INSTDIR\\cardmirror-native.exe" "%1"'
   WriteRegStr HKCU "Software\\Classes\\.docx\\OpenWithProgids" "CardMirrorNative.docx" ""
 SectionEnd
 """
