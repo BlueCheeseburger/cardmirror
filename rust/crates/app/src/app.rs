@@ -82,6 +82,8 @@ pub struct Settings {
     pub display: Display,
     pub recent: Vec<PathBuf>,
     pub outline_max_level: u8,
+    /// Chrome Scale: whole-window UI scale in percent (50 to 300, step 10).
+    pub chrome_scale_pct: u32,
     pub show_outline: bool,
     pub strip_highlight_on_clear: bool,
     pub export_font: String,
@@ -566,6 +568,7 @@ impl App {
         let mut settings: Settings =
             load_settings(cc.storage).unwrap_or_else(|| Settings {
                 outline_max_level: 4,
+                chrome_scale_pct: 100,
                 show_outline: true,
                 export_font: "Calibri".into(),
                 ..Default::default()
@@ -3378,7 +3381,8 @@ impl App {
                 self.settings.colors.shading = Some(c.default_shading.clone());
             }
             // Files, view, sending.
-            "openFind" | "openFindReplace" => {
+            "openFind" | "openFindReplace" | "openFindByProximity" => {
+                self.tabs[a].editor.find_flat = id == "openFindByProximity";
                 self.find_open = true;
                 self.focus_find = true;
                 let sel = self.tabs[a].editor.selected_text();
@@ -4841,6 +4845,10 @@ impl App {
         egui::Window::new("Settings").open(&mut open).resizable(false).vscroll(true).max_height(max_h).show(ctx, |ui| {
             head(ui, "Appearance");
             self.ribbon_button_settings(ui);
+            let mut chrome = self.settings.chrome_scale_pct;
+            let d = &mut self.settings.display;
+            ui.add(egui::Slider::new(&mut chrome, 50..=300).step_by(10.0).suffix("%").text("Chrome Scale")).on_hover_text("Scales the whole window, the interface and the document together. Stacks with Zoom: if the document looks too big, lower Zoom to compensate.");
+            self.settings.chrome_scale_pct = chrome;
             let d = &mut self.settings.display;
             ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
             ui.add(egui::Slider::new(&mut d.page_width, 500.0..=1400.0).text("Text width (px)"));
@@ -5333,6 +5341,12 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
+        {
+            let z = self.settings.chrome_scale_pct.clamp(50, 300) as f32 / 100.0;
+            if (ctx.zoom_factor() - z).abs() > 0.001 {
+                ctx.set_zoom_factor(z);
+            }
+        }
         if self.dialog_win != self.win_id && !self.others.iter().any(|w| w.id == self.dialog_win) {
             self.dialog_win = self.win_id;
         }

@@ -203,6 +203,9 @@ pub struct Editor {
     pub scroll_to_para: Option<usize>,
     pub find_matches: Vec<(Pos, Pos)>,
     pub find_current: Option<usize>,
+    /// Find Without Category Grouping: matches in document order from the
+    /// cursor, not grouped by heading / tag / analytic / undertag / cite / other.
+    pub find_flat: bool,
     /// Select Similar Formatting's shadow selection.
     pub shadow: Shadow,
     /// This document's flashcards, as resolved (tinted in the text).
@@ -353,6 +356,7 @@ impl Editor {
             scroll_to_para: None,
             find_matches: Vec::new(),
             find_current: None,
+            find_flat: false,
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
             shrink_rules: Vec::new(),
@@ -2315,12 +2319,44 @@ impl Editor {
 
     pub fn set_find(&mut self, needle: &str) {
         self.find_matches = self.doc.find_all(needle);
-        self.find_current = if self.find_matches.is_empty() {
-            None
-        } else {
-            let h = self.sel.head;
-            Some(self.find_matches.iter().position(|(a, _)| *a >= h).unwrap_or(0))
+        // Both orders walk from the cursor to the end, then wrap (`sortMatches`).
+        // Categorized (the default) puts headings first, then tags, analytics,
+        // undertags, cites (cite-marked text before the rest of a cite
+        // paragraph) and everything else.
+        let h = self.sel.head;
+        let doc = &self.doc;
+        let key = |m: &(Pos, Pos)| {
+            let after = m.0 >= h;
+            let (cat, sub) = if self.find_flat {
+                (0u8, 0u8)
+            } else {
+                let p = &doc.paras[m.0.para];
+                match p.kind {
+                    Kind::Pocket | Kind::Hat | Kind::Block => (0, 0),
+                    Kind::Tag => (1, 0),
+                    Kind::Analytic => (2, 0),
+                    Kind::Undertag => (3, 0),
+                    Kind::Normal if p.has_cite() => {
+                        let (mut at, mut marked) = (0usize, false);
+                        for r in &p.runs {
+                            let n = r.text.chars().count();
+                            if at < m.1.offset.max(m.0.offset + 1) && at + n > m.0.offset && r.marks.evidence == Some(cardmirror_core::Evidence::Cite) {
+                                marked = true;
+                            }
+                            at += n;
+                        }
+                        (4, if marked { 0 } else { 1 })
+                    }
+                    _ => (5, 0),
+                }
+            };
+            (cat, sub, !after, *m)
         };
+        self.find_matches.sort_by_key(|m| {
+            let (c, s, b, m) = key(m);
+            (c, s, b, m.0.para, m.0.offset)
+        });
+        self.find_current = if self.find_matches.is_empty() { None } else { Some(0) };
         self.select_current_match();
     }
 
@@ -4667,5 +4703,28 @@ mod pieces_tests {
         let one = vec![e.shadow.matches[0]];
         e.disc_click(e.shadow.matches[0].0, 1, one);
         assert!(!e.shadow.is_active());
+    }
+}
+
+#[cfg(test)]
+mod find_order_tests {
+    use super::*;
+
+    #[test]
+    fn find_groups_by_category_unless_flat() {
+        let doc = Doc::new(vec![
+            Para::text_para(Kind::Normal, "cat body"),
+            Para::text_para(Kind::Tag, "cat tag"),
+            Para::text_para(Kind::Block, "cat block"),
+        ]);
+        let mut e = Editor::new(doc, egui::Id::new("t"));
+        e.set_find("cat");
+        let order: Vec<usize> = e.find_matches.iter().map(|m| m.0.para).collect();
+        assert_eq!(order, vec![2, 1, 0], "heading, then tag, then the rest");
+        e.find_flat = true;
+        e.set_find("cat");
+        let order: Vec<usize> = e.find_matches.iter().map(|m| m.0.para).collect();
+        assert_eq!(order.len(), 3);
+        assert!(order.windows(2).all(|w| w[0] != w[1]));
     }
 }

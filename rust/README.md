@@ -757,9 +757,9 @@ boxes.
 
 **Found in the second audit (2026-12) and not done yet:** real tables
 (insert, add / delete rows and columns, merge and split cells; tables are
-kept verbatim today), Morph Mode, Find Without Category Grouping, the
+kept verbatim today), Morph Mode, the
 outline's search, collapse and Doc / Card submenus, Add Note to Selection, the
-colour / size / highlight / shading picker commands, Chrome Scale,
+colour / size / highlight / shading picker commands,
 **read mode's fused flow** (read mode hides everything but the read-aloud
 text with the Keep entire cite, Bold as cite, Show undertags and Show
 background settings, but a card's body paragraphs are not yet fused into one

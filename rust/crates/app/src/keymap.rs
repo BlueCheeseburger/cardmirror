@@ -33,6 +33,7 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("openJournalsFolder", "Open Crash-Recovery Journals Folder", "Diagnostics", &[]),
     ("openContainingFolder", "Open Containing Folder", "File", &[]),
     ("alphabetizeSelectedHeadings", "Navigation Pane: Alphabetize Selected Headings", "Navigate", &[]),
+    ("openFindByProximity", "Find Without Category Grouping", "Find", &["Alt-f"]),
     ("convertCardsToReadMode", "Convert Cards to Read Mode", "Edit", &[]),
     ("focusSlot1", "Focus Slot 1", "Multi-pane workspace", &["Mod-1"]),
     ("focusSlot2", "Focus Slot 2", "Multi-pane workspace", &["Mod-2"]),
