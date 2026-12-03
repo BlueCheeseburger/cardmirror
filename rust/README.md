@@ -747,8 +747,8 @@ dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
 **Files and search:** Search Everything's Logos search (`e g`; it
-calls an online service that can't be tested here), Standard (older) Office encryption; the "On close" version
-snapshot and a shared session's change history in Recover Previous Version;
+calls an online service that can't be tested here), Standard (older) Office encryption; a shared session's change
+history in Recover Previous Version (the "On close" label is read, but the desktop never writes such a snapshot, so there is nothing to port);
  quick cards from a file (live re-read);
 live views kept in sync or read-only (they're read in and saved back);
 library-root source paths; Custom Save's private notes and AI comments
