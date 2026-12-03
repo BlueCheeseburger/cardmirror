@@ -775,9 +775,9 @@ hardware that can't be tested here).
 
 **Snapshot compaction** is in: the host of a co-editing session uploads a snapshot of the whole document to the relay every 50 posted updates, so a late joiner downloads one blob instead of the whole log. It only runs once every update the host has been sent is integrated (the relay truncates its log through the snapshot, so one taken while any wait would lose them), and a failed upload is simply retried. Tested against a real local relay: after 55 updates the relay holds a snapshot and a late joiner gets the full document from it. (Some of the older co-editing end-to-end tests don't pass against that local relay, with or without this change, so they were not usable as a regression check here.)
 
-**Sharing and sessions, not done:** the "AI is editing here" notices, collaborative undo
-(a partner's edit still clears your undo history; the desktop's is the Loro
-undo manager plus a guard against undoing into a partner's text), and signed-in relay
+**Undo and redo in a co-editing session** are the room's own now (Ctrl+Z / Ctrl+Y or the Undo / Redo buttons): a partner's edit no longer wipes your undo history. Your steps are undone in the shared document (Loro's undo manager, merging typing within a second), and a step that would delete a card a partner has edited is **skipped** (a notice says so) and the undo carries on with the step before it; a redo that would do the same is reversed and refused. Creating or deleting a card is an undo step of its own. Not ported: the desktop also rescues a partner's card that an undo removed as collateral (a dragged section, say) and keeps the rest of the undo; here that undo is skipped, so nothing is lost but the undo doesn't happen. Tested with two peers at the document level (a partner types in a card you created, you undo: skipped, their text stays and so does yours on both sides; your own untouched card undoes and redoes). I couldn't test it through a relay with two apps: the local relay available here won't take a second client.
+
+**Sharing and sessions, not done:** the "AI is editing here" notices and signed-in relay
 accounts.
 
 

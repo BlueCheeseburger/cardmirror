@@ -340,6 +340,8 @@ pub enum ToWorker {
     FetchViewPass,
     /// `keep`: stay resumable (the saved record stays); else it's deleted.
     Leave { end_room: bool, keep: bool },
+    /// Undo / redo in the room's own history; `n` is the editor's change counter it was asked at.
+    Undo { redo: bool, n: u64 },
     /// From the stream thread.
     Stream(StreamEvent),
 }
@@ -384,6 +386,8 @@ pub enum FromWorker {
     ViewPass(Option<String>),
     /// The room is full; a view pass to watch instead, if offered.
     Full(Option<String>),
+    /// The document after an undo / redo, with what to tell the user (a skipped or refused step).
+    Undone { n: u64, pm: Value, notice: Option<String> },
     Status(String),
     Error(String),
     Ended(String),
@@ -915,6 +919,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     };
     // Host compaction: every `SNAPSHOT_EVERY` posted updates, a snapshot
     // goes up that covers the log through what this copy has integrated.
+    let mut undo = cardmirror_core::collab_undo::CollabUndo::new(&doc);
     let mut posted_count = 0u64;
     let mut snapshot_due = false;
     let mut snapshot_failures = 0u32;
@@ -945,9 +950,30 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 rec.view_pass = p.clone();
                 send(FromWorker::ViewPass(p));
             }
+            Ok(ToWorker::Undo { redo, n }) => {
+                use cardmirror_core::collab_undo::{skipped_message, Outcome, REDO_BLOCKED, UNDO_BLOCKED};
+                let out = if redo { undo.redo(&doc) } else { undo.undo(&doc) };
+                let notice = match out {
+                    Outcome::Blocked => Some(if redo { REDO_BLOCKED.to_string() } else { UNDO_BLOCKED.to_string() }),
+                    Outcome::Done { skipped } if skipped > 0 => Some(skipped_message(skipped)),
+                    _ => None,
+                };
+                let vv = doc.oplog_vv();
+                if vv != sent_vv {
+                    if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
+                        pending.push((seal(&key, &b), vv.clone()));
+                    }
+                    sent_vv = vv;
+                    peers_dirty = true;
+                }
+                local_n = n;
+                if let Some(pm) = read_doc(&doc) {
+                    send(FromWorker::Undone { n, pm, notice });
+                }
+            }
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
-                update_doc(&doc, &pm);
+                undo.local_edit(&doc, &pm);
                 let vv = doc.oplog_vv();
                 if vv != sent_vv {
                     if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
@@ -1130,6 +1156,9 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 }
                 Err(e) => send(FromWorker::Status(format!("reconnecting: {e}"))),
             }
+        }
+        if remote_changed {
+            undo.remote_applied(&doc);
         }
         if remote_changed && doc.oplog_vv() != sent_vv {
             // Remote ops arrived: hand the merged document back.

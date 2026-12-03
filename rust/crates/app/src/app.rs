@@ -2803,6 +2803,15 @@ impl App {
                             h.sent = u64::MAX;
                         }
                     }
+                    crate::collab::FromWorker::Undone { n, pm, notice } => {
+                        if n == t.editor.changes {
+                            t.editor.apply_remote(cardmirror_core::collab::doc_from_pm_json(&pm));
+                            h.sent = t.editor.changes;
+                        }
+                        if let Some(m) = notice {
+                            notices.push(m);
+                        }
+                    }
                     crate::collab::FromWorker::Status(s) => h.status = s,
                     crate::collab::FromWorker::Error(e) => notices.push(e),
                     crate::collab::FromWorker::Ended(e) => ended = Some(e),
@@ -3734,6 +3743,18 @@ impl App {
         // act on every match at once (`getOperatingRanges`).
         if self.on_shadow(id) {
             return;
+        }
+        // In a co-editing session undo and redo are the session's own: a step
+        // never removes a card a partner has edited (`undo-guard.ts`).
+        if matches!(id, "undo" | "redo") {
+            let t = &mut self.tabs[a];
+            if let Some(h) = t.collab.as_mut().filter(|h| !h.spectator) {
+                // The worker must hold what's on screen before it undoes.
+                let _ = h.tx.send(crate::collab::ToWorker::Local(t.editor.changes, cardmirror_core::collab::pm_doc_json(&t.editor.doc)));
+                h.sent = t.editor.changes;
+                let _ = h.tx.send(crate::collab::ToWorker::Undo { redo: id == "redo", n: t.editor.changes });
+                return;
+            }
         }
         if edit_cmd(&mut self.tabs[a].editor, id, self.settings.strip_highlight_on_clear) {
             return;
