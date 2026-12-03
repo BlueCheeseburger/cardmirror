@@ -87,6 +87,7 @@ struct Results {
     max_level: u8,
     /// Row tops for the current width (and the total height).
     layout_width: f32,
+    layout_narrow: bool,
     tops: Vec<f32>,
     scroll_to: Option<usize>,
     /// After a jump, keep the clicked heading lit until this time (s).
@@ -313,6 +314,7 @@ impl CompareUi {
             b_to_a,
             max_level: 4,
             layout_width: -1.0,
+            layout_narrow: false,
             tops: Vec::new(),
             scroll_to: None,
             hold_until: 0.0,
@@ -390,7 +392,9 @@ impl CompareUi {
             let mut level = r.max_level;
             let mut jump: Option<usize> = None;
             let mut fold: Option<(bool, usize, bool)> = None;
-            for left in [true, false] {
+            // Below 900 px the outlines go and each row stacks left above right (as the desktop's media query does).
+            let narrow = ctx.screen_rect().width() < 900.0;
+            for left in [true, false].into_iter().filter(|_| !narrow) {
                 let (side, out) = if left { (&r.a, &mut r.out_a) } else { (&r.b, &mut r.out_b) };
                 let panel = if left { egui::SidePanel::left("cmp_out_a") } else { egui::SidePanel::right("cmp_out_b") };
                 panel.default_width(240.0).resizable(true).show(ctx, |ui| {
@@ -476,7 +480,10 @@ impl CompareUi {
                 r.hold_until = ctx.input(|i| i.time) + 0.4;
                 Self::light_row(r, row);
             }
-            egui::CentralPanel::default().show(ctx, |ui| Self::table(ui, r, &c));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let narrow = ui.ctx().screen_rect().width() < 900.0;
+                Self::table(ui, r, &c, narrow)
+            });
         }
         match action {
             Some(0) => self.close(),
@@ -512,7 +519,7 @@ impl CompareUi {
         }
     }
 
-    fn table(ui: &mut egui::Ui, r: &mut Results, c: &Colors) {
+    fn table(ui: &mut egui::Ui, r: &mut Results, c: &Colors, narrow: bool) {
         let rows = &r.cmp.rows;
         if rows.is_empty() {
             ui.label("Neither document has any readable text.");
@@ -521,7 +528,7 @@ impl CompareUi {
         let gap = 8.0;
         let pad = 4.0;
         let full = ui.available_width();
-        let col = ((full - gap) / 2.0).max(80.0);
+        let col = if narrow { full.max(80.0) } else { ((full - gap) / 2.0).max(80.0) };
         let text_w = col - 2.0 * pad;
         let fg = ui.visuals().text_color();
         let fctx = ui.ctx().clone();
@@ -529,17 +536,19 @@ impl CompareUi {
             let job = line_job(&cell.text, cell.segments.as_deref(), left, text_w, fg, c);
             fctx.fonts(|f| f.layout_job(job))
         };
-        if (r.layout_width - full).abs() > 0.5 || r.tops.len() != rows.len() + 1 {
+        if (r.layout_width - full).abs() > 0.5 || r.layout_narrow != narrow || r.tops.len() != rows.len() + 1 {
             let mut tops = Vec::with_capacity(rows.len() + 1);
             let mut y = 0.0;
             for row in rows.iter() {
                 tops.push(y);
-                let h = job_for(&row.left, true).size().y.max(job_for(&row.right, false).size().y);
-                y += h + 2.0 * pad;
+                let (hl, hr) = (job_for(&row.left, true).size().y, job_for(&row.right, false).size().y);
+                // Narrow: the two cells stack, each with its own padding.
+                y += if narrow { hl + hr + 4.0 * pad } else { hl.max(hr) + 2.0 * pad };
             }
             tops.push(y);
             r.tops = tops;
             r.layout_width = full;
+            r.layout_narrow = narrow;
         }
         let total = *r.tops.last().unwrap();
         let mut area = egui::ScrollArea::vertical().id_salt("cmp_table").auto_shrink([false, false]);
@@ -558,9 +567,18 @@ impl CompareUi {
                 let row = &rows[k];
                 let y0 = origin.y + r.tops[k];
                 let h = r.tops[k + 1] - r.tops[k];
+                let mut stacked_y = y0;
                 for (left, cell) in [(true, &row.left), (false, &row.right)] {
-                    let x0 = origin.x + if left { 0.0 } else { col + gap };
-                    let rect = egui::Rect::from_min_size(egui::pos2(x0, y0), egui::vec2(col, h));
+                    let x0 = origin.x + if left || narrow { 0.0 } else { col + gap };
+                    let (cy, ch) = if narrow {
+                        let own = job_for(cell, left).size().y + 2.0 * pad;
+                        let y = stacked_y;
+                        stacked_y += own;
+                        (y, own)
+                    } else {
+                        (y0, h)
+                    };
+                    let rect = egui::Rect::from_min_size(egui::pos2(x0, cy), egui::vec2(col, ch));
                     let bg = match cell.ty {
                         CellType::Add => Some(c.add_bg),
                         CellType::Remove => Some(c.remove_bg),
@@ -572,7 +590,7 @@ impl CompareUi {
                     }
                     if cell.ty != CellType::Blank {
                         let g = job_for(cell, left);
-                        painter.galley(egui::pos2(x0 + pad, y0 + pad), g, fg);
+                        painter.galley(egui::pos2(x0 + pad, cy + pad), g, fg);
                     }
                 }
                 k += 1;
