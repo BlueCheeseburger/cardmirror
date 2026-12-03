@@ -156,20 +156,28 @@ fn urldecode(s: &str) -> String {
 pub struct Relay {
     pub base: String,
     pub token: String,
+    /// This machine's routing id, named when the bearer is an account entitlement.
+    pub routing: Option<String>,
     agent: ureq::Agent,
 }
 
 impl Relay {
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(Duration::from_secs(30)).build();
-        Relay { base: base.trim_end_matches('/').to_string(), token: token.to_string(), agent }
+        Relay { base: base.trim_end_matches('/').to_string(), token: token.to_string(), routing: None, agent }
+    }
+
+    pub fn with_routing(mut self, routing: Option<String>) -> Self {
+        self.routing = routing;
+        self
     }
 
     fn req(&self, method: &str, path: &str) -> ureq::Request {
-        self.agent
-            .request(method, &format!("{}{}", self.base, path))
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .set("X-CardMirror-Version", PROTOCOL_VERSION)
+        let r = self.agent.request(method, &format!("{}{}", self.base, path)).set("Authorization", &format!("Bearer {}", self.token)).set("X-CardMirror-Version", PROTOCOL_VERSION);
+        match &self.routing {
+            Some(rc) => r.set("X-CardMirror-Routing", rc),
+            None => r,
+        }
     }
 
     fn err(e: ureq::Error) -> String {
@@ -217,12 +225,11 @@ impl Relay {
     /// without even a heartbeat (the relay sends one every 25 s).
     pub fn open_stream(&self, recipient: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
         let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60)).build();
-        match agent
-            .get(&format!("{}/stream?recipient={}", self.base, url_encode(recipient)))
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .set("X-CardMirror-Version", PROTOCOL_VERSION)
-            .set("Accept", "text/event-stream")
-            .call()
+        let mut req = agent.get(&format!("{}/stream?recipient={}", self.base, url_encode(recipient))).set("Authorization", &format!("Bearer {}", self.token)).set("X-CardMirror-Version", PROTOCOL_VERSION).set("Accept", "text/event-stream");
+        if let Some(rc) = &self.routing {
+            req = req.set("X-CardMirror-Routing", rc);
+        }
+        match req.call()
         {
             Ok(r) => Ok(Box::new(r.into_reader())),
             Err(ureq::Error::Status(404, _)) => Err("404".into()),
@@ -920,7 +927,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
     {
-        let (r, room, sid, stop, gate) = (Relay::new(&relay.base, &relay.token), room.clone(), sid.clone(), stop.clone(), gate.clone());
+        let (r, room, sid, stop, gate) = (relay.clone(), room.clone(), sid.clone(), stop.clone(), gate.clone());
         std::thread::spawn(move || stream_thread(r, room, sid, self_tx, stop, gate));
     }
     // The first catch-up waits for the stream's hello (as the desktop

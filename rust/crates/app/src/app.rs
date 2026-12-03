@@ -16,6 +16,7 @@ use windows::window_menu_items;
 mod sharing;
 mod aiui;
 mod aipanels;
+mod accountui;
 mod home;
 mod linked;
 mod windows;
@@ -481,6 +482,7 @@ pub struct App {
     cut_panel: Option<(String, String)>,
     ai: aiui::AiState,
     panels: aipanels::Panels,
+    account: accountui::Account,
     cut_tx: std::sync::mpsc::Sender<crate::cutter::CutEvent>,
     cut_rx: std::sync::mpsc::Receiver<crate::cutter::CutEvent>,
     /// Running cut: (job, tab uid, card, stage).
@@ -835,6 +837,7 @@ impl App {
             cut_panel: None,
             ai: Default::default(),
             panels: Default::default(),
+            account: Default::default(),
             cut_tx,
             cut_rx,
             cut_running: None,
@@ -2649,19 +2652,24 @@ impl App {
 
     // ---------- co-editing ----------
 
-    fn relay(&self, token_override: Option<&str>) -> crate::collab::Relay {
-        crate::collab::Relay::new(&self.settings.relay_url, token_override.unwrap_or(&self.settings.relay_token))
+    fn relay(&mut self, token_override: Option<&str>) -> crate::collab::Relay {
+        let (url, token, routing) = self.relay_creds();
+        match token_override {
+            Some(t) => crate::collab::Relay::new(&url, t),
+            None => crate::collab::Relay::new(&url, &token).with_routing(routing),
+        }
     }
 
     fn start_session(&mut self, ctx: &egui::Context) {
-        if self.settings.relay_token.trim().is_empty() {
-            self.say("Set the relay URL and token in Settings → Collaboration to start a session.", ctx);
+        if self.relay_creds().1.is_empty() {
+            self.say("Set the relay token or connect your account in Settings → Collaboration to start a session.", ctx);
             return;
         }
+        let relay = self.relay(None);
         let tab = &self.tabs[self.active];
         let pm = cardmirror_core::collab::pm_doc_json(&tab.editor.doc);
         let title = tab.title.clone();
-        match crate::collab::host(self.relay(None), pm, &tab.editor.doc.threads, tab.editor.changes, &title, ctx.clone()) {
+        match crate::collab::host(relay, pm, &tab.editor.doc.threads, tab.editor.changes, &title, ctx.clone()) {
             Ok(mut h) => {
                 h.threads_base = self.tabs[self.active].editor.doc.threads.clone();
                 self.tabs[self.active].collab = Some(h);
@@ -2688,13 +2696,13 @@ impl App {
                     return;
                 }
             }
-        } else if !self.settings.relay_token.trim().is_empty() {
+        } else if !self.relay_creds().1.is_empty() {
             // Own credentials outrank a guest pass.
             self.relay(None)
         } else {
             self.relay(code.guest_pass.as_deref())
         };
-        let own = self.settings.relay_token.clone();
+        let own = self.relay_creds().1;
         match crate::collab::join(relay, &code, &own, "", ctx.clone()) {
             Ok((mut h, pm, threads)) => {
                 let mut doc = cardmirror_core::collab::doc_from_pm_json(&pm);
@@ -6707,7 +6715,8 @@ impl App {
                 ui.label("Relay token");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.relay_token).password(true).desired_width(300.0));
             });
-            ui.label(RichText::new("Needed to start a session. Joining with an invite link works without one.").small().weak());
+            ui.label(RichText::new("Needed to start a session unless your account is connected below. Joining with an invite link works without one.").small().weak());
+            self.account_settings_ui(ui, ctx);
             let mut show = !self.settings.hide_partner_cursors;
             if ui
                 .checkbox(&mut show, "Show partner cursors in sessions")

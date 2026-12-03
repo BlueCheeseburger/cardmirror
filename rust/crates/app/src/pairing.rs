@@ -373,33 +373,33 @@ pub enum Event {
 pub struct Mailbox {
     generation: Arc<AtomicU64>,
     pub rx: Option<Receiver<Event>>,
-    running: Option<(String, String, String)>,
+    running: Option<(String, String, bool)>,
 }
 
 impl Mailbox {
     /// Start, restart (settings changed) or stop the worker.
-    pub fn ensure(&mut self, enabled: bool, relay_url: &str, token: &str, keys: &Keystore, ctx: &eframe::egui::Context) {
-        let want = enabled.then(|| (relay_url.to_string(), token.to_string(), keys.own_routing_id()));
+    pub fn ensure(&mut self, enabled: bool, relay_url: &str, token: &str, name_machine: bool, keys: &Keystore, ctx: &eframe::egui::Context) {
+        let want = enabled.then(|| (relay_url.to_string(), token.to_string(), name_machine));
         if want == self.running {
             return;
         }
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.running = want.clone();
-        let Some((url, token, _)) = want else {
+        let Some((url, token, name_machine)) = want else {
             self.rx = None;
             return;
         };
         let (tx, rx) = channel();
         self.rx = Some(rx);
         let (gen, keys, ctx) = (self.generation.clone(), keys.clone(), ctx.clone());
-        std::thread::spawn(move || worker(url, token, keys, gen, mine, tx, ctx));
+        std::thread::spawn(move || worker(url, token, name_machine, keys, gen, mine, tx, ctx));
     }
 }
 
-fn worker(url: String, token: String, keys: Keystore, gen: Arc<AtomicU64>, mine: u64, tx: Sender<Event>, ctx: eframe::egui::Context) {
+fn worker(url: String, token: String, name_machine: bool, keys: Keystore, gen: Arc<AtomicU64>, mine: u64, tx: Sender<Event>, ctx: eframe::egui::Context) {
     let current = || gen.load(Ordering::SeqCst) == mine;
-    let relay = crate::collab::Relay::new(&url, &token);
     let me = keys.own_routing_id();
+    let relay = crate::collab::Relay::new(&url, &token).with_routing(name_machine.then(|| me.clone()));
     let mut seen = std::collections::HashSet::new();
     let mut backoff = 2u64;
     let send = |e: Event| {

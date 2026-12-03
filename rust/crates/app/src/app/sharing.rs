@@ -133,9 +133,10 @@ impl App {
     /// Keep the mailbox connected and take in what arrived.
     pub(super) fn sharing_frame(&mut self, ctx: &egui::Context) {
         let on = self.sharing_on() && !self.settings.relay_url.trim().is_empty();
-        let (url, token) = (self.settings.relay_url.clone(), self.settings.relay_token.clone());
+        self.account_frame(ctx);
+        let (url, token, routing) = self.relay_creds();
         let keys = self.sharing.keys.clone();
-        self.sharing.mailbox.ensure(on, &url, &token, &keys, ctx);
+        self.sharing.mailbox.ensure(on, &url, &token, routing.is_some(), &keys, ctx);
         if !on {
             self.sharing.link = Link::Off;
         }
