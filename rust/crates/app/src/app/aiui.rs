@@ -124,6 +124,7 @@ pub struct AiState {
     /// The confirm dialog's cite count.
     confirm_all: Option<(u64, usize)>,
     pub tr: super::translate::TrState,
+    pub ask: super::askai::AskState,
 }
 
 /// A cite paragraph with something in it.
@@ -389,6 +390,9 @@ impl App {
         while let Ok(ev) = self.ai.hub.rx.try_recv() {
             match ev {
                 AiEvent::Partial(id, s) => {
+                    if self.ask_partial(id, s.clone()) {
+                        continue;
+                    }
                     if self.panel_partial(id, s.clone()) {
                         continue;
                     }
@@ -397,6 +401,10 @@ impl App {
                     }
                 }
                 AiEvent::Done(id, res) => {
+                    if self.ask_owns(id) {
+                        self.ask_done(id, res, ctx);
+                        continue;
+                    }
                     if self.translate_owns(id) {
                         self.translate_done(res, ctx);
                         continue;
@@ -412,6 +420,7 @@ impl App {
             }
         }
         self.translate_frame(ctx);
+        self.ask_frame(ctx);
         self.ai_reconcile(ctx);
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);

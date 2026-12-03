@@ -17,6 +17,7 @@ mod sharing;
 mod aiui;
 mod aipanels;
 mod translate;
+mod askai;
 mod accountui;
 mod home;
 mod linked;
@@ -3267,6 +3268,8 @@ impl App {
                     let text = self.note_drafts.remove(&id).unwrap_or_default();
                     let c = cardmirror_core::learn::LocalComment { author: name.clone(), text: text.trim().to_string(), at: crate::learn::now_iso(), ai: None };
                     self.learn.mutate(|s| s.append_note_comment(&id, &c));
+                    // `@AI` in a note summons the model.
+                    self.ai.ask.queue.push(askai::Target::Note(id));
                 }
                 NAct::Edit(id, k, text) => self.note_edit = Some((id, k, text, true)),
                 NAct::Remove(id, k) => {
@@ -3304,6 +3307,11 @@ impl App {
                 }
             }
             e.edit_comment(&t, &c, &text);
+            if t == c {
+                // The root message of a thread can summon the model too.
+                let uid = self.tabs[self.active].uid;
+                self.ai.ask.queue.push(askai::Target::Comment(uid, t));
+            }
         }
     }
 
@@ -3317,6 +3325,8 @@ impl App {
             });
         });
         ui.separator();
+        let ui_ctx = ui.ctx().clone();
+        self.ask_section(ui, &ui_ctx);
         self.notes_section(ui);
         let (name, initials) = self.author();
         let current = self.tabs[self.active].editor.thread_at_cursor();
@@ -3351,7 +3361,7 @@ impl App {
                             }
                             ui.label(RichText::new(&c.author).strong());
                             ui.label(RichText::new(c.date.get(..10).unwrap_or(&c.date)).small().weak());
-                            if c.kind == "ai" {
+                            if askai::is_ai_comment(c) {
                                 ui.label(RichText::new("AI").small());
                             }
                         });
@@ -3431,6 +3441,8 @@ impl App {
                 Act::Reply(id) => {
                     let text = self.reply_drafts.remove(&id).unwrap_or_default();
                     e.reply(&id, &name, &initials, &text);
+                    let uid = self.tabs[self.active].uid;
+                    self.ai.ask.queue.push(askai::Target::Comment(uid, id));
                 }
                 Act::Edit(t, c, text) => {
                     self.commit_comment_edit();
@@ -4054,6 +4066,7 @@ impl App {
             "reformatAllCites" => self.ai_reformat_all(ctx),
             "repairText" => self.ai_repair_text(ctx),
             "translate" => self.run_translate(ctx),
+            "aiAskAboutSelection" => self.ai_ask_about_selection(ctx),
             "repairFormatting" => self.ai_repair_formatting(ctx),
             "aiCitePromptDefault" => self.ai_cite_preset(None, ctx),
             _ if id.starts_with("aiCitePromptPreset") => {
@@ -7258,6 +7271,7 @@ impl App {
             if t.learn_key.as_ref() != Some(&key) {
                 t.editor.learn_ranges = self.learn.ranges_for(&t.editor.doc);
                 t.editor.note_ranges = self.learn.note_ranges_for(&t.editor.doc);
+                t.editor.ai_thread_ranges = self.learn.ai_thread_ranges_for(&t.editor.doc);
                 t.learn_key = Some(key);
             }
         }

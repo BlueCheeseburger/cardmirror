@@ -795,6 +795,49 @@ impl LearnStore {
     }
 }
 
+/// An AI explainer thread: a local thread of questions and AI answers
+/// anchored to a selection, never written into the document (`AiThread`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiThread {
+    pub thread_id: String,
+    pub doc_id: String,
+    pub comments: Vec<LocalComment>,
+    pub anchor: Option<Anchor>,
+    pub created_at: String,
+}
+
+impl LearnStore {
+    fn ai_value_mut(&mut self, id: &str) -> Option<&mut Value> {
+        self.ai_threads.iter_mut().find(|n| n.get("threadId").and_then(Value::as_str) == Some(id))
+    }
+
+    pub fn ai_threads_for_doc(&self, doc_id: &str) -> Vec<AiThread> {
+        self.ai_threads.iter().filter_map(|v| serde_json::from_value::<AiThread>(v.clone()).ok()).filter(|n| n.doc_id == doc_id).collect()
+    }
+
+    pub fn ai_thread(&self, id: &str) -> Option<AiThread> {
+        self.ai_threads.iter().filter_map(|v| serde_json::from_value::<AiThread>(v.clone()).ok()).find(|n| n.thread_id == id)
+    }
+
+    pub fn add_ai_thread(&mut self, t: &AiThread) {
+        if let Ok(v) = serde_json::to_value(t) {
+            self.ai_threads.push(v);
+        }
+    }
+
+    pub fn append_ai_comment(&mut self, id: &str, c: &LocalComment) {
+        let Ok(cv) = serde_json::to_value(c) else { return };
+        if let Some(arr) = self.ai_value_mut(id).and_then(|n| n.get_mut("comments")).and_then(Value::as_array_mut) {
+            arr.push(cv);
+        }
+    }
+
+    pub fn remove_ai_thread(&mut self, id: &str) {
+        self.ai_threads.retain(|n| n.get("threadId").and_then(Value::as_str) != Some(id));
+    }
+}
+
 #[cfg(test)]
 mod note_tests {
     use super::*;
@@ -821,6 +864,21 @@ mod note_tests {
         assert!(s.cutter_sections("d").is_empty());
         // Fields this version doesn't know survive a save.
         assert!(s.to_json().contains("\"future\":7"));
+    }
+
+    #[test]
+    fn ai_threads_keep_unknown_fields_and_take_turns() {
+        let json = r#"{"version":1,"aiThreads":[{"threadId":"t","docId":"d","comments":[],"anchor":null,"createdAt":"x","future":1}]}"#;
+        let mut s = LearnStore::from_json(json).unwrap();
+        assert_eq!(s.ai_threads_for_doc("d").len(), 1);
+        s.append_ai_comment("t", &LocalComment { author: "Me".into(), text: "why?".into(), at: "a".into(), ai: Some(false) });
+        s.append_ai_comment("t", &LocalComment { author: "AI".into(), text: "because".into(), at: "b".into(), ai: Some(true) });
+        assert_eq!(s.ai_thread("t").unwrap().comments.len(), 2);
+        s.add_ai_thread(&AiThread { thread_id: "u".into(), doc_id: "e".into(), comments: vec![], anchor: None, created_at: "x".into() });
+        s.remove_ai_thread("t");
+        assert!(s.ai_threads_for_doc("d").is_empty() && s.ai_thread("u").is_some());
+        s.append_ai_comment("u", &LocalComment { author: "Me".into(), text: "q".into(), at: "a".into(), ai: Some(false) });
+        assert!(s.to_json().contains("\"threadId\":\"u\""));
     }
 
     #[test]

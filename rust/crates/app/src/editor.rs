@@ -314,6 +314,8 @@ pub struct Editor {
     fuse_tables: std::collections::HashMap<usize, String>,
     /// Private notes' anchors, tinted green.
     pub note_ranges: Vec<(Pos, Pos)>,
+    /// Where this document's AI questions are anchored (a purple wash).
+    pub ai_thread_ranges: Vec<(Pos, Pos)>,
     /// Text an AI call is working on, tinted purple (`ai-working-plugin`).
     pub ai_ranges: Vec<(Pos, Pos)>,
     /// A refused edit inside that text: flashed amber until this time (egui seconds).
@@ -490,6 +492,7 @@ impl Editor {
             table_read: std::collections::HashMap::new(),
             fuse_tables: std::collections::HashMap::new(),
             note_ranges: Vec::new(),
+            ai_thread_ranges: Vec::new(),
             ai_ranges: Vec::new(),
             ai_flash: Vec::new(),
             ai_flash_until: 0.0,
@@ -3578,6 +3581,19 @@ impl Editor {
                         painter.rect_filled(r, 2.0, green.gamma_multiply(0.22));
                         for dy in [2.0, 4.0] {
                             painter.line_segment([egui::pos2(r.left(), r.bottom() - dy + 1.0), egui::pos2(r.right(), r.bottom() - dy + 1.0)], Stroke::new(1.0_f32, green));
+                        }
+                    }
+                }
+                // AI questions' anchors: a purple wash, doubled underline.
+                for &(a, b) in self.ai_thread_ranges.iter().filter(|(a, b)| a.para <= i && i <= b.para) {
+                    let x = if a.para == i { a.offset } else { 0 };
+                    let y = if b.para == i { b.offset } else { p.len() };
+                    for r in range_rects(&g, x + pre, y + pre) {
+                        let r = r.translate(o.to_vec2());
+                        let purple = egui::Color32::from_rgb(0x8B, 0x5C, 0xF6);
+                        painter.rect_filled(r, 2.0, purple.gamma_multiply(0.22));
+                        for dy in [2.0, 4.0] {
+                            painter.line_segment([egui::pos2(r.left(), r.bottom() - dy + 1.0), egui::pos2(r.right(), r.bottom() - dy + 1.0)], Stroke::new(1.0_f32, purple));
                         }
                     }
                 }

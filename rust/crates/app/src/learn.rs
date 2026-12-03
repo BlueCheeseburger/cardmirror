@@ -708,6 +708,32 @@ impl LearnUi {
         anchors.iter().filter_map(|a| learn::resolve(&flat, a)).map(|(a, b, _)| (a, b)).collect()
     }
 
+    /// Where this document's AI questions are anchored now.
+    pub fn ai_thread_ranges_for(&self, doc: &cardmirror_core::Doc) -> Vec<(cardmirror_core::Pos, cardmirror_core::Pos)> {
+        let Some(id) = doc.doc_id.as_deref() else { return Vec::new() };
+        let anchors: Vec<Anchor> = self.store.ai_threads_for_doc(id).into_iter().filter_map(|n| n.anchor).collect();
+        if anchors.is_empty() {
+            return Vec::new();
+        }
+        let flat = learn::flatten(doc);
+        anchors.iter().filter_map(|a| learn::resolve(&flat, a)).map(|(a, b, _)| (a, b)).collect()
+    }
+
+    /// The flashcard editor, filled in by the AI from a thread (Convert to Flashcard).
+    pub fn open_create_with(&mut self, anchor: Anchor, doc: (String, Option<String>, String, Option<String>), cloze: bool, front: String, back: String) {
+        self.editor = Some(CardEditor {
+            editing: None,
+            anchor: Some(anchor),
+            ty: if cloze { CardType::Cloze } else { CardType::Qa },
+            front: if cloze { String::new() } else { front.clone() },
+            back: if cloze { String::new() } else { back },
+            cloze: if cloze { front } else { String::new() },
+            note: String::new(),
+            focus: true,
+        });
+        self.pending_doc = Some(doc);
+    }
+
     pub fn ranges_for(&self, doc: &cardmirror_core::Doc) -> Vec<(cardmirror_core::Pos, cardmirror_core::Pos)> {
         let Some(id) = doc.doc_id.as_deref() else { return Vec::new() };
         let anchors: Vec<&Anchor> = self.store.anchors_for_doc(id).filter_map(|a| a.anchor.as_ref()).collect();
