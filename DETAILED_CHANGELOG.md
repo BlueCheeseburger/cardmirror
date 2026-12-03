@@ -12,6 +12,14 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Rust edition: desktop look
+
+New `app/src/chrome.rs` holds the `--pmd-c-*` tokens from `src/editor/style.css` (light and the `[data-theme="dark"]` set) and builds egui `Visuals` for both themes, plus text sizes and spacing. `fonts.rs` now loads an interface font from the desktop's `--pmd-ui-font` stack (Segoe UI, SF Pro, Roboto, Helvetica Neue, then Inter/Arial/Liberation/Noto/DejaVu on Linux) as the head of egui's proportional family, with a semibold face for `chrome::bold`. The query checks the face's family name, because fontdb otherwise hands back any family. The ribbon is rebuilt as two-row groups that wrap as units. Each group's width is remembered from the last frame, because inside a wrapping layout `available_width()` reports the whole row. Style buttons are hand-painted so the F-key never covers the label. Tabs moved out of the ribbon panel into their own strip, painted as the desktop's pane header. The outline got the depth buttons, the chrome font and a full-width current-row tint. Settings keeps its one long body but sits in a fixed modal with a sidebar that scrolls to a section and lights the one at the top.
+
+Rejected: icon buttons like the desktop ribbon. egui's bundled fonts miss most of the glyphs (↶, 🗨 and ✕ rendered as boxes), and shipping an icon font wasn't worth it for this pass, so the buttons stay text. Real settings tabs were also rejected, because they would mean splitting a 500-line function whose sections share locals; the sidebar gives the same look without that risk. There is no Convert tile on Home because the Rust edition has no Convert tool.
+
+Not verified: macOS and Windows font pick-up (only checked on Linux, where Inter was chosen), HiDPI rendering, and every dialog other than Settings and Home. At the 1280 px default window the View group wraps to a second ribbon row; it fits on one row from about 1440 px.
+
 ### Rust edition: AI features, AI-editing notices, relay accounts
 
 Ported on `cardmirror-rust`: `core::llm` (Anthropic/OpenRouter/Gemini, SSE streaming, one transient retry, retry without temperature when a model rejects sampling params, doubled `max_tokens` retry on a cut-off reply), `aicite`, `airepair`, `aiedit` (leases that shift on outside edits and refuse inside ones), `aimd` (the panels' small Markdown), `aipanel` (Cross-Ex, trap drill, credibility, deep dive; saved per doc in `ai-panels.json`) and `account` (entitlement rules and the `/connect` response taxonomy). The app side adds the commands, settings, panels and the account UI. Lease notices go over collab presence as a new frame type with paragraph positions; a desktop partner ignores them because it reads editor positions, so there is no interop in either direction. The web-only identity code (WebCrypto key proofs) was left out on purpose.

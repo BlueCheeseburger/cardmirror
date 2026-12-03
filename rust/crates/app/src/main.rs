@@ -16,6 +16,7 @@ mod dropzone;
 mod editor;
 mod file_index;
 mod flow;
+mod chrome;
 mod fonts;
 mod history;
 mod kbmap;

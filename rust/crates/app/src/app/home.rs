@@ -331,74 +331,72 @@ impl App {
         let can_return = self.home_can_return;
         let desktop_runners = 8usize;
         let _ = desktop_runners;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(page).inner_margin(egui::Margin::symmetric(24, 12))).show(ctx, |ui| {
+        let tk = crate::chrome::tokens(ctx);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(page).inner_margin(egui::Margin::symmetric(16, 0))).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.set_max_width(780.0);
+                    // The desktop's column: three 216 px tiles with 12 px gaps.
+                    let width = ui.available_width().min(672.0);
+                    ui.set_max_width(width);
                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        ui.add_space(72.0);
                         ui.horizontal(|ui| {
-                            if can_return && ui.button("Back to document").clicked() {
+                            if can_return && crate::chrome::text_button(ui, "\u{2190} Back to document").on_hover_text("Esc").clicked() {
                                 acts.push(Act::Back);
                             }
-                            if ui.button("Settings").on_hover_text("Open settings").clicked() {
-                                acts.push(Act::Settings);
-                            }
                             self.updater.chip(ui);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if crate::chrome::text_button(ui, "Settings").on_hover_text("Open settings").clicked() {
+                                    acts.push(Act::Settings);
+                                }
+                            });
                         });
-                        ui.add_space(8.0);
+                        ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("CardMirror").size(34.0).strong());
-                            ui.label(RichText::new(format!("Native v{}", crate::app::APP_VERSION)).weak());
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.label(crate::chrome::bold("CardMirror").size(32.0).color(tk.text));
+                            ui.add_space(-2.0);
+                            ui.label(RichText::new(format!("Native v{}", crate::app::APP_VERSION)).size(12.5).color(tk.text_secondary));
                         });
-                        ui.label(RichText::new("Open a document to start, or pick up where you left off.").weak());
-                        ui.add_space(10.0);
+                        ui.label(RichText::new("Open a document to start, or pick up where you left off.").size(15.0).color(tk.text_secondary));
+                        ui.add_space(28.0);
 
+                        let gap = 12.0;
+                        let tw = ((width - 2.0 * gap) / 3.0).floor();
+                        let tile = egui::vec2(tw, 118.0);
                         // The primary actions (1-3).
-                        ui.horizontal_wrapped(|ui| {
-                            if action_card(ui, 1, "New document", "Create a new document.", true) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            if crate::chrome::tile(ui, 1, tile, "New document", "Create a new document.", true).on_hover_text("1").clicked() {
                                 acts.push(Act::New);
                             }
-                            if action_card(ui, 2, "Open…", "Browse for a .cmir or .docx file.", true) {
+                            if crate::chrome::tile(ui, 2, tile, "Open\u{2026}", "Browse for a .cmir or .docx file.", true).on_hover_text("2").clicked() {
                                 acts.push(Act::Open);
                             }
-                            if action_card(ui, 3, "Compare documents", "See a line-by-line diff between two .cmir or .docx files.", true) {
+                            if crate::chrome::tile(ui, 3, tile, "Compare documents", "See a line-by-line diff between two .cmir or .docx files.", true).on_hover_text("3").clicked() {
                                 acts.push(Act::Compare);
                             }
                         });
 
                         // Last workspace, and the layout saved on purpose.
                         if last.is_some() || layout.is_some() {
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                ui.heading("Last workspace");
-                                if last.is_some() && ui.small_button("Forget").on_hover_text("Forget the saved workspace").clicked() {
-                                    acts.push(Act::ForgetLast);
-                                }
-                            });
+                            ui.add_space(36.0);
+                            section_head(ui, "Last workspace", last.is_some().then_some("Forget"), || acts.push(Act::ForgetLast));
                             if let Some(s) = &last {
                                 snapshot_block(ui, "last", s, &mut new_last, &mut acts);
                             }
                             if let Some(s) = &layout {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Saved layout").strong());
-                                    if ui.small_button("Forget").on_hover_text("Forget the saved layout").clicked() {
-                                        acts.push(Act::ForgetLayout);
-                                    }
-                                });
+                                ui.add_space(8.0);
+                                section_head(ui, "Saved layout", Some("Forget"), || acts.push(Act::ForgetLayout));
                                 snapshot_block(ui, "layout", s, &mut new_layout, &mut acts);
                             }
                         }
 
                         // Recent files and workspaces, newest first.
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.heading("Recent");
-                            if ui.small_button("Clear").on_hover_text("Clear recent files and workspaces").clicked() {
-                                acts.push(Act::ClearRecents);
-                            }
-                        });
+                        ui.add_space(36.0);
+                        section_head(ui, "Recent", Some("Clear"), || acts.push(Act::ClearRecents));
                         if recents.is_empty() && workspaces.is_empty() {
-                            ui.label(RichText::new("Nothing recent yet.").weak());
+                            ui.label(RichText::new("Nothing recent yet.").size(13.5).color(tk.text_secondary));
                         }
                         enum Row<'a> {
                             File(&'a hm::RecentFile),
@@ -409,39 +407,34 @@ impl App {
                         for (_, row) in rows {
                             match row {
                                 Row::File(r) => {
-                                    ui.horizontal(|ui| {
-                                        let fmt = r.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
-                                        ui.label(RichText::new(fmt).small().monospace().weak());
-                                        if ui.link(cardmirror_core::learn::strip_known_ext(&r.filename)).on_hover_text(&r.path).clicked() {
-                                            acts.push(Act::OpenRecent(r.path.clone()));
-                                        }
-                                        ui.add(egui::Label::new(RichText::new(&r.path).small().weak()).truncate());
-                                    });
+                                    let fmt = r.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
+                                    let name = cardmirror_core::learn::strip_known_ext(&r.filename);
+                                    if recent_row(ui, &fmt, &name, &r.path, None).on_hover_text(&r.path).clicked() {
+                                        acts.push(Act::OpenRecent(r.path.clone()));
+                                    }
                                 }
                                 Row::Space(w) => {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(format!("{} DOCS", w.docs.len())).small().monospace().weak());
-                                        let names: Vec<String> = w.docs.iter().map(|d| cardmirror_core::learn::strip_known_ext(&d.filename)).collect();
-                                        if ui.link(names.join("  +  ")).on_hover_text(names.join(" + ")).clicked() {
-                                            acts.push(Act::OpenRecentWorkspace(w.docs.clone()));
-                                        }
-                                        ui.label(RichText::new(format!("closed {}", hm::relative_time(t_now, w.closed_at))).small().weak());
-                                        if ui.small_button("✕").on_hover_text("Remove this workspace suggestion").clicked() {
-                                            acts.push(Act::ForgetRecentWorkspace(w.id.clone()));
-                                        }
-                                    });
+                                    let names: Vec<String> = w.docs.iter().map(|d| cardmirror_core::learn::strip_known_ext(&d.filename)).collect();
+                                    let when = format!("closed {}", hm::relative_time(t_now, w.closed_at));
+                                    let mut forget = false;
+                                    if recent_row(ui, &format!("{} DOCS", w.docs.len()), &names.join("  +  "), &when, Some(&mut forget)).on_hover_text(names.join(" + ")).clicked() {
+                                        acts.push(Act::OpenRecentWorkspace(w.docs.clone()));
+                                    }
+                                    if forget {
+                                        acts.push(Act::ForgetRecentWorkspace(w.id.clone()));
+                                    }
                                 }
                             }
                         }
 
                         // Saved collaboration sessions.
                         if !sessions.is_empty() {
-                            ui.add_space(10.0);
-                            ui.heading("Sessions");
+                            ui.add_space(28.0);
+                            section_head(ui, "Sessions", None, || {});
                             for rec in &sessions {
                                 ui.horizontal(|ui| {
                                     let role = if rec.spectator { "WATCHING" } else if rec.host { "HOST" } else { "JOINED" };
-                                    ui.label(RichText::new(role).small().monospace().weak());
+                                    ui.label(RichText::new(role).size(10.5).monospace().color(tk.text_faint));
                                     let title = if rec.title.is_empty() { "Collaboration session" } else { rec.title.as_str() };
                                     if ui.link(title).on_hover_text(if rec.spectator { "Watch this session again" } else { "Resume this collaboration session" }).clicked() {
                                         acts.push(Act::Resume(rec.clone()));
@@ -454,57 +447,79 @@ impl App {
                                         if ui.small_button("Just forget my copy").clicked() {
                                             acts.push(Act::ForgetSession(rec.room.clone(), false));
                                         }
-                                    } else if ui.small_button("✕").on_hover_text("Forget this session").clicked() {
+                                    } else if crate::chrome::text_button(ui, "\u{d7}").on_hover_text("Forget this session").clicked() {
                                         acts.push(if rec.host { Act::AskForgetSession(rec.room.clone()) } else { Act::ForgetSession(rec.room.clone(), false) });
                                     }
                                 });
                             }
                         }
 
-                        // Utilities (4 and up), in the desktop's order.
-                        ui.add_space(10.0);
-                        ui.horizontal_wrapped(|ui| {
+                        // Utilities (4 and up), in the desktop's order: each a
+                        // labelled column of the same three-wide grid.
+                        ui.add_space(36.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
                             ui.vertical(|ui| {
-                                ui.heading("Clean");
-                                if action_card(ui, 4, "Clean styles", "Clean .docx files' styles to the Verbatim standard.", true) {
+                                ui.set_width(tw);
+                                crate::chrome::section_label(ui, "Clean");
+                                ui.add_space(6.0);
+                                if crate::chrome::tile(ui, 4, tile, "Clean styles", "Clean a .docx file\u{2019}s styles to the Verbatim standard.", true).on_hover_text("4").clicked() {
                                     acts.push(Act::Clean);
                                 }
                             });
                             ui.vertical(|ui| {
-                                ui.heading("Quick Cards");
-                                if action_card(ui, 5, "Manage quick cards", "Browse, edit, import, and export your reusable snippets.", true) {
+                                ui.set_width(tw);
+                                crate::chrome::section_label(ui, "Quick Cards");
+                                ui.add_space(6.0);
+                                if crate::chrome::tile(ui, 5, tile, "Manage quick cards", "Browse, edit, import, and export your reusable snippets.", true).on_hover_text("5").clicked() {
                                     acts.push(Act::QuickCards);
                                 }
                             });
                         });
-                        ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
+                        ui.add_space(20.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
                             ui.vertical(|ui| {
-                                ui.heading("Learn");
-                                if total_cards == 0 {
-                                    action_card(ui, 6, "Review all", "No flashcards yet — select text in a document and choose Create Flashcard.", false);
-                                } else if action_card(ui, 6, if due_all > 0 { "Review all due" } else { "Review all" }, &if due_all > 0 { format!("{due_all} due · {total_cards} total") } else { format!("All caught up · {total_cards} total") }, true) {
-                                    acts.push(Act::ReviewAll);
-                                }
-                                if action_card(ui, 7, "Manage flashcards", "Browse, edit, suspend, and delete your flashcards by file.", true) {
-                                    acts.push(Act::ManageFlashcards);
-                                }
-                                ui.horizontal_wrapped(|ui| {
-                                    for r in &breakdown {
-                                        let name = cardmirror_core::learn::strip_known_ext(&r.label);
-                                        if ui.button(format!("{}  {}", r.due, name)).on_hover_text(format!("Review {}", r.label)).clicked() {
-                                            acts.push(Act::Review(r.scope.clone(), format!("Review — {name}")));
+                                ui.set_width(2.0 * tw + gap);
+                                crate::chrome::section_label(ui, "Learn");
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    if total_cards == 0 {
+                                        crate::chrome::tile(ui, 6, tile, "Review all", "No flashcards yet \u{2014} select text in a document and choose Create Flashcard.", false);
+                                    } else {
+                                        let (title, sub) = if due_all > 0 { ("Review all due", format!("{due_all} due \u{b7} {total_cards} total")) } else { ("Review all", format!("All caught up \u{b7} {total_cards} total")) };
+                                        if crate::chrome::tile(ui, 6, tile, title, &sub, true).on_hover_text("6").clicked() {
+                                            acts.push(Act::ReviewAll);
                                         }
                                     }
+                                    let sub = if total_cards == 0 { "Import flashcards from a file, or browse once you have some." } else { "Browse, edit, suspend, and delete your flashcards by file." };
+                                    if crate::chrome::tile(ui, 7, tile, "Manage flashcards", sub, true).on_hover_text("7").clicked() {
+                                        acts.push(Act::ManageFlashcards);
+                                    }
                                 });
+                                if !breakdown.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for r in &breakdown {
+                                            let name = cardmirror_core::learn::strip_known_ext(&r.label);
+                                            if ui.button(format!("{}  {}", r.due, name)).on_hover_text(format!("Review {}", r.label)).clicked() {
+                                                acts.push(Act::Review(r.scope.clone(), format!("Review \u{2014} {name}")));
+                                            }
+                                        }
+                                    });
+                                }
                             });
                             ui.vertical(|ui| {
-                                ui.heading("Settings");
-                                if action_card(ui, 8, "Settings", "Appearance, keyboard shortcuts, files, and everything else.", true) {
+                                ui.set_width(tw);
+                                crate::chrome::section_label(ui, "Settings");
+                                ui.add_space(6.0);
+                                if crate::chrome::tile(ui, 8, tile, "Settings", "Appearance, keyboard shortcuts, files, and everything else.", true).on_hover_text("8").clicked() {
                                     acts.push(Act::Settings);
                                 }
                             });
                         });
+                        ui.add_space(48.0);
                     });
                 });
             });
@@ -619,16 +634,58 @@ impl App {
     }
 }
 
-/// A tile: a title and a line, with the key that runs it.
-fn action_card(ui: &mut egui::Ui, key: usize, title: &str, sub: &str, enabled: bool) -> bool {
-    ui.vertical(|ui| {
-        ui.set_max_width(240.0);
-        let text = egui::RichText::new(format!("{title}   [{key}]")).strong();
-        let r = ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(240.0, 28.0)));
-        ui.add(egui::Label::new(RichText::new(sub).small().weak()).wrap());
-        r.clicked()
-    })
-    .inner
+/// A section's uppercase label, with an optional text action on the right.
+fn section_head(ui: &mut egui::Ui, label: &str, action: Option<&str>, mut on: impl FnMut()) {
+    ui.horizontal(|ui| {
+        crate::chrome::section_label(ui, label);
+        if let Some(a) = action {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::text_button(ui, a).clicked() {
+                    on();
+                }
+            });
+        }
+    });
+    ui.add_space(6.0);
+}
+
+/// One recent entry: a format badge, the name, and a faint path or time,
+/// the whole row clickable. `forget` adds a remove button on the right.
+fn recent_row(ui: &mut egui::Ui, badge: &str, name: &str, detail: &str, forget: Option<&mut bool>) -> egui::Response {
+    let t = crate::chrome::tokens_ui(ui);
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, t.hover);
+    }
+    let p = ui.painter().with_clip_rect(rect);
+    let mut x = rect.min.x + 8.0;
+    let cy = rect.center().y;
+    let bg = p.layout_no_wrap(badge.to_string(), egui::FontId::monospace(10.0), t.text_muted);
+    let bw = bg.size().x;
+    p.galley(egui::pos2(x, cy - bg.size().y / 2.0), bg, t.text_muted);
+    x += bw.max(34.0) + 10.0;
+    let ng = p.layout_no_wrap(name.to_string(), egui::FontId::new(13.5, crate::chrome::bold_family()), t.text);
+    let nw = ng.size().x;
+    p.galley(egui::pos2(x, cy - ng.size().y / 2.0), ng, t.text);
+    x += nw + 12.0;
+    let right = if forget.is_some() { rect.max.x - 30.0 } else { rect.max.x - 8.0 };
+    if x < right {
+        let dg = p.layout(detail.to_string(), egui::FontId::proportional(11.5), t.text_faint, f32::INFINITY);
+        p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(x, rect.min.y), egui::pos2(right, rect.max.y))).galley(egui::pos2(x, cy - dg.size().y / 2.0), dg, t.text_faint);
+    }
+    if let Some(f) = forget {
+        let xr = egui::Rect::from_center_size(egui::pos2(rect.max.x - 15.0, cy), egui::vec2(20.0, 20.0));
+        let xresp = ui.interact(xr, resp.id.with("forget"), egui::Sense::click()).on_hover_text("Remove this workspace suggestion");
+        let col = if xresp.hovered() { t.text } else { t.text_faint };
+        ui.painter().text(xr.center(), egui::Align2::CENTER_CENTER, "\u{d7}", egui::FontId::proportional(15.0), col);
+        if xresp.clicked() {
+            *f = true;
+            return resp.with_new_rect(rect);
+        }
+    }
+    resp
 }
 
 /// One saved snapshot: an Open button for the ticked windows, then a row per
