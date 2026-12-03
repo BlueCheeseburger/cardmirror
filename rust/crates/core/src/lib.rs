@@ -3,6 +3,10 @@
 
 pub mod autocorrect;
 pub mod anchor_docx;
+pub mod aiedit;
+pub mod aicite;
+pub mod airepair;
+pub mod llm;
 pub mod logos;
 pub mod collab_undo;
 pub mod outlinesearch;
