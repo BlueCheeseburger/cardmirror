@@ -233,6 +233,10 @@ enum Row {
     Author(AuthorRow),
     /// A section title in the author search (does nothing when picked).
     Section(String),
+    /// Inside a file: an outline row (index, foldable, folded).
+    Outline(usize, bool, bool),
+    /// Inside a file: a search hit (index into the objects).
+    Object(usize),
 }
 
 /// What the app should do with a pick.
@@ -304,6 +308,9 @@ pub struct Sources<'a> {
     pub windows: &'a [WindowRow],
     /// Author search's attack words.
     pub attack_words: &'a [String],
+    /// Searching inside a file (Tab): the kinds searched (pocket, hat, block, tag, cite, analytic) and the depth the outline opens to.
+    pub dive_kinds: &'a [String],
+    pub dive_depth: u8,
 }
 
 #[derive(Default)]
@@ -318,6 +325,98 @@ pub struct Palette {
     browse_dir: Option<PathBuf>,
     /// Switch Window pressed again while open: rows to move the highlight by.
     step_by: i32,
+    /// Inside one file (Tab on a file): its outline and searchable objects.
+    in_file: Option<InFile>,
+}
+
+/// A file opened for searching inside (`f` → Tab).
+struct InFile {
+    path: PathBuf,
+    name: String,
+    doc: Doc,
+    /// Every heading, in order (the outline browse).
+    outline: Vec<Head>,
+    /// The searchable objects of the enabled kinds, in document order.
+    objects: Vec<Obj>,
+    /// Outline rows folded shut.
+    collapsed: std::collections::HashSet<usize>,
+    /// The query before diving, put back on Esc.
+    saved_query: String,
+}
+
+struct Head {
+    level: u8,
+    kind: &'static str,
+    label: String,
+    range: std::ops::Range<usize>,
+}
+
+struct Obj {
+    kind: &'static str,
+    label: String,
+    cite: String,
+    /// The outline row it belongs to.
+    outline: usize,
+    range: std::ops::Range<usize>,
+}
+
+fn kind_word(k: cardmirror_core::Kind) -> &'static str {
+    use cardmirror_core::Kind::*;
+    match k {
+        Pocket => "pocket",
+        Hat => "hat",
+        Block => "block",
+        Tag => "tag",
+        _ => "analytic",
+    }
+}
+
+/// `extractFile`: the outline and the objects of the enabled kinds. A tag is
+/// found by its label or its card's cite; `cite` adds a row per cite.
+fn extract_file(doc: &Doc, kinds: &[String]) -> (Vec<Head>, Vec<Obj>) {
+    let on = |k: &str| kinds.iter().any(|x| x == k);
+    let rec = search::extract_taglines(doc);
+    let mut cites = rec.cites.iter();
+    let (mut outline, mut objects) = (Vec::new(), Vec::new());
+    for (i, p) in doc.paras.iter().enumerate() {
+        let Some(level) = p.kind.outline_level() else { continue };
+        let label = p.text().replace('\u{FFFC}', "").trim().to_string();
+        let kind = kind_word(p.kind);
+        let range = doc.section_range(i);
+        let cite = if p.kind == cardmirror_core::Kind::Tag { cites.next().cloned().unwrap_or_default() } else { String::new() };
+        outline.push(Head { level, kind, label: label.clone(), range: range.clone() });
+        let at = outline.len() - 1;
+        if on(kind) && !label.is_empty() {
+            objects.push(Obj { kind, label: label.clone(), cite: cite.clone(), outline: at, range: range.clone() });
+        }
+        if on("cite") && !cite.is_empty() {
+            objects.push(Obj { kind: "cite", label: cite.clone(), cite: String::new(), outline: at, range });
+        }
+    }
+    (outline, objects)
+}
+
+impl InFile {
+    /// Outline rows not hidden by a folded heading: (index, foldable, folded).
+    fn visible(&self) -> Vec<(usize, bool, bool)> {
+        let mut out = Vec::new();
+        let mut hide_below: Option<u8> = None;
+        for (i, e) in self.outline.iter().enumerate() {
+            if hide_below.is_some_and(|l| e.level <= l) {
+                hide_below = None;
+            }
+            if hide_below.is_some() {
+                continue;
+            }
+            let foldable = e.level <= 3 && self.outline.get(i + 1).is_some_and(|n| n.level > e.level);
+            let folded = self.collapsed.contains(&i);
+            out.push((i, foldable, folded));
+            if foldable && folded {
+                hide_below = Some(e.level);
+            }
+        }
+        out
+    }
 }
 
 const PAGE: usize = 50;
@@ -342,6 +441,7 @@ impl Palette {
         self.selected = 0;
         self.shown = PAGE;
         self.step_by = 0;
+        self.in_file = None;
     }
 
     /// Open on the `w` source (Switch Window).
@@ -361,6 +461,16 @@ impl Palette {
     }
 
     fn rows(&self, src: &Sources) -> (Vec<Row>, Option<String>) {
+        if let Some(f) = &self.in_file {
+            let q = self.query.trim();
+            if q.is_empty() {
+                return (f.visible().into_iter().map(|(i, fo, fd)| Row::Outline(i, fo, fd)).collect(), Some(format!("In {} · Enter inserts · right-click folds a heading · Esc goes back", f.name)));
+            }
+            let items: Vec<usize> = (0..f.objects.len()).collect();
+            let rows = search::rank(&items, q, |&i| f.objects[i].label.to_lowercase(), |&i| f.objects[i].cite.to_lowercase(), |_, _| std::cmp::Ordering::Equal).into_iter().map(Row::Object).collect::<Vec<_>>();
+            let note = rows.is_empty().then(|| format!("Nothing in {} matches.", f.name));
+            return (rows, note);
+        }
         let q = self.query.trim_start();
         let (prefix, rest) = match q.split_once(' ') {
             Some((p, r)) if p.len() == 1 || p == "/c" => (p, r.trim()),
@@ -503,6 +613,12 @@ impl Palette {
             (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.modifiers.alt, i.key_pressed(Key::Tab), i.key_pressed(Key::Escape))
         });
         if esc {
+            if let Some(f) = self.in_file.take() {
+                self.query = f.saved_query;
+                self.selected = 0;
+                self.focus = true;
+                return Action::None;
+            }
             self.open = false;
             return Action::Close;
         }
@@ -537,7 +653,7 @@ impl Palette {
                 egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.55).show(ui, |ui| {
                     for (k, row) in rows.iter().enumerate().take(shown) {
                         let sel = k == self.selected;
-                        let (badge, title, detail) = describe(row, src);
+                        let (badge, title, detail) = describe(row, src, self.in_file.as_ref());
                         let resp = ui
                             .horizontal(|ui| {
                                 ui.set_width(width - 24.0);
@@ -581,7 +697,7 @@ impl Palette {
                         self.browse_dir = None;
                     }
                 }
-                ui.label(RichText::new("Enter picks · Alt+Enter inserts at the end · right-click a card to preview · Tab opens a card's file · Esc closes").small().weak());
+                ui.label(RichText::new("Enter picks · Alt+Enter inserts at the end · right-click a card to preview · Tab opens a card's file or searches inside a file · Esc closes").small().weak());
             });
         if enter && n > 0 {
             pick = Some((self.selected.min(n - 1), alt));
@@ -590,6 +706,11 @@ impl Palette {
             open_file = Some(self.selected.min(n - 1));
         }
         if let Some(k) = preview {
+            if self.in_file.is_some() {
+                self.toggle_or_reveal(&rows[k]);
+            }
+        }
+        if let Some(k) = preview.filter(|_| self.in_file.is_none()) {
             if let Some((title, paras)) = card_paras(&rows[k], src) {
                 let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
                 e.read_only = true;
@@ -602,6 +723,11 @@ impl Palette {
                 Row::FileCard(TaglineRow { path, .. }) | Row::Author(AuthorRow { path, .. }) => {
                     self.open = false;
                     return Action::OpenFile(path.clone());
+                }
+                Row::File(FileEntry { path, name, .. }) => self.dive(path.clone(), name.clone(), src),
+                Row::Folder(p) if !p.is_dir() => {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.dive(p.clone(), name, src);
                 }
                 _ => {}
             }
@@ -657,9 +783,72 @@ impl Palette {
                     Action::FocusWindow(*id)
                 }
                 Row::Section(_) => Action::None,
+                Row::Outline(..) | Row::Object(_) => {
+                    let range = self.in_file.as_ref().and_then(|f| match &rows[k] {
+                        Row::Outline(i, ..) => f.outline.get(*i).map(|e| e.range.clone()),
+                        Row::Object(i) => f.objects.get(*i).map(|o| o.range.clone()),
+                        _ => None,
+                    });
+                    match (range, self.in_file.as_ref()) {
+                        (Some(r), Some(f)) => {
+                            self.focus = true;
+                            Action::Insert { paras: f.doc.paras[r].to_vec(), at_end }
+                        }
+                        _ => Action::None,
+                    }
+                }
             };
         }
         action
+    }
+
+    /// Tab on a file: read it and switch to searching inside it.
+    fn dive(&mut self, path: PathBuf, name: String, src: &Sources) {
+        let Ok(bytes) = std::fs::read(&path) else { return };
+        let doc = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+            cardmirror_core::import_docx(&bytes).ok().map(|d| d.0)
+        } else {
+            cardmirror_core::parse_native(&bytes).ok().map(|d| d.doc)
+        };
+        let Some(doc) = doc else { return };
+        let (outline, objects) = extract_file(&doc, src.dive_kinds);
+        // Headings at or deeper than the default depth start folded.
+        let collapsed = outline.iter().enumerate().filter(|(_, e)| e.level >= src.dive_depth).map(|(i, _)| i).collect();
+        self.in_file = Some(InFile { path, name, doc, outline, objects, collapsed, saved_query: std::mem::take(&mut self.query) });
+        self.selected = 0;
+        self.shown = PAGE;
+        self.focus = true;
+    }
+
+    /// Right-click in a file: fold or unfold an outline row; on a search hit,
+    /// clear the query and show it in the outline, its ancestors opened.
+    fn toggle_or_reveal(&mut self, row: &Row) {
+        let Some(f) = self.in_file.as_mut() else { return };
+        match row {
+            Row::Outline(i, true, _) => {
+                if !f.collapsed.remove(i) {
+                    f.collapsed.insert(*i);
+                }
+            }
+            Row::Object(o) => {
+                let Some(target) = f.objects.get(*o).map(|o| o.outline) else { return };
+                let mut level = f.outline[target].level;
+                for i in (0..target).rev() {
+                    if level <= 1 {
+                        break;
+                    }
+                    if f.outline[i].level < level {
+                        f.collapsed.remove(&i);
+                        level = f.outline[i].level;
+                    }
+                }
+                self.query.clear();
+                let at = f.visible().iter().position(|(i, ..)| *i == target).unwrap_or(0);
+                self.selected = at;
+                self.shown = self.shown.max(at + PAGE);
+            }
+            _ => {}
+        }
     }
 
     fn preview_ui(&mut self, ctx: &egui::Context, display: &Display) -> Option<Action> {
@@ -745,8 +934,18 @@ fn card_paras(row: &Row, src: &Sources) -> Option<(String, Vec<Para>)> {
     }
 }
 
-fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
+fn describe(row: &Row, src: &Sources, f: Option<&InFile>) -> (&'static str, String, String) {
     match row {
+        Row::Outline(i, foldable, folded) => {
+            let Some(e) = f.and_then(|f| f.outline.get(*i)) else { return ("     ", String::new(), String::new()) };
+            let mark = if !*foldable { "  " } else if *folded { "+ " } else { "− " };
+            let label = if e.label.is_empty() { "(untitled)" } else { &e.label };
+            ("     ", format!("{}{}{}", "    ".repeat(e.level.saturating_sub(1) as usize), mark, label), e.kind.to_string())
+        }
+        Row::Object(i) => match f.and_then(|f| f.objects.get(*i)) {
+            Some(o) => (if o.kind == "cite" { "CITE " } else { "OBJ  " }, o.label.clone(), if o.kind == "cite" || o.cite.is_empty() { o.kind.to_string() } else { format!("{} — {}", o.kind, o.cite) }),
+            None => ("     ", String::new(), String::new()),
+        },
         Row::Quick(i) => {
             let c = &src.quick[*i];
             ("QUICK", c.name.clone(), c.tags.join(", "))

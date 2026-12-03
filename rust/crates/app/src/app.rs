@@ -194,6 +194,9 @@ pub struct Settings {
     pub file_search_alphabetical: bool,
     /// Author search's attack words (None = the default list).
     pub author_attack_words: Option<String>,
+    /// Searching inside a file (Tab): which kinds are searched (None = block, tag) and how deep the outline opens (None = 3).
+    pub file_search_object_types: Option<Vec<String>>,
+    pub file_search_outline_depth: Option<u8>,
     /// Settings → Collaboration: card sharing on, the name on cards you
     /// send, and your recipients.
     pub pairing_enabled: bool,
@@ -5624,6 +5627,27 @@ impl App {
                     }
                 });
                 ui.checkbox(&mut self.settings.file_search_alphabetical, "Order equally good file matches alphabetically (not newest first)");
+                ui.label("Searching inside a file (Tab on a file in Search Everything):");
+                ui.horizontal_wrapped(|ui| {
+                    let mut kinds = self.settings.file_search_object_types.clone().unwrap_or_else(|| vec!["block".into(), "tag".into()]);
+                    let before = kinds.clone();
+                    for (k, l) in [("pocket", "Pockets"), ("hat", "Hats"), ("block", "Blocks"), ("tag", "Tags"), ("analytic", "Analytics"), ("cite", "Cites")] {
+                        let mut on = kinds.iter().any(|x| x == k);
+                        if ui.checkbox(&mut on, l).changed() {
+                            kinds.retain(|x| x != k);
+                            if on {
+                                kinds.push(k.into());
+                            }
+                        }
+                    }
+                    if kinds != before {
+                        self.settings.file_search_object_types = Some(kinds);
+                    }
+                });
+                let mut depth = self.settings.file_search_outline_depth.unwrap_or(3);
+                if ui.add(egui::Slider::new(&mut depth, 1..=4).text("outline opens to level")).changed() {
+                    self.settings.file_search_outline_depth = Some(depth);
+                }
                 ui.label("Author search: attack words (e a, then a last name)");
                 let mut words = self.settings.author_attack_words.clone().unwrap_or_else(|| cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS.to_string());
                 if ui.add(egui::TextEdit::multiline(&mut words).desired_rows(2).desired_width(f32::INFINITY)).changed() {
@@ -6274,6 +6298,7 @@ impl App {
         let plugin_commands = self.plugin_commands();
         let windows = self.window_rows();
         let attack_words = cardmirror_core::authorsearch::parse_attack_words(self.settings.author_attack_words.as_deref().unwrap_or(cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS));
+        let dive_kinds = self.settings.file_search_object_types.clone().unwrap_or_else(|| vec!["block".into(), "tag".into()]);
         let src = Sources {
             quick: &self.qc.cards,
             dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
@@ -6285,6 +6310,8 @@ impl App {
             plugin_commands: &plugin_commands,
             windows: &windows,
             attack_words: &attack_words,
+            dive_kinds: &dive_kinds,
+            dive_depth: self.settings.file_search_outline_depth.unwrap_or(3),
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
