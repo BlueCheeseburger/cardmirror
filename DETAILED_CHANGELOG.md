@@ -18,7 +18,7 @@ Ported on `cardmirror-rust`: `core::llm` (Anthropic/OpenRouter/Gemini, SSE strea
 
 Rejected: faking desktop interop by guessing paragraph positions from editor positions.
 
-NOT verified: every AI call except a bad key reading as an auth error (no keys here), streaming, how the Cross-Ex, Credibility and deep-dive panels render, account connect against the live relay, lease notices between two real apps, and macOS (no CI runner). Not ported: Translate, Ask AI About Selection and @AI threads, Convert to Flashcard, image AI, AI voice cleanup, Clod.
+NOT verified: every AI call except a bad key reading as an auth error (no keys here), streaming, how the Cross-Ex, Credibility and deep-dive panels render, account connect against the live relay, lease notices between two real apps, and macOS (no CI runner). Translate is ported too (`core::translate`: languages, chunking at 480 chars, marker names, MyMemory and Google reply parsing, local source detection with the `whatlang` crate instead of tinyld, so a few close languages may be detected differently). Live run not possible here: MyMemory's anonymous quota for this address was exhausted. Not ported: Ask AI About Selection and @AI threads, Convert to Flashcard, image AI, AI voice cleanup, Clod.
 
 ### Rust edition: Logos search
 

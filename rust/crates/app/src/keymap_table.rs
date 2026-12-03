@@ -40,6 +40,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("aiCredibility", "Card Credibility (AI)", "AI", &[]),
     ("aiCrossExCard", "Cross-Ex Practice for This Card (AI)", "AI", &[]),
     ("aiCredibilityCard", "Card Credibility for This Card (AI)", "AI", &[]),
+    ("translate", "Translate Selection", "AI", &[]),
     ("repairText", "Repair OCR/PDF Text (AI)", "AI", &[]),
     ("repairFormatting", "Repair Formatting (AI)", "AI", &[]),
     ("aiCitePromptDefault", "Cite Prompt: Built-in Default", "AI", &[]),

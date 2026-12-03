@@ -41,6 +41,14 @@ pub struct AiSettings {
     pub cite_presets: Vec<(String, String)>,
     /// The preset in use (None = the built-in prompt).
     pub cite_active: Option<usize>,
+    /// Translate: "auto" (default), "mymemory", "anthropic" (the AI provider) or "google".
+    pub tr_provider: String,
+    pub tr_target: String,
+    pub tr_source: String,
+    pub my_memory_email: String,
+    pub google_key: String,
+    /// Leave off the "TRANSLATION BY" marker.
+    pub tr_no_marker: bool,
 }
 
 /// Per-tab lease bookkeeping.
@@ -115,6 +123,7 @@ pub struct AiState {
     pass: Option<Pass>,
     /// The confirm dialog's cite count.
     confirm_all: Option<(u64, usize)>,
+    pub tr: super::translate::TrState,
 }
 
 /// A cite paragraph with something in it.
@@ -388,6 +397,10 @@ impl App {
                     }
                 }
                 AiEvent::Done(id, res) => {
+                    if self.translate_owns(id) {
+                        self.translate_done(res, ctx);
+                        continue;
+                    }
                     if self.panel_owns(id) {
                         self.panel_done(id, res, ctx);
                         continue;
@@ -398,6 +411,7 @@ impl App {
                 }
             }
         }
+        self.translate_frame(ctx);
         self.ai_reconcile(ctx);
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);
@@ -823,6 +837,8 @@ impl App {
             let n = s.cite_presets.len() + 1;
             s.cite_presets.push((format!("Preset {n}"), s.cite_prompt.clone()));
         }
+        ui.separator();
+        self.translate_settings_ui(ui);
     }
 }
 

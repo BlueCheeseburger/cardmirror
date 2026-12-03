@@ -50,6 +50,7 @@ pub mod spell;
 pub mod style_clean;
 pub mod plugin_install;
 pub mod timer;
+pub mod translate;
 pub mod update;
 pub mod voice;
 pub mod zones;

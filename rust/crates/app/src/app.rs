@@ -16,6 +16,7 @@ use windows::window_menu_items;
 mod sharing;
 mod aiui;
 mod aipanels;
+mod translate;
 mod accountui;
 mod home;
 mod linked;
@@ -4052,6 +4053,7 @@ impl App {
             "aiCredibilityCard" => self.open_ai_panel_for_cursor(aipanels::Mode::Cred, ctx),
             "reformatAllCites" => self.ai_reformat_all(ctx),
             "repairText" => self.ai_repair_text(ctx),
+            "translate" => self.run_translate(ctx),
             "repairFormatting" => self.ai_repair_formatting(ctx),
             "aiCitePromptDefault" => self.ai_cite_preset(None, ctx),
             _ if id.starts_with("aiCitePromptPreset") => {
