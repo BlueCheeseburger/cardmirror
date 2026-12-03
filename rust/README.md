@@ -772,7 +772,7 @@ text with the Keep entire cite, Bold as cite, Show undertags and Show
 background settings, but a card's body paragraphs are not yet fused into one
 paragraph: a paragraph with nothing read aloud takes no room, but one card
 paragraph still ends where it ends, and Paragraph integrity only affects
-Convert Cards to Read Mode), the UI tour, Preview Received Card, Invite Starred Partner, Add Quick Card
+Convert Cards to Read Mode), the UI tour, Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 Unlink
 Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.

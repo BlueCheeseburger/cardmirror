@@ -60,6 +60,8 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("chromeScaleUp", "Chrome Scale Up", "View", &[]),
     ("chromeScaleDown", "Chrome Scale Down", "View", &[]),
     ("chromeScaleReset", "Chrome Scale Reset", "View", &[]),
+    ("previewReceived", "Preview Received Card", "Sharing", &[]),
+    ("collabInviteStarred", "Invite Starred Partner to Session", "Collaborate", &[]),
     ("convertCardsToReadMode", "Convert Cards to Read Mode", "Edit", &[]),
     ("focusSlot1", "Focus Slot 1", "Multi-pane workspace", &["Mod-1"]),
     ("focusSlot2", "Focus Slot 2", "Multi-pane workspace", &["Mod-2"]),

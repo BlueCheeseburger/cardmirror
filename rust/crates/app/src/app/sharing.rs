@@ -314,6 +314,10 @@ impl App {
     /// carries `roomInviteFloor`'s version floor, so a build that can't
     /// join gets the update notice instead of a Join button.
     fn invite(&mut self, c: &Contact, view: bool, ctx: &egui::Context) {
+        self.invite_to(vec![(c.name.clone(), c.code.clone())], view, ctx);
+    }
+
+    fn invite_to(&mut self, to: Vec<(String, String)>, view: bool, ctx: &egui::Context) {
         let Some(h) = self.tabs[self.active].collab.as_ref() else { return };
         let view = view || h.spectator;
         let code = if view { h.view_code() } else { h.share_code.clone() };
@@ -321,7 +325,32 @@ impl App {
         let title = self.tabs[self.active].title.clone();
         let item = serde_json::json!({ "shareCode": code, "title": title });
         let inner = pairing::inner_payload(&self.sharing.keys, &self.sender_name(), if title.is_empty() { "Collaboration session" } else { &title }, pairing::ROOM_INVITE_ITEM_TYPE, item, "", Some(floor));
-        self.dispatch(vec![(c.name.clone(), c.code.clone())], inner, ctx);
+        self.dispatch(to, inner, ctx);
+    }
+
+    /// Invite Starred Partner: the starred recipient or group into this document's session.
+    pub(super) fn invite_starred(&mut self, ctx: &egui::Context) {
+        if self.tabs[self.active].collab.is_none() {
+            return self.say("This document has no active session. Start one first.", ctx);
+        }
+        if !self.sharing_on() {
+            return self.say("Card sharing is off. Invites travel through it.", ctx);
+        }
+        let star = self.starred();
+        match sh::starred_target(star.as_ref(), &self.contact_pairs(), &self.settings.groups) {
+            None => self.say("Star a recipient or group first (Settings → Collaboration → Recipients).", ctx),
+            Some(t) if t.recipients.is_empty() => self.say(format!("{} has no recipients yet.", t.label), ctx),
+            Some(t) => self.invite_to(t.recipients, false, ctx),
+        }
+    }
+
+    /// Preview Received Card: look at the newest received card in the Inbox without inserting it.
+    pub(super) fn preview_latest_received(&mut self, ctx: &egui::Context) {
+        let latest = self.sharing.inbox.iter().filter(|i| !i.archived && i.invite_code().is_none() && !self.is_blocked(i)).max_by_key(|i| i.received_at).map(|i| i.id.clone());
+        match latest {
+            Some(id) => self.sharing.inbox_view = Some(InboxView { selected: Some(id), ..Default::default() }),
+            None => self.say("Nothing received yet.", ctx),
+        }
     }
 
     fn unread(&self) -> usize {

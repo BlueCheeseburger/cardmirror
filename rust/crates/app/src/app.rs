@@ -3460,6 +3460,8 @@ impl App {
                     p.live = true;
                 }
             }
+            "previewReceived" => self.preview_latest_received(ctx),
+            "collabInviteStarred" => self.invite_starred(ctx),
             "openArchive" => {
                 self.sharing.inbox_view = Some(crate::app::sharing::InboxView::open_archive());
             }
