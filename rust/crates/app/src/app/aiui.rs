@@ -62,11 +62,14 @@ pub struct Leases {
 }
 
 /// What a call in flight will do with its answer.
-enum Work {
+pub(super) enum Work {
     /// `all`: one step of Reformat Every Cite.
     Cite { all: bool },
     Repair(Box<RepairState>),
     Format(Box<FormatState>),
+    /// Image AI: alt text, or a table (`repair`: the second, text-only pass).
+    Alt,
+    Table { repair: bool },
 }
 
 struct RepairState {
@@ -126,6 +129,7 @@ pub struct AiState {
     pub tr: super::translate::TrState,
     pub ask: super::askai::AskState,
     pub clean: super::voiceclean::CleanState,
+    pub image: super::imageai::ImageState,
 }
 
 /// A cite paragraph with something in it.
@@ -212,7 +216,7 @@ impl App {
     }
 
     /// Claim `[from, to]` of the active tab for a call; false (and a notice) when another call holds it.
-    fn ai_claim(&mut self, ti: usize, from: Pos, to: Pos, label: &str, ctx: &egui::Context) -> Option<u64> {
+    pub(super) fn ai_claim(&mut self, ti: usize, from: Pos, to: Pos, label: &str, ctx: &egui::Context) -> Option<u64> {
         let tab = &mut self.tabs[ti];
         let id = tab.leases.co.claim(from, to, label);
         match id {
@@ -226,7 +230,7 @@ impl App {
         id
     }
 
-    fn ai_start(&mut self, ti: usize, work: Work, lease: u64, label: &'static str, req: Request, temperature: Option<f64>, ctx: &egui::Context) {
+    pub(super) fn ai_start(&mut self, ti: usize, work: Work, lease: u64, label: &'static str, req: Request, temperature: Option<f64>, ctx: &egui::Context) {
         let cfg = self.ai_config();
         let call = self.ai.hub.call(cfg, req, temperature, false, ctx);
         let tab = self.tabs[ti].uid;
@@ -360,7 +364,7 @@ impl App {
 
     // --------------------------------------------------------------- apply
 
-    fn ai_release(&mut self, lease: u64) {
+    pub(super) fn ai_release(&mut self, lease: u64) {
         for t in &mut self.tabs {
             t.leases.co.release(lease);
         }
@@ -427,6 +431,7 @@ impl App {
         self.translate_frame(ctx);
         self.ask_frame(ctx);
         self.clean_frame(ctx);
+        self.image_frame(ctx);
         self.ai_reconcile(ctx);
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);
@@ -479,7 +484,7 @@ impl App {
         }
     }
 
-    fn ai_fail(&mut self, label: &str, lease: u64, e: LlmError) {
+    pub(super) fn ai_fail(&mut self, label: &str, lease: u64, e: LlmError) {
         self.ai_release(lease);
         self.status = Some((format!("{label} failed: {e}"), f64::MAX));
     }
@@ -491,6 +496,8 @@ impl App {
             return;
         }
         match work {
+            Work::Alt => self.alt_done(res, lease, ctx),
+            Work::Table { repair } => self.table_done(res, repair, lease, ctx),
             Work::Cite { all: true } => self.cite_all_done(res, lease, ctx),
             Work::Cite { all: false } => {
                 let reply = match res {

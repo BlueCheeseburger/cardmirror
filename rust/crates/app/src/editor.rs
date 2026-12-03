@@ -65,6 +65,14 @@ enum EditKind {
     Other,
 }
 
+/// What the picture's right-click menu can ask for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageAct {
+    EditAlt,
+    AltAi,
+    TableAi,
+}
+
 /// One cell of a table drawn in the page.
 struct TCell {
     r: usize,
@@ -407,6 +415,10 @@ pub struct Editor {
     pub undertag_quotes: bool,
     /// Ctrl+K on text with no link: the app asks for the text and address.
     pub link_request: Option<LinkRequest>,
+    /// The picture right-clicked (paragraph, char offset): the menu's target.
+    pub image_hit: Option<Pos>,
+    /// What the picture menu asked for; the app takes it.
+    pub image_request: Option<(ImageAct, Pos)>,
     /// Repair Paragraph Integrity, while its bar is open.
     pub repair: Option<Repair>,
     /// The spellchecker, while spellcheck is on (shared by every tab).
@@ -544,6 +556,8 @@ impl Editor {
             gap_class: cardmirror_core::cleanup::GapClass::Both,
             undertag_quotes: false,
             link_request: None,
+            image_hit: None,
+            image_request: None,
             repair: None,
             spell: None,
             spell_skip_names: true,
@@ -3278,8 +3292,10 @@ impl Editor {
             // Right-click on a flagged word: suggestions, Add to Dictionary, Ignore.
             if resp.secondary_clicked() {
                 self.spell_hit = None;
+                self.image_hit = None;
                 if let Some(pointer) = resp.interact_pointer_pos() {
                     let p = self.pos_from_point((pointer - origin).to_pos2(), display);
+                    self.image_hit = self.image_near(p);
                     if self.spell.is_some() && !self.read_mode {
                         if let Some(&(a, b)) = self.misspellings(p.para).iter().find(|(a, b)| *a <= p.offset && p.offset <= *b) {
                             let word: String = self.doc.paras[p.para].text().chars().skip(a).take(b - a).collect();
@@ -3289,6 +3305,17 @@ impl Editor {
                         }
                     }
                 }
+            }
+            if let (Some(at), None) = (self.image_hit, &self.spell_hit) {
+                resp.context_menu(|ui| {
+                    for (act, label) in [(ImageAct::EditAlt, "Edit alt text\u{2026}"), (ImageAct::AltAi, "Generate alt text from image (AI)"), (ImageAct::TableAi, "Generate table from image (AI)")] {
+                        if ui.button(label).clicked() {
+                            self.image_request = Some((act, at));
+                            self.image_hit = None;
+                            ui.close();
+                        }
+                    }
+                });
             }
             if self.spell_hit.is_some() {
                 resp.context_menu(|ui| {
@@ -4404,6 +4431,62 @@ impl Editor {
     }
 
     /// Insert a picture at the cursor.
+    /// The picture at or just before a caret position, as (paragraph, char offset).
+    pub fn image_near(&self, p: Pos) -> Option<Pos> {
+        let para = self.doc.paras.get(p.para)?;
+        let mut at = 0;
+        for r in &para.runs {
+            let n = r.text.chars().count();
+            if r.image.is_some() && (p.offset == at || p.offset == at + n) {
+                return Some(Pos::new(p.para, at));
+            }
+            at += n;
+        }
+        None
+    }
+
+    /// The picture at a position from [`Editor::image_near`].
+    pub fn image_at(&self, p: Pos) -> Option<Arc<cardmirror_core::Image>> {
+        let para = self.doc.paras.get(p.para)?;
+        let mut at = 0;
+        for r in &para.runs {
+            let n = r.text.chars().count();
+            if at == p.offset {
+                return r.image.clone();
+            }
+            at += n;
+        }
+        None
+    }
+
+    /// Set a picture's alt text (one undo step).
+    pub fn set_image_alt(&mut self, p: Pos, alt: &str) -> bool {
+        if self.locked() || self.image_at(p).is_none() {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.set_alt_unchecked(p, alt);
+        true
+    }
+
+    pub fn set_alt_unchecked(&mut self, p: Pos, alt: &str) {
+        let mut at = 0;
+        let para = &mut self.doc.paras[p.para];
+        for r in &mut para.runs {
+            let n = r.text.chars().count();
+            if at == p.offset {
+                if let Some(im) = r.image.as_mut() {
+                    let mut new = (**im).clone();
+                    new.alt = alt.to_string();
+                    *im = Arc::new(new);
+                }
+                break;
+            }
+            at += n;
+        }
+        para.touch();
+    }
+
     pub fn insert_image(&mut self, img: cardmirror_core::Image) {
         if self.locked() {
             return;
@@ -5455,6 +5538,23 @@ mod find_order_tests {
 #[cfg(test)]
 mod table_tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_found_and_takes_alt_text_in_one_undo_step() {
+        let img = cardmirror_core::Image { data: vec![1, 2, 3], content_type: "image/png".into(), width_emu: 0, height_emu: 0, alt: String::new() };
+        let mut p = Para::text_para(Kind::Normal, "ab");
+        p.runs.push(cardmirror_core::Run::image(img, Marks::default()));
+        let mut e = Editor::new(Doc::new(vec![p]), egui::Id::new("t"));
+        // A click at either side of the picture finds it; one in the text doesn't.
+        assert_eq!(e.image_near(Pos::new(0, 2)), Some(Pos::new(0, 2)));
+        assert_eq!(e.image_near(Pos::new(0, 3)), Some(Pos::new(0, 2)));
+        assert_eq!(e.image_near(Pos::new(0, 1)), None);
+        assert!(e.set_image_alt(Pos::new(0, 2), "a map"));
+        assert_eq!(e.image_at(Pos::new(0, 2)).unwrap().alt, "a map");
+        assert!(!e.set_image_alt(Pos::new(0, 0), "x"));
+        e.undo();
+        assert_eq!(e.image_at(Pos::new(0, 2)).unwrap().alt, "");
+    }
 
     #[test]
     fn insert_edit_and_save_a_table() {
