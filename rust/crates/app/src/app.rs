@@ -444,6 +444,11 @@ pub struct App {
     allow_close: bool,
     /// Reply boxes, by thread id.
     reply_drafts: std::collections::HashMap<String, String>,
+    /// Private notes: the turn being edited (note, turn, text, focus), the
+    /// reply drafts, and the note just made (its reply box takes focus).
+    note_edit: Option<(String, usize, String, bool)>,
+    note_drafts: std::collections::HashMap<String, String>,
+    note_focus: Option<String>,
     /// Comment being written or edited: (thread, comment, text, focus).
     editing_comment: Option<(String, String, String, bool)>,
     jobs: crate::persist::Jobs,
@@ -744,6 +749,9 @@ impl App {
             rejoin_offer: None,
             allow_close: false,
             reply_drafts: Default::default(),
+            note_edit: None,
+            note_drafts: Default::default(),
+            note_focus: None,
             editing_comment: None,
             jobs: Default::default(),
             qc: crate::quick_cards::Store::load(),
@@ -1073,6 +1081,12 @@ impl App {
             };
             if matches!(c.mode, Mode::Marked | Mode::Starred) && !c.comments {
                 out = export::send_doc(&out, false, true, true);
+            }
+            if c.notes {
+                if let Some(id) = doc.doc_id.as_deref() {
+                    let notes = self.learn.store.notes_for_doc(id);
+                    cardmirror_core::learn::bake_notes(&mut out, &notes);
+                }
             }
             // `bakesUnreadRedOnSave`: only the copies for others, only to Word.
             if self.settings.display.mark_unread && c.format == Format::Docx && matches!(c.mode, Mode::Send | Mode::Read | Mode::Marked) {
@@ -1867,7 +1881,12 @@ impl App {
             target_words: read_secs.map(|s| ((s as f64 * wpm / 60.0).round() as u32).max(15)),
             emphasis_style: self.settings.card_cutter_emphasis.clone(),
             role: "block".into(),
-            context: (!f.card.section.is_empty()).then(|| format!("Section: {}", f.card.section)),
+            context: {
+                let start = f.body.first().map_or(tab.editor.sel.head.para, |&b| b).min(tab.editor.doc.paras.len() - 1);
+                let start = (0..=start).rev().find(|&i| matches!(tab.editor.doc.paras[i].kind, Kind::Tag | Kind::Analytic)).unwrap_or(start);
+                let notes = tab.editor.doc.doc_id.as_deref().map(|d| self.learn.store.notes_for_doc(d)).unwrap_or_default();
+                Some(crate::cutter::build_context(&tab.editor.doc, start, &f.card.section, &notes)).filter(|c| !c.is_empty())
+            },
             intent: (!intent.trim().is_empty()).then(|| intent.trim().to_string()),
             model: if self.settings.ai_model.trim().is_empty() { "claude-sonnet-4-6".into() } else { self.settings.ai_model.trim().to_string() },
         };
@@ -2763,6 +2782,209 @@ impl App {
         (name, initials)
     }
 
+    /// The tab's document id (made if it has none) with what the learn store
+    /// keeps about it: (id, path, name, format).
+    fn learn_doc(&mut self) -> (String, Option<String>, String, &'static str) {
+        let t = &mut self.tabs[self.active];
+        if t.editor.doc.doc_id.is_none() {
+            t.editor.doc.doc_id = Some(cardmirror_core::new_heading_id());
+        }
+        let format = match t.format {
+            Format::Cmir => "cmir",
+            Format::Docx => "docx",
+        };
+        (t.editor.doc.doc_id.clone().unwrap_or_default(), t.path.as_ref().map(|p| p.to_string_lossy().into_owned()), t.title.clone(), format)
+    }
+
+    /// Add Note to Selection / Use Selection as Cutter Context: a private note
+    /// in the local annotation layer, anchored to the selection, never written
+    /// into the document. The cutter-context kind ships its text with every cut.
+    fn add_note(&mut self, cutter: bool, ctx: &egui::Context) {
+        let e = &self.tabs[self.active].editor;
+        if e.sel.is_empty() {
+            self.say(if cutter { "Select the text the cutter should use as context." } else { "Select text or an image to add a note." }, ctx);
+            return;
+        }
+        let flat = cardmirror_core::learn::flatten(&e.doc);
+        let anchor = cardmirror_core::learn::build_anchor(&flat, e.sel.from(), e.sel.to());
+        let (doc_id, path, name, format) = self.learn_doc();
+        let note = cardmirror_core::learn::Note {
+            note_id: cardmirror_core::new_heading_id(),
+            doc_id: doc_id.clone(),
+            comments: Vec::new(),
+            anchor: Some(anchor),
+            created_at: crate::learn::now_iso(),
+            kind: cutter.then(|| "cutter-section".to_string()),
+        };
+        self.note_focus = Some(note.note_id.clone());
+        self.learn.mutate(|s| {
+            s.add_note(&note);
+            s.register_doc(&doc_id, path.as_deref(), &name, Some(format));
+        });
+        // The id goes into the file now so the note finds it again on reload.
+        if let Some(p) = path {
+            self.stamp_doc_id(Path::new(&p), &doc_id);
+        }
+        self.settings.hide_comments = false;
+    }
+
+    /// Edit File Cutting Guidance: the file's one anchorless note, made on
+    /// first use, that the cutter reads with every cut.
+    fn open_guidance(&mut self, _ctx: &egui::Context) {
+        let (doc_id, path, name, format) = self.learn_doc();
+        let existing = self.learn.store.cutter_guidance(&doc_id);
+        let id = match existing {
+            Some(n) => n.note_id,
+            None => {
+                let note = cardmirror_core::learn::Note {
+                    note_id: cardmirror_core::new_heading_id(),
+                    doc_id: doc_id.clone(),
+                    comments: Vec::new(),
+                    anchor: None,
+                    created_at: crate::learn::now_iso(),
+                    kind: Some("cutter-guidance".into()),
+                };
+                let id = note.note_id.clone();
+                self.learn.mutate(|s| {
+                    s.add_note(&note);
+                    s.register_doc(&doc_id, path.as_deref(), &name, Some(format));
+                });
+                if let Some(p) = path {
+                    self.stamp_doc_id(Path::new(&p), &doc_id);
+                }
+                id
+            }
+        };
+        self.note_focus = Some(id);
+        self.settings.hide_comments = false;
+    }
+
+    /// The private notes of this document, in the comments panel.
+    fn notes_section(&mut self, ui: &mut egui::Ui) {
+        let Some(doc_id) = self.tabs[self.active].editor.doc.doc_id.clone() else { return };
+        let notes = self.learn.store.notes_for_doc(&doc_id);
+        if notes.is_empty() {
+            return;
+        }
+        enum NAct {
+            Go(String),
+            Delete(String),
+            Reply(String),
+            Edit(String, usize, String),
+            Remove(String, usize),
+            Commit,
+        }
+        let (name, _) = self.author();
+        let mut acts: Vec<NAct> = Vec::new();
+        let green = egui::Color32::from_rgb(0x2E, 0xA0, 0x43);
+        let focus = self.note_focus.clone();
+        egui::CollapsingHeader::new(RichText::new(format!("Private notes ({})", notes.len())).strong()).default_open(true).show(ui, |ui| {
+            ui.label(RichText::new("Only on this computer: they are never saved into the document.").small().weak());
+            egui::ScrollArea::vertical().id_salt("notes").max_height(280.0).auto_shrink([false, true]).show(ui, |ui| {
+                for n in &notes {
+                    let title = if n.is_guidance() { "Cutting guidance for this file" } else if n.is_section() { "Cutter context" } else { "Private note" };
+                    egui::Frame::group(ui.style()).fill(green.gamma_multiply(0.10)).stroke(egui::Stroke::new(1.0, green.gamma_multiply(0.6))).inner_margin(8.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(title).strong());
+                            if n.anchor.is_some() && ui.small_button("Go to").clicked() {
+                                acts.push(NAct::Go(n.note_id.clone()));
+                            }
+                        });
+                        for (k, c) in n.comments.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&c.author).strong().small());
+                                ui.label(RichText::new(c.at.get(..10).unwrap_or(&c.at)).small().weak());
+                                if c.ai == Some(true) {
+                                    ui.label(RichText::new("AI").small());
+                                }
+                            });
+                            let editing = matches!(&self.note_edit, Some((en, ek, _, _)) if *en == n.note_id && *ek == k);
+                            if editing {
+                                let (_, _, buf, f) = self.note_edit.as_mut().unwrap();
+                                let r = ui.add(egui::TextEdit::multiline(buf).desired_rows(2).desired_width(f32::INFINITY));
+                                if *f {
+                                    r.request_focus();
+                                    *f = false;
+                                }
+                                if ui.small_button("Done").clicked() || (r.lost_focus() && !ui.input(|i| i.pointer.any_pressed())) {
+                                    acts.push(NAct::Commit);
+                                }
+                            } else {
+                                let l = ui.add(egui::Label::new(if c.text.is_empty() { "(empty)" } else { c.text.as_str() }).sense(egui::Sense::click()));
+                                if l.double_clicked() {
+                                    acts.push(NAct::Edit(n.note_id.clone(), k, c.text.clone()));
+                                }
+                                l.context_menu(|ui| {
+                                    if ui.button("Edit").clicked() {
+                                        acts.push(NAct::Edit(n.note_id.clone(), k, c.text.clone()));
+                                        ui.close();
+                                    }
+                                    if ui.button("Delete").clicked() {
+                                        acts.push(NAct::Remove(n.note_id.clone(), k));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        }
+                        let hint = if n.is_guidance() && n.comments.is_empty() {
+                            "How this file works, for the card cutter…"
+                        } else if n.comments.is_empty() {
+                            "Write a note…"
+                        } else {
+                            "Reply…"
+                        };
+                        let draft = self.note_drafts.entry(n.note_id.clone()).or_default();
+                        let r = ui.add(egui::TextEdit::singleline(draft).hint_text(hint).desired_width(f32::INFINITY));
+                        if focus.as_deref() == Some(n.note_id.as_str()) {
+                            r.request_focus();
+                            r.scroll_to_me(None);
+                        }
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !draft.trim().is_empty() {
+                            acts.push(NAct::Reply(n.note_id.clone()));
+                        }
+                        if ui.small_button("Delete note").clicked() {
+                            acts.push(NAct::Delete(n.note_id.clone()));
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        });
+        self.note_focus = None;
+        for a in acts {
+            match a {
+                NAct::Go(id) => {
+                    let e = &mut self.tabs[self.active].editor;
+                    if let Some(an) = notes.iter().find(|n| n.note_id == id).and_then(|n| n.anchor.clone()) {
+                        let flat = cardmirror_core::learn::flatten(&e.doc);
+                        if let Some((from, to, _)) = cardmirror_core::learn::resolve(&flat, &an) {
+                            e.sel = cardmirror_core::Selection { anchor: from, head: to };
+                            e.scroll_to_cursor = true;
+                        }
+                    }
+                }
+                NAct::Delete(id) => {
+                    self.learn.mutate(|s| s.remove_note(&id));
+                }
+                NAct::Reply(id) => {
+                    let text = self.note_drafts.remove(&id).unwrap_or_default();
+                    let c = cardmirror_core::learn::LocalComment { author: name.clone(), text: text.trim().to_string(), at: crate::learn::now_iso(), ai: None };
+                    self.learn.mutate(|s| s.append_note_comment(&id, &c));
+                }
+                NAct::Edit(id, k, text) => self.note_edit = Some((id, k, text, true)),
+                NAct::Remove(id, k) => {
+                    self.learn.mutate(|s| s.remove_note_comment(&id, k));
+                }
+                NAct::Commit => {
+                    if let Some((id, k, text, _)) = self.note_edit.take() {
+                        self.learn.mutate(|s| s.edit_note_comment(&id, k, &text));
+                    }
+                }
+            }
+        }
+    }
+
     fn new_comment(&mut self, ctx: &egui::Context) {
         let (name, initials) = self.author();
         match self.tabs[self.active].editor.add_comment(&name, &initials, "") {
@@ -2799,6 +3021,7 @@ impl App {
             });
         });
         ui.separator();
+        self.notes_section(ui);
         let (name, initials) = self.author();
         let current = self.tabs[self.active].editor.thread_at_cursor();
         let threads: Vec<cardmirror_core::Thread> = self.tabs[self.active].editor.doc.live_threads().into_iter().cloned().collect();
@@ -3516,6 +3739,9 @@ impl App {
             "openQuickCardSearch" => self.open_palette(ctx),
             "openCardCutter" => self.open_cut_panel(ctx),
             "addCommentToSelection" => self.new_comment(ctx),
+            "addNoteToSelection" => self.add_note(false, ctx),
+            "addCutterContext" => self.add_note(true, ctx),
+            "openCutterGuidance" => self.open_guidance(ctx),
             "insertImage" => {
                 if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp"]).pick_file() {
                     self.insert_image_file(&p, ctx);
@@ -6449,6 +6675,7 @@ impl App {
             let t = &mut self.tabs[self.active];
             if t.learn_key.as_ref() != Some(&key) {
                 t.editor.learn_ranges = self.learn.ranges_for(&t.editor.doc);
+                t.editor.note_ranges = self.learn.note_ranges_for(&t.editor.doc);
                 t.learn_key = Some(key);
             }
         }
@@ -6484,7 +6711,8 @@ impl App {
             crate::reading::word_count_window(ctx, &mut open, &self.tabs[self.active].editor, &self.settings.reading);
             self.word_count_open = open;
         }
-        let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some();
+        let has_notes = self.tabs[self.active].editor.doc.doc_id.as_deref().is_some_and(|d| !self.learn.store.notes_for_doc(d).is_empty());
+        let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some() || has_notes;
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
         if !home && !self.settings.hide_comments && has_comments {
             egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));

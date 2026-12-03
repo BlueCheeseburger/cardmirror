@@ -751,25 +751,20 @@ calls an online service that can't be tested here), Standard (older) Office encr
 history in Recover Previous Version (the "On close" label is read, but the desktop never writes such a snapshot, so there is nothing to port);
  quick cards from a file (live re-read);
 live views kept in sync or read-only (they're read in and saved back);
-Custom Save's private notes and AI comments
-boxes.
+Custom Save's **AI comments** box (AI isn't planned).
+
+**Private notes** are in: **Add Note to Selection**, **Use Selection as Cutter Context** and **Edit File Cutting Guidance** keep notes in the same local store as flashcards, show them in the comments sidebar and as a green wash over the text, feed the card cutter (the guidance, the designated sections, where the card sits and its neighbours' tags), and **Custom Save → Include private notes (as comments)** bakes them into a copy.
 
 **Found in the second audit (2026-12) and not done yet:** in-cell table
-editing (tables are edited in a window of plain
-text cells: **Insert Table**, **Edit Table**, row and column commands; a
-table you edit is rebuilt from its text on save), the outline's Doc / Card
-submenus and its content search, Add Note to Selection, Use Selection as Cutter Context and Edit File Cutting
-Guidance (all three need the desktop's private-notes layer, which isn't
-ported), Add Quick Card from File (it rewrites Word files to add a header
+editing (tables are edited in a window of cells: **Insert Table**, **Edit Table**, row and column commands, **Merge Cell Right / Down**, **Split Cell**; a
+table you edit is rebuilt from its cells on save, and formatting inside cells is lost), the outline's Doc / Card
+submenus and its content search, Add Quick Card from File (it rewrites Word files to add a header
 bookmark, which wasn't worth the risk here), and the shared-session change history in Recover Previous Version.
 
 **Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
 hardware that can't be tested here).
 
-**Read mode's flow** now fuses a card's body paragraphs into one, as the desktop does (turn on **Read mode: preserve paragraph integrity** to keep each on its own line); the paged Reading view has its own layout and is unchanged. Also not done: Add Quick Card
-from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
-Unlink
-Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.
+**Read mode's flow** now fuses a card's body paragraphs into one, as the desktop does (turn on **Read mode: preserve paragraph integrity** to keep each on its own line); the paged Reading view has its own layout and is unchanged.
 
 **Sharing and sessions:** the "AI is editing here" notices, collaborative undo
 (a partner's edit still clears your undo history; the desktop's is the Loro

@@ -118,6 +118,96 @@ pub fn focused_card(doc: &Doc, at: usize) -> Option<Focused> {
     })
 }
 
+/// Most of a designated section that ships as context.
+const SECTION_EXCERPT_CHARS: usize = 4000;
+
+/// The tags of the cards just before and just after the one starting at
+/// paragraph `card`, within the same block (`docStructureAt`): any heading
+/// stops the look.
+pub fn near_tags(doc: &Doc, card: usize) -> Vec<String> {
+    use cardmirror_core::Kind;
+    let tag = |i: usize| doc.paras[i].text().trim().to_string();
+    let mut out = Vec::new();
+    let mut i = card;
+    while i > 0 {
+        i -= 1;
+        match doc.paras[i].kind {
+            Kind::Normal | Kind::Undertag | Kind::Raw => {}
+            Kind::Tag | Kind::Analytic => {
+                if !tag(i).is_empty() {
+                    out.push(format!("previous tag: {}", tag(i)));
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    let mut j = card + 1;
+    while j < doc.paras.len() {
+        match doc.paras[j].kind {
+            Kind::Normal | Kind::Undertag | Kind::Raw => j += 1,
+            Kind::Tag | Kind::Analytic => {
+                if !tag(j).is_empty() {
+                    out.push(format!("next tag: {}", tag(j)));
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// What goes ahead of the card in every cut (`buildCutterContext`): the
+/// file's guidance, the sections designated as context, where the card sits,
+/// and its neighbours' tags.
+pub fn build_context(doc: &Doc, card: usize, section: &str, notes: &[cardmirror_core::learn::Note]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(g) = notes.iter().find(|n| n.is_guidance()) {
+        // The first user turn is the prose; every later one (and any AI turn) a bullet.
+        let lines: Vec<String> = g
+            .comments
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.text.trim().is_empty())
+            .map(|(i, c)| if i == 0 && c.ai != Some(true) { c.text.trim().to_string() } else { format!("- {}", c.text.trim()) })
+            .collect();
+        if !lines.is_empty() {
+            parts.push(format!("FILE GUIDANCE (how this file works):\n{}", lines.join("\n")));
+        }
+    }
+    let sections: Vec<_> = notes.iter().filter(|n| n.is_section() && n.anchor.is_some()).collect();
+    if !sections.is_empty() {
+        let flat = cardmirror_core::learn::flatten(doc);
+        let excerpts: Vec<String> = sections
+            .iter()
+            .filter_map(|n| {
+                let text = cardmirror_core::learn::anchored_text(&flat, n.anchor.as_ref()?).trim().to_string();
+                if text.is_empty() {
+                    return None;
+                }
+                let label = n.comments.first().map(|c| c.text.trim()).filter(|l| !l.is_empty());
+                let body: String = text.chars().take(SECTION_EXCERPT_CHARS).collect();
+                Some(match label {
+                    Some(l) => format!("[{l}]\n{body}"),
+                    None => body,
+                })
+            })
+            .collect();
+        if !excerpts.is_empty() {
+            parts.push(format!("DESIGNATED CONTEXT SECTIONS (from this file):\n{}", excerpts.join("\n---\n")));
+        }
+    }
+    if !section.is_empty() {
+        parts.push(format!("SECTION: {}", section.replace(" > ", " \u{203A} ")));
+    }
+    let near = near_tags(doc, card);
+    if !near.is_empty() {
+        parts.push(format!("NEARBY TAGS IN THIS BLOCK (the card may continue their story):\n  {}", near.join("\n  ")));
+    }
+    parts.join("\n\n")
+}
+
 /// "Pocket > Hat > Block" above the card.
 fn section_path(doc: &Doc, card: usize) -> String {
     let mut parts: Vec<(u8, String)> = Vec::new();
@@ -405,6 +495,30 @@ mod tests {
             Para::new(Kind::Normal, vec![Run::new("Smith 24", Marks { evidence: Some(Evidence::Cite), ..Default::default() })]),
             Para::text_para(Kind::Normal, "Emoji 🔥 then the key claim here"),
         ])
+    }
+
+    #[test]
+    fn context_carries_guidance_designated_text_and_neighbours() {
+        use cardmirror_core::learn::{build_anchor, flatten, LocalComment, Note};
+        let mut d = doc();
+        d.paras.push(Para::text_para(Kind::Tag, "Second tag"));
+        let flat = flatten(&d);
+        // Designate "key claim" as context.
+        let from = cardmirror_core::Pos::new(3, 17);
+        let to = cardmirror_core::Pos::new(3, 26);
+        let anchor = build_anchor(&flat, from, to);
+        let c = |t: &str, ai: bool| LocalComment { author: "a".into(), text: t.into(), at: "t".into(), ai: ai.then_some(true) };
+        let notes = vec![
+            Note { note_id: "g".into(), doc_id: "d".into(), comments: vec![c("Cards here are about heat.", false), c("Keep the impact.", true)], anchor: None, created_at: "t".into(), kind: Some("cutter-guidance".into()) },
+            Note { note_id: "s".into(), doc_id: "d".into(), comments: vec![c("Why it matters", false)], anchor: Some(anchor), created_at: "t".into(), kind: Some("cutter-section".into()) },
+        ];
+        let out = build_context(&d, 1, "Block", &notes);
+        assert!(out.starts_with("FILE GUIDANCE (how this file works):\nCards here are about heat.\n- Keep the impact."), "{out}");
+        assert!(out.contains("DESIGNATED CONTEXT SECTIONS (from this file):\n[Why it matters]\nkey claim"), "{out}");
+        assert!(out.contains("SECTION: Block"));
+        assert!(out.ends_with("NEARBY TAGS IN THIS BLOCK (the card may continue their story):\n  next tag: Second tag"), "{out}");
+        // No notes, no neighbours: just where it sits.
+        assert_eq!(build_context(&doc(), 1, "Block", &[]), "SECTION: Block");
     }
 
     #[test]

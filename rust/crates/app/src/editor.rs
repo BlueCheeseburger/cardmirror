@@ -226,6 +226,8 @@ pub struct Editor {
     pub shadow: Shadow,
     /// This document's flashcards, as resolved (tinted in the text).
     pub learn_ranges: Vec<(Pos, Pos)>,
+    /// Private notes' anchors, tinted green.
+    pub note_ranges: Vec<(Pos, Pos)>,
     /// Your own Shrink protections (Settings → Editing).
     pub shrink_rules: Vec<(String, bool)>,
     /// A format command is running once per shadow range: ranges are used
@@ -386,6 +388,7 @@ impl Editor {
             num_indent: Vec::new(),
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
+            note_ranges: Vec::new(),
             shrink_rules: Vec::new(),
             heading_mode: Default::default(),
             on_shadow: false,
@@ -3336,6 +3339,19 @@ impl Editor {
                         painter.rect_filled(r, 2.0, egui::Color32::from_rgba_unmultiplied(0x40, 0x90, 0xF0, 50));
                         let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 2.0), r.right_bottom());
                         painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(0x30, 0x70, 0xE0));
+                    }
+                }
+                // Private notes' anchors: a green wash, doubled underline.
+                for &(a, b) in self.note_ranges.iter().filter(|(a, b)| a.para <= i && i <= b.para) {
+                    let x = if a.para == i { a.offset } else { 0 };
+                    let y = if b.para == i { b.offset } else { p.len() };
+                    for r in range_rects(&g, x + pre, y + pre) {
+                        let r = r.translate(o.to_vec2());
+                        let green = egui::Color32::from_rgb(0x2E, 0xA0, 0x43);
+                        painter.rect_filled(r, 2.0, green.gamma_multiply(0.22));
+                        for dy in [2.0, 4.0] {
+                            painter.line_segment([egui::pos2(r.left(), r.bottom() - dy + 1.0), egui::pos2(r.right(), r.bottom() - dy + 1.0)], Stroke::new(1.0_f32, green));
+                        }
                     }
                 }
                 // Select Similar matches, outlined over the text (highlight

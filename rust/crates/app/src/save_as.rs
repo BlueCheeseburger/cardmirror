@@ -161,6 +161,8 @@ pub struct Choice {
     pub comments: bool,
     pub analytics: bool,
     pub undertags: bool,
+    /// Custom Save: bake private notes into the copy as comments.
+    pub notes: bool,
     pub numbering: Numbering,
     /// A remembered folder to write straight into (no file dialog).
     pub dest_dir: Option<PathBuf>,
@@ -170,7 +172,7 @@ impl Choice {
     /// `isFullSave`: everything included, so this IS the document saved
     /// under a new name (it adopts the file); anything less is a copy.
     pub fn is_full_save(&self) -> bool {
-        matches!(self.mode, Mode::AsIs | Mode::Custom) && self.comments && self.analytics && self.undertags && self.numbering == Numbering::Keep
+        matches!(self.mode, Mode::AsIs | Mode::Custom) && self.comments && self.analytics && self.undertags && !self.notes && self.numbering == Numbering::Keep
     }
 }
 
@@ -182,6 +184,7 @@ pub struct SaveAsDialog {
     comments: bool,
     analytics: bool,
     undertags: bool,
+    notes: bool,
     freeze: bool,
     remove: bool,
     /// Selected remembered folder; None = "Choose location when saving".
@@ -210,6 +213,7 @@ impl SaveAsDialog {
             comments: true,
             analytics: true,
             undertags: true,
+            notes: false,
             freeze: false,
             remove: false,
             location: None,
@@ -264,6 +268,7 @@ impl SaveAsDialog {
             comments,
             analytics,
             undertags,
+            notes: self.mode == Mode::Custom && self.notes,
             numbering,
             dest_dir: self.location.as_ref().map(PathBuf::from),
         })
@@ -356,6 +361,8 @@ impl SaveAsDialog {
                             if ui.checkbox(&mut self.remove, "Remove card numbers").changed() && self.remove {
                                 self.freeze = false;
                             }
+                            // Private notes never leave this computer unless asked.
+                            ui.checkbox(&mut self.notes, "Include private notes (as comments)");
                         });
                     }
                 }

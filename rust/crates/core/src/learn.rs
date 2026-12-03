@@ -705,6 +705,201 @@ pub fn resolve(flat: &Flat, d: &Anchor) -> Option<(Pos, Pos, bool)> {
     Some((flat.pos[best.0], end_pos(flat, best.0 + q.len()), ambiguous))
 }
 
+/// One turn of a private note (`LocalComment`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalComment {
+    pub author: String,
+    pub text: String,
+    pub at: String,
+    /// An AI turn (the card cutter's refinements of the file guidance).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<bool>,
+}
+
+/// A private note: a comment thread in the local annotation layer, never
+/// written into the document (`Note`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub note_id: String,
+    pub doc_id: String,
+    pub comments: Vec<LocalComment>,
+    pub anchor: Option<Anchor>,
+    pub created_at: String,
+    /// "cutter-section" or "cutter-guidance"; absent for a plain note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+impl Note {
+    pub fn is_guidance(&self) -> bool {
+        self.kind.as_deref() == Some("cutter-guidance")
+    }
+    pub fn is_section(&self) -> bool {
+        self.kind.as_deref() == Some("cutter-section")
+    }
+}
+
+impl LearnStore {
+    fn note_value_mut(&mut self, id: &str) -> Option<&mut Value> {
+        self.notes.iter_mut().find(|n| n.get("noteId").and_then(Value::as_str) == Some(id))
+    }
+
+    pub fn notes_for_doc(&self, doc_id: &str) -> Vec<Note> {
+        self.notes.iter().filter_map(|v| serde_json::from_value::<Note>(v.clone()).ok()).filter(|n| n.doc_id == doc_id).collect()
+    }
+
+    pub fn note(&self, id: &str) -> Option<Note> {
+        self.notes.iter().filter_map(|v| serde_json::from_value::<Note>(v.clone()).ok()).find(|n| n.note_id == id)
+    }
+
+    /// The anchored notes whose text ships as context with every cut.
+    pub fn cutter_sections(&self, doc_id: &str) -> Vec<Note> {
+        self.notes_for_doc(doc_id).into_iter().filter(Note::is_section).collect()
+    }
+
+    /// The file's single anchorless guidance note, if made.
+    pub fn cutter_guidance(&self, doc_id: &str) -> Option<Note> {
+        self.notes_for_doc(doc_id).into_iter().find(Note::is_guidance)
+    }
+
+    pub fn add_note(&mut self, n: &Note) {
+        if let Ok(v) = serde_json::to_value(n) {
+            self.notes.push(v);
+        }
+    }
+
+    pub fn append_note_comment(&mut self, id: &str, c: &LocalComment) {
+        let Ok(cv) = serde_json::to_value(c) else { return };
+        if let Some(arr) = self.note_value_mut(id).and_then(|n| n.get_mut("comments")).and_then(Value::as_array_mut) {
+            arr.push(cv);
+        }
+    }
+
+    pub fn edit_note_comment(&mut self, id: &str, index: usize, text: &str) {
+        if let Some(c) = self.note_value_mut(id).and_then(|n| n.get_mut("comments")).and_then(Value::as_array_mut).and_then(|a| a.get_mut(index)) {
+            c["text"] = Value::String(text.into());
+        }
+    }
+
+    pub fn remove_note_comment(&mut self, id: &str, index: usize) {
+        if let Some(a) = self.note_value_mut(id).and_then(|n| n.get_mut("comments")).and_then(Value::as_array_mut) {
+            if index < a.len() {
+                a.remove(index);
+            }
+        }
+    }
+
+    pub fn remove_note(&mut self, id: &str) {
+        self.notes.retain(|n| n.get("noteId").and_then(Value::as_str) != Some(id));
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    fn note(id: &str, kind: Option<&str>) -> Note {
+        Note { note_id: id.into(), doc_id: "d".into(), comments: vec![], anchor: None, created_at: "t".into(), kind: kind.map(Into::into) }
+    }
+
+    #[test]
+    fn notes_keep_what_the_desktop_wrote_and_edit_in_place() {
+        let json = r#"{"version":1,"notes":[{"noteId":"a","docId":"d","comments":[{"author":"Me","text":"hi","at":"t"}],"anchor":null,"createdAt":"t","future":7}]}"#;
+        let mut s = LearnStore::from_json(json).unwrap();
+        assert_eq!(s.notes_for_doc("d").len(), 1);
+        assert!(s.notes_for_doc("other").is_empty());
+        s.append_note_comment("a", &LocalComment { author: "Me".into(), text: "again".into(), at: "t2".into(), ai: None });
+        s.edit_note_comment("a", 0, "hello");
+        s.add_note(&note("g", Some("cutter-guidance")));
+        s.add_note(&note("c", Some("cutter-section")));
+        assert_eq!(s.note("a").unwrap().comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["hello", "again"]);
+        assert_eq!(s.cutter_guidance("d").unwrap().note_id, "g");
+        assert_eq!(s.cutter_sections("d").len(), 1);
+        s.remove_note_comment("a", 1);
+        s.remove_note("c");
+        assert!(s.cutter_sections("d").is_empty());
+        // Fields this version doesn't know survive a save.
+        assert!(s.to_json().contains("\"future\":7"));
+    }
+
+    #[test]
+    fn baking_notes_makes_comment_threads_on_the_copy() {
+        let mut d = Doc::new(vec![crate::model::Para::text_para(Kind::Normal, "alpha beta gamma delta")]);
+        let flat = flatten(&d);
+        let anchor = build_anchor(&flat, Pos::new(0, 6), Pos::new(0, 10));
+        let mut n = note("n", None);
+        n.anchor = Some(anchor);
+        n.comments = vec![
+            LocalComment { author: "Pat Lee".into(), text: "why".into(), at: "2026-01-01T00:00:00.000Z".into(), ai: None },
+            LocalComment { author: "Pat Lee".into(), text: "because".into(), at: "2026-01-02T00:00:00.000Z".into(), ai: None },
+        ];
+        let gone = Note { note_id: "x".into(), anchor: Some(Anchor { quote: "zzz".into(), prefix: String::new(), suffix: String::new(), approx_pos: 0.0 }), ..n.clone() };
+        let bare = note("b", None); // no anchor, no comments
+        assert_eq!(bake_notes(&mut d, &[n, gone, bare]), 1);
+        assert_eq!(d.threads.len(), 1);
+        let t = &d.threads[0];
+        assert_eq!((t.comments.len(), t.comments[0].initials.as_str(), t.comments[1].parent_id.as_deref()), (2, "PL", Some(t.id.as_str())));
+        assert!(d.paras[0].runs.iter().any(|r| r.text == "beta" && r.marks.comments == vec![t.id.clone()]));
+    }
+}
+
+/// The text an anchor covers now, or the quote it was made with when edits
+/// have broken the anchor (stale context beats none).
+pub fn anchored_text(flat: &Flat, d: &Anchor) -> String {
+    let n = flat.text.len();
+    let live = resolve(flat, d).map(|(from, to, _)| {
+        let start = flat.pos.iter().position(|p| *p >= from);
+        let end = flat.pos.iter().position(|p| *p >= to).unwrap_or(n);
+        start.map(|s| String::from_utf16_lossy(&flat.text[s..end.max(s)])).unwrap_or_default()
+    });
+    match live {
+        Some(t) if !t.is_empty() => t,
+        _ => d.quote.clone(),
+    }
+}
+
+/// Opt-in on a Custom Save: each anchored private note becomes a real comment
+/// thread on a copy of the document (`bakePrivateThreadsIntoDoc`). A note whose
+/// text isn't in the copy any more is left out. Returns how many were baked.
+pub fn bake_notes(doc: &mut Doc, notes: &[Note]) -> usize {
+    let mut n = 0;
+    for note in notes {
+        let Some(anchor) = &note.anchor else { continue };
+        if note.comments.is_empty() {
+            continue;
+        }
+        let flat = flatten(doc);
+        let Some((from, to, _)) = resolve(&flat, anchor) else { continue };
+        let root = doc.next_comment_id();
+        let mut comments = Vec::new();
+        for (i, c) in note.comments.iter().enumerate() {
+            let author = if c.author.is_empty() { "You".to_string() } else { c.author.clone() };
+            let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
+            comments.push(crate::model::Comment {
+                id: (root.parse::<u64>().unwrap_or(1) + i as u64).to_string(),
+                author,
+                initials,
+                date: c.at.clone(),
+                text: c.text.clone(),
+                kind: if c.ai == Some(true) { "ai".into() } else { "human".into() },
+                parent_id: if i == 0 { None } else { Some(root.clone()) },
+                resolved: false,
+            });
+        }
+        let tid = root.clone();
+        doc.apply_marks(from, to, |m| {
+            if !m.comments.contains(&tid) {
+                m.comments.push(tid.clone());
+                m.comments.sort();
+            }
+        });
+        doc.threads.push(crate::model::Thread { id: root, comments });
+        n += 1;
+    }
+    n
+}
+
 /// A cloze sentence as pieces: (text, is a deletion).
 pub fn cloze_pieces(s: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();

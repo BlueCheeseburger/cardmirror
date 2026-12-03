@@ -697,6 +697,17 @@ impl LearnUi {
     }
 
     /// The anchored ranges of this document's cards, resolved now.
+    /// Where this document's anchored private notes are now.
+    pub fn note_ranges_for(&self, doc: &cardmirror_core::Doc) -> Vec<(cardmirror_core::Pos, cardmirror_core::Pos)> {
+        let Some(id) = doc.doc_id.as_deref() else { return Vec::new() };
+        let anchors: Vec<Anchor> = self.store.notes_for_doc(id).into_iter().filter_map(|n| n.anchor).collect();
+        if anchors.is_empty() {
+            return Vec::new();
+        }
+        let flat = learn::flatten(doc);
+        anchors.iter().filter_map(|a| learn::resolve(&flat, a)).map(|(a, b, _)| (a, b)).collect()
+    }
+
     pub fn ranges_for(&self, doc: &cardmirror_core::Doc) -> Vec<(cardmirror_core::Pos, cardmirror_core::Pos)> {
         let Some(id) = doc.doc_id.as_deref() else { return Vec::new() };
         let anchors: Vec<&Anchor> = self.store.anchors_for_doc(id).filter_map(|a| a.anchor.as_ref()).collect();
