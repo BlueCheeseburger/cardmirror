@@ -12,6 +12,14 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Rust edition: AI features, AI-editing notices, relay accounts
+
+Ported on `cardmirror-rust`: `core::llm` (Anthropic/OpenRouter/Gemini, SSE streaming, one transient retry, retry without temperature when a model rejects sampling params, doubled `max_tokens` retry on a cut-off reply), `aicite`, `airepair`, `aiedit` (leases that shift on outside edits and refuse inside ones), `aimd` (the panels' small Markdown), `aipanel` (Cross-Ex, trap drill, credibility, deep dive; saved per doc in `ai-panels.json`) and `account` (entitlement rules and the `/connect` response taxonomy). The app side adds the commands, settings, panels and the account UI. Lease notices go over collab presence as a new frame type with paragraph positions; a desktop partner ignores them because it reads editor positions, so there is no interop in either direction. The web-only identity code (WebCrypto key proofs) was left out on purpose.
+
+Rejected: faking desktop interop by guessing paragraph positions from editor positions.
+
+NOT verified: every AI call except a bad key reading as an auth error (no keys here), streaming, how the Cross-Ex, Credibility and deep-dive panels render, account connect against the live relay, lease notices between two real apps, and macOS (no CI runner). Not ported: Translate, Ask AI About Selection and @AI threads, Convert to Flashcard, image AI, AI voice cleanup, Clod.
+
 ### Rust edition: Logos search
 
 Ported `logos-search.ts` and the palette's `g` source. `core::logos` holds the shapes, `parse_results`, `parse_card`, the meta line and `build_card_paras` (tag, cite with emphasis ranges, body, highlight ranges as `[paragraph,start,end]` in UTF-16 units). `app::logos` is a threaded ureq client with the same 450 ms pause and latest-wins results. Picking a row fetches the card on a thread and inserts it; Alt inserts at the end. Prefixes: `g`, `e g` (Logos only) and `e words` (own cards first, then Logos). Not verified: any live call (the sandbox can't reach logos-debate.duckdns.org), so only the parsers and the paragraph builder are tested, against hand-written responses. Right-clicking a Logos row fetches the card and opens the same Preview window your own cards use, with its Insert button. Picking a Logos row leaves the bar open and focused, as for your own cards. Neither was exercised against the live service.
