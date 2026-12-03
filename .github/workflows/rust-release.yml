@@ -173,6 +173,10 @@ jobs:
   publish:
     name: Publish the pre-release
     needs: [check, linux, mac]
+    # Linux must build; the Mac build is included when it ran. GitHub's macOS
+    # runners sometimes don't come at all, and a Linux fix shouldn't wait on
+    # them (the next release builds the Mac one again).
+    if: always() && needs.check.outputs.release == 'true' && needs.linux.result == 'success'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -202,7 +206,7 @@ jobs:
             echo "---"
             echo "Preview of the native Rust edition, built from the \`cardmirror-rust\` branch. It installs beside the regular CardMirror app and updates itself from these pre-releases."
             echo
-            echo "- **Mac (Apple Silicon: M1 and later):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
+            ls out/*.dmg >/dev/null 2>&1 && echo "- **Mac (Apple Silicon: M1 and later):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
             echo "- **Linux:** the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch)."
           } >> notes.md
       - name: Checksums
@@ -210,7 +214,8 @@ jobs:
         run: |
           set -euo pipefail
           cd out
-          ls *.AppImage *.deb *.dmg >/dev/null
+          ls *.AppImage *.deb >/dev/null
+          ls *.dmg >/dev/null 2>&1 || echo "::warning::no Mac build in this release (the macOS job didn't finish)"
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       - name: Publish
