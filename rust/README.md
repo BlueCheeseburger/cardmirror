@@ -776,8 +776,7 @@ from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 Unlink
 Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.
 
-**Sharing and sessions:** opening a session's saved file
-asking to rejoin, the "AI is editing here" notices, collaborative undo
+**Sharing and sessions:** the "AI is editing here" notices, collaborative undo
 (a partner's edit still clears your undo history; the desktop's is the Loro
 undo manager plus a guard against undoing into a partner's text, which needs
 multi-peer testing to port safely), snapshot compaction, signed-in relay

@@ -435,6 +435,8 @@ pub struct App {
     font_family: Option<String>,
     next_id: u64,
     confirm_close: Option<CloseRequest>,
+    /// A file just opened belongs to a saved co-editing session: (tab uid, the session).
+    rejoin_offer: Option<(u64, crate::sessions::SessionRecord)>,
     allow_close: bool,
     /// Reply boxes, by thread id.
     reply_drafts: std::collections::HashMap<String, String>,
@@ -732,6 +734,7 @@ impl App {
             font_family: loaded.family,
             next_id: 0,
             confirm_close: None,
+            rejoin_offer: None,
             allow_close: false,
             reply_drafts: Default::default(),
             editing_comment: None,
@@ -829,6 +832,15 @@ impl App {
             return;
         }
         self.open_path_inner(path);
+        // A file saved from a live session must not be edited outside it.
+        if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path)) {
+            if let Some(rec) = t.editor.doc.doc_id.as_deref().and_then(crate::sessions::for_doc_id) {
+                let live = self.tabs.iter().any(|x| x.collab.as_ref().is_some_and(|h| h.room == rec.room));
+                if !live && self.rejoin_offer.is_none() {
+                    self.rejoin_offer = Some((t.uid, rec));
+                }
+            }
+        }
         // A file with flashcards: remember where it is now (`adoptDocId`).
         if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path)) {
             if let Some(id) = t.editor.doc.doc_id.clone() {
@@ -2433,6 +2445,12 @@ impl App {
         let mut offer = None;
         for t in &mut self.tabs {
             let Some(h) = t.collab.as_mut() else { continue };
+            if !h.doc_id_noted {
+                if let Some(id) = &t.editor.doc.doc_id {
+                    crate::sessions::note_doc_id(&h.room, id);
+                    h.doc_id_noted = true;
+                }
+            }
             let mut ended = None;
             let mut full: Option<Option<String>> = None;
             if h.presence_cfg.as_ref() != Some(&presence) {
@@ -5907,6 +5925,47 @@ impl App {
         }
     }
 
+    /// A file that was saved from a co-editing session: rejoin it (the usual
+    /// way out, also on Esc) or leave the session and keep the file as a copy.
+    fn rejoin_offer_dialog(&mut self, ctx: &egui::Context) {
+        let Some((uid, rec)) = self.rejoin_offer.clone() else { return };
+        let mut choice = None;
+        egui::Modal::new(Id::new("rejoin-offer")).show(ctx, |ui| {
+            ui.heading("This document has a co-editing session");
+            ui.label("It was saved from a live session. Editing it outside the session would split it into two diverging copies with the same name.");
+            ui.horizontal(|ui| {
+                if ui.button("Rejoin session").on_hover_text("Reconnect: this document becomes the live session copy").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Leave session").on_hover_text("Forget the session here and keep this file as an independent copy").clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if choice.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            choice = Some(true);
+        }
+        match choice {
+            Some(true) => {
+                self.rejoin_offer = None;
+                self.rejoin_saved(&rec, ctx);
+                // The session copy replaces the tab just opened from disk.
+                if let Some(i) = self.tabs.iter().position(|t| t.uid == uid) {
+                    if self.tabs.get(self.active).is_some_and(|a| a.collab.is_some()) && i < self.tabs.len() - 1 {
+                        self.close_tab(i);
+                        self.active = self.tabs.len() - 1;
+                    }
+                }
+            }
+            Some(false) => {
+                crate::sessions::delete(&rec.room);
+                self.rejoin_offer = None;
+                self.say("Left the session. This copy is now independent.", ctx);
+            }
+            None => {}
+        }
+    }
+
     fn close_dialog(&mut self, ctx: &egui::Context) {
         let Some(req) = self.confirm_close else { return };
         if let CloseRequest::Session(i) = req {
@@ -6306,6 +6365,7 @@ impl App {
         }
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
+        self.rejoin_offer_dialog(ctx);
     }
 
     /// The app's own dialogs, drawn in the window that has them.

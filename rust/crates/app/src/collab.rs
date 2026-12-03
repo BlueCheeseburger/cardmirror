@@ -407,6 +407,8 @@ pub struct Handle {
     pub watchers: u32,
     /// The comment threads last exchanged with the worker.
     pub threads_base: Vec<Thread>,
+    /// The document's id was written beside the saved session (once).
+    pub doc_id_noted: bool,
 }
 
 impl Handle {
@@ -548,7 +550,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let stream_tx = tx.clone();
     let wroom = room.clone();
     std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, rec, posted, wrx, stream_tx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new() }
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false }
 }
 
 // collab-cursors.ts timings.

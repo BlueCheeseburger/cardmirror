@@ -139,3 +139,46 @@ pub fn forget_left(code: &str) {
     v.retain(|x| x.share_code != code);
     save_left(&v);
 }
+
+/// Which saved session holds a file: room -> the document's id (`docId`), kept
+/// beside the records so the worker that writes them needn't know it.
+fn docids() -> std::collections::HashMap<String, String> {
+    dir().and_then(|d| std::fs::read(d.join("docids.map")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn note_doc_id(room: &str, doc_id: &str) {
+    let Some(d) = dir() else { return };
+    let mut m = docids();
+    if m.get(room).map(String::as_str) == Some(doc_id) {
+        return;
+    }
+    m.insert(room.to_string(), doc_id.to_string());
+    let _ = std::fs::create_dir_all(&d);
+    let _ = std::fs::write(d.join("docids.map"), serde_json::to_string(&m).unwrap_or_default());
+}
+
+/// The saved session a file with this id belongs to (`checkSessionRejoinForOpenedDoc`).
+pub fn for_doc_id(doc_id: &str) -> Option<SessionRecord> {
+    let m = docids();
+    list().into_iter().find(|r| m.get(&r.room).map(String::as_str) == Some(doc_id))
+}
+
+#[cfg(test)]
+mod docid_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_finds_the_saved_session_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("cm-sess-docid-{}", std::process::id()));
+        std::env::set_var("CARDMIRROR_SESSIONS_DIR", &dir);
+        let rec = SessionRecord { room: "abc123".into(), title: "T".into(), saved_at: 5, ..Default::default() };
+        save(&rec, b"x").unwrap();
+        assert!(for_doc_id("doc-1").is_none());
+        note_doc_id("abc123", "doc-1");
+        assert_eq!(for_doc_id("doc-1").map(|r| r.room), Some("abc123".to_string()));
+        assert!(for_doc_id("doc-2").is_none());
+        delete("abc123");
+        assert!(for_doc_id("doc-1").is_none(), "no record, no offer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
