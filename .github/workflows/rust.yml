@@ -36,8 +36,8 @@ jobs:
         run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
       - run: cargo test --workspace --locked
 
-  # Installers for the native app, uploaded as workflow artifacts only
-  # (no GitHub release: releases belong to the Electron app, see CLAUDE.md).
+  # Installers for the native app, uploaded as workflow artifacts. Linux
+  # pre-releases are published by rust-release.yml on a `native-v*` tag.
   # Linux runs here, like release.yml, because Linux installers can only be
   # built on Linux; tests stay macOS + Windows only.
   installers:

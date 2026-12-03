@@ -47,6 +47,15 @@ Word's New > Word Document).
 To build locally: `cargo install cargo-packager --locked`, then
 `cd rust/crates/app && cargo packager --release`.
 
+**Linux preview releases.** Tagged `native-vX.Y.Z` on this branch and
+published as GitHub **pre-releases** (never "latest", so the Electron app's
+updater never sees them) with the AppImage, .deb, pacman package and a
+`SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
+`[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z`
+section to `rust/CHANGELOG.md`, push, then push the tag on that commit; the
+**Rust release** workflow (`rust-release.yml`) tests, builds and publishes.
+Once the Rust edition is done testing, its releases move to `main`.
+
 ## What works
 
 - **Looks like the desktop app.** The chrome uses the desktop app's colors
@@ -234,14 +243,15 @@ To build locally: `cargo install cargo-packager --locked`, then
   chip in the status bar (never a dialog); click it for the release notes and
   **Download and open installer**. Automatic checks can be turned off or paused
   for a week (tournament mode); **Check for updates** always works. It reads
-  this repository's GitHub Releases for tags named `native-vX.Y.Z` (the
-  desktop app's `v…-bcb.N` releases are ignored), picks the installer for your
-  OS and CPU, and **only installs a release that publishes a SHA-256** for it
+  this repository's GitHub Releases for tags named `native-vX.Y.Z` , pre-releases
+  included (the desktop app's `v…-bcb.N` releases are ignored), skips any
+  that has no installer for your OS and CPU (so the Linux-only previews are
+  never offered on a Mac or PC), picks the installer, and **only installs a release that publishes a SHA-256** for it
   (a `<installer>.sha256` or a `SHA256SUMS` file): the download is hashed as it
   streams and thrown away if it doesn't match. It then opens the installer (an
   .exe or AppImage runs, a .dmg mounts, a .deb goes to the package installer);
   it does not replace the running app itself, so quit first if the installer
-  asks. Nothing is offered until such a release exists. Development builds
+  asks. Development builds
   don't check unless `CARDMIRROR_UPDATE_FEED` points at a feed (a URL for a
   GitHub-shaped releases list).
 

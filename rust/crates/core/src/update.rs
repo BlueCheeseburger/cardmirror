@@ -9,7 +9,9 @@ use semver::Version;
 use serde::Deserialize;
 
 /// Where the Releases list lives, and the page people can open by hand.
-pub const DEFAULT_FEED: &str = "https://api.github.com/repos/BlueCheeseburger/cardmirror/releases?per_page=30";
+/// 100 (GitHub's most) so the desktop app's releases don't push this
+/// edition's off the page.
+pub const DEFAULT_FEED: &str = "https://api.github.com/repos/BlueCheeseburger/cardmirror/releases?per_page=100";
 pub const RELEASES_URL: &str = "https://github.com/BlueCheeseburger/cardmirror/releases";
 /// Tags of this edition's releases.
 pub const TAG_PREFIX: &str = "native-v";
@@ -63,10 +65,13 @@ pub fn tag_version(tag: &str) -> Option<Version> {
     Version::parse(t).ok()
 }
 
-/// The newest published release of this edition that is newer than `current`.
-/// Drafts and other tags (the desktop app's) are skipped.
+/// The newest published release of this edition that is newer than `current`
+/// and has an installer for this OS and CPU. Drafts and other tags (the
+/// desktop app's) are skipped; GitHub pre-releases count like any other (the
+/// `cardmirror-rust` branch ships its builds as pre-releases), and a release
+/// built only for other systems (the Linux-only previews) is passed over.
 pub fn latest(releases: &[Release], current: &Version, os: &str, arch: &str) -> Option<Update> {
-    let best = releases.iter().filter(|r| !r.draft).filter_map(|r| tag_version(&r.tag_name).map(|v| (v, r))).max_by(|a, b| a.0.cmp(&b.0))?;
+    let best = releases.iter().filter(|r| !r.draft && pick_installer(&r.assets, os, arch).is_some()).filter_map(|r| tag_version(&r.tag_name).map(|v| (v, r))).max_by(|a, b| a.0.cmp(&b.0))?;
     if &best.0 <= current {
         return None;
     }
@@ -197,11 +202,23 @@ mod tests {
 
     #[test]
     fn a_prerelease_is_older_than_its_release() {
-        let rs = vec![rel("native-v0.2.0-beta.1", false, &[]), rel("native-v0.2.0", false, &[])];
+        let rs = vec![rel("native-v0.2.0-beta.1", false, &["N.AppImage"]), rel("native-v0.2.0", false, &["N.AppImage"])];
         assert_eq!(latest(&rs, &v("0.2.0-beta.1"), "linux", "x86_64").unwrap().version, v("0.2.0"));
-        let only_beta = vec![rel("native-v0.2.0-beta.1", false, &[])];
+        let only_beta = vec![rel("native-v0.2.0-beta.1", false, &["N.AppImage"])];
         assert!(latest(&only_beta, &v("0.2.0"), "linux", "x86_64").is_none());
         assert!(latest(&only_beta, &v("0.1.0"), "linux", "x86_64").is_some());
+    }
+
+    #[test]
+    fn github_prereleases_are_offered_but_only_where_they_have_an_installer() {
+        let mut linux_only = rel("native-v0.3.0", false, &["CardMirror Native_0.3.0_x86_64.AppImage", "SHA256SUMS"]);
+        linux_only.prerelease = true;
+        let rs = vec![linux_only, rel("native-v0.2.0", false, &["N_0.2.0_x64.dmg", "N_0.2.0_amd64.AppImage"])];
+        // Linux gets the pre-release.
+        assert_eq!(latest(&rs, &v("0.2.0"), "linux", "x86_64").unwrap().tag, "native-v0.3.0");
+        // A Mac has nothing to install from it: the newest it can use.
+        assert_eq!(latest(&rs, &v("0.1.0"), "macos", "x86_64").unwrap().tag, "native-v0.2.0");
+        assert!(latest(&rs, &v("0.2.0"), "macos", "x86_64").is_none());
     }
 
     #[test]

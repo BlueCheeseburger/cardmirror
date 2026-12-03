@@ -52,6 +52,8 @@ resolved. Omit it entirely when nothing is open.
 
 **Standing release decisions:** every release ships Linux installers; no CardMirror Lite builds; releases are never marked pre-release.
 
+**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships Linux-only GitHub **pre-releases** tagged `native-vX.Y.Z`, never marked latest, cut by pushing the tag (`rust-release.yml`; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. Once the Rust edition is done testing, its releases move to `main`.
+
 ## Upstream syncs
 
 - A release that brings in upstream commits gets a `### From upstream` section in `CHANGELOG.md` (short user-facing bullets, pointing to upstream's own `## X.Y.Z` section) and a pointer in `DETAILED_CHANGELOG.md`. Fork-only releases don't.

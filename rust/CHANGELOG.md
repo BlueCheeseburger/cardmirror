@@ -1,0 +1,29 @@
+# CardMirror Native (Rust edition) changelog
+
+Releases of the native Rust edition, cut from the `cardmirror-rust` branch as
+GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux only for now). The
+`## X.Y.Z` section matching the tag becomes the release notes. The Electron
+app's own history is in the top-level `CHANGELOG.md`.
+
+To cut one: bump `version` under `[workspace.package]` in `rust/Cargo.toml`,
+add its `## X.Y.Z — YYYY-MM-DD` section here, commit and push to
+`cardmirror-rust`, then push the tag `native-vX.Y.Z` on that commit. The
+`Rust release` workflow builds the Linux installers and publishes the
+pre-release.
+
+## 0.2.0 — 2026-12-03
+
+The first Linux preview of CardMirror Native, the Rust rewrite. It installs
+beside the regular CardMirror app and doesn't touch its settings.
+
+### Added
+
+- **Opens and saves .docx and .cmir** with Verbatim's styles and keys (F3 to F12), so files go back and forth with Verbatim and the desktop app.
+- **Looks like the desktop app.** The same icon ribbon, colors (light and dark), nav pane with the **1 2 3 4** depth buttons, Home screen and **Settings** window.
+- **Most of the desktop app's tools:** the speech doc and **Send to speech**, read mode and the paged **Reading view**, the timer, find and **Search Everything**, the card cutter, condense and shrink, highlighting and color pickers, quick cards, flashcards, comments and private notes, card sharing, co-editing sessions with the desktop app, the three-pane workspace and several windows, plugins, voice control and the AI tools (with your own key).
+- **Updates itself from these pre-releases.** When a newer Linux preview is out, a chip appears in the status bar; the installer is downloaded, checked against its published SHA-256 and opened. **Settings → Updates** controls it.
+
+### Known gaps
+
+- Linux only for now; macOS and Windows builds come later.
+- Some desktop features aren't ported yet (see the Rust edition README).

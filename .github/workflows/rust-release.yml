@@ -1,0 +1,118 @@
+name: Rust release
+
+# Linux preview releases of the native Rust edition, cut from the
+# `cardmirror-rust` branch. Push a tag `native-vX.Y.Z` (X.Y.Z = the
+# workspace version in rust/Cargo.toml) on a commit of that branch and this
+# builds the AppImage, .deb and pacman package, writes SHA256SUMS, and
+# publishes a GitHub *pre-release* that is never marked "latest", so the
+# Electron app's updater (which skips pre-releases) never sees it. The Rust
+# app's updater reads every `native-v*` release, pre-releases included, that
+# has an installer for its OS.
+#
+# Tag-triggered rather than workflow_dispatch: a dispatch needs the workflow
+# on the default branch, and this one lives on `cardmirror-rust` only.
+on:
+  push:
+    tags: ['native-v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rust-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux pre-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch -q origin cardmirror-rust
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/cardmirror-rust; then
+            echo "::error::$TAG is not on the cardmirror-rust branch"; exit 1
+          fi
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' rust/Cargo.toml)
+          if [ "native-v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match rust/Cargo.toml version $version"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Notes: the `## X.Y.Z` section of rust/CHANGELOG.md.
+          awk -v v="$version" '
+            /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
+            on { print }
+          ' rust/CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::rust/CHANGELOG.md has no '## $version' section"; exit 1
+          fi
+          {
+            echo
+            echo "---"
+            echo "Linux preview of the native Rust edition, built from the \`cardmirror-rust\` branch. Download the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch). It installs beside the regular CardMirror app and updates itself from these pre-releases."
+          } >> notes.md
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - run: sudo apt-get update && sudo apt-get install -y libfuse2 libasound2-dev
+      # See rust.yml: cargo-packager's cached AppRun must be executable for
+      # current appimagetool builds.
+      - run: |
+          mkdir -p ~/.cache/.cargo-packager/AppImage
+          curl -fsSL --retry 5 -o ~/.cache/.cargo-packager/AppImage/AppRun-x86_64 \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-x86_64
+      - name: Test
+        working-directory: rust
+        shell: bash
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
+          cargo test --workspace --locked
+      - name: Build installers
+        working-directory: rust/crates/app
+        run: cargo packager --release -f deb,appimage,pacman
+      - name: Collect files and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir out
+          cd rust/target/installers
+          ls -la
+          # GitHub turns spaces in asset names into dots; name them ourselves
+          # so SHA256SUMS lists exactly the names the updater downloads.
+          for f in *.AppImage *.deb *.tar.gz; do
+            [ -e "$f" ] || continue
+            cp "$f" "../../../out/${f// /-}"
+          done
+          [ -e PKGBUILD ] && cp PKGBUILD ../../../out/
+          cd ../../../out
+          ls *.AppImage *.deb >/dev/null
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::a release for $TAG already exists"; exit 1
+          fi
+          gh release create "$TAG" out/* \
+            --verify-tag \
+            --prerelease \
+            --latest=false \
+            --title "CardMirror Native $VERSION (Linux preview)" \
+            --notes-file notes.md
+          gh release view "$TAG" --json isPrerelease,isDraft,assets --jq '{isPrerelease, isDraft, assets: [.assets[].name]}'

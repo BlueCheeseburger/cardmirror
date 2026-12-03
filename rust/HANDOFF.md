@@ -14,7 +14,7 @@ TypeScript/Electron app stays in the repo as the behavioral reference:
 port its rules faithfully (read the TS source for each feature), don't
 invent new behavior. Keep `rust/README.md`, `CHANGELOG.md` and
 `DETAILED_CHANGELOG.md` updated with each feature (CLAUDE.md doc rules).
-Commit per feature and push to `cardmirror-rust`. No PRs, no releases.
+Commit per feature and push to `cardmirror-rust`. No PRs. Releases: Linux pre-releases only, by pushing a `native-vX.Y.Z` tag (see `rust/CHANGELOG.md` and `rust-release.yml`).
 
 ## Layout
 
@@ -312,10 +312,9 @@ client message (python-xlib; there is no window manager).
 **Auto-update: done (2026-12-02),** minus replacing the app in place:
 `core/src/update.rs` (rules), `app/src/update.rs` (check / download / verify
 workers, chip, dialog, Settings → Updates). It reads GitHub Releases for tags
-`native-vX.Y.Z` and refuses an installer with no published SHA-256, and no
-such release exists yet (the Rust workflow only uploads artifacts, and "no
-releases" is the standing rule here), so it offers nothing until the user
-publishes one. To try it: serve a `feed.json` shaped like GitHub's releases
+`native-vX.Y.Z` and refuses an installer with no published SHA-256, counting
+GitHub pre-releases and skipping releases with no installer for this OS. The
+first, `native-v0.2.0`, is a Linux-only pre-release from `rust-release.yml`. To try it: serve a `feed.json` shaped like GitHub's releases
 list with a local `python3 -m http.server`, a script named like
 `N_9.9.9_amd64.AppImage` plus its `.sha256`, and run the app with
 `CARDMIRROR_UPDATE_FEED=http://127.0.0.1:8765/feed.json` and the proxy env

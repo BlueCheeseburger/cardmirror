@@ -12,6 +12,8 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
+- **Rust edition: Linux preview releases that update themselves.** On the `cardmirror-rust` branch only. The Rust edition now ships as GitHub pre-releases tagged `native-v…` with an AppImage, .deb and pacman package for Linux, and its update check offers every such release, pre-releases included, that has an installer for your system. The regular app never sees them.
+
 - **Rust edition: the ribbon is the desktop's icon ribbon.** On the `cardmirror-rust` branch only. The four rows of long text buttons are gone: the ribbon is now one strip of small icon buttons laid out like the desktop app, with the same icons, the color split buttons, the **Doc** / **Card** / **Table** dropdowns and the shortcuts, settings, timer and home buttons on the right. **File** and **Collaborate** moved to a slim menu bar above it. A Hat's double underline and a Block's underline now sit under the heading text only instead of running across the page.
 
 - **Rust edition: the window now looks like the desktop app.** On the `cardmirror-rust` branch only. It uses the same colors (light and dark), interface font and bordered buttons. The ribbon is laid out in two-row groups, each style button previews its look and shows its key. The open document is the blue bar under the ribbon, and the nav pane has the **1 2 3 4** depth buttons. The Home screen uses the desktop's card grid. **Settings** opens as a window with a section list on the left.
