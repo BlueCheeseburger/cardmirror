@@ -110,12 +110,57 @@ pub fn search_files(files: &[FileEntry], query: &str, alphabetical: bool) -> Vec
     )
 }
 
-fn is_at_or_under(path: &str, dir: &str) -> bool {
+pub fn is_at_or_under(path: &str, dir: &str) -> bool {
     let d = dir.trim_end_matches(['/', '\\']);
     if d.is_empty() {
         return false;
     }
     path == d || (path.len() > d.len() && path.starts_with(d) && matches!(path.as_bytes()[d.len()], b'/' | b'\\'))
+}
+
+/// The section a path falls in for Search Everything's file results:
+/// 2 highest, 1 preferred, 0 normal. The deepest matching folder across both
+/// lists wins, so a preferred subfolder of a highest folder is just preferred.
+pub fn folder_priority(path: &str, highest: &[String], preferred: &[String]) -> u8 {
+    let (mut level, mut best) = (0u8, -1i64);
+    for (dirs, lvl) in [(highest, 2u8), (preferred, 1u8)] {
+        for d in dirs {
+            let len = d.trim_end_matches(['/', '\\']).len() as i64;
+            if len > best && is_at_or_under(path, d) {
+                level = lvl;
+                best = len;
+            }
+        }
+    }
+    level
+}
+
+/// `searchFilesByPriority`: highest-priority matches first, then the rest;
+/// within each, by match tier, preferred before normal inside a tier, then
+/// the tiebreak. An empty query lists highest, preferred, normal.
+pub fn search_files_by_priority(files: &[FileEntry], query: &str, alphabetical: bool, highest: &[String], preferred: &[String]) -> Vec<FileEntry> {
+    if highest.is_empty() && preferred.is_empty() {
+        return search_files(files, query, alphabetical);
+    }
+    let tokens = tokenize_query(query);
+    let q = tokens.join(" ");
+    let t0 = tokens.first().cloned().unwrap_or_default();
+    let mut m: Vec<(u8, u8, &FileEntry)> = files
+        .iter()
+        .filter_map(|f| {
+            let tier = if tokens.is_empty() { Some(0) } else { match_tier(&f.name_lower, &f.dir_lower, &tokens, &q, &t0) }?;
+            Some((tier, folder_priority(&f.path.to_string_lossy(), highest, preferred), f))
+        })
+        .collect();
+    let top = |l: u8| if l == 2 { 0 } else { 1 };
+    m.sort_by(|a, b| {
+        top(a.1)
+            .cmp(&top(b.1))
+            .then(a.0.cmp(&b.0))
+            .then(b.1.cmp(&a.1))
+            .then_with(|| if alphabetical { a.2.name_lower.cmp(&b.2.name_lower) } else { b.2.mtime_ms.cmp(&a.2.mtime_ms) })
+    });
+    m.into_iter().map(|(_, _, f)| f.clone()).collect()
 }
 
 /// `isPathExcluded`: under an exclusion, unless a search folder nested
@@ -452,6 +497,22 @@ mod tests {
         // The cite is the weaker field.
         assert_eq!(search_taglines(&files, "lee", 50).0[0].text, "Trade solves war");
         assert!(search_taglines(&files, "", 50).0.is_empty());
+    }
+
+    #[test]
+    fn folder_priority_floats_matches_up_and_the_deepest_folder_wins() {
+        let hi = vec!["/w/hot".to_string()];
+        let pre = vec!["/w/hot/meh".to_string(), "/w/mid/".to_string()];
+        assert_eq!(folder_priority("/w/hot/a.docx", &hi, &pre), 2);
+        assert_eq!(folder_priority("/w/hot/meh/a.docx", &hi, &pre), 1);
+        assert_eq!(folder_priority("/w/mid/a.docx", &hi, &pre), 1);
+        assert_eq!(folder_priority("/w/other/a.docx", &hi, &pre), 0);
+        assert_eq!(folder_priority("/w/hotel/a.docx", &hi, &pre), 0);
+        let files: Vec<FileEntry> = [("/w/other/aff.docx", 9), ("/w/mid/aff.docx", 5), ("/w/hot/aff.docx", 1)].iter().map(|(p, t)| FileEntry::new(PathBuf::from(p), p.to_string(), *t)).collect();
+        let got: Vec<String> = search_files_by_priority(&files, "aff", false, &hi, &pre).into_iter().map(|e| e.rel_path).collect();
+        assert_eq!(got, ["/w/hot/aff.docx", "/w/mid/aff.docx", "/w/other/aff.docx"]);
+        // No lists: the plain order (newest first).
+        assert_eq!(search_files_by_priority(&files, "aff", false, &[], &[])[0].rel_path, "/w/other/aff.docx");
     }
 
     #[test]

@@ -194,6 +194,9 @@ pub struct Settings {
     pub file_search_alphabetical: bool,
     /// Author search's attack words (None = the default list).
     pub author_attack_words: Option<String>,
+    /// Search Everything's file results: folders listed first, then folders listed after them (the deepest match wins).
+    pub file_search_highest: Vec<String>,
+    pub file_search_preferred: Vec<String>,
     /// Searching inside a file (Tab): which kinds are searched (None = block, tag) and how deep the outline opens (None = 3).
     pub file_search_object_types: Option<Vec<String>>,
     pub file_search_outline_depth: Option<u8>,
@@ -5384,6 +5387,7 @@ impl App {
         };
         let mut pick_root = false;
         let mut pick_exclusion = false;
+        let mut pick_priority: Option<bool> = None;
         egui::Window::new("Settings").open(&mut open).resizable(false).vscroll(true).max_height(max_h).show(ctx, |ui| {
             head(ui, "Appearance");
             self.ribbon_button_settings(ui);
@@ -5617,6 +5621,24 @@ impl App {
                     pick_root = ui.button("Add folder…").clicked();
                     pick_exclusion = ui.add_enabled(!fs.roots.is_empty(), egui::Button::new("Exclude a folder…")).clicked();
                 });
+                for (label, high) in [("Highest priority", true), ("Preferred", false)] {
+                    let list = if high { &mut self.settings.file_search_highest } else { &mut self.settings.file_search_preferred };
+                    let mut remove = None;
+                    for (i, r) in list.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{label}: {r}"));
+                            if ui.small_button("✖").on_hover_text("Stop prioritising this folder").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        list.remove(i);
+                    }
+                    if ui.button(format!("Add a {} folder…", label.to_lowercase())).on_hover_text(if high { "Files in these folders are listed before everything else" } else { "Files in these folders win ties inside a match level" }).clicked() {
+                        pick_priority = Some(high);
+                    }
+                }
                 ui.horizontal(|ui| {
                     ui.label("Formats:");
                     for (v, l) in [("both", "Both"), ("cmir", ".cmir only"), ("docx", ".docx only")] {
@@ -5813,6 +5835,15 @@ impl App {
                 let d = d.to_string_lossy().into_owned();
                 if !self.settings.file_search.roots.contains(&d) {
                     self.settings.file_search.roots.push(d);
+                }
+            }
+        }
+        if let Some(high) = pick_priority {
+            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to prioritise").pick_folder() {
+                let d = d.to_string_lossy().into_owned();
+                let list = if high { &mut self.settings.file_search_highest } else { &mut self.settings.file_search_preferred };
+                if !list.contains(&d) {
+                    list.push(d);
                 }
             }
         }
@@ -6312,6 +6343,8 @@ impl App {
             attack_words: &attack_words,
             dive_kinds: &dive_kinds,
             dive_depth: self.settings.file_search_outline_depth.unwrap_or(3),
+            highest: &self.settings.file_search_highest,
+            preferred: &self.settings.file_search_preferred,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}

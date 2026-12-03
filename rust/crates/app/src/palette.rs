@@ -311,6 +311,9 @@ pub struct Sources<'a> {
     /// Searching inside a file (Tab): the kinds searched (pocket, hat, block, tag, cite, analytic) and the depth the outline opens to.
     pub dive_kinds: &'a [String],
     pub dive_depth: u8,
+    /// Folder priorities for file results.
+    pub highest: &'a [String],
+    pub preferred: &'a [String],
 }
 
 #[derive(Default)]
@@ -517,7 +520,7 @@ impl Palette {
             search::rank(&items, query, |&i| SETTINGS[i].0.to_lowercase(), |&i| SETTINGS[i].1.to_lowercase(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Setting(SETTINGS[i].0, SETTINGS[i].1)).collect()
         };
         let files = |query: &str| -> Vec<Row> {
-            data.as_ref().map(|d| search::search_files(&d.files, query, src.alphabetical)).unwrap_or_default().into_iter().map(Row::File).collect()
+            data.as_ref().map(|d| search::search_files_by_priority(&d.files, query, src.alphabetical, src.highest, src.preferred)).unwrap_or_default().into_iter().map(Row::File).collect()
         };
         let mut note = None;
         let rows = match prefix {
