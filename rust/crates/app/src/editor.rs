@@ -2582,7 +2582,10 @@ impl Editor {
                     Kind::Hat => 4.0 * display.zoom,
                     _ => 0.0,
                 };
-                let height = above + galley.size().y + pad;
+                // Read mode: a paragraph with nothing read aloud takes no room.
+                let collapsed = !zone_start && hid.as_ref().is_some_and(|h| matches!(p.kind, Kind::Normal | Kind::Undertag) && h.iter().all(|x| *x));
+                let (above, pad) = if collapsed { (0.0, 0.0) } else { (above, pad) };
+                let height = if collapsed { 0.0 } else { above + galley.size().y + pad };
                 self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height });
             }
             self.tops.push(y);
@@ -2593,11 +2596,16 @@ impl Editor {
 
     fn para_at_y(&self, y: f32) -> usize {
         let n = self.doc.paras.len();
-        match self.tops[..n].binary_search_by(|t| t.partial_cmp(&y).unwrap()) {
+        let mut i = match self.tops[..n].binary_search_by(|t| t.partial_cmp(&y).unwrap()) {
             Ok(i) => i,
             Err(i) => i.saturating_sub(1),
         }
-        .min(n - 1)
+        .min(n - 1);
+        // Paragraphs read mode collapsed share a top with the next one: take the last.
+        while i + 1 < n && self.tops[i + 1] <= self.tops[i] {
+            i += 1;
+        }
+        i
     }
 
     /// Text origin of paragraph `i`, in content coordinates.

@@ -4929,7 +4929,7 @@ impl App {
             });
         });
         if self.outline_search {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.outline_query).hint_text("Search headings").desired_width(f32::INFINITY));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.outline_query).hint_text("Search headings").desired_width(ui.available_width()));
             if self.outline_focus {
                 r.request_focus();
                 self.outline_focus = false;
@@ -5094,9 +5094,13 @@ impl App {
                 let picked = self.outline_sel.contains(&it.para);
                 let mut rect = rect;
                 if q.is_empty() && has_kids.contains(&it.para) {
-                    let cr = egui::Rect::from_min_size(egui::pos2(rect.min.x - 1.0, rect.min.y), egui::vec2(14.0, row_h - 1.0));
+                    // Drawn by hand: a Button here made the side panel grow every frame.
+                    let cr = egui::Rect::from_min_size(rect.min, egui::vec2(14.0, row_h - 1.0));
                     let folded = self.outline_folded.contains(&it.para);
-                    if ui.put(cr, egui::Button::new(RichText::new(if folded { "+" } else { "−" }).small()).frame(false)).on_hover_text(if folded { "Expand" } else { "Collapse" }).clicked() {
+                    let resp = ui.interact(cr, egui::Id::new(("outline-fold", uid, it.para)), egui::Sense::click()).on_hover_text(if folded { "Expand" } else { "Collapse" });
+                    let col = if resp.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+                    ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, if folded { "+" } else { "−" }, egui::FontId::proportional(12.0), col);
+                    if resp.clicked() {
                         if folded {
                             self.outline_folded.remove(&it.para);
                         } else {
