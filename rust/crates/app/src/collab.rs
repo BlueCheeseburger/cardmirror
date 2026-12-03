@@ -257,6 +257,17 @@ impl Relay {
         v["seq"].as_u64().ok_or_else(|| "malformed update response".into())
     }
 
+    /// Host compaction (`postSnapshot`): a sealed snapshot of the whole
+    /// document that stands in for every update up to `covers`.
+    pub fn post_snapshot(&self, room: &str, sealed: &[u8], covers: u64) -> Result<(), String> {
+        let blob = base64::engine::general_purpose::STANDARD.encode(sealed);
+        self.req("POST", &format!("/rooms/{room}/snapshot"))
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::json!({ "blob": blob, "coversThroughSeq": covers }).to_string())
+            .map_err(Self::err)?;
+        Ok(())
+    }
+
     /// Updates after `after`: (snapshot blob if any, [(seq, blob)], more, lastSeq).
     #[allow(clippy::type_complexity)]
     pub fn get_updates(&self, room: &str, after: u64) -> Result<(Option<Vec<u8>>, Vec<(u64, Vec<u8>)>, bool, u64), String> {
@@ -549,7 +560,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let hue = cardmirror_core::collab::peer_hue(&me);
     let stream_tx = tx.clone();
     let wroom = room.clone();
-    std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, rec, posted, wrx, stream_tx, wtx, ctx));
+    std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, host, rec, posted, wrx, stream_tx, wtx, ctx));
     Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false }
 }
 
@@ -560,6 +571,8 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 const STORE_TIMEOUT_MS: i64 = 45_000;
 /// Catch-up poll while the stream is live (it delivers updates itself),
 /// and while it's down (the desktop app's fallback cadence).
+/// Host compaction cadence: a snapshot every this many posted updates.
+const SNAPSHOT_EVERY: u64 = 50;
 const POLL_LIVE: Duration = Duration::from_secs(15);
 const POLL_DOWN: Duration = Duration::from_millis(900);
 /// The room stream's read timeout, and how long silence means it's dead
@@ -829,7 +842,7 @@ fn random_sid() -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, spectator: bool, mut rec: SessionRecord, mut posted_vv: VersionVector, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
+fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64, mut local_n: u64, spectator: bool, host: bool, mut rec: SessionRecord, mut posted_vv: VersionVector, rx: Receiver<ToWorker>, self_tx: Sender<ToWorker>, tx: Sender<FromWorker>, ctx: eframe::egui::Context) {
     let mut sent_vv: VersionVector = doc.oplog_vv();
     // Sealed updates waiting to post, each with the version it brings the
     // relay to (what `posted_vv` becomes once it's confirmed).
@@ -883,12 +896,28 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let mut threads_sent = cardmirror_core::collab::read_threads(&doc);
     let mut last_peers = Instant::now();
     // Imports remote bytes; true when the document changed.
+    // Operations an import parked because their causes haven't arrived
+    // yet (peer -> the counter it waits for). A snapshot taken while any
+    // wait would leave them out, and the relay would drop them from its log.
+    let waiting: std::cell::RefCell<std::collections::HashMap<u64, i32>> = Default::default();
     let import = |b: &[u8]| -> Result<bool, String> {
         let p = open(&key, b)?;
         let before = doc.oplog_vv();
-        doc.import(&p).map_err(|e| e.to_string())?;
-        Ok(doc.oplog_vv() != before)
+        let st = doc.import(&p).map_err(|e| e.to_string())?;
+        let mut w = waiting.borrow_mut();
+        for (peer, (_, end)) in st.pending.iter().flat_map(|r| r.iter()) {
+            let e = w.entry(*peer).or_insert(0);
+            *e = (*e).max(*end);
+        }
+        let vv = doc.oplog_vv();
+        w.retain(|peer, end| vv.get(peer).copied().unwrap_or(0) < *end);
+        Ok(vv != before)
     };
+    // Host compaction: every `SNAPSHOT_EVERY` posted updates, a snapshot
+    // goes up that covers the log through what this copy has integrated.
+    let mut posted_count = 0u64;
+    let mut snapshot_due = false;
+    let mut snapshot_failures = 0u32;
     loop {
         let mut remote_changed = false;
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -1033,11 +1062,37 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     posted_vv = vv.clone();
                     pending.remove(0);
                     failures = 0;
+                    posted_count += 1;
+                    if host && posted_count % SNAPSHOT_EVERY == 0 {
+                        snapshot_due = true;
+                    }
                 }
                 Err(e) => {
                     failures += 1;
                     send(FromWorker::Status(format!("offline, {} change(s) waiting: {e}", pending.len())));
                     break;
+                }
+            }
+        }
+        // NEVER compact over operations that haven't integrated: the relay
+        // truncates its log through `covers`, and a snapshot exported while
+        // imports wait does not hold them.
+        if snapshot_due && pending.is_empty() && waiting.borrow().is_empty() && seq > 0 {
+            doc.commit();
+            let covers = seq;
+            let sealed = doc.export(ExportMode::Snapshot).map(|s| seal(&key, &s));
+            match sealed.map_err(|e| e.to_string()).and_then(|s| relay.post_snapshot(&room, &s, covers)) {
+                Ok(()) => {
+                    snapshot_due = false;
+                    snapshot_failures = 0;
+                }
+                // Best effort: the log just stays longer. Try again next time round.
+                Err(_) => {
+                    snapshot_failures += 1;
+                    if snapshot_failures >= 5 {
+                        snapshot_due = false;
+                        snapshot_failures = 0;
+                    }
                 }
             }
         }
@@ -1337,6 +1392,40 @@ mod e2e {
         wait_peers(&host_h, &|p| p.is_empty()).expect("guest's cursor gone after farewell");
         host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// The host compacts the room's log: after SNAPSHOT_EVERY posted updates and
+    /// a catch-up poll, the relay holds a snapshot, and a late joiner still
+    /// gets the whole document from it.
+    #[test]
+    fn the_host_compacts_the_log_and_a_late_joiner_still_gets_everything() {
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        let ctx = eframe::egui::Context::default();
+        let mut a = Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::text_para(Kind::Normal, "")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
+        let code = decode(&host_h.share_code).unwrap();
+        for i in 1..=(SNAPSHOT_EVERY + 5) {
+            a.insert_text(Pos::new(1, 0), "x", &Marks::default());
+            host_h.tx.send(ToWorker::Local(i, pm_doc_json(&a))).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let relay = Relay::new(&url, &token);
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut compacted = false;
+        while Instant::now() < end {
+            if let Ok((Some(_), _, _, _)) = relay.get_updates(&code.room, 0) {
+                compacted = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        assert!(compacted, "the relay never received a snapshot");
+        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
+        let b = doc_from_pm_json(&pm);
+        assert_eq!(b.paras[1].text().len() as u64, SNAPSHOT_EVERY + 5);
+        host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
+        guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
     }
 
     #[test]

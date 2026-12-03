@@ -773,10 +773,11 @@ hardware that can't be tested here).
 
 **Linked copies** are checked against their sources soon after you edit (copies of this document), when a file opens, and every ten quiet minutes, as on the desktop; a badge says "source changed" and **Refresh** is still by hand. (The desktop's live views are only of the same document, which already follow their source.)
 
-**Sharing and sessions:** the "AI is editing here" notices, collaborative undo
+**Snapshot compaction** is in: the host of a co-editing session uploads a snapshot of the whole document to the relay every 50 posted updates, so a late joiner downloads one blob instead of the whole log. It only runs once every update the host has been sent is integrated (the relay truncates its log through the snapshot, so one taken while any wait would lose them), and a failed upload is simply retried. Tested against a real local relay: after 55 updates the relay holds a snapshot and a late joiner gets the full document from it. (Some of the older co-editing end-to-end tests don't pass against that local relay, with or without this change, so they were not usable as a regression check here.)
+
+**Sharing and sessions, not done:** the "AI is editing here" notices, collaborative undo
 (a partner's edit still clears your undo history; the desktop's is the Loro
-undo manager plus a guard against undoing into a partner's text, which needs
-multi-peer testing to port safely), snapshot compaction, signed-in relay
+undo manager plus a guard against undoing into a partner's text), and signed-in relay
 accounts.
 
 
