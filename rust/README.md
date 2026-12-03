@@ -735,9 +735,7 @@ multi-window); code signing, and the
 updater replacing the app itself (it downloads and opens the installer);
 the desktop's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the
-way to try one that isn't on the list). The other AI
-features (Format Cite, Ask AI, translate, repair, cross-ex practice,
-credibility) and other AI providers aren't planned.
+way to try one that isn't on the list).
 
 **Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
 play-up / play-down flags), which aren't planned.
@@ -784,7 +782,8 @@ hardware that can't be tested here).
 **Ask AI About Selection** (Settings → AI on; command **Ask AI About Selection**): your selection gets a purple highlight and an **AI questions** card in the comments panel, kept only on this computer like private notes (never saved into the document). Every message you send there is answered by the model with the card's tag, undertags, cites and the source paragraphs as context (up to 5 images from the selection go along), streamed as it arrives. **Convert to Flashcard** asks the model for one card from the conversation and opens the flashcard editor filled in, grounded to the same selection. `@AI` in a private note, or in a document comment thread, calls the model too (and once an AI has answered in a thread, every later message does); its reply is added as an "AI" comment. Tested: the context, prompts, mention rule, flashcard reply parsing and the store. Not run live (no keys), and the panel was never rendered or screenshotted.
 **Dictation cleanup** (Settings → Voice → **Clean up dictation with AI**, on by default, only acts when AI features and a key are set): each dictated fragment goes through a short model call with the text before the cursor and the names near it, so fillers and self-corrections are fixed before it lands; fragments land in order, and after 2.5 s or any error the raw words land as heard. The reply is only taken if it is non-empty and not far longer than what you said. Tested: reply acceptance, the message and the name finder; not run live.
 **Image AI:** right-click a picture for **Edit alt text…**, **Generate alt text from image (AI)** and **Generate table from image (AI)**. Alt text is written to the picture and added as a bracketed `[ALT TEXT: …]` line under it (in your Condense-with-warning brackets; a picture that already has alt text asks keep or regenerate first). The table comes back as a real table under the picture, with merged cells; a malformed reply gets one text-only repair pass, and one cut off by the token limit says it was too big. The picture is held while the model works, so the result lands at it even if the document shifts. Not carried over: bold and italic inside the table's cells (the table editor's cells are plain text). Tested: the prompts, context, table JSON and its merged grid, and finding a picture and setting its alt text; not run live.
-**AI not ported:** the Clod persona and its configurator (the AI "thinking…" flavor lines).
+**Clod** (Settings → AI → **Enable Clod mode**, off by default): while the model is working, the line under the pill and in AI threads becomes the persona's ("Clod is making toast…", a new line every 4 seconds from the time-of-day lists, with holiday lists on their days) instead of "Thinking…", the AI signs its replies with the persona's name, and a step in flight reads "Clod is formatting the cite…". **Customize Clod…** (shown once Clod mode is on; the desktop hides it behind a shift-right-click) sets the name, pronouns, the hours of each period, and your own list per period. The activity lists are copied from the desktop's. Tested: period and holiday choice, pronoun swapping on whole words, the line; the dialog was never rendered.
+**AI not ported:** nothing from the editor's own AI list; the card cutter's AI tools are below.
 
 
 See `DETAILED_CHANGELOG.md` for details.

@@ -49,6 +49,14 @@ pub struct AiSettings {
     pub google_key: String,
     /// Leave off the "TRANSLATION BY" marker.
     pub tr_no_marker: bool,
+    /// Clod mode (`clodEnabled`) and its persona: name, pronouns ("he", "she", "they", "it" or "custom"),
+    /// the custom set, your own activity lists per period (empty = built-in) and the period hours.
+    pub clod_enabled: bool,
+    pub persona_name: String,
+    pub pronouns: String,
+    pub custom_pronouns: cardmirror_core::clod::Pronouns,
+    pub activities: [Vec<String>; 4],
+    pub ranges: Vec<(u32, u32)>,
 }
 
 /// Per-tab lease bookkeeping.
@@ -130,6 +138,7 @@ pub struct AiState {
     pub ask: super::askai::AskState,
     pub clean: super::voiceclean::CleanState,
     pub image: super::imageai::ImageState,
+    pub clod: super::clodui::ClodState,
 }
 
 /// A cite paragraph with something in it.
@@ -432,6 +441,7 @@ impl App {
         self.ask_frame(ctx);
         self.clean_frame(ctx);
         self.image_frame(ctx);
+        self.clod_dialog(ctx);
         self.ai_reconcile(ctx);
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);
@@ -455,8 +465,8 @@ impl App {
         }
         if !self.ai.tasks.is_empty() {
             let label = match &self.ai.pass {
-                Some(p) if self.ai.tasks[0].label == "Reformatting cites" => format!("Reformatting cite {} of {} \u{b7} Esc to stop", p.n, p.total),
-                _ => self.ai.tasks[0].label.to_string(),
+                Some(p) if self.ai.tasks[0].label == "Reformatting cites" => format!("{} \u{b7} Esc to stop", self.in_flight(&format!("Reformatting cite {} of {}", p.n, p.total))),
+                _ => self.in_flight(self.ai.tasks[0].label),
             };
             let n = self.ai.tasks.len();
             egui::Area::new(Id::new("ai-pill")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -72.0]).show(ctx, |ui| {
@@ -861,6 +871,7 @@ impl App {
         }
         ui.separator();
         self.translate_settings_ui(ui);
+        self.clod_settings_ui(ui);
     }
 }
 

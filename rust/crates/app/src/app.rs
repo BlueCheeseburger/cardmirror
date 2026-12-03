@@ -20,6 +20,7 @@ mod translate;
 mod askai;
 mod voiceclean;
 mod imageai;
+mod clodui;
 mod accountui;
 mod home;
 mod linked;

@@ -198,18 +198,19 @@ impl App {
         };
         match t {
             Target::Thread(id) => {
-                let c = LocalComment { author: "AI".into(), text: reply, at: crate::learn::now_iso(), ai: Some(true) };
+                let c = LocalComment { author: self.ai_author_name(), text: reply, at: crate::learn::now_iso(), ai: Some(true) };
                 self.learn.mutate(|s| s.append_ai_comment(&id, &c));
             }
             Target::Note(id) => {
-                let c = LocalComment { author: "AI".into(), text: reply, at: crate::learn::now_iso(), ai: Some(true) };
+                let c = LocalComment { author: self.ai_author_name(), text: reply, at: crate::learn::now_iso(), ai: Some(true) };
                 self.learn.mutate(|s| s.append_note_comment(&id, &c));
             }
             Target::Comment(uid, th) => {
+                let author = self.ai_author_name();
                 // The thread may be gone by now (here or at a partner): don't reply into nothing.
                 if let Some(tab) = self.tabs.iter_mut().find(|x| x.uid == uid) {
                     if tab.editor.doc.threads.iter().any(|x| x.id == th) {
-                        tab.editor.reply(&th, "AI", "AI", &reply);
+                        tab.editor.reply(&th, &author, "AI", &reply);
                     }
                 }
             }
@@ -262,6 +263,7 @@ impl App {
         let mut acts: Vec<A> = Vec::new();
         let purple = egui::Color32::from_rgb(0x8B, 0x5C, 0xF6);
         let focus = self.ai.ask.focus.take();
+        let thinking = self.thinking_line(ui.input(|i| i.time));
         let converting = self.ai.ask.calls.values().any(|t| matches!(t, Target::Flashcard(_)));
         egui::CollapsingHeader::new(RichText::new(format!("AI questions ({})", threads.len())).strong()).default_open(true).show(ui, |ui| {
             ui.label(RichText::new("Only on this computer: they are never saved into the document.").small().weak());
@@ -288,7 +290,10 @@ impl App {
                         if self.ai.ask.busy(&th.thread_id) {
                             match self.ai.ask.partial.get(&th.thread_id) {
                                 Some(p) if !p.is_empty() => ui.label(RichText::new(p.as_str()).color(purple)),
-                                _ => ui.label(RichText::new("AI is thinking\u{2026}").italics().weak()),
+                                _ => {
+                                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000));
+                                    ui.label(RichText::new(thinking.as_str()).italics().weak())
+                                }
                             };
                         }
                         let hint = if th.comments.is_empty() { "Ask a question" } else { "Reply\u{2026}" };

@@ -5,6 +5,8 @@ pub mod autocorrect;
 pub mod anchor_docx;
 pub mod aiedit;
 pub mod aiask;
+pub mod clod;
+mod clod_data;
 pub mod aiimage;
 pub mod aicite;
 pub mod account;
