@@ -12,6 +12,16 @@ The `Rust release` workflow sees a version with no release yet, builds the
 Linux installers and the Apple Silicon .dmg, tags the commit and publishes the pre-release. No tag push
 needed.
 
+## 0.2.2 — 2026-12-03
+
+### Added
+
+- **A dark mode switch.** The moon button at the top right of the ribbon turns dark mode on (it becomes a sun to switch back), and **Settings → Appearance** has a **Dark mode** checkbox.
+
+### Changed
+
+- **The document stays white in dark mode.** Dark mode now darkens the window around the page (ribbon, nav pane, status bar, Home screen), but the page itself stays white with black text, so cards look the way they print and highlights look the way they do in Word.
+
 ## 0.2.1 — 2026-12-03
 
 ### Fixed

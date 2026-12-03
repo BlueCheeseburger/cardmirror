@@ -12,7 +12,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
-- **Rust edition: a dark mode switch.** On the `cardmirror-rust` branch only. A moon button at the top right of the ribbon turns dark mode on (it becomes a sun to switch back), and **Settings → Appearance** has a **Dark mode** checkbox. Before, dark mode was only in Search Everything.
+- **Rust edition: a dark mode switch, with the page always white.** On the `cardmirror-rust` branch only. A moon button at the top right of the ribbon turns dark mode on (it becomes a sun to switch back), and **Settings → Appearance** has a **Dark mode** checkbox. Before, dark mode was only in Search Everything. Dark mode darkens the window around the document; the page itself stays white with black text.
 
 - **Rust edition: the Linux downloads now start.** On the `cardmirror-rust` branch only. The first Linux preview installed but never opened, because it was built against a newer system library than most Linux systems have; it's now built to run on Ubuntu 22.04 and newer. Its command is now `cardmirror-native`, so it doesn't clash with the regular app.
 

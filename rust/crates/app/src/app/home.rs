@@ -327,11 +327,12 @@ impl App {
         let mut new_last = last_ticks.clone();
         let mut new_layout = layout_ticks.clone();
         let mut acts: Vec<Act> = Vec::new();
-        let page = self.settings.display.palette().page;
         let can_return = self.home_can_return;
         let desktop_runners = 8usize;
         let _ = desktop_runners;
         let tk = crate::chrome::tokens(ctx);
+        // The Home screen follows the window's theme (the document page is always white).
+        let page = tk.bg;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(page).inner_margin(egui::Margin::symmetric(16, 0))).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.vertical_centered(|ui| {

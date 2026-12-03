@@ -93,35 +93,22 @@ pub struct Palette {
 }
 
 impl Display {
+    /// The document's colors. The page is always white with dark text, in
+    /// dark mode too (dark mode darkens the window around it), so a card
+    /// looks the way it prints and highlights read as they do in Word.
     pub fn palette(&self) -> Palette {
-        if self.dark {
-            Palette {
-                text: Color32::from_rgb(0xE6, 0xE6, 0xE6),
-                page: Color32::from_rgb(0x1E, 0x1F, 0x22),
-                muted: Color32::from_rgb(0x80, 0x84, 0x8A),
-                link: Color32::from_rgb(0x6C, 0xB4, 0xFF),
-                selection: Color32::from_rgba_unmultiplied(0x4A, 0x90, 0xE2, 0x70),
-                find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x60),
-                find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xA0),
-                border: Color32::from_rgb(0xC8, 0xC8, 0xC8),
-                raw_bg: Color32::from_rgb(0x2A, 0x2C, 0x30),
-                cursor: Color32::WHITE,
-                comment: Color32::from_rgba_unmultiplied(0xE0, 0xA8, 0x30, 0x40),
-            }
-        } else {
-            Palette {
-                text: Color32::from_rgb(0x11, 0x11, 0x11),
-                page: Color32::WHITE,
-                muted: Color32::from_rgb(0x88, 0x88, 0x88),
-                link: Color32::from_rgb(0x05, 0x63, 0xC1),
-                selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
-                find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70),
-                find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0),
-                border: Color32::from_rgb(0x22, 0x22, 0x22),
-                raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
-                cursor: Color32::BLACK,
-                comment: Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55),
-            }
+        Palette {
+            text: Color32::from_rgb(0x11, 0x11, 0x11),
+            page: Color32::WHITE,
+            muted: Color32::from_rgb(0x88, 0x88, 0x88),
+            link: Color32::from_rgb(0x05, 0x63, 0xC1),
+            selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
+            find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70),
+            find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0),
+            border: Color32::from_rgb(0x22, 0x22, 0x22),
+            raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
+            cursor: Color32::BLACK,
+            comment: Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55),
         }
     }
 
@@ -197,7 +184,7 @@ impl Display {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
                 font_id: FontId::new(base.font_id.size, fonts::family(bold, false)),
-                color: if self.dark { Color32::from_rgb(0x8A, 0xB4, 0xF8) } else { Color32::from_rgb(0x1F, 0x4E, 0x9C) },
+                color: Color32::from_rgb(0x1F, 0x4E, 0x9C),
                 background: Color32::TRANSPARENT,
                 ..base
             };
@@ -333,10 +320,7 @@ impl Display {
         let size = self.px(pt);
         let mut color = pal.text;
         if let Some(c) = m.color.as_deref().and_then(hex) {
-            // 000000 means "automatic" in practice; keep it legible in dark mode.
-            if !(self.dark && c == Color32::BLACK) {
-                color = c;
-            }
+            color = c;
         }
         if m.link.is_some() {
             color = pal.link;
