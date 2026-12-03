@@ -5430,6 +5430,7 @@ impl App {
                 }
             }
             self.updater.chip(ui);
+            self.plugin_installer.chip(ui);
             if let Some((msg, until)) = &self.status {
                 if now < *until {
                     ui.separator();

@@ -733,7 +733,7 @@ To build locally: `cargo install cargo-packager --locked`, then
 **Group 5, still to come:** Arrange Windows when Panes is on (the rest of
 multi-window); code signing, and the
 updater replacing the app itself (it downloads and opens the installer);
-automatic plugin update checks and the desktop's console switch that unlocks
+the desktop's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the
 way to try one that isn't on the list). The other AI
 features (Format Cite, Ask AI, translate, repair, cross-ex practice,

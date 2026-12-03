@@ -169,6 +169,20 @@ enum Event {
     Inspected { staged: Result<Staged, String>, update: bool },
     Checked { name: String, repo: String, res: Result<(String, bool), String> },
     Directory(Result<Vec<pi::DirectoryEntry>, String>),
+    /// The automatic check finished: installed plugins with a newer release.
+    AutoFound(Vec<PluginUpd>),
+    /// "Update all" finished.
+    AutoApplied { updated: Vec<String>, failed: Vec<String> },
+}
+
+/// An installed plugin with a newer release (`PluginUpdate`).
+#[derive(Clone, Debug)]
+pub struct PluginUpd {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub current: String,
+    pub latest: String,
 }
 
 /// What the app should do after a dialog acted.
@@ -202,12 +216,18 @@ pub struct PluginInstaller {
     uninstall_ask: Option<(String, String)>,
     browse: Option<Browse>,
     outcomes: Vec<Outcome>,
+    /// Automatic plugin update checks: when the last one ran, what it found,
+    /// and whether a check or the install is running.
+    auto_last: Option<u64>,
+    auto_busy: bool,
+    pending: Vec<PluginUpd>,
+    asking_all: bool,
 }
 
 impl Default for PluginInstaller {
     fn default() -> Self {
         let (tx, rx) = channel();
-        PluginInstaller { reference: String::new(), tx, rx, busy: None, note: None, consent: None, update_ask: None, uninstall_ask: None, browse: None, outcomes: Vec::new() }
+        PluginInstaller { reference: String::new(), tx, rx, busy: None, note: None, consent: None, update_ask: None, uninstall_ask: None, browse: None, outcomes: Vec::new(), auto_last: None, auto_busy: false, pending: Vec::new(), asking_all: false }
     }
 }
 
@@ -268,6 +288,21 @@ impl PluginInstaller {
                         Ok((latest, true)) => self.update_ask = Some(UpdateAsk { name, repo, latest }),
                     }
                 }
+                Event::AutoFound(v) => {
+                    self.auto_busy = false;
+                    self.pending = v;
+                }
+                Event::AutoApplied { updated, failed } => {
+                    self.auto_busy = false;
+                    self.pending.retain(|p| !updated.contains(&p.name));
+                    for _ in 0..updated.len().min(1) {
+                        self.outcomes.push(Outcome::Installed(String::new()));
+                    }
+                    self.note = Some(match (updated.len(), failed.len()) {
+                        (n, 0) => (format!("Updated {n} plugin{}.", if n == 1 { "" } else { "s" }), false),
+                        (_, _) => (format!("Couldn't update: {}", failed.join("; ")), true),
+                    });
+                }
                 Event::Directory(r) => {
                     if let Some(b) = &mut self.browse {
                         b.entries = Some(r);
@@ -308,6 +343,52 @@ impl PluginInstaller {
         }
         if let Some((t, err)) = &self.note {
             ui.label(RichText::new(t).small().color(if *err { egui::Color32::from_rgb(0xC0, 0x40, 0x30) } else { ui.visuals().text_color() }));
+        }
+    }
+
+    /// Automatic plugin update checks, whenever the app checks itself
+    /// (`findPluginUpdates`): at launch and every 15 minutes while it's in use,
+    /// one plugin at a time to stay under GitHub's rate limit.
+    pub fn tick(&mut self, ctx: &egui::Context, auto_on: bool, paused_until_ms: u64, installed: &[Installed]) {
+        self.poll();
+        if self.auto_busy || !auto_on || !ctx.input(|i| i.focused) {
+            return;
+        }
+        let now = crate::sessions::now_ms();
+        if now < paused_until_ms || !cardmirror_core::update::auto_check_due(now, self.auto_last, !self.pending.is_empty()) {
+            return;
+        }
+        let list: Vec<Installed> = installed.iter().filter(|p| p.repo.is_some() && p.incompatible.is_none() && !p.from_file).cloned().collect();
+        if list.is_empty() {
+            return;
+        }
+        self.auto_last = Some(now);
+        self.auto_busy = true;
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let (agent, api) = (agent(), api_base());
+            let found = list
+                .iter()
+                .filter_map(|p| match check_update(&agent, &api, p) {
+                    Ok((latest, true)) => Some(PluginUpd { id: p.id.clone(), name: p.name.clone(), repo: p.repo.clone()?, current: p.version.clone(), latest }),
+                    _ => None,
+                })
+                .collect();
+            let _ = tx.send(Event::AutoFound(found));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The status-bar chip: plugins with an update waiting.
+    pub fn chip(&mut self, ui: &mut egui::Ui) {
+        if self.pending.is_empty() {
+            return;
+        }
+        ui.separator();
+        let n = self.pending.len();
+        let label = if self.auto_busy { "Updating plugins…".to_string() } else { format!("{n} plugin update{} available", if n == 1 { "" } else { "s" }) };
+        if ui.add_enabled(!self.auto_busy, egui::Button::new(RichText::new(label).strong())).on_hover_text("Click to see which plugins and install the updates").clicked() {
+            self.asking_all = true;
         }
     }
 
@@ -365,6 +446,39 @@ impl PluginInstaller {
                 self.spawn_inspect(a.repo, true, relay_url, ctx);
             } else if !no {
                 self.update_ask = Some(a);
+            }
+        }
+        // Every plugin with an update waiting; the click is the consent.
+        if self.asking_all && !self.pending.is_empty() {
+            let (mut yes, mut no) = (false, false);
+            egui::Window::new("Update plugins?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                for p in &self.pending {
+                    ui.label(format!("{}: v{} → v{}", p.name, p.current, p.latest));
+                }
+                ui.horizontal(|ui| {
+                    yes = ui.button("Update all").clicked();
+                    no = ui.button("Not now").clicked();
+                });
+            });
+            if yes {
+                self.asking_all = false;
+                self.auto_busy = true;
+                let (tx, ctx, relay, list) = (self.tx.clone(), ctx.clone(), relay_url.to_string(), self.pending.clone());
+                std::thread::spawn(move || {
+                    let (mut updated, mut failed) = (Vec::new(), Vec::new());
+                    if let Some(dir) = crate::plugins::plugins_dir() {
+                        for p in &list {
+                            match inspect(&agent(), &api_base(), &relay, &dir, &p.repo, crate::app::APP_VERSION).and_then(|s| commit(&dir, &s)) {
+                                Ok(()) => updated.push(p.name.clone()),
+                                Err(e) => failed.push(format!("{}: {e}", p.name)),
+                            }
+                        }
+                    }
+                    let _ = tx.send(Event::AutoApplied { updated, failed });
+                    ctx.request_repaint();
+                });
+            } else if no || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.asking_all = false;
             }
         }
         // Uninstall.
