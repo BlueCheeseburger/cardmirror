@@ -198,6 +198,12 @@ pub struct Editor {
     redo: Vec<Snapshot>,
     last_edit: Option<(EditKind, Instant)>,
     layouts: Vec<Option<Layout>>,
+    /// Read mode flows a card's body paragraphs into one: for each paragraph in
+    /// such a group, the paragraph that owns the galley and where this one's text
+    /// starts in it.
+    fused: Vec<Option<(usize, usize)>>,
+    /// For each owning paragraph, its group's paragraphs with their start chars.
+    fuse_groups: std::collections::HashMap<usize, Vec<(usize, usize)>>,
     /// Paragraph tops (prefix sums of heights), rebuilt each frame.
     tops: Vec<f32>,
     /// Footnotes / endnotes before each paragraph (for numbering).
@@ -365,6 +371,8 @@ impl Editor {
             redo: Vec::new(),
             last_edit: None,
             layouts: Vec::new(),
+            fused: Vec::new(),
+            fuse_groups: std::collections::HashMap::new(),
             tops: Vec::new(),
             notes_before: Vec::new(),
             editing_note: None,
@@ -2540,6 +2548,7 @@ impl Editor {
             wrap.to_bits().hash(&mut h);
             format!("{display:?}").hash(&mut h);
             self.read_mode.hash(&mut h);
+            self.reader_view.hash(&mut h);
             self.font_epoch.hash(&mut h);
             h.finish()
         };
@@ -2585,6 +2594,51 @@ impl Editor {
                 unread[a.para].push((a.offset, b.offset));
             }
         }
+        // Read mode flows a card's body paragraphs into one (the desktop's
+        // `display: contents`), unless Convert's paragraph integrity is on.
+        let n = self.doc.paras.len();
+        self.fused = vec![None; n];
+        self.fuse_groups.clear();
+        let mut fuse_members: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+        if self.read_mode && !self.reader_view && !display.read.paragraph_integrity {
+            let body = |k: usize| self.doc.paras[k].kind == Kind::Normal && !self.doc.paras[k].has_cite() && !(k > 0 && cardmirror_core::export::bold_cite(&self.doc.paras[k], Some(&self.doc.paras[k - 1])));
+            let visible = |k: usize| cardmirror_core::readmode::hidden_runs(&self.doc.paras, k, &display.read).iter().any(|h| !h);
+            let mut in_card = false;
+            let mut k = 0;
+            while k < n {
+                match self.doc.paras[k].kind {
+                    Kind::Tag | Kind::Analytic => in_card = true,
+                    Kind::Pocket | Kind::Hat | Kind::Block => in_card = false,
+                    _ => {}
+                }
+                if in_card && body(k) {
+                    let mut e = k;
+                    while e + 1 < n && body(e + 1) && self.doc.paras[e + 1].zone == self.doc.paras[k].zone {
+                        e += 1;
+                    }
+                    if let Some(lead) = (k..=e).find(|&j| visible(j)).filter(|&l| l < e) {
+                        // Where each paragraph's text starts in the flowed one: a
+                        // space joins two that both have something to read.
+                        let (mut chars, mut seen, mut bases) = (0usize, false, Vec::new());
+                        for j in lead..=e {
+                            let vis = visible(j);
+                            if seen && vis {
+                                chars += 1;
+                            }
+                            bases.push((j, chars));
+                            self.fused[j] = Some((lead, chars));
+                            chars += self.doc.paras[j].len();
+                            seen |= vis;
+                        }
+                        self.fuse_groups.insert(lead, bases);
+                        fuse_members.insert(lead, (lead..=e).collect());
+                    }
+                    k = e + 1;
+                } else {
+                    k += 1;
+                }
+            }
+        }
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
             self.notes_before.push((fns, ens));
@@ -2599,7 +2653,19 @@ impl Editor {
             }
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i]);
+            let member_of = self.fused[i].map(|(l, _)| l);
+            let rev = match fuse_members.get(&i) {
+                Some(ms) => {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    for &m in ms {
+                        (m, self.doc.paras[m].rev).hash(&mut h);
+                    }
+                    h.finish()
+                }
+                None => p.rev,
+            };
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i]);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let red;
@@ -2613,7 +2679,15 @@ impl Editor {
                     red = one.paras.remove(0);
                     &red
                 };
-                let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+                let mut hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+                let fused_para;
+                let mut shown = shown;
+                if let Some(ms) = fuse_members.get(&i) {
+                    let (sp, h) = self.fuse_para(p, ms, &display.read);
+                    fused_para = sp;
+                    shown = &fused_para;
+                    hid = Some(h);
+                }
                 let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
@@ -2628,14 +2702,66 @@ impl Editor {
                 };
                 // Read mode: a paragraph with nothing read aloud takes no room.
                 let collapsed = !zone_start && hid.as_ref().is_some_and(|h| matches!(p.kind, Kind::Normal | Kind::Undertag) && h.iter().all(|x| *x));
+                let collapsed = collapsed || member_of.is_some_and(|l| l != i);
                 let (above, pad) = if collapsed { (0.0, 0.0) } else { (above, pad) };
                 let height = if collapsed { 0.0 } else { above + galley.size().y + pad };
-                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height, ind: self.num_indent[i] });
+                self.layouts[i] = Some(Layout { rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height, ind: self.num_indent[i] });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
         }
         self.tops.push(y);
+    }
+
+    /// The flowed paragraph for a fused group (its first paragraph's properties,
+    /// every member's runs, a space between those with something to read) and
+    /// its hidden flags.
+    fn fuse_para(&self, lead: &Para, members: &[usize], o: &cardmirror_core::readmode::ReadOpts) -> (Para, Vec<bool>) {
+        let mut sp = lead.clone();
+        sp.runs.clear();
+        let mut hid = Vec::new();
+        let mut seen = false;
+        for &k in members {
+            let h = cardmirror_core::readmode::hidden_runs(&self.doc.paras, k, o);
+            let vis = h.iter().any(|x| !x);
+            if seen && vis {
+                sp.runs.push(cardmirror_core::Run { text: " ".into(), marks: cardmirror_core::Marks::default(), image: None, note: None });
+                hid.push(false);
+            }
+            for (r, hh) in self.doc.paras[k].runs.iter().zip(h) {
+                sp.runs.push(r.clone());
+                hid.push(hh);
+            }
+            seen |= vis;
+        }
+        (sp, hid)
+    }
+
+    /// The paragraph that owns the galley paragraph `i` is drawn in.
+    fn lead(&self, i: usize) -> usize {
+        self.fused.get(i).copied().flatten().map_or(i, |(l, _)| l)
+    }
+
+    /// Owning paragraph and char index in its galley for a document position.
+    fn loc(&self, p: Pos) -> (usize, usize) {
+        match self.fused.get(p.para).copied().flatten() {
+            Some((l, b)) => (l, b + p.offset),
+            None => (p.para, p.offset + self.prefix(p.para)),
+        }
+    }
+
+    /// The document position at char `idx` of paragraph `l`'s galley.
+    fn pos_in(&self, l: usize, idx: usize) -> Pos {
+        if let Some(ms) = self.fuse_groups.get(&l) {
+            let &(k, b) = ms.iter().rev().find(|(_, b)| *b <= idx).unwrap_or(&ms[0]);
+            return Pos::new(k, idx.saturating_sub(b).min(self.doc.paras[k].len()));
+        }
+        Pos::new(l, idx.saturating_sub(self.prefix(l)).min(self.doc.paras[l].len()))
+    }
+
+    /// The last paragraph drawn in paragraph `l`'s galley.
+    fn group_end(&self, l: usize) -> usize {
+        self.fuse_groups.get(&l).and_then(|m| m.last()).map_or(l, |m| m.0)
     }
 
     fn para_at_y(&self, y: f32) -> usize {
@@ -2654,6 +2780,7 @@ impl Editor {
 
     /// Text origin of paragraph `i`, in content coordinates.
     fn text_origin(&self, i: usize, display: &Display) -> Pos2 {
+        let i = self.lead(i);
         let l = self.layouts[i].as_ref().unwrap();
         let pad_top = match self.doc.paras[i].kind {
             Kind::Pocket | Kind::Raw => 6.0 * display.zoom,
@@ -2723,17 +2850,18 @@ impl Editor {
         }
         let g = &self.layouts[i].as_ref().unwrap().galley;
         let c = g.cursor_from_pos(pt - o);
-        Pos::new(i, c.index.saturating_sub(self.prefix(i)).min(self.doc.paras[i].len()))
+        self.pos_in(i, c.index)
     }
 
     /// Cursor rectangle in content coordinates.
     fn cursor_rect(&self, p: Pos, display: &Display) -> Rect {
-        let o = self.text_origin(p.para, display);
-        let l = self.layouts[p.para].as_ref().unwrap();
+        let (li, ci) = self.loc(p);
+        let o = self.text_origin(li, display);
+        let l = self.layouts[li].as_ref().unwrap();
         if self.doc.paras[p.para].kind == Kind::Raw {
             return Rect::from_min_size(o, Vec2::new(1.0, l.galley.size().y));
         }
-        caret_rect(&l.galley, CCursor::new(p.offset + l.prefix)).translate(o.to_vec2())
+        caret_rect(&l.galley, CCursor::new(ci)).translate(o.to_vec2())
     }
 
     // ---------- the widget ----------
@@ -3049,9 +3177,10 @@ impl Editor {
             while i < self.doc.paras.len() && self.tops[i] <= vis_bot {
                 let p = &self.doc.paras[i];
                 let l = self.layouts[i].as_ref().unwrap();
-                let o = origin + self.text_origin(i, display).to_vec2();
-                let g = l.galley.clone();
-                let pre = l.prefix;
+                // A paragraph flowed into its card's galley draws there.
+                let (li, pre) = self.fused[i].unwrap_or((i, l.prefix));
+                let o = origin + self.text_origin(li, display).to_vec2();
+                let g = self.layouts[li].as_ref().unwrap().galley.clone();
                 // Decorations.
                 match p.kind {
                     Kind::Pocket => {
@@ -3162,7 +3291,9 @@ impl Editor {
                         }
                     }
                 }
-                painter.galley(o, g.clone(), pal.text);
+                if li == i {
+                    painter.galley(o, g.clone(), pal.text);
+                }
                 // Background color's dot grid (`data-shading-cue="dots"`): 4 px
                 // apart, in the fill mixed toward the text color over it.
                 // Not where a highlight covers it.
@@ -3310,7 +3441,9 @@ impl Editor {
                     let a = if i == sf.para { sf.offset } else { 0 };
                     let b = if i == st.para { st.offset } else { p.len() };
                     let mut rects = range_rects(&g, a + pre, b + pre);
-                    if p.kind == Kind::Raw || (rects.is_empty() && i != st.para) {
+                    if self.fused[i].is_some() {
+                        // Flowed paragraphs have no break of their own to show.
+                    } else if p.kind == Kind::Raw || (rects.is_empty() && i != st.para) {
                         rects = vec![Rect::from_min_size(Pos2::ZERO, Vec2::new(g.size().x.max(6.0), g.size().y))];
                     } else if i != st.para {
                         // Show the paragraph break as selected.
@@ -3338,11 +3471,12 @@ impl Editor {
                         if !visible(k) || self.doc.paras[k].kind == Kind::Raw {
                             continue;
                         }
-                        let l = self.layouts[k].as_ref().unwrap();
+                        let (lk, pk) = self.fused[k].unwrap_or((k, self.prefix(k)));
+                        let l = self.layouts[lk].as_ref().unwrap();
                         let o = origin + self.text_origin(k, display).to_vec2();
                         let x0 = if k == sf.para { sf.offset } else { 0 };
                         let x1 = if k == st.para { st.offset } else { self.doc.paras[k].len() };
-                        for r in range_rects(&l.galley, x0 + l.prefix, x1 + l.prefix) {
+                        for r in range_rects(&l.galley, x0 + pk, x1 + pk) {
                             painter.rect_filled(r.translate(o.to_vec2()), 0.0, tint);
                         }
                     }
@@ -4067,10 +4201,10 @@ impl Editor {
     }
 
     fn vertical(&mut self, p: Pos, down: bool, display: &Display) -> Pos {
-        let g = self.layouts[p.para].as_ref().unwrap().galley.clone();
-        let o = self.text_origin(p.para, display);
-        let pre = self.prefix(p.para);
-        let cur = CCursor::new(p.offset + pre);
+        let (li, ci) = self.loc(p);
+        let g = self.layouts[li].as_ref().unwrap().galley.clone();
+        let o = self.text_origin(li, display);
+        let cur = CCursor::new(ci);
         let gx = self.goal_x.map(|x| x - o.x);
         let (c, hx) = if down { g.cursor_down_one_row(&cur, gx) } else { g.cursor_up_one_row(&cur, gx) };
         let x_abs = hx.map(|x| x + o.x).unwrap_or_else(|| caret_rect(&g, cur).min.x + o.x);
@@ -4078,26 +4212,27 @@ impl Editor {
         let rowi = g.layout_from_cursor(cur).row;
         let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
         if !at_edge {
-            return Pos::new(p.para, c.index.saturating_sub(pre).min(self.doc.paras[p.para].len()));
+            return self.pos_in(li, c.index);
         }
-        let np = if down { p.para + 1 } else { p.para.wrapping_sub(1) };
+        let np = if down { self.group_end(li) + 1 } else { li.wrapping_sub(1) };
         if np >= self.doc.paras.len() {
             return if down { self.doc.end() } else { self.doc.start() };
         }
-        let ng = self.layouts[np].as_ref().unwrap().galley.clone();
-        let no = self.text_origin(np, display);
+        let nl = self.lead(np);
+        let ng = self.layouts[nl].as_ref().unwrap().galley.clone();
+        let no = self.text_origin(nl, display);
         let row = if down { 0 } else { ng.rows.len().saturating_sub(1) };
         let y = ng.rows.get(row).map(|r| r.rect().center().y).unwrap_or(0.0);
         let c = ng.cursor_from_pos(Vec2::new(x_abs - no.x, y));
-        Pos::new(np, c.index.saturating_sub(self.prefix(np)).min(self.doc.paras[np].len()))
+        self.pos_in(nl, c.index)
     }
 
     fn row_edge(&self, p: Pos, end: bool) -> Pos {
-        let g = &self.layouts[p.para].as_ref().unwrap().galley;
-        let pre = self.prefix(p.para);
-        let c = CCursor::new(p.offset + pre);
+        let (li, ci) = self.loc(p);
+        let g = &self.layouts[li].as_ref().unwrap().galley;
+        let c = CCursor::new(ci);
         let e = if end { g.cursor_end_of_row(&c) } else { g.cursor_begin_of_row(&c) };
-        Pos::new(p.para, e.index.saturating_sub(pre).min(self.doc.paras[p.para].len()))
+        self.pos_in(li, e.index)
     }
 }
 
