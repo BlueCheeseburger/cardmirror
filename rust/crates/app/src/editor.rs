@@ -1775,6 +1775,26 @@ impl Editor {
         true
     }
 
+    /// Font Size picker: every run in the selection (or what is typed next)
+    /// becomes exactly `pt` points.
+    pub fn set_font_size(&mut self, pt: f32) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let half = (pt * 2.0).round() as u32;
+        if self.sel.is_empty() {
+            let h = self.sel.head;
+            let mut m = self.typing_marks.clone().unwrap_or_else(|| self.doc.paras[h.para].marks_at(h.offset));
+            m.size = Some(half);
+            self.typing_marks = Some(m);
+            return true;
+        }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(a, b, |m| m.size = Some(half));
+        true
+    }
+
     /// Ctrl+Shift+F11 / the Background button.
     pub fn set_font_color(&mut self, color: Option<&str>) -> bool {
         self.color_edit(|d, a, b| d.set_font_color(a, b, color))

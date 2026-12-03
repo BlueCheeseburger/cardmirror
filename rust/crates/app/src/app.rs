@@ -354,6 +354,8 @@ pub struct App {
     repair_text: String,
     repair_focus: bool,
     word_count_open: bool,
+    /// Floating picker opened by a command: 0 highlight, 1 background, 2 font color, 3 font size.
+    picker: Option<u8>,
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
     auto_scroll_tab: Option<usize>,
     timer_was_running: bool,
@@ -637,6 +639,7 @@ impl App {
             repair_text: String::new(),
             repair_focus: false,
             word_count_open: false,
+            picker: None,
             auto_scroll_tab: None,
             timer_was_running: false,
             last_copy_folder: None,
@@ -3427,6 +3430,15 @@ impl App {
                 self.settings.show_outline = true;
             }
             "wordCountSelection" => self.word_count_open = true,
+            "openHighlightPicker" => self.picker = Some(0),
+            "openShadingPicker" => self.picker = Some(1),
+            "openFontColorPicker" => self.picker = Some(2),
+            "openFontSizePicker" => self.picker = Some(3),
+            "applyFontColor" => {
+                let fc = self.settings.colors.font.clone();
+                let e = &mut self.tabs[a].editor;
+                if !e.run_on_shadow(|e| { e.set_font_color(fc.as_deref()); }) { e.set_font_color(fc.as_deref()); }
+            }
             "alphabetizeSelectedHeadings" => {
                 let starts = self.outline_sel.clone();
                 if !self.tabs[a].editor.alphabetize_sections(&starts) {
@@ -4009,6 +4021,94 @@ impl App {
             { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.set_font_color(p.as_deref()); }) { e.set_font_color(p.as_deref()); } }
         }
         let _ = ctx;
+    }
+
+    /// The picker a command opened (`openHighlightPicker` and friends): the
+    /// same choices as the ribbon's drop-downs, in a small window.
+    fn picker_window(&mut self, ctx: &egui::Context) {
+        use cardmirror_core::colors::{shading_colors, HIGHLIGHT_COLORS};
+        let Some(kind) = self.picker else { return };
+        let mut open = true;
+        let mut chosen = false;
+        let title = ["Highlight color", "Background color", "Font color", "Font size"][kind as usize];
+        let mut hl: Option<Option<String>> = None;
+        let mut size: Option<f32> = None;
+        egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                chosen = true;
+            }
+            match kind {
+                3 => {
+                    egui::Grid::new("fs-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+                        for (k, pt) in [4, 6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 72].iter().enumerate() {
+                            if ui.button(pt.to_string()).clicked() {
+                                size = Some(*pt as f32);
+                            }
+                            if k % 5 == 4 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                }
+                _ => {
+                    if ui.button(if kind == 1 { "No background color" } else if kind == 2 { "Automatic" } else { "No highlight" }).clicked() {
+                        hl = Some(None);
+                    }
+                    egui::Grid::new("pk-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+                        if kind == 1 {
+                            for (k, (rgb, label)) in shading_colors().iter().enumerate() {
+                                if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
+                                    hl = Some(Some(rgb.to_string()));
+                                }
+                                if k % 5 == 4 {
+                                    ui.end_row();
+                                }
+                            }
+                        } else {
+                            for (k, (name, rgb, label)) in HIGHLIGHT_COLORS.iter().enumerate() {
+                                if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
+                                    hl = Some(Some(if kind == 0 { name.to_string() } else { rgb.to_string() }));
+                                }
+                                if k % 5 == 4 {
+                                    ui.end_row();
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        let a = self.active;
+        if let Some(pt) = size {
+            self.tabs[a].editor.set_font_size(pt);
+            chosen = true;
+        }
+        if let Some(p) = hl {
+            match kind {
+                0 => {
+                    self.settings.colors.no_highlight = p.is_none();
+                    if let Some(n) = &p {
+                        self.settings.display.highlight = n.clone();
+                    }
+                    let e = &mut self.tabs[a].editor;
+                    if !e.run_on_shadow(|e| { e.paint(false, p.as_deref()); }) { e.paint(false, p.as_deref()); }
+                }
+                1 => {
+                    self.settings.colors.shading = p.clone();
+                    let e = &mut self.tabs[a].editor;
+                    if !e.run_on_shadow(|e| { e.paint(true, p.as_deref()); }) { e.paint(true, p.as_deref()); }
+                }
+                _ => {
+                    self.settings.colors.font = p.clone();
+                    let e = &mut self.tabs[a].editor;
+                    if !e.run_on_shadow(|e| { e.set_font_color(p.as_deref()); }) { e.set_font_color(p.as_deref()); }
+                }
+            }
+            chosen = true;
+        }
+        if !open || chosen {
+            self.picker = None;
+        }
     }
 
     /// Settings → Editing: default colors, standardize exceptions and
@@ -4846,7 +4946,6 @@ impl App {
             head(ui, "Appearance");
             self.ribbon_button_settings(ui);
             let mut chrome = self.settings.chrome_scale_pct;
-            let d = &mut self.settings.display;
             ui.add(egui::Slider::new(&mut chrome, 50..=300).step_by(10.0).suffix("%").text("Chrome Scale")).on_hover_text("Scales the whole window, the interface and the document together. Stacks with Zoom: if the document looks too big, lower Zoom to compensate.");
             self.settings.chrome_scale_pct = chrome;
             let d = &mut self.settings.display;
@@ -5599,6 +5698,9 @@ impl App {
             self.timer_popout(ctx);
         }
         crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
+        if dialogs {
+            self.picker_window(ctx);
+        }
         if dialogs && self.word_count_open {
             let mut open = true;
             crate::reading::word_count_window(ctx, &mut open, &self.tabs[self.active].editor, &self.settings.reading);
