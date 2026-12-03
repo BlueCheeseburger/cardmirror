@@ -8,10 +8,37 @@ use roxmltree::Node;
 /// `(colspan, rowspan)` of each cell; `(0, 0)` marks a covered cell.
 pub type Spans = Vec<Vec<(u16, u16)>>;
 
+/// A cell's original formatted content, kept so a save writes it back as it
+/// was for as long as the cell's text hasn't changed. `xml` is the cell's
+/// `<w:p>` elements (from a .docx), `json` its ProseMirror `content` array
+/// (from a .cmir); only the form matching the output format is used.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Frag {
+    pub text: String,
+    pub xml: Option<String>,
+    pub json: Option<String>,
+}
+
+pub type Frags = Vec<Vec<Option<Frag>>>;
+
+#[derive(Clone, Debug, Default)]
 pub struct Grid {
     pub text: Vec<Vec<String>>,
     pub spans: Spans,
+    /// Per-cell original formatting; empty when there is none.
+    pub frag: Frags,
+}
+
+impl PartialEq for Grid {
+    fn eq(&self, o: &Self) -> bool {
+        self.text == o.text && self.spans == o.spans
+    }
+}
+impl Eq for Grid {}
+
+/// The fragment to write for a cell holding `text`, if its formatting is still valid.
+pub fn frag_for<'a>(frag: &'a Frags, r: usize, c: usize, text: &str) -> Option<&'a Frag> {
+    frag.get(r)?.get(c)?.as_ref().filter(|f| f.text == text)
 }
 
 fn is_w(n: &Node, name: &str) -> bool {
@@ -34,7 +61,7 @@ impl Grid {
             })
             .collect();
         let spans = text.iter().map(|r| vec![(1, 1); r.len()]).collect();
-        Grid { text, spans }
+        Grid { text, spans, frag: Vec::new() }
     }
 
     pub fn rows(&self) -> usize {
@@ -55,15 +82,15 @@ impl Grid {
         let wrapped = format!("<root xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">{xml}</root>");
         let doc = roxmltree::Document::parse(&wrapped).ok()?;
         let tbl = doc.root_element().children().find(|c| is_w(c, "tbl"))?;
-        Grid::from_tbl(tbl)
+        Grid::from_tbl(tbl, &wrapped)
     }
 
-    fn from_tbl(tbl: Node) -> Option<Grid> {
+    fn from_tbl(tbl: Node, src: &str) -> Option<Grid> {
         if !is_w(&tbl, "tbl") {
             return None;
         }
         // (text, colspan, vmerge: None / Some(true) restart / Some(false) continue)
-        let mut rows: Vec<Vec<(String, u16, Option<bool>)>> = Vec::new();
+        let mut rows: Vec<Vec<(String, u16, Option<bool>, Option<String>)>> = Vec::new();
         for tr in tbl.children().filter(|c| is_w(c, "tr")) {
             let mut row = Vec::new();
             for tc in tr.children().filter(|c| is_w(c, "tc")) {
@@ -76,7 +103,8 @@ impl Grid {
                     .map(|p| p.descendants().filter(|d| is_w(d, "t")).filter_map(|t| t.text()).collect::<String>())
                     .collect::<Vec<_>>()
                     .join(" ");
-                row.push((text, span, vm));
+                let paras: String = tc.children().filter(|c| is_w(c, "p")).map(|p| &src[p.range()]).collect();
+                row.push((text, span, vm, if paras.is_empty() { None } else { Some(paras) }));
             }
             rows.push(row);
         }
@@ -84,12 +112,12 @@ impl Grid {
         if cols == 0 {
             return None;
         }
-        let mut g = Grid { text: vec![vec![String::new(); cols]; rows.len()], spans: vec![vec![(0, 0); cols]; rows.len()] };
+        let mut g = Grid { text: vec![vec![String::new(); cols]; rows.len()], spans: vec![vec![(0, 0); cols]; rows.len()], frag: vec![vec![None; cols]; rows.len()] };
         let mut starts: Vec<Vec<(usize, u16, Option<bool>)>> = Vec::new();
         for (ri, row) in rows.iter().enumerate() {
             let mut c = 0;
             let mut st = Vec::new();
-            for (t, span, vm) in row {
+            for (t, span, vm, xml) in row {
                 if c >= cols {
                     break;
                 }
@@ -97,6 +125,7 @@ impl Grid {
                 if *vm != Some(false) {
                     g.text[ri][c] = t.clone();
                     g.spans[ri][c] = (*span, 1);
+                    g.frag[ri][c] = xml.clone().map(|x| Frag { text: t.clone(), xml: Some(x), json: None });
                 }
                 c += *span as usize;
             }
@@ -139,7 +168,7 @@ impl Grid {
                 .unwrap_or_default()
         };
         let num = |cell: &serde_json::Value, k: &str| cell.get("attrs").and_then(|a| a.get(k)).and_then(|x| x.as_u64()).unwrap_or(1).clamp(1, 1000) as u16;
-        let mut placed: Vec<Vec<Option<(String, u16, u16)>>> = vec![Vec::new(); rows.len()];
+        let mut placed: Vec<Vec<Option<(String, u16, u16, Option<String>)>>> = vec![Vec::new(); rows.len()];
         let mut taken: Vec<Vec<bool>> = vec![Vec::new(); rows.len()];
         let mut cols = 0usize;
         for (ri, row) in rows.iter().enumerate() {
@@ -160,7 +189,7 @@ impl Grid {
                 if placed[ri].len() < c + 1 {
                     placed[ri].resize(c + 1, None);
                 }
-                placed[ri][c] = Some((cell_text(cell), cs, rs.min((rows.len() - ri) as u16)));
+                placed[ri][c] = Some((cell_text(cell), cs, rs.min((rows.len() - ri) as u16), cell.get("content").map(|c| c.to_string())));
                 c += cs as usize;
                 cols = cols.max(c);
             }
@@ -168,10 +197,11 @@ impl Grid {
         if cols == 0 {
             return None;
         }
-        let mut g = Grid { text: vec![vec![String::new(); cols]; rows.len()], spans: vec![vec![(0, 0); cols]; rows.len()] };
+        let mut g = Grid { text: vec![vec![String::new(); cols]; rows.len()], spans: vec![vec![(0, 0); cols]; rows.len()], frag: vec![vec![None; cols]; rows.len()] };
         for (ri, row) in placed.iter().enumerate() {
             for (c, cell) in row.iter().enumerate() {
-                if let Some((t, cs, rs)) = cell {
+                if let Some((t, cs, rs, js)) = cell {
+                    g.frag[ri][c] = js.clone().map(|j| Frag { text: t.clone(), xml: None, json: Some(j) });
                     g.text[ri][c] = t.clone();
                     g.spans[ri][c] = (*cs, *rs);
                 }
@@ -266,6 +296,9 @@ impl Grid {
         }
         self.text.insert(at, vec![String::new(); cols]);
         self.spans.insert(at, row);
+        if !self.frag.is_empty() {
+            self.frag.insert(at, vec![None; cols]);
+        }
     }
 
     /// Insert an empty column at `at`; a merged cell crossing the line grows.
@@ -286,6 +319,9 @@ impl Grid {
         for r in 0..self.rows() {
             self.text[r].insert(at, String::new());
             self.spans[r].insert(at, if cover[r] { (0, 0) } else { (1, 1) });
+            if let Some(f) = self.frag.get_mut(r) {
+                f.insert(at, None);
+            }
         }
     }
 
@@ -296,6 +332,9 @@ impl Grid {
             if cs > 0 && rs > 1 {
                 self.spans[r + 1][c] = (cs, rs - 1);
                 self.text[r + 1][c] = std::mem::take(&mut self.text[r][c]);
+                if !self.frag.is_empty() {
+                    self.frag[r + 1][c] = self.frag[r][c].take();
+                }
                 // The cells beside it in the new first row.
                 for k in 1..cs as usize {
                     self.spans[r + 1][c + k] = (0, 0);
@@ -309,6 +348,9 @@ impl Grid {
         }
         self.text.remove(r);
         self.spans.remove(r);
+        if !self.frag.is_empty() {
+            self.frag.remove(r);
+        }
     }
 
     /// Delete column `c`; a merged cell starting in it moves right a column.
@@ -318,6 +360,9 @@ impl Grid {
             if cs > 1 {
                 self.spans[r][c + 1] = (cs - 1, rs);
                 self.text[r][c + 1] = std::mem::take(&mut self.text[r][c]);
+                if !self.frag.is_empty() {
+                    self.frag[r][c + 1] = self.frag[r][c].take();
+                }
                 for k in 1..rs as usize {
                     self.spans[r + k][c + 1] = (0, 0);
                 }
@@ -331,6 +376,9 @@ impl Grid {
         for r in 0..self.rows() {
             self.text[r].remove(c);
             self.spans[r].remove(c);
+            if let Some(f) = self.frag.get_mut(r) {
+                f.remove(c);
+            }
         }
     }
 }
@@ -428,6 +476,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn untouched_cells_keep_their_formatting_when_another_is_edited() {
+        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let mut g = Grid::from_xml(xml).unwrap();
+        assert_eq!(g.text[0], ["bold", "plain"]);
+        g.text[0][1] = "changed".into();
+        g.insert_row(1);
+        g.insert_col(0);
+        // The bold cell moved one column right and still carries its XML.
+        let f = frag_for(&g.frag, 0, 1, "bold").unwrap();
+        assert!(f.xml.as_deref().unwrap().contains("<w:b/>"));
+        assert!(frag_for(&g.frag, 0, 2, "changed").is_none());
+        let out = crate::docx_export::table_xml_for_test(&g);
+        assert!(out.contains("<w:b/>") && out.contains("changed"));
+    }
 
     fn g(rows: usize, cols: usize) -> Grid {
         Grid::plain((0..rows).map(|r| (0..cols).map(|c| format!("{r}{c}")).collect()).collect())

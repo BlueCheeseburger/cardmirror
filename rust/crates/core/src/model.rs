@@ -358,6 +358,8 @@ pub struct Para {
     /// Merged cells of an edited table: `(colspan, rowspan)` per cell of
     /// `table`, `(0, 0)` for a covered one. Empty when no cell is merged.
     pub table_spans: crate::tablegrid::Spans,
+    /// Original formatted content of an edited table's cells (see `tablegrid::Frag`).
+    pub table_frag: crate::tablegrid::Frags,
     /// Original ProseMirror JSON of a raw block that came from `.cmir`.
     pub raw_json: Option<String>,
     /// The linked copy (or live view) this paragraph belongs to, if any.
@@ -405,6 +407,7 @@ impl Para {
             raw_label: String::new(),
             table: Vec::new(),
             table_spans: Vec::new(),
+            table_frag: Vec::new(),
             raw_json: None,
             num_role: NumRole::None,
             num_restart: kind == Kind::Block,
@@ -451,6 +454,7 @@ impl Para {
         self.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
         self.table = cells;
         self.table_spans.clear();
+        self.table_frag.clear();
     }
 
     /// The table with its merged cells: edited ones from `table_spans`, an
@@ -460,11 +464,16 @@ impl Para {
         if self.kind != Kind::Raw || self.table.is_empty() {
             return None;
         }
-        if !self.table_spans.is_empty() {
-            return Some(Grid { text: self.table.clone(), spans: self.table_spans.clone() });
+        let mut g = if !self.table_spans.is_empty() {
+            Grid { text: self.table.clone(), spans: self.table_spans.clone(), frag: Vec::new() }
+        } else {
+            let parsed = self.raw.as_deref().and_then(Grid::from_xml).or_else(|| self.raw_json.as_deref().and_then(Grid::from_json));
+            parsed.unwrap_or_else(|| Grid::plain(self.table.clone()))
+        };
+        if g.frag.is_empty() {
+            g.frag = self.table_frag.clone();
         }
-        let parsed = self.raw.as_deref().and_then(Grid::from_xml).or_else(|| self.raw_json.as_deref().and_then(Grid::from_json));
-        Some(parsed.unwrap_or_else(|| Grid::plain(self.table.clone())))
+        Some(g)
     }
 
     /// Replace the table with an edited grid; saves rebuild it from this.
@@ -473,6 +482,7 @@ impl Para {
         self.raw_json = None;
         self.raw_label = g.text.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
         self.table_spans = if g.has_spans() { g.spans } else { Vec::new() };
+        self.table_frag = g.frag;
         self.table = g.text;
     }
 

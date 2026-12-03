@@ -787,15 +787,18 @@ fn table_node(p: &Para) -> OutNode<'_> {
                     if cs == 0 {
                         return None; // covered: ProseMirror leaves it out
                     }
-                    let para = if t.is_empty() {
-                        json!({ "type": "paragraph" })
-                    } else {
-                        json!({ "type": "paragraph", "content": [{ "type": "text", "text": t }] })
-                    };
+                    let kept = crate::tablegrid::frag_for(&p.table_frag, ri, ci, t).and_then(|f| f.json.as_deref()).and_then(|j| serde_json::from_str::<Value>(j).ok());
+                    let content = kept.unwrap_or_else(|| {
+                        if t.is_empty() {
+                            json!([{ "type": "paragraph" }])
+                        } else {
+                            json!([{ "type": "paragraph", "content": [{ "type": "text", "text": t }] }])
+                        }
+                    });
                     Some(if (cs, rs) == (1, 1) {
-                        json!({ "type": "table_cell", "content": [para] })
+                        json!({ "type": "table_cell", "content": content })
                     } else {
-                        json!({ "type": "table_cell", "attrs": { "colspan": cs, "rowspan": rs }, "content": [para] })
+                        json!({ "type": "table_cell", "attrs": { "colspan": cs, "rowspan": rs }, "content": content })
                     })
                 })
                 .collect();
