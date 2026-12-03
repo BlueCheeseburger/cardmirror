@@ -782,7 +782,6 @@ undo manager plus a guard against undoing into a partner's text, which needs
 multi-peer testing to port safely), snapshot compaction, signed-in relay
 accounts.
 
-**Workspace:** dragging selected text between panes.
 
 See `DETAILED_CHANGELOG.md` for details.
 

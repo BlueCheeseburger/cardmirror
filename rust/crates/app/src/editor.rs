@@ -88,6 +88,13 @@ struct Layout {
 /// Rich clipboard shared between tabs: the plain text we put on the system
 /// clipboard, and the paragraphs it came from. Pasting text that still
 /// matches restores the formatting.
+/// Selected text let go of by a drag.
+pub struct TextDrop {
+    pub clip: RichClipboard,
+    pub copy: bool,
+    pub pointer: Pos2,
+}
+
 #[derive(Default, Clone)]
 pub struct RichClipboard {
     pub text: String,
@@ -276,6 +283,14 @@ pub struct Editor {
     /// Mac) was held at release. The app paints it when the brush is armed.
     pub paint_stroke: Option<bool>,
     drag_shift: bool,
+    /// Dragging selected text: its copy (the selection itself is left alone).
+    text_drag: Option<RichClipboard>,
+    /// A text drag that just ended: what was dragged, whether Ctrl/Cmd asked
+    /// for a copy, and where the pointer was. The app drops it wherever that is.
+    pub drop_out: Option<TextDrop>,
+    /// Where this editor was drawn, and in which frame (to find a drop's target).
+    pub drawn: Option<(Rect, u64)>,
+    draw_origin: Pos2,
     /// A Ctrl/Cmd drag adding to the selection: (start, click count, the
     /// ranges it adds to).
     disc_drag: Option<(Pos, u8, Vec<(Pos, Pos)>)>,
@@ -399,6 +414,10 @@ impl Editor {
             underlined_only: false,
             paint_stroke: None,
             drag_shift: false,
+            text_drag: None,
+            drop_out: None,
+            drawn: None,
+            draw_origin: Pos2::ZERO,
             disc_drag: None,
             acronyms: Vec::new(),
             gap_class: cardmirror_core::cleanup::GapClass::Both,
@@ -2655,6 +2674,47 @@ impl Editor {
         self.layouts.get(i).and_then(|l| l.as_ref()).map_or(0, |l| l.prefix)
     }
 
+    /// The document position under a screen point (for dropping text here).
+    pub fn pos_at_screen(&self, pt: Pos2, display: &Display) -> Pos {
+        self.pos_from_point((pt - self.draw_origin).to_pos2(), display)
+    }
+
+    /// Drop dragged text at `at`. `source` is this editor's own selection to
+    /// move (None: a copy, or the text came from another document).
+    pub fn drop_text(&mut self, at: Pos, clip: &RichClipboard, move_from: Option<(Pos, Pos)>) {
+        if self.locked() || clip.paras.is_empty() {
+            return;
+        }
+        let mut at = at;
+        self.checkpoint(EditKind::Other);
+        if let Some((from, to)) = move_from {
+            let inside = (at.para, at.offset) >= (from.para, from.offset) && (at.para, at.offset) <= (to.para, to.offset);
+            if inside {
+                return;
+            }
+            // Delete the original first; where the drop lands moves up if it came after.
+            if (at.para, at.offset) > (to.para, to.offset) {
+                at = if at.para == to.para { Pos::new(from.para, from.offset + at.offset - to.offset) } else { Pos::new(at.para - (to.para - from.para), at.offset) };
+            }
+            self.doc.delete(from, to);
+        }
+        let mut paras = clip.paras.clone();
+        self.doc.adopt_pasted_threads(&mut paras, &clip.threads);
+        let end = self.doc.insert_slice(at, &paras);
+        self.sel = Selection { anchor: at, head: end };
+        self.moved();
+    }
+
+    /// Remove the selected text after it was dragged into another document.
+    pub fn remove_dragged(&mut self) {
+        if self.locked() || self.sel.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        self.delete_selection();
+        self.moved();
+    }
+
     fn pos_from_point(&self, pt: Pos2, display: &Display) -> Pos {
         let i = self.para_at_y(pt.y);
         let o = self.text_origin(i, display);
@@ -2777,6 +2837,20 @@ impl Editor {
                         self.goal_x = None;
                         return_disc = true;
                     }
+                    // Pressing inside the selection and dragging carries the text.
+                    let inside = resp.drag_started()
+                        && !shift
+                        && !self.sel.is_empty()
+                        && !self.locked()
+                        && ui.input(|i| i.pointer.press_origin()).is_some_and(|o| {
+                            let q = self.pos_from_point((o - origin).to_pos2(), display);
+                            let (a, b) = (self.sel.from(), self.sel.to());
+                            (q.para, q.offset) >= (a.para, a.offset) && (q.para, q.offset) <= (b.para, b.offset)
+                        });
+                    if inside && !return_disc {
+                        self.text_drag = self.copy();
+                        return_disc = self.text_drag.is_some();
+                    }
                     if return_disc {
                     } else if resp.drag_started() || count == 1 {
                         if shift {
@@ -2807,6 +2881,8 @@ impl Editor {
                         base.push(self.disc_range(start, Some(p), count));
                         self.set_pieces(base, None);
                     }
+                } else if self.text_drag.is_some() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 } else if resp.dragged() {
                     self.sel.head = p;
                     if resp.drag_stopped() && !self.drag_shift {
@@ -2822,6 +2898,18 @@ impl Editor {
                     if let Some(href) = self.link_at(p) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(href));
                     }
+                }
+            }
+            self.draw_origin = origin;
+            self.drawn = Some((ui.clip_rect().intersect(rect), ui.ctx().cumulative_pass_nr()));
+            // A text drag ends: hand it to the app, which knows what is under the pointer.
+            if resp.drag_stopped() {
+                if let Some(clip) = self.text_drag.take() {
+                    let (ptr, copy) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.modifiers.command));
+                    if let Some(pointer) = ptr {
+                        self.drop_out = Some(TextDrop { clip, copy, pointer });
+                    }
+                    return_disc = true;
                 }
             }
             // A drag ends on a frame with no pointer position: check here.

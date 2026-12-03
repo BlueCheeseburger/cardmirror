@@ -5959,6 +5959,30 @@ impl App {
         }
     }
 
+    /// Selected text dragged and let go: moved within its document, or moved /
+    /// copied (Ctrl/Cmd) into whichever pane is under the pointer.
+    fn handle_text_drops(&mut self, ctx: &egui::Context) {
+        let Some(src) = self.tabs.iter().position(|t| t.editor.drop_out.is_some()) else { return };
+        let Some(drop) = self.tabs[src].editor.drop_out.take() else { return };
+        let pass = ctx.cumulative_pass_nr();
+        let Some(dst) = self.tabs.iter().position(|t| t.editor.drawn.is_some_and(|(r, p)| p == pass && r.contains(drop.pointer))) else { return };
+        let display = self.settings.display.clone();
+        let at = self.tabs[dst].editor.pos_at_screen(drop.pointer, &display);
+        if dst == src {
+            let range = (!drop.copy).then(|| (self.tabs[src].editor.sel.from(), self.tabs[src].editor.sel.to()));
+            self.tabs[src].editor.drop_text(at, &drop.clip, range);
+        } else {
+            if self.tabs[dst].editor.locked() {
+                self.say("That document can't be edited right now", ctx);
+                return;
+            }
+            self.tabs[dst].editor.drop_text(at, &drop.clip, None);
+            if !drop.copy {
+                self.tabs[src].editor.remove_dragged();
+            }
+        }
+    }
+
     /// A file that was saved from a co-editing session: rejoin it (the usual
     /// way out, also on Esc) or leave the session and keep the file as a copy.
     fn rejoin_offer_dialog(&mut self, ctx: &egui::Context) {
@@ -6399,6 +6423,7 @@ impl App {
         }
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
+        self.handle_text_drops(ctx);
         self.rejoin_offer_dialog(ctx);
     }
 
