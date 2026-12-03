@@ -1753,6 +1753,64 @@ impl Editor {
         })
     }
 
+    /// Insert an empty `rows` x `cols` table after the cursor's paragraph
+    /// (in place of it when that is an empty body paragraph). Returns its index.
+    pub fn insert_table(&mut self, rows: usize, cols: usize) -> Option<usize> {
+        if self.locked() {
+            return None;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = self.sel.head.para.min(self.doc.paras.len() - 1);
+        let t = Para::table(None, None, vec![vec![String::new(); cols]; rows]);
+        let p = &self.doc.paras[at];
+        let idx = if p.kind == Kind::Normal && p.is_empty() {
+            self.doc.paras[at] = t;
+            at
+        } else {
+            self.doc.paras.insert(at + 1, t);
+            at + 1
+        };
+        // A paragraph after the table, so there is somewhere to type.
+        if idx + 1 >= self.doc.paras.len() {
+            self.doc.paras.push(Para::new(Kind::Normal, Vec::new()));
+        }
+        self.sel = Selection { anchor: Pos::new(idx, 0), head: Pos::new(idx, 0) };
+        self.moved();
+        Some(idx)
+    }
+
+    /// The cells of the table at paragraph `i`.
+    pub fn table_grid(&self, i: usize) -> Option<Vec<Vec<String>>> {
+        self.doc.paras.get(i).filter(|p| p.kind == Kind::Raw && !p.table.is_empty()).map(|p| p.table.clone())
+    }
+
+    /// Set the cells of the table at `i` (`snapshot` once per editing session
+    /// so one Undo reverts it all).
+    pub fn set_table_grid(&mut self, i: usize, grid: Vec<Vec<String>>, snapshot: bool) -> bool {
+        if self.locked() || !self.doc.paras.get(i).is_some_and(|p| p.kind == Kind::Raw) {
+            return false;
+        }
+        if snapshot {
+            self.checkpoint(EditKind::Other);
+        }
+        self.doc.paras[i].set_grid(grid);
+        self.doc.paras[i].touch();
+        true
+    }
+
+    pub fn delete_table(&mut self, i: usize) -> bool {
+        if self.locked() || !self.doc.paras.get(i).is_some_and(|p| p.kind == Kind::Raw) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.doc.paras.remove(i);
+        self.doc.ensure_nonempty();
+        let c = self.doc.clamp(Pos::new(i.min(self.doc.paras.len() - 1), 0));
+        self.sel = Selection { anchor: c, head: c };
+        self.moved();
+        true
+    }
+
     /// Increase / Decrease Font Size by 1 pt (`adjustFontSize`): each run
     /// moves from its own effective size, 1 to 409 pt. A caret changes what
     /// is typed next.
@@ -4748,3 +4806,27 @@ mod find_order_tests {
         assert!(order.windows(2).all(|w| w[0] != w[1]));
     }
 }
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn insert_edit_and_save_a_table() {
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, "")]), egui::Id::new("t"));
+        let i = e.insert_table(3, 3).unwrap();
+        assert_eq!(e.table_grid(i).unwrap().len(), 3);
+        let mut g = e.table_grid(i).unwrap();
+        g[1][2] = "hello".into();
+        g.push(vec![String::new(); 3]);
+        assert!(e.set_table_grid(i, g, true));
+        assert_eq!(e.table_grid(i).unwrap()[1][2], "hello");
+        let bytes = cardmirror_core::native::serialize_native(&e.doc, "test");
+        let back = cardmirror_core::native::parse_native(&bytes).unwrap();
+        let t = back.doc.paras.iter().find(|p| p.kind == Kind::Raw).unwrap();
+        assert_eq!((t.table.len(), t.table[1][2].as_str()), (4, "hello"));
+        e.undo();
+        assert!(e.table_grid(i).is_none() || e.table_grid(i).unwrap().len() == 3);
+    }
+}
+

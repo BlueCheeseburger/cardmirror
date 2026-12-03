@@ -263,6 +263,14 @@ impl Default for ColorSettings {
 }
 
 /// Text color that reads on a swatch.
+/// The table being edited in its window: which paragraph, the cell last
+/// focused, and whether the editing session already took its Undo snapshot.
+struct TableWin {
+    para: usize,
+    cell: (usize, usize),
+    snapped: bool,
+}
+
 fn on_swatch(hex: &str) -> Color32 {
     let h = |i: usize| u32::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
     if h(0) * 299 + h(2) * 587 + h(4) * 114 > 140_000 { Color32::BLACK } else { Color32::WHITE }
@@ -356,6 +364,8 @@ pub struct App {
     word_count_open: bool,
     /// Floating picker opened by a command: 0 highlight, 1 background, 2 font color, 3 font size.
     picker: Option<u8>,
+    /// The table editor window: (paragraph, focused cell, edit session started).
+    table_win: Option<TableWin>,
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
     auto_scroll_tab: Option<usize>,
     timer_was_running: bool,
@@ -640,6 +650,7 @@ impl App {
             repair_focus: false,
             word_count_open: false,
             picker: None,
+            table_win: None,
             auto_scroll_tab: None,
             timer_was_running: false,
             last_copy_folder: None,
@@ -3430,6 +3441,66 @@ impl App {
                 self.settings.show_outline = true;
             }
             "wordCountSelection" => self.word_count_open = true,
+            "insertTable" => {
+                if let Some(p) = self.tabs[a].editor.insert_table(3, 3) {
+                    self.table_win = Some(TableWin { para: p, cell: (0, 0), snapped: true });
+                } else {
+                    say = Some("This document can't be edited right now".into());
+                }
+            }
+            "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "splitTableCell" => {
+                let ed = &self.tabs[a].editor;
+                let at = ed.sel.head.para;
+                let Some(mut g) = ed.table_grid(at) else {
+                    self.say("Put the cursor on a table first", ctx);
+                    return;
+                };
+                if matches!(id, "mergeTableCells" | "splitTableCell") {
+                    self.say("Merging and splitting cells isn't in this edition yet", ctx);
+                    return;
+                }
+                let open = self.table_win.as_ref().is_some_and(|w| w.para == at);
+                let (mut r, mut c) = self.table_win.as_ref().filter(|w| w.para == at).map(|w| w.cell).unwrap_or((0, 0));
+                if !open {
+                    // Not open: "after" and delete act on the last row / column, "before" on the first.
+                    r = if id.contains("After") || id.starts_with("delete") { g.len() - 1 } else { 0 };
+                    c = if id.contains("After") || id.starts_with("delete") { g[0].len() - 1 } else { 0 };
+                }
+                r = r.min(g.len() - 1);
+                c = c.min(g[0].len() - 1);
+                let before = self.table_win.as_ref().map(|w| w.snapped).unwrap_or(false);
+                let mut changed = true;
+                match id {
+                    "openTableMenu" => changed = false,
+                    "addRowAfter" => g.insert(r + 1, vec![String::new(); g[0].len()]),
+                    "addRowBefore" => g.insert(r, vec![String::new(); g[0].len()]),
+                    "deleteTableRow" if g.len() > 1 => {
+                        g.remove(r);
+                    }
+                    "addColumnAfter" => g.iter_mut().for_each(|row| row.insert(c + 1, String::new())),
+                    "addColumnBefore" => g.iter_mut().for_each(|row| row.insert(c, String::new())),
+                    "deleteTableColumn" if g[0].len() > 1 => g.iter_mut().for_each(|row| {
+                        row.remove(c);
+                    }),
+                    "deleteTable" => {
+                        self.tabs[a].editor.delete_table(at);
+                        self.table_win = None;
+                        changed = false;
+                        return;
+                    }
+                    "deleteTableRow" | "deleteTableColumn" => {
+                        // The last row or column: deleting it deletes the table (as on the desktop).
+                        self.tabs[a].editor.delete_table(at);
+                        self.table_win = None;
+                        return;
+                    }
+                    _ => {}
+                }
+                if changed {
+                    self.tabs[a].editor.set_table_grid(at, g, !before);
+                }
+                self.table_win = Some(TableWin { para: at, cell: (r, c), snapped: before || changed });
+            }
             "openHighlightPicker" => self.picker = Some(0),
             "openShadingPicker" => self.picker = Some(1),
             "openFontColorPicker" => self.picker = Some(2),
@@ -4021,6 +4092,64 @@ impl App {
             { let e = &mut self.tabs[self.active].editor; if !e.run_on_shadow(|e| { e.set_font_color(p.as_deref()); }) { e.set_font_color(p.as_deref()); } }
         }
         let _ = ctx;
+    }
+
+    /// The table editor: one text box per cell, with row and column buttons
+    /// acting on the cell last clicked. Edits go straight into the document;
+    /// the first one takes the Undo snapshot, so one Undo reverts the session.
+    fn table_window(&mut self, ctx: &egui::Context) {
+        let Some(win) = self.table_win.as_mut() else { return };
+        let a = self.active;
+        let Some(mut g) = self.tabs[a].editor.table_grid(win.para) else {
+            self.table_win = None;
+            return;
+        };
+        let rebuilt = self.tabs[a].editor.doc.paras[win.para].raw.is_some() || self.tabs[a].editor.doc.paras[win.para].raw_json.is_some();
+        let mut open = true;
+        let mut changed = false;
+        let mut op: Option<&'static str> = None;
+        egui::Window::new("Table").open(&mut open).collapsible(false).resizable(true).default_width(420.0).show(ctx, |ui| {
+            if rebuilt {
+                ui.label(RichText::new("Editing rebuilds this table from its text; formatting inside the cells is not kept.").small().weak());
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (t, id) in [("Row above", "addRowBefore"), ("Row below", "addRowAfter"), ("Delete row", "deleteTableRow"), ("Column left", "addColumnBefore"), ("Column right", "addColumnAfter"), ("Delete column", "deleteTableColumn"), ("Delete table", "deleteTable")] {
+                    if ui.small_button(t).clicked() {
+                        op = Some(id);
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
+                egui::Grid::new("table-grid").spacing([4.0, 4.0]).show(ui, |ui| {
+                    for (ri, row) in g.iter_mut().enumerate() {
+                        for (ci, cell) in row.iter_mut().enumerate() {
+                            let r = ui.add(egui::TextEdit::multiline(cell).desired_rows(1).desired_width(110.0));
+                            if r.changed() {
+                                changed = true;
+                            }
+                            if r.has_focus() || r.clicked() {
+                                win.cell = (ri, ci);
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        let para = win.para;
+        if changed {
+            let snap = !win.snapped;
+            win.snapped = true;
+            self.tabs[a].editor.set_table_grid(para, g, snap);
+        }
+        if let Some(id) = op {
+            self.table_win.as_mut().map(|w| w.para = para);
+            self.exec(id, ctx);
+        }
+        if !open {
+            self.table_win = None;
+        }
     }
 
     /// The picker a command opened (`openHighlightPicker` and friends): the
@@ -5700,6 +5829,7 @@ impl App {
         crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
         if dialogs {
             self.picker_window(ctx);
+            self.table_window(ctx);
         }
         if dialogs && self.word_count_open {
             let mut open = true;

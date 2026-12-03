@@ -429,6 +429,15 @@ impl Para {
         p
     }
 
+    /// Replace a table's cells. The original XML / JSON is dropped, so saves
+    /// rebuild the table from this text (formatting inside cells is lost).
+    pub fn set_grid(&mut self, cells: Vec<Vec<String>>) {
+        self.raw = None;
+        self.raw_json = None;
+        self.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
+        self.table = cells;
+    }
+
     pub fn text(&self) -> String {
         self.runs.iter().map(|r| r.text.as_str()).collect()
     }

@@ -755,9 +755,10 @@ live views kept in sync or read-only (they're read in and saved back);
 library-root source paths; Custom Save's private notes and AI comments
 boxes.
 
-**Found in the second audit (2026-12) and not done yet:** real tables
-(insert, add / delete rows and columns, merge and split cells; tables are
-kept verbatim today), Morph Mode, the
+**Found in the second audit (2026-12) and not done yet:** in-cell table
+editing and **merge / split cells** (tables are edited in a window of plain
+text cells: **Insert Table**, **Edit Table**, row and column commands; a
+table you edit is rebuilt from its text on save), Morph Mode, the
 outline's search, collapse and Doc / Card submenus, Add Note to Selection, the
 
 **read mode's fused flow** (read mode hides everything but the read-aloud
