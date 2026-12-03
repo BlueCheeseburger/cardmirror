@@ -66,6 +66,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # Per runner image: see rust-release.yml (glibc).
+          key: ${{ matrix.os }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8

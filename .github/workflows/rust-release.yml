@@ -64,6 +64,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # Its own cache: objects compiled on a newer Ubuntu (glibc) don't
+          # link here (rquickjs-sys failed on __isoc23_strtol).
+          key: ubuntu-22.04
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8
