@@ -148,6 +148,40 @@ impl Doc {
         Ok(())
     }
 
+    /// Keep a live view of this document equal to its source section (the
+    /// re-derive of `self-transclusion-plugin`). Returns the zone's old paragraph
+    /// range and its new length when the content changed. A view inside its own
+    /// source section is left alone (it would feed on itself).
+    pub fn sync_live_view(&mut self, id: u32) -> Option<(std::ops::Range<usize>, usize)> {
+        let z = self.zone(id)?;
+        if !z.live_view || !z.in_doc() {
+            return None;
+        }
+        let heading = z.source_heading_id.clone();
+        let range = self.zone_range(id)?;
+        let h = self.paras.iter().position(|p| p.kind.is_heading() && p.id.as_deref() == Some(heading.as_str()))?;
+        let sec = self.section_range(h);
+        if range.start < sec.end && sec.start <= range.end {
+            return None;
+        }
+        let (content, label, _) = self.extract_section(&heading)?;
+        if content.is_empty() {
+            return None;
+        }
+        let content = prepare_content(plain(&content), id);
+        // Heading ids are minted fresh each time, so compare without them.
+        if shape_hash(&content) == shape_hash(&self.zone_paras(id)) {
+            return None;
+        }
+        let (hash, shape, new_len) = (content_hash(&content), shape_hash(&content), content.len());
+        self.paras.splice(range.clone(), content);
+        let z = self.zones.iter_mut().find(|z| z.id == id)?;
+        z.source_content_hash = hash;
+        z.source_shape_hash = shape;
+        z.source_label = crumb_label("", &label);
+        Some((range, new_len))
+    }
+
     /// Turn a zone back into ordinary content (`detachZoneAtPos`).
     pub fn detach_zone(&mut self, id: u32) {
         for p in &mut self.paras {

@@ -226,6 +226,8 @@ pub struct Editor {
     pub shadow: Shadow,
     /// This document's flashcards, as resolved (tinted in the text).
     pub learn_ranges: Vec<(Pos, Pos)>,
+    /// `changes` when the live views were last made to match their sources.
+    live_synced: u64,
     /// Private notes' anchors, tinted green.
     pub note_ranges: Vec<(Pos, Pos)>,
     /// Your own Shrink protections (Settings → Editing).
@@ -388,6 +390,7 @@ impl Editor {
             num_indent: Vec::new(),
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
+            live_synced: u64::MAX,
             note_ranges: Vec::new(),
             shrink_rules: Vec::new(),
             heading_mode: Default::default(),
@@ -465,7 +468,39 @@ impl Editor {
 
     /// Editing is off in read mode and in the Reading view (markers excepted).
     pub fn locked(&self) -> bool {
-        self.read_mode || self.reader_view || self.read_only
+        self.read_mode || self.reader_view || self.read_only || self.in_live_view()
+    }
+
+    /// The selection lies inside live views: they mirror their source and are
+    /// not edited through (edit the section they show instead).
+    fn in_live_view(&self) -> bool {
+        let live = |i: usize| self.doc.paras.get(i).and_then(|p| p.zone).and_then(|z| self.doc.zone(z)).is_some_and(|z| z.live_view);
+        !self.doc.zones.is_empty() && live(self.sel.head.para) && live(self.sel.anchor.para)
+    }
+
+    /// Make every live view of this document equal to its source (run when the
+    /// document changed). No Undo step: the content is derived.
+    pub fn sync_live_views(&mut self) {
+        if self.live_synced == self.changes {
+            return;
+        }
+        self.live_synced = self.changes;
+        let ids: Vec<u32> = self.doc.zones.iter().filter(|z| z.live_view && z.in_doc()).map(|z| z.id).collect();
+        for id in ids {
+            let Some((old, new_len)) = self.doc.sync_live_view(id) else { continue };
+            // Positions after the view move with it; ones inside it stay inside.
+            let shift = |p: Pos| -> Pos {
+                if p.para >= old.end {
+                    Pos::new((p.para + new_len).saturating_sub(old.len()), p.offset)
+                } else if p.para >= old.start && p.para >= old.start + new_len {
+                    Pos::new(old.start + new_len.saturating_sub(1), 0)
+                } else {
+                    p
+                }
+            };
+            self.sel = Selection { anchor: shift(self.sel.anchor), head: shift(self.sel.head) };
+            self.sel = Selection { anchor: self.doc.clamp(self.sel.anchor), head: self.doc.clamp(self.sel.head) };
+        }
     }
 
     /// Ctrl+Shift+D: the reading-position marker. Allowed while locked.

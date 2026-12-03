@@ -6669,6 +6669,8 @@ impl App {
                 }
             }
         }
+        // Live views follow their source sections.
+        self.tabs[self.active].editor.sync_live_views();
         // This document's flashcards, highlighted (re-resolved when either changes).
         {
             let key = (self.tabs[self.active].editor.changes, self.learn.generation, self.tabs[self.active].editor.doc.doc_id.clone());

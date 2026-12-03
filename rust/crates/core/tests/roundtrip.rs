@@ -779,3 +779,30 @@ fn library_root_source_refs() {
     assert!(resolve_source(Some(&doc_path), &evil, &[lib.clone()]).is_none());
     let _ = std::fs::remove_dir_all(&t);
 }
+
+#[test]
+fn live_view_follows_its_source_section() {
+    // A source section, then a place for its live view.
+    let mut d = source_doc();
+    d.paras.push(Para::text_para(Kind::Hat, "Elsewhere"));
+    d.paras.push(Para::text_para(Kind::Normal, ""));
+    let copy = d.clone();
+    let at = Pos::new(d.paras.len() - 1, 0);
+    d.insert_zone(at, &copy, "blk", " self", "doc", "", "", true, 1.0).unwrap();
+    let id = d.zones[0].id;
+    // Nothing to do while they match.
+    assert!(d.sync_live_view(id).is_none());
+    // Edit the source: the view picks it up.
+    let body = d.paras.iter().position(|p| p.text() == "body one").unwrap();
+    d.paras[body] = Para::text_para(Kind::Normal, "body ONE edited");
+    let (old, new_len) = d.sync_live_view(id).unwrap();
+    assert_eq!(old.len(), new_len);
+    assert!(d.zone_paras(id).iter().any(|p| p.text() == "body ONE edited"));
+    assert!(!d.zone_edited(id));
+    // Edited through the view (as if typed there): put back from the source.
+    let zi = d.zone_range(id).unwrap().start;
+    d.paras[zi + 1] = Para::text_para(Kind::Normal, "typed in the view");
+    d.paras[zi + 1].zone = Some(id);
+    assert!(d.sync_live_view(id).is_some());
+    assert!(!d.zone_paras(id).iter().any(|p| p.text() == "typed in the view"));
+}

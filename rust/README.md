@@ -750,8 +750,9 @@ platform would add a lot for no visible gain).
 calls an online service that can't be tested here), Standard (older) Office encryption; a shared session's change
 history in Recover Previous Version (the "On close" label is read, but the desktop never writes such a snapshot, so there is nothing to port);
  quick cards from a file (live re-read);
-live views kept in sync or read-only (they're read in and saved back);
 Custom Save's **AI comments** box (AI isn't planned).
+
+**Live views** now follow their source section while you edit it and can't be typed into (a view of a section in the same document; detach it to edit).
 
 **Private notes** are in: **Add Note to Selection**, **Use Selection as Cutter Context** and **Edit File Cutting Guidance** keep notes in the same local store as flashcards, show them in the comments sidebar and as a green wash over the text, feed the card cutter (the guidance, the designated sections, where the card sits and its neighbours' tags), and **Custom Save → Include private notes (as comments)** bakes them into a copy.
 
