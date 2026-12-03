@@ -364,6 +364,12 @@ pub struct App {
     word_count_open: bool,
     /// Floating picker opened by a command: 0 highlight, 1 background, 2 font color, 3 font size.
     picker: Option<u8>,
+    /// Outline: headings whose contents are folded, the tab and paragraph count they were set against, and the search box.
+    outline_folded: std::collections::HashSet<usize>,
+    outline_folded_for: (u64, usize),
+    outline_query: String,
+    outline_search: bool,
+    outline_focus: bool,
     /// The table editor window: (paragraph, focused cell, edit session started).
     table_win: Option<TableWin>,
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
@@ -650,6 +656,11 @@ impl App {
             repair_focus: false,
             word_count_open: false,
             picker: None,
+            outline_folded: Default::default(),
+            outline_folded_for: (0, 0),
+            outline_query: String::new(),
+            outline_search: false,
+            outline_focus: false,
             table_win: None,
             auto_scroll_tab: None,
             timer_was_running: false,
@@ -4689,6 +4700,13 @@ impl App {
         let max = self.settings.outline_max_level;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Outline").strong());
+            if ui.selectable_label(self.outline_search, "🔍").on_hover_text("Search headings").clicked() {
+                self.outline_search = !self.outline_search;
+                self.outline_focus = self.outline_search;
+                if !self.outline_search {
+                    self.outline_query.clear();
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (lvl, name) in [(4u8, "Tag"), (3, "Block"), (2, "Hat"), (1, "Pocket")] {
                     if ui.selectable_label(max == lvl, name).on_hover_text("Show headings down to this level").clicked() {
@@ -4697,6 +4715,17 @@ impl App {
                 }
             });
         });
+        if self.outline_search {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.outline_query).hint_text("Search headings").desired_width(f32::INFINITY));
+            if self.outline_focus {
+                r.request_focus();
+                self.outline_focus = false;
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.outline_search = false;
+                self.outline_query.clear();
+            }
+        }
         ui.separator();
         // One section per pane in the workspace; drag between sections copies.
         let sections: Vec<usize> = if self.settings.workspace {
@@ -4790,7 +4819,33 @@ impl App {
         let ed = &self.tabs[ti].editor;
         let nparas = ed.doc.paras.len();
         self.outline_sel.retain(|p| *p < nparas);
-        let items: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
+        if self.outline_folded_for != (uid, nparas) {
+            self.outline_folded.clear();
+            self.outline_folded_for = (uid, nparas);
+        }
+        let all: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
+        let has_kids: std::collections::HashSet<usize> = all.windows(2).filter(|w| w[1].level > w[0].level).map(|w| w[0].para).collect();
+        let q = self.outline_query.trim().to_lowercase();
+        let items: Vec<cardmirror_core::OutlineItem> = if !q.is_empty() {
+            all.iter().filter(|it| it.title.to_lowercase().contains(&q)).cloned().collect()
+        } else {
+            // Skip everything under a folded heading.
+            let mut keep = Vec::with_capacity(all.len());
+            let mut hide_below: Option<u8> = None;
+            for it in &all {
+                if let Some(l) = hide_below {
+                    if it.level > l {
+                        continue;
+                    }
+                    hide_below = None;
+                }
+                if self.outline_folded.contains(&it.para) && has_kids.contains(&it.para) {
+                    hide_below = Some(it.level);
+                }
+                keep.push(it.clone());
+            }
+            keep
+        };
         let current = ed.current_heading();
         let mut act = None;
         let row_h = 21.0;
@@ -4824,13 +4879,30 @@ impl App {
                     ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(0xF2, 0xB7, 0x05, 60));
                 }
                 let picked = self.outline_sel.contains(&it.para);
+                let mut rect = rect;
+                if q.is_empty() && has_kids.contains(&it.para) {
+                    let cr = egui::Rect::from_min_size(egui::pos2(rect.min.x - 1.0, rect.min.y), egui::vec2(14.0, row_h - 1.0));
+                    let folded = self.outline_folded.contains(&it.para);
+                    if ui.put(cr, egui::Button::new(RichText::new(if folded { "+" } else { "−" }).small()).frame(false)).on_hover_text(if folded { "Expand" } else { "Collapse" }).clicked() {
+                        if folded {
+                            self.outline_folded.remove(&it.para);
+                        } else {
+                            self.outline_folded.insert(it.para);
+                        }
+                    }
+                }
+                rect.min.x += 14.0;
                 let r = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                         ui.add(egui::Button::selectable(picked || (self.outline_sel.is_empty() && current == Some(it.para)), text).truncate().sense(egui::Sense::click_and_drag()))
                     })
                     .inner
                     .on_hover_text("Click to jump; Ctrl-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize); drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
-                if r.clicked() {
+                if r.double_clicked() && q.is_empty() && has_kids.contains(&it.para) {
+                    if !self.outline_folded.remove(&it.para) {
+                        self.outline_folded.insert(it.para);
+                    }
+                } else if r.clicked() {
                     let m = ui.input(|i| i.modifiers);
                     if m.command {
                         if let Some(at) = self.outline_sel.iter().position(|p| *p == it.para) {
@@ -5570,6 +5642,10 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
         {
+            // Settings saved before Chrome Scale existed load it as 0.
+            if self.settings.chrome_scale_pct == 0 {
+                self.settings.chrome_scale_pct = 100;
+            }
             let z = self.settings.chrome_scale_pct.clamp(50, 300) as f32 / 100.0;
             if (ctx.zoom_factor() - z).abs() > 0.001 {
                 ctx.set_zoom_factor(z);

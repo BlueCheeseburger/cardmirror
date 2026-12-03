@@ -758,8 +758,11 @@ boxes.
 **Found in the second audit (2026-12) and not done yet:** in-cell table
 editing and **merge / split cells** (tables are edited in a window of plain
 text cells: **Insert Table**, **Edit Table**, row and column commands; a
-table you edit is rebuilt from its text on save), Morph Mode, the
-outline's search, collapse and Doc / Card submenus, Add Note to Selection, the
+table you edit is rebuilt from its text on save), the outline's Doc / Card
+submenus and its content search, Add Note to Selection, the
+
+**Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
+hardware that can't be tested here).
 
 **read mode's fused flow** (read mode hides everything but the read-aloud
 text with the Keep entire cite, Bold as cite, Show undertags and Show
