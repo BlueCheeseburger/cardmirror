@@ -231,6 +231,8 @@ enum Row {
     Note(String),
     /// Another window (its id), from the `w` source.
     Window(u64),
+    /// A Logos card (from the web); inserted after it is fetched.
+    Logos(cardmirror_core::logos::LogosResult),
     /// An author-search result: a card by them, or a heading naming them.
     Author(AuthorRow),
     /// A section title in the author search (does nothing when picked).
@@ -256,6 +258,8 @@ pub enum Action {
     OpenFile(PathBuf),
     /// Bring this window to the front (restoring it if minimized).
     FocusWindow(u64),
+    /// Fetch this Logos card and insert it (id, at the end of the document).
+    Logos(String, bool),
 }
 
 /// Another window, for the `w` source (`WindowListEntry`).
@@ -332,6 +336,8 @@ pub struct Palette {
     step_by: i32,
     /// Inside one file (Tab on a file): its outline and searchable objects.
     in_file: Option<InFile>,
+    /// The Logos source (`g`, `e g`, and after your own cards on `e`).
+    pub logos: crate::logos::State,
 }
 
 /// A file opened for searching inside (`f` → Tab).
@@ -465,6 +471,50 @@ impl Palette {
         self.step_by += by;
     }
 
+    /// The query the Logos source should be answering, if the bar is on it:
+    /// `g text`, `e g text`, or `e text` (your own cards first, Logos after).
+    fn logos_query(&self) -> Option<String> {
+        if self.in_file.is_some() {
+            return None;
+        }
+        let q = self.query.trim_start();
+        let (prefix, rest) = q.split_once(' ').map(|(p, r)| (p, r.trim())).unwrap_or((q, ""));
+        let sub = |r: &str| -> Option<String> {
+            match r.split_once(' ') {
+                Some(("g" | "G", r)) => Some(r.to_string()),
+                Some(("q" | "Q" | "a" | "A", _)) => None,
+                _ if r.len() == 1 && r.chars().all(|c| "qgaQGA".contains(c)) => None,
+                _ => Some(r.to_string()),
+            }
+        };
+        match prefix {
+            "g" => Some(rest.to_string()),
+            "e" => sub(rest),
+            _ => None,
+        }
+        .filter(|s| !s.trim().is_empty())
+    }
+
+    fn logos_rows(&self, query: &str, note: &mut Option<String>) -> Vec<Row> {
+        use crate::logos::Answer;
+        match self.logos.answer(query) {
+            Answer::Rows(rows) => {
+                if rows.is_empty() {
+                    *note = Some("No matching cards on Logos.".into());
+                }
+                rows.iter().cloned().map(Row::Logos).collect()
+            }
+            Answer::Searching => {
+                *note = Some("Searching Logos\u{2026}".into());
+                Vec::new()
+            }
+            Answer::Failed(m) => {
+                *note = Some(format!("Couldn't reach Logos: {m}"));
+                Vec::new()
+            }
+        }
+    }
+
     fn rows(&self, src: &Sources) -> (Vec<Row>, Option<String>) {
         if let Some(f) = &self.in_file {
             let q = self.query.trim();
@@ -535,16 +585,35 @@ impl Palette {
                     });
                     Vec::new()
                 } else if let Some(r) = rest.strip_prefix("g ").or((rest == "g").then_some("")) {
-                    let _ = r;
-                    note = Some("Searching Logos isn't in this edition yet.".into());
-                    Vec::new()
+                    if r.trim().is_empty() {
+                        note = Some("Type to search Logos \u{2014} cards from the round docs teams open-source on opencaselist (college and HS policy).".into());
+                        Vec::new()
+                    } else {
+                        self.logos_rows(r, &mut note)
+                    }
                 } else if let Some(r) = rest.strip_prefix("a ").or((rest == "a").then_some("")) {
                     author_rows(&data, r, src, &mut note)
                 } else {
                     let r = rest.strip_prefix("q ").unwrap_or(rest);
                     let mut v = quick(r);
                     v.extend(file_cards(r, 500));
+                    // `e text` (no letter): the web's cards come after your own.
+                    if prefix == "e" && !rest.starts_with("q ") {
+                        let mut ln = None;
+                        v.extend(self.logos_rows(r, &mut ln));
+                        if v.is_empty() {
+                            note = note.or(ln);
+                        }
+                    }
                     v
+                }
+            }
+            "g" => {
+                if rest.is_empty() {
+                    note = Some("Type to search Logos \u{2014} cards from the round docs teams open-source on opencaselist (college and HS policy).".into());
+                    Vec::new()
+                } else {
+                    self.logos_rows(rest, &mut note)
                 }
             }
             "d" => {
@@ -611,6 +680,8 @@ impl Palette {
         if let Some(a) = self.preview_ui(ctx, display) {
             return a;
         }
+        let wanted = self.logos_query();
+        self.logos.want(wanted.as_deref(), ctx);
         let (rows, note) = self.rows(src);
         let n = rows.len();
         let mut action = Action::None;
@@ -786,6 +857,10 @@ impl Palette {
                 Row::Window(id) => {
                     self.open = false;
                     Action::FocusWindow(*id)
+                }
+                Row::Logos(r) => {
+                    self.open = false;
+                    Action::Logos(r.id.clone(), at_end)
                 }
                 Row::Section(_) => Action::None,
                 Row::Outline(..) | Row::Object(_) => {
@@ -1000,6 +1075,17 @@ fn describe(row: &Row, src: &Sources, f: Option<&InFile>) -> (&'static str, Stri
                 Role::By => ("BY   ", if r.cite.is_empty() { r.text.clone() } else { format!("{} — {}", r.text, r.cite) }, file),
                 _ => (if r.role == Role::Response { "RESP " } else { "NAMES" }, if r.matched.is_empty() { r.text.clone() } else { format!("{} [{}]", r.text, r.matched.join(", ")) }, file),
             }
+        }
+        Row::Logos(r) => {
+            let badge = match r.side.as_deref() {
+                Some("A") => "AFF  ",
+                Some("N") => "NEG  ",
+                _ => "LOGOS",
+            };
+            let title = if r.tag.trim().is_empty() { r.cite.trim() } else { r.tag.trim() };
+            let cite = r.cite.trim();
+            let label = if cite.is_empty() || title == cite { title.to_string() } else { format!("{title} \u{2014} {}", cite.chars().take(120).collect::<String>()) };
+            (badge, label, cardmirror_core::logos::result_meta(r, false))
         }
         Row::Window(id) => match src.windows.iter().find(|w| w.id == *id) {
             Some(w) => ("WIN  ", w.label.clone(), [if w.speech { "Speech doc" } else { "" }, if w.minimized { "Minimized" } else { "" }].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")),

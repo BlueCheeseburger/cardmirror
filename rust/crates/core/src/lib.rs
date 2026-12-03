@@ -3,6 +3,7 @@
 
 pub mod autocorrect;
 pub mod anchor_docx;
+pub mod logos;
 pub mod collab_undo;
 pub mod outlinesearch;
 pub mod cloud;

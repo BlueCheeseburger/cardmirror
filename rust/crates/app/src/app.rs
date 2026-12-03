@@ -300,6 +300,8 @@ fn swatch(hex: &str) -> Color32 {
 }
 
 pub struct App {
+    /// Insert a fetched Logos card at the end of the document (Alt-pick).
+    logos_at_end: bool,
     /// The window being drawn (see `windows.rs`): its id and name. Its
     /// documents, layout and find bar are the fields below; the other
     /// windows wait in `others`.
@@ -707,6 +709,7 @@ impl App {
 
         let (cut_tx, cut_rx) = std::sync::mpsc::channel();
         let mut app = App {
+            logos_at_end: false,
             win_id: 0,
             win_name: None,
             others: Vec::new(),
@@ -7339,6 +7342,22 @@ impl App {
     /// Search Everything: draw it and act on a pick.
     fn palette_frame(&mut self, ctx: &egui::Context) {
         use crate::palette::{Action, Sources};
+        if let Some(r) = self.palette.logos.take_fetched() {
+            match r {
+                Ok(paras) if !paras.is_empty() => {
+                    let e = &mut self.tabs[self.active].editor;
+                    if self.logos_at_end {
+                        let last = e.doc.paras.len() - 1;
+                        let end = cardmirror_core::Pos::new(last, e.doc.paras[last].len());
+                        e.sel = cardmirror_core::Selection::caret(end);
+                    }
+                    e.insert_paras(&paras);
+                    self.say("Inserted the card from Logos.", ctx);
+                }
+                Ok(_) => self.say("That Logos card came back empty.", ctx),
+                Err(m) => self.say(format!("Couldn't load the card from Logos: {m}"), ctx),
+            }
+        }
         if !self.palette.open {
             return;
         }
@@ -7374,6 +7393,12 @@ impl App {
                     e.sel = cardmirror_core::Selection::caret(end);
                 }
                 e.insert_paras(&paras);
+            }
+            Action::Logos(id, at_end) => {
+                let hl = self.settings.display.highlight.clone();
+                self.palette.logos.start_fetch(&id, &hl, ctx);
+                self.logos_at_end = at_end;
+                self.say("Fetching the card from Logos\u{2026}", ctx);
             }
             Action::Run(c) => self.run_cmd(c, ctx),
             Action::RunStyle(id) => self.run_style(&id, ctx),

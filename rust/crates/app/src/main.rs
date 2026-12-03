@@ -21,6 +21,7 @@ mod kbmap;
 mod keymap;
 mod keymap_table;
 mod learn;
+mod logos;
 mod pairing;
 mod palette;
 mod placement;

@@ -746,10 +746,8 @@ play-up / play-down flags), which aren't planned.
 dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
-**Files and search:** Search Everything's Logos search (`e g`; it
-calls an online service that can't be tested here), Standard (older) Office encryption; a shared session's change
+**Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). Standard (older) Office encryption; a shared session's change
 history in Recover Previous Version (the "On close" label is read, but the desktop never writes such a snapshot, so there is nothing to port);
- quick cards from a file (live re-read);
 Custom Save's **AI comments** box (AI isn't planned).
 
 **Live views** now follow their source section while you edit it and can't be typed into (a view of a section in the same document; detach it to edit).
