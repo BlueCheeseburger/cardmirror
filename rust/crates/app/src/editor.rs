@@ -76,6 +76,8 @@ struct Layout {
     zone_start: bool,
     /// Char ranges drawn red as unread after a reading marker.
     unread: Vec<(usize, usize)>,
+    /// Extra left indent from the card numbering indent options.
+    ind: f32,
     galley: Arc<Galley>,
     /// Space above the text.
     above: f32,
@@ -206,6 +208,7 @@ pub struct Editor {
     /// Find Without Category Grouping: matches in document order from the
     /// cursor, not grouped by heading / tag / analytic / undertag / cite / other.
     pub find_flat: bool,
+    num_indent: Vec<f32>,
     /// Select Similar Formatting's shadow selection.
     pub shadow: Shadow,
     /// This document's flashcards, as resolved (tinted in the text).
@@ -357,6 +360,7 @@ impl Editor {
             find_matches: Vec::new(),
             find_current: None,
             find_flat: false,
+            num_indent: Vec::new(),
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
             shrink_rules: Vec::new(),
@@ -2534,6 +2538,27 @@ impl Editor {
         } else {
             vec![None; self.doc.paras.len()]
         };
+        // Card numbering indent (display-only): a number is 1 step of 1.6 em,
+        // a letter 2; the tag line alone or the whole card.
+        self.num_indent = vec![0.0; self.doc.paras.len()];
+        if display.show_numbering {
+            let labels = self.doc.numbering();
+            let em = display.px(display.body_pt);
+            for (s, l) in labels.iter().enumerate() {
+                let Some(l) = l else { continue };
+                let mode = if l.sub { &display.sub_indent } else { &display.num_indent };
+                let px = (if l.sub { 2.0 } else { 1.0 }) * 1.6 * em;
+                match mode.as_str() {
+                    "tag" => self.num_indent[s] = px,
+                    "card" => {
+                        for k in self.doc.card_range(s) {
+                            self.num_indent[k] = px;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         // Turn text after a mark red (`markUnreadAfterMarker`): which runs.
         let mut unread: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.doc.paras.len()];
         if display.mark_unread {
@@ -2555,9 +2580,9 @@ impl Editor {
             }
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i]);
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == p.rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i]);
             if !fresh {
-                let w = (wrap - indent_px(p, display)).max(80.0);
+                let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let red;
                 let shown = if unread[i].is_empty() {
                     p
@@ -2586,7 +2611,7 @@ impl Editor {
                 let collapsed = !zone_start && hid.as_ref().is_some_and(|h| matches!(p.kind, Kind::Normal | Kind::Undertag) && h.iter().all(|x| *x));
                 let (above, pad) = if collapsed { (0.0, 0.0) } else { (above, pad) };
                 let height = if collapsed { 0.0 } else { above + galley.size().y + pad };
-                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height });
+                self.layouts[i] = Some(Layout { rev: p.rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height, ind: self.num_indent[i] });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
@@ -2616,7 +2641,7 @@ impl Editor {
             _ => 0.0,
         };
         // Centered / right-aligned galleys are laid out around x = 0 / x = wrap.
-        let ind = indent_px(&self.doc.paras[i], display);
+        let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
         let shift = match l.galley.job.halign {
             egui::Align::Center => (self.wrap - ind) / 2.0,
             egui::Align::Max => self.wrap - ind,
@@ -3174,7 +3199,7 @@ impl Editor {
                     hover.on_hover_text(if n.content.is_empty() { "(empty note)".to_string() } else { n.plain_text() });
                 }
                 for (at, im) in imgs {
-                    let (w, h) = display.image_size(&im, self.wrap - indent_px(&self.doc.paras[i], display));
+                    let (w, h) = display.image_size(&im, self.wrap - (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0)));
                     let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
                     let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
                     match self.texture(ui.ctx(), &im) {
@@ -4238,7 +4263,7 @@ impl Editor {
             let (g, prefix) = (l.galley.clone(), l.prefix);
             let g = &g;
             let row = &g.rows[r];
-            let ind = indent_px(&self.doc.paras[i], display);
+            let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
             let shift = match g.job.halign {
                 egui::Align::Center => (col_w - ind) / 2.0,
                 egui::Align::Max => col_w - ind,
@@ -4351,7 +4376,7 @@ impl Editor {
         let l = self.layouts[i].as_ref()?;
         let row = &l.galley.rows[r];
         let x0 = col_x(c);
-        let ind = indent_px(&self.doc.paras[i], display);
+        let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
         let shift = match l.galley.job.halign {
             egui::Align::Center => (self.wrap - ind) / 2.0,
             egui::Align::Max => self.wrap - ind,

@@ -5402,6 +5402,15 @@ impl App {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut d.sub_caps, "Capital substructure letters");
                 ui.checkbox(&mut d.sub_bold, "Bold substructure letters");
+                for (label, which) in [("Indent numbered cards", 0), ("Indent lettered cards", 1)] {
+                    let cur = if which == 0 { &mut d.num_indent } else { &mut d.sub_indent };
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        for (v, t) in [("off", "Off"), ("tag", "Tag line"), ("card", "Whole card")] {
+                            ui.selectable_value(cur, v.to_string(), t);
+                        }
+                    });
+                }
             });
             ui.horizontal(|ui| {
                 ui.label("Display font");

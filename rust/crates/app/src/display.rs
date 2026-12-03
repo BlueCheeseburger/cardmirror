@@ -38,6 +38,9 @@ pub struct Display {
     pub sub_format: String,
     pub sub_caps: bool,
     pub sub_bold: bool,
+    /// Indent numbered / lettered cards: "off", "tag" (the tag line) or "card" (the whole card).
+    pub num_indent: String,
+    pub sub_indent: String,
     /// A faint dot grid over background color so it can be told apart
     /// from highlighting (`distinguishShading`, on by default).
     pub distinguish_shading: bool,
@@ -67,6 +70,8 @@ impl Default for Display {
             sub_format: "period".into(),
             sub_caps: false,
             sub_bold: true,
+            num_indent: "off".into(),
+            sub_indent: "off".into(),
             distinguish_shading: true,
             mark_unread: false,
         }
