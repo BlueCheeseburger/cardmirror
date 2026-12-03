@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "cardmirror"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "cardmirror-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes 0.8.4",
  "base64",

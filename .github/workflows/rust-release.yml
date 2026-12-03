@@ -1,10 +1,11 @@
 name: Rust release
 
-# Linux preview releases of the native Rust edition, cut from the
-# `cardmirror-rust` branch. Raising `[workspace.package] version` in
+# Preview releases of the native Rust edition (Linux, and macOS on Apple
+# Silicon), cut from the `cardmirror-rust` branch. Raising `[workspace.package] version` in
 # rust/Cargo.toml and pushing to the branch is the whole release: when no
 # `native-vX.Y.Z` release exists for that version yet, this tests, builds the
-# AppImage, .deb and pacman package, writes SHA256SUMS, and publishes a
+# AppImage, .deb and pacman package and an arm64 .dmg, writes SHA256SUMS
+# over all of them, and publishes a
 # GitHub *pre-release* (creating the tag on the pushed commit). It is never
 # marked "latest", so the Electron app's updater (which skips pre-releases)
 # never sees it. The Rust app's updater reads every `native-v*` release,
@@ -49,34 +50,13 @@ jobs:
           fi
 
   linux:
-    name: Linux pre-release
+    name: Linux installers
     needs: check
     if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Release notes
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "TAG=native-v$VERSION" >> "$GITHUB_ENV"
-          # Notes: the `## X.Y.Z` section of rust/CHANGELOG.md.
-          awk -v v="$VERSION" '
-            /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
-            on { print }
-          ' rust/CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
-            echo "::error::rust/CHANGELOG.md has no '## $VERSION' section"; exit 1
-          fi
-          {
-            echo
-            echo "---"
-            echo "Linux preview of the native Rust edition, built from the \`cardmirror-rust\` branch. Download the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch). It installs beside the regular CardMirror app and updates itself from these pre-releases."
-          } >> notes.md
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -101,7 +81,7 @@ jobs:
       - name: Build installers
         working-directory: rust/crates/app
         run: cargo packager --release -f deb,appimage,pacman
-      - name: Collect files and checksums
+      - name: Collect files
         shell: bash
         run: |
           set -euo pipefail
@@ -115,11 +95,106 @@ jobs:
             cp "$f" "../../../out/${f// /-}"
           done
           [ -e PKGBUILD ] && cp PKGBUILD ../../../out/
-          cd ../../../out
-          ls *.AppImage *.deb >/dev/null
+          ls ../../../out/*.AppImage ../../../out/*.deb >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: out/*
+          if-no-files-found: error
+
+  mac:
+    name: macOS (Apple Silicon) installer
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    # macos-15 runners are arm64, so the build is native aarch64.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - shell: bash
+        working-directory: rust
+        run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
+      - name: Build the app bundle
+        working-directory: rust/crates/app
+        run: cargo packager --release -f app
+      # No Developer ID: sign the bundle ad hoc so Apple Silicon will run it
+      # (an unsigned arm64 bundle reads as "damaged"), then make the .dmg
+      # ourselves so it holds the signed bundle and an Applications link.
+      - name: Sign ad hoc and build the .dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = arm64 ] || { echo "::error::not an arm64 runner"; exit 1; }
+          app=$(ls -d rust/target/installers/*.app | head -1)
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/"* 
+          stage=$(mktemp -d)
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir out
+          hdiutil create -volname "CardMirror Native" -srcfolder "$stage" -ov -format UDZO \
+            "out/CardMirror-Native_${VERSION}_aarch64.dmg"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-mac
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the pre-release
+    needs: [check, linux, mac]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+      - name: Release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "TAG=native-v$VERSION" >> "$GITHUB_ENV"
+          # Notes: the `## X.Y.Z` section of rust/CHANGELOG.md.
+          awk -v v="$VERSION" '
+            /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
+            on { print }
+          ' rust/CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::rust/CHANGELOG.md has no '## $VERSION' section"; exit 1
+          fi
+          {
+            echo
+            echo "---"
+            echo "Preview of the native Rust edition, built from the \`cardmirror-rust\` branch. It installs beside the regular CardMirror app and updates itself from these pre-releases."
+            echo
+            echo "- **Mac (Apple Silicon: M1 and later):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
+            echo "- **Linux:** the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch)."
+          } >> notes.md
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          ls *.AppImage *.deb *.dmg >/dev/null
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-      - name: Publish the pre-release
+      - name: Publish
         shell: bash
         run: |
           set -euo pipefail
@@ -130,6 +205,6 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --latest=false \
-            --title "CardMirror Native $VERSION (Linux preview)" \
+            --title "CardMirror Native $VERSION (preview)" \
             --notes-file notes.md
           gh release view "$TAG" --json isPrerelease,isDraft,assets --jq '{isPrerelease, isDraft, assets: [.assets[].name]}'

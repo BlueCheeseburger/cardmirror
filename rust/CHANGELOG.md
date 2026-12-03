@@ -1,15 +1,26 @@
 # CardMirror Native (Rust edition) changelog
 
 Releases of the native Rust edition, cut from the `cardmirror-rust` branch as
-GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux only for now). The
+GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux, and macOS on Apple
+Silicon from 0.2.1). The
 `## X.Y.Z` section matching the tag becomes the release notes. The Electron
 app's own history is in the top-level `CHANGELOG.md`.
 
 To cut one: bump `version` under `[workspace.package]` in `rust/Cargo.toml`,
 add its `## X.Y.Z — YYYY-MM-DD` section here, and push to `cardmirror-rust`.
 The `Rust release` workflow sees a version with no release yet, builds the
-Linux installers, tags the commit and publishes the pre-release. No tag push
+Linux installers and the Apple Silicon .dmg, tags the commit and publishes the pre-release. No tag push
 needed.
+
+## 0.2.1 — 2026-12-03
+
+### Added
+
+- **A Mac build for Apple Silicon (M1 and later).** Download the **.dmg** and drag **CardMirror Native** to Applications. It isn't notarized yet, so open it the first time with right-click → **Open**. Macs on this build update themselves from later releases like Linux does.
+
+### Known gaps
+
+- No Intel Mac or Windows build yet.
 
 ## 0.2.0 — 2026-12-03
 

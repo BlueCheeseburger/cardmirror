@@ -14,7 +14,7 @@ TypeScript/Electron app stays in the repo as the behavioral reference:
 port its rules faithfully (read the TS source for each feature), don't
 invent new behavior. Keep `rust/README.md`, `CHANGELOG.md` and
 `DETAILED_CHANGELOG.md` updated with each feature (CLAUDE.md doc rules).
-Commit per feature and push to `cardmirror-rust`. No PRs. Releases: Linux pre-releases only, cut by bumping the workspace version and pushing (see `rust/CHANGELOG.md` and `rust-release.yml`).
+Commit per feature and push to `cardmirror-rust`. No PRs. Releases: Linux + Apple Silicon pre-releases only, cut by bumping the workspace version and pushing (see `rust/CHANGELOG.md` and `rust-release.yml`).
 
 ## Layout
 

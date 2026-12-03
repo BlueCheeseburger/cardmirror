@@ -47,10 +47,11 @@ Word's New > Word Document).
 To build locally: `cargo install cargo-packager --locked`, then
 `cd rust/crates/app && cargo packager --release`.
 
-**Linux preview releases.** Tagged `native-vX.Y.Z` on this branch and
-published as GitHub **pre-releases** (never "latest", so the Electron app's
-updater never sees them) with the AppImage, .deb, pacman package and a
-`SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
+**Preview releases (Linux and Apple Silicon Macs).** Tagged
+`native-vX.Y.Z` on this branch and published as GitHub **pre-releases**
+(never "latest", so the Electron app's updater never sees them) with the
+AppImage, .deb, pacman package, an ad-hoc-signed arm64 `.dmg` (not
+notarized: right-click → Open the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
 `[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z`
 section to `rust/CHANGELOG.md` and push; the **Rust release** workflow
 (`rust-release.yml`) sees a version with no release yet, then tests, builds,
