@@ -192,6 +192,8 @@ pub struct Settings {
     pub file_search: cardmirror_core::search::Scope,
     /// File results tie-break alphabetically instead of newest first.
     pub file_search_alphabetical: bool,
+    /// Author search's attack words (None = the default list).
+    pub author_attack_words: Option<String>,
     /// Settings → Collaboration: card sharing on, the name on cards you
     /// send, and your recipients.
     pub pairing_enabled: bool,
@@ -5622,6 +5624,12 @@ impl App {
                     }
                 });
                 ui.checkbox(&mut self.settings.file_search_alphabetical, "Order equally good file matches alphabetically (not newest first)");
+                ui.label("Author search: attack words (e a, then a last name)");
+                let mut words = self.settings.author_attack_words.clone().unwrap_or_else(|| cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS.to_string());
+                if ui.add(egui::TextEdit::multiline(&mut words).desired_rows(2).desired_width(f32::INFINITY)).changed() {
+                    self.settings.author_attack_words = (words != cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS).then_some(words);
+                }
+                ui.weak("A heading that names the author and holds one of these is listed first, as a response. A short all-caps entry like AT matches only as written.");
                 if let Ok(d) = self.file_index.data.lock() {
                     let s = d.status;
                     if !d.scope.roots.is_empty() {
@@ -6265,6 +6273,7 @@ impl App {
         let doc_dir = self.tabs[self.active].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         let plugin_commands = self.plugin_commands();
         let windows = self.window_rows();
+        let attack_words = cardmirror_core::authorsearch::parse_attack_words(self.settings.author_attack_words.as_deref().unwrap_or(cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS));
         let src = Sources {
             quick: &self.qc.cards,
             dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
@@ -6275,6 +6284,7 @@ impl App {
             custom_styles: &self.settings.custom_styles,
             plugin_commands: &plugin_commands,
             windows: &windows,
+            attack_words: &attack_words,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}

@@ -190,17 +190,44 @@ pub fn list_files(scope: &Scope) -> Vec<FileEntry> {
 pub struct TaglineRecord {
     pub tags: Vec<String>,
     pub cites: Vec<String>,
+    /// Author surnames of each card, index-aligned with `tags` (empty in a
+    /// record read before author search existed).
+    #[serde(default)]
+    pub authors: Vec<Vec<String>>,
+    /// Every heading, in outline order.
+    #[serde(default)]
+    pub heads: Heads,
 }
+
+/// Every heading in a file (pocket, hat, block, tag, analytic): its level, its
+/// text, and the ordinal of the card it heads (-1 when it heads no card).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct Heads {
+    pub l: Vec<u8>,
+    pub t: Vec<String>,
+    pub c: Vec<i32>,
+}
+
+/// A heading's text is kept to this many characters in the index.
+pub const MAX_HEAD_CHARS: usize = 240;
 
 /// `extractTaglines`: every card tag in order, with its cite
 /// (`collectCiteText`: the cite-marked runs, joined across whitespace).
 pub fn extract_taglines(doc: &Doc) -> TaglineRecord {
     let mut rec = TaglineRecord::default();
     for (i, p) in doc.paras.iter().enumerate() {
+        let Some(level) = p.kind.outline_level() else { continue };
+        let text = p.text().replace('\u{FFFC}', "").trim().to_string();
         if p.kind != Kind::Tag {
+            rec.heads.l.push(level);
+            rec.heads.t.push(text.chars().take(MAX_HEAD_CHARS).collect());
+            rec.heads.c.push(-1);
             continue;
         }
-        rec.tags.push(p.text().replace('\u{FFFC}', "").trim().to_string());
+        rec.heads.l.push(level);
+        rec.heads.t.push(text.chars().take(MAX_HEAD_CHARS).collect());
+        rec.heads.c.push(rec.tags.len() as i32);
+        rec.tags.push(text);
         let mut out = String::new();
         let runs: Vec<_> = doc.paras[doc.card_range(i)].iter().flat_map(|q| q.runs.iter()).collect();
         for (k, r) in runs.iter().enumerate() {
@@ -212,6 +239,7 @@ pub fn extract_taglines(doc: &Doc) -> TaglineRecord {
             }
         }
         rec.cites.push(out.trim().to_string());
+        rec.authors.push(crate::authorsearch::authors_from_cite(out.trim()));
     }
     rec
 }
@@ -331,7 +359,7 @@ pub struct TaglineCache {
 
 impl TaglineCache {
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<TaglineCache>(&b).ok()).filter(|c| c.version == 1).unwrap_or_default()
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<TaglineCache>(&b).ok()).filter(|c| c.version == 2).unwrap_or_default()
     }
 
     pub fn save(&self, path: &Path) {
@@ -414,6 +442,9 @@ mod tests {
         let rec = extract_taglines(&Doc::new(paras));
         assert_eq!(rec.tags, ["Warming causes extinction", "Trade solves war"]);
         assert_eq!(rec.cites, ["Smith 24Nature", "Lee 24Nature"]);
+        // Author search's extras: each card's surnames, and every heading with its card.
+        assert_eq!(rec.authors.len(), 2);
+        assert_eq!((rec.heads.l.clone(), rec.heads.c.clone()), (vec![4, 4], vec![0, 1]));
         let files = vec![TaglineFile::new(f("old.docx", 1), rec.clone()), TaglineFile::new(f("new.docx", 7), rec)];
         let (rows, total) = search_taglines(&files, "extinction warming", 50);
         assert_eq!(total, 1);

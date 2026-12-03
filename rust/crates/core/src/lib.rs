@@ -25,6 +25,7 @@ pub mod html_paste;
 pub mod learn;
 pub mod model;
 pub mod native;
+pub mod authorsearch;
 pub mod readmode;
 pub mod readtime;
 pub mod speechname;

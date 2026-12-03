@@ -746,8 +746,8 @@ play-up / play-down flags), which aren't planned.
 dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
-**Files and search:** Search Everything's Logos search (`e g`), author
-search (`e a`), searching inside one file (the Tab dive), folder priorities;
+**Files and search:** Search Everything's Logos search (`e g`; it
+calls an online service that can't be tested here), searching inside one file (the Tab dive), folder priorities;
 Standard (older) Office encryption; the cloud-provider badge; the "On close" version
 snapshot and a shared session's change history in Recover Previous Version;
 Compare's narrow-window layout; quick cards from a file (live re-read);

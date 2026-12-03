@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cardmirror_core::search::{self, FileEntry, TaglineRow};
+use cardmirror_core::authorsearch::{AuthorRow, Role};
 use cardmirror_core::{Doc, Para};
 use eframe::egui::{self, Color32, Key, RichText};
 
@@ -228,6 +229,10 @@ enum Row {
     Note(String),
     /// Another window (its id), from the `w` source.
     Window(u64),
+    /// An author-search result: a card by them, or a heading naming them.
+    Author(AuthorRow),
+    /// A section title in the author search (does nothing when picked).
+    Section(String),
 }
 
 /// What the app should do with a pick.
@@ -297,6 +302,8 @@ pub struct Sources<'a> {
     pub plugin_commands: &'a [crate::plugins::Command],
     /// Every other window, most recently focused first (`w`).
     pub windows: &'a [WindowRow],
+    /// Author search's attack words.
+    pub attack_words: &'a [String],
 }
 
 #[derive(Default)]
@@ -417,9 +424,7 @@ impl Palette {
                     note = Some("Searching Logos isn't in this edition yet.".into());
                     Vec::new()
                 } else if let Some(r) = rest.strip_prefix("a ").or((rest == "a").then_some("")) {
-                    let _ = r;
-                    note = Some("Author search isn't in this edition yet.".into());
-                    Vec::new()
+                    author_rows(&data, r, src, &mut note)
                 } else {
                     let r = rest.strip_prefix("q ").unwrap_or(rest);
                     let mut v = quick(r);
@@ -593,14 +598,17 @@ impl Palette {
             }
         }
         if let Some(k) = open_file {
-            if let Row::FileCard(r) = &rows[k] {
-                self.open = false;
-                return Action::OpenFile(r.path.clone());
+            match &rows[k] {
+                Row::FileCard(TaglineRow { path, .. }) | Row::Author(AuthorRow { path, .. }) => {
+                    self.open = false;
+                    return Action::OpenFile(path.clone());
+                }
+                _ => {}
             }
         }
         if let Some((k, at_end)) = pick {
             action = match &rows[k] {
-                Row::Quick(_) | Row::Dropzone(_) | Row::FileCard(_) => match card_paras(&rows[k], src) {
+                Row::Quick(_) | Row::Dropzone(_) | Row::FileCard(_) | Row::Author(_) => match card_paras(&rows[k], src) {
                     // Cards go in and the bar stays open (and typing-ready) for the next one.
                     Some((_, paras)) => {
                         self.focus = true;
@@ -648,6 +656,7 @@ impl Palette {
                     self.open = false;
                     Action::FocusWindow(*id)
                 }
+                Row::Section(_) => Action::None,
             };
         }
         action
@@ -683,11 +692,55 @@ impl Palette {
     }
 }
 
+/// `e a <name>`: cards by the author, then headings that answer them, then
+/// headings that only name them.
+fn author_rows(data: &Option<std::sync::MutexGuard<'_, crate::file_index::Data>>, name: &str, src: &Sources, note: &mut Option<String>) -> Vec<Row> {
+    let Some(q) = cardmirror_core::authorsearch::parse_author_query(name) else {
+        *note = Some("Type an author's last name, with a year to narrow it: e a stein 21".into());
+        return Vec::new();
+    };
+    let Some(d) = data.as_ref() else { return Vec::new() };
+    let res = cardmirror_core::authorsearch::search_authors(&d.taglines, name, src.attack_words, 100);
+    let upper = q.words.join(" ").to_uppercase();
+    let mut out = Vec::new();
+    let mut group = |rows: Vec<AuthorRow>, title: String| {
+        if !rows.is_empty() {
+            out.push(Row::Section(title));
+            out.extend(rows.into_iter().map(Row::Author));
+        }
+    };
+    group(res.by, format!("CARDS BY {upper} · {}", res.total_by));
+    group(res.responses, format!("RESPONSES TO {upper} · {} (strongest first)", res.total_responses));
+    group(res.mentions, format!("HEADINGS THAT NAME {upper} · {}", res.total_mentions));
+    if out.is_empty() {
+        *note = Some(format!("Nothing yet for {upper}. Files indexed before author search existed are re-read in the background."));
+    }
+    out
+}
+
+/// A response / mention row's paragraphs: the whole section for a block or
+/// above, the card for a tag (`headingIndex` in the desktop, with the same
+/// fall-back to the heading's text when the file changed).
+fn load_heading(r: &AuthorRow) -> Result<Vec<Para>, String> {
+    let bytes = std::fs::read(&r.path).map_err(|e| e.to_string())?;
+    let doc: Doc = if r.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+        cardmirror_core::import_docx(&bytes).map_err(|e| e.to_string())?.0
+    } else {
+        cardmirror_core::parse_native(&bytes).map_err(|e| e.to_string())?.doc
+    };
+    let heads: Vec<usize> = doc.paras.iter().enumerate().filter(|(_, p)| p.kind.outline_level().is_some()).map(|(i, _)| i).collect();
+    let same = |i: usize| doc.paras[i].text().replace('\u{FFFC}', "").trim().chars().take(search::MAX_HEAD_CHARS).collect::<String>() == r.text;
+    let at = heads.get(r.idx).copied().filter(|&i| same(i)).or_else(|| heads.iter().copied().find(|&i| same(i))).ok_or("that heading is no longer in the file")?;
+    Ok(doc.paras[doc.section_range(at)].to_vec())
+}
+
 fn card_paras(row: &Row, src: &Sources) -> Option<(String, Vec<Para>)> {
     match row {
         Row::Quick(i) => src.quick.get(*i).map(|c| (c.name.clone(), c.paras())),
         Row::Dropzone(id) => src.dropzone?.items.iter().find(|i| i.id == *id).map(|i| (i.label.clone(), i.paras.clone())),
         Row::FileCard(r) => load_file_card(r).ok().map(|p| (r.text.clone(), p)),
+        Row::Author(r) if r.role == Role::By => load_file_card(&TaglineRow { path: r.path.clone(), rel_path: r.rel_path.clone(), name: r.name.clone(), mtime_ms: r.mtime_ms, ord: r.idx, text: r.text.clone(), cite: r.cite.clone(), also_in: r.also_in }).ok().map(|p| (r.text.clone(), p)),
+        Row::Author(r) => load_heading(r).ok().map(|p| (r.text.clone(), p)),
         _ => None,
     }
 }
@@ -736,6 +789,14 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
         Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),
         Row::Folder(p) => (if p.is_dir() { "DIR  " } else { "FILE " }, p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()), String::new()),
         Row::Note(t) => ("     ", t.clone(), "About this install".into()),
+        Row::Section(t) => ("     ", t.clone(), String::new()),
+        Row::Author(r) => {
+            let file = if r.also_in > 0 { format!("{} +{}", r.name, r.also_in) } else { r.name.clone() };
+            match r.role {
+                Role::By => ("BY   ", if r.cite.is_empty() { r.text.clone() } else { format!("{} — {}", r.text, r.cite) }, file),
+                _ => (if r.role == Role::Response { "RESP " } else { "NAMES" }, if r.matched.is_empty() { r.text.clone() } else { format!("{} [{}]", r.text, r.matched.join(", ")) }, file),
+            }
+        }
         Row::Window(id) => match src.windows.iter().find(|w| w.id == *id) {
             Some(w) => ("WIN  ", w.label.clone(), [if w.speech { "Speech doc" } else { "" }, if w.minimized { "Minimized" } else { "" }].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")),
             None => ("WIN  ", String::new(), String::new()),

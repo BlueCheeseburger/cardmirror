@@ -86,7 +86,7 @@ fn crawl(scope: Scope, data: Arc<Mutex<Data>>, gen: Arc<AtomicU64>, mine: u64, c
     ctx.request_repaint();
     let cache_file = cache_path();
     let mut cache = cache_file.as_deref().map(TaglineCache::load).unwrap_or_default();
-    cache.version = 1;
+    cache.version = 2;
     let mut fresh: Vec<TaglineFile> = Vec::with_capacity(files.len());
     let mut total = 0usize;
     let mut capped = false;
