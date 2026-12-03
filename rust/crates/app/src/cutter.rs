@@ -416,6 +416,26 @@ pub fn anthropic(api_key: String) -> Llm {
     })
 }
 
+/// The engine's LLM caller on whichever provider Settings → AI picks
+/// (`makeLlm` goes through `callLlm`, so Anthropic, OpenRouter or Gemini).
+pub fn via(cfg: cardmirror_core::llm::AiConfig) -> Llm {
+    Arc::new(move |system: &str, user: &str, model: &str| {
+        let req = cardmirror_core::llm::Request {
+            model: Some(model.to_string()),
+            system: Some(system.to_string()),
+            messages: vec![cardmirror_core::llm::Message::user(user)],
+            // 16k tokens of headroom; a cut reply must not be cut off.
+            max_tokens: Some(16000),
+            ..Default::default()
+        };
+        let r = crate::ai::call_blocking(&cfg, &req, None, None).map_err(|e| e.to_string())?;
+        if r.stop_reason.as_deref() == Some("max_tokens") {
+            return Err("truncated at max_tokens".into());
+        }
+        Ok(r.text)
+    })
+}
+
 /// Stage names → status text (`STAGE_LABEL`).
 pub fn stage_label(s: &str) -> &'static str {
     match s {

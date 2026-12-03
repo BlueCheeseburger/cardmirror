@@ -2041,8 +2041,8 @@ impl App {
     }
 
     fn start_cut(&mut self, intent: String, read_secs: Option<u32>, ctx: &egui::Context) {
-        let key = self.settings.anthropic_api_key.trim().to_string();
-        if key.is_empty() {
+        let cfg = self.ai_config();
+        if cfg.active_key().is_empty() {
             self.say("Set an API key in Settings to use the card cutter.", ctx);
             return;
         }
@@ -2078,12 +2078,17 @@ impl App {
                 Some(crate::cutter::build_context(&tab.editor.doc, start, &f.card.section, &notes)).filter(|c| !c.is_empty())
             },
             intent: (!intent.trim().is_empty()).then(|| intent.trim().to_string()),
-            model: if self.settings.ai_model.trim().is_empty() { "claude-sonnet-4-6".into() } else { self.settings.ai_model.trim().to_string() },
+            // Anthropic keeps the engine's own default; the other providers use the model set in Settings → AI.
+            model: if cfg.provider == cardmirror_core::llm::Provider::Anthropic && self.settings.ai_model.trim().is_empty() && self.settings.ai.model_override.trim().is_empty() {
+                "claude-sonnet-4-6".into()
+            } else {
+                cfg.resolve_model()
+            },
         };
         self.next_id += 1;
         let job = self.next_id;
         self.cut_running = Some((job, tab.uid, f.clone(), "starting".into()));
-        crate::cutter::spawn_cut(job, src, f, opts, crate::cutter::anthropic(key), self.cut_tx.clone(), ctx.clone());
+        crate::cutter::spawn_cut(job, src, f, opts, crate::cutter::via(cfg), self.cut_tx.clone(), ctx.clone());
     }
 
     fn card_cutter(&mut self, ctx: &egui::Context) {

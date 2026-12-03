@@ -737,8 +737,7 @@ the desktop's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the
 way to try one that isn't on the list).
 
-**Cutting cards:** the card cutter's AI tools (refine, omissions, bulk,
-play-up / play-down flags), which aren't planned.
+**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the desktop. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
 
 **In round:** nothing; printing still goes through the browser's print
 dialog (on purpose: it is the system dialog, and a native one per
