@@ -5,6 +5,8 @@ pub mod autocorrect;
 pub mod anchor_docx;
 pub mod aiedit;
 pub mod aicite;
+pub mod aimd;
+pub mod aipanel;
 pub mod airepair;
 pub mod llm;
 pub mod logos;
