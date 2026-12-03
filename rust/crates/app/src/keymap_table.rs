@@ -32,6 +32,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("collabEndSession", "End or Leave Collaboration Session", "Collaboration", &[]),
     ("recoverPreviousVersion", "Recover Previous Version", "Collaboration", &[]),
     ("addQuickCard", "Add Quick Card", "Quick Cards", &[]),
+    ("addQuickCardFromFile", "Add Quick Card from File", "Quick Cards", &[]),
     ("manageQuickCards", "Manage Quick Cards", "Quick Cards", &[]),
     ("setPocket", "Apply Pocket Style", "Structural styles", &["F4"]),
     ("setHat", "Apply Hat Style", "Structural styles", &["F5"]),

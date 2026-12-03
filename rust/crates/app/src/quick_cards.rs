@@ -256,6 +256,161 @@ pub fn library_path() -> Option<PathBuf> {
     Some(base.join("CardMirror").join("quick-cards.json"))
 }
 
+// ---------------------------------------------------------------------------
+// Quick cards from a file (`quick-card-link.ts`)
+// ---------------------------------------------------------------------------
+
+/// Where a quick card from a file gets its content.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub path: String,
+    pub file_name: String,
+    /// The header's stable id (.cmir; a raw Word file's change on every read).
+    pub heading_id: String,
+    pub heading_text: String,
+    /// pocket / hat / block / tag / analytic.
+    pub heading_type: String,
+    /// The file as `content_json` last read it: `(mtimeMs, size, readAt)`.
+    pub stamp: Option<(f64, f64, f64)>,
+}
+
+pub fn kind_name(k: cardmirror_core::Kind) -> &'static str {
+    use cardmirror_core::Kind::*;
+    match k {
+        Pocket => "pocket",
+        Hat => "hat",
+        Block => "block",
+        Tag => "tag",
+        Analytic => "analytic",
+        Undertag => "undertag",
+        Normal => "normal",
+        Raw => "raw",
+    }
+}
+
+impl QuickCard {
+    pub fn link(&self) -> Option<Link> {
+        let l = self.extra.get("link")?;
+        let s = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let stamp = l.get("fileStamp").and_then(|f| Some((f.get("mtimeMs")?.as_f64()?, f.get("size")?.as_f64()?, f.get("readAt")?.as_f64()?)));
+        Some(Link { path: s("path"), file_name: s("fileName"), heading_id: s("headingId"), heading_text: s("headingText"), heading_type: s("headingType"), stamp })
+    }
+
+    pub fn set_link(&mut self, l: &Link) {
+        let mut v = serde_json::json!({
+            "path": l.path, "fileName": l.file_name, "headingId": l.heading_id,
+            "headingText": l.heading_text, "headingType": l.heading_type,
+        });
+        if let Some((m, s, r)) = l.stamp {
+            v["fileStamp"] = serde_json::json!({ "mtimeMs": m, "size": s, "readAt": r });
+        }
+        self.extra.insert("link".into(), v);
+    }
+}
+
+/// The header a link points at: by id, else by text and kind, else by text.
+pub fn find_linked_heading(doc: &cardmirror_core::Doc, l: &Link) -> Option<usize> {
+    let heads: Vec<usize> = (0..doc.paras.len()).filter(|&i| doc.paras[i].kind.is_heading()).collect();
+    let wanted = l.heading_text.trim();
+    let text = |i: usize| doc.paras[i].text();
+    (!l.heading_id.is_empty())
+        .then(|| heads.iter().copied().find(|&i| doc.paras[i].id.as_deref() == Some(l.heading_id.as_str())))
+        .flatten()
+        .or_else(|| heads.iter().copied().find(|&i| kind_name(doc.paras[i].kind) == l.heading_type && text(i).trim() == wanted))
+        .or_else(|| heads.iter().copied().find(|&i| text(i).trim() == wanted))
+}
+
+/// The header with its section, as a quick card holds it (live views in it
+/// are copies: they point into the other file).
+pub fn section_with_heading(doc: &cardmirror_core::Doc, h: usize) -> Vec<Para> {
+    doc.paras[doc.section_range(h)].iter().cloned().map(|mut p| {
+        p.zone = None;
+        p
+    }).collect()
+}
+
+/// A read made within this long of the file's own last edit is not trusted
+/// as a cache (a second edit in the same clock tick would share its time).
+pub const RACY_WINDOW_MS: f64 = 2000.0;
+
+pub fn stored_copy_is_current(l: &Link, mtime: f64, size: f64) -> bool {
+    match l.stamp {
+        Some((m, s, r)) => m == mtime && s == size && r - m >= RACY_WINDOW_MS,
+        None => false,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Problem {
+    FileMissing,
+    Unreadable,
+    HeadingMissing,
+}
+
+impl Problem {
+    pub fn message(&self, l: &Link) -> String {
+        match self {
+            Problem::FileMissing => format!("\u{201c}{}\u{201d} is no longer at its location.", l.file_name),
+            Problem::Unreadable => format!("\u{201c}{}\u{201d} could not be read.", l.file_name),
+            Problem::HeadingMissing => format!("\u{201c}{}\u{201d} is no longer in \u{201c}{}\u{201d}.", l.heading_text, l.file_name),
+        }
+    }
+}
+
+pub struct Resolved {
+    pub paras: Vec<Para>,
+    /// Came from the file (or its still-current copy), not a fallback.
+    pub live: bool,
+    pub problem: Option<Problem>,
+    /// The card with its copy brought up to date, to be saved.
+    pub refreshed: Option<QuickCard>,
+}
+
+/// A linked card's source file: its document, where each paragraph came from
+/// (Word only) and its bytes.
+pub fn read_doc_file(p: &std::path::Path) -> Result<(cardmirror_core::Doc, Vec<(usize, u32)>, Vec<u8>), String> {
+    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+        let (doc, rep) = cardmirror_core::docx_import::import_docx(&bytes).map_err(|e| e.to_string())?;
+        return Ok((doc, rep.src_paras, bytes));
+    }
+    let doc = cardmirror_core::native::parse_native(&bytes).map_err(|e| e.to_string())?.doc;
+    Ok((doc, Vec::new(), bytes))
+}
+
+/// What a quick card inserts. An ordinary card: its own content. A card from
+/// a file: the header's section as the file has it NOW, from the stored copy
+/// while the file's time and size are unchanged, else read from the file; the
+/// last copy, with the reason, when the file or header can't be found.
+pub fn resolve(card: &QuickCard) -> Resolved {
+    let copy = card.paras();
+    let Some(link) = card.link() else { return Resolved { paras: copy, live: false, problem: None, refreshed: None } };
+    let fallback = |problem| Resolved { paras: copy.clone(), live: false, problem: Some(problem), refreshed: None };
+    let Ok(meta) = std::fs::metadata(&link.path) else { return fallback(Problem::FileMissing) };
+    let mtime = meta.modified().ok().and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64);
+    let size = meta.len() as f64;
+    if stored_copy_is_current(&link, mtime, size) && !copy.is_empty() {
+        return Resolved { paras: copy, live: true, problem: None, refreshed: None };
+    }
+    let read_at = now_ms();
+    let Ok((doc, _, _)) = read_doc_file(std::path::Path::new(&link.path)) else { return fallback(Problem::Unreadable) };
+    let Some(h) = find_linked_heading(&doc, &link) else { return fallback(Problem::HeadingMissing) };
+    let paras = section_with_heading(&doc, h);
+    let mut refreshed = card.clone();
+    refreshed.content_json = slice_json(&paras);
+    refreshed.reindex();
+    let mut nl = link.clone();
+    // Follow the header: its id (stable from now on) and its current text.
+    if let Some(id) = doc.paras[h].id.clone() {
+        nl.heading_id = id;
+    }
+    nl.heading_text = doc.paras[h].text().trim().to_string();
+    nl.heading_type = kind_name(doc.paras[h].kind).to_string();
+    nl.stamp = Some((mtime, size, read_at));
+    refreshed.set_link(&nl);
+    Resolved { paras, live: true, problem: None, refreshed: Some(refreshed) }
+}
+
 fn now_ms() -> f64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
@@ -297,5 +452,57 @@ mod tests {
         let back = serde_json::to_value(&c).unwrap();
         assert_eq!(back["link"]["path"], "/x.cmir");
         assert_eq!(back["contentJson"], serde_json::json!({"content":[]}));
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use cardmirror_core::{Doc, Kind};
+
+    fn write_src(dir: &std::path::Path, body: &str) -> (std::path::PathBuf, String) {
+        let mut d = Doc::new(vec![Para::text_para(Kind::Pocket, "Top"), Para::text_para(Kind::Block, "Blk"), Para::text_para(Kind::Normal, body)]);
+        let id = d.paras[1].id.clone().unwrap();
+        d.ensure_nonempty();
+        let p = dir.join("src.cmir");
+        std::fs::write(&p, cardmirror_core::native::serialize_native(&d, "t")).unwrap();
+        (p, id)
+    }
+
+    #[test]
+    fn a_linked_card_follows_its_header_and_falls_back_when_it_is_gone() {
+        let dir = std::env::temp_dir().join(format!("cm-qclink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, id) = write_src(&dir, "first version");
+        let mut card = QuickCard::new("Blk card", vec![], &[Para::text_para(Kind::Normal, "stale copy")], "", "");
+        let link = Link { path: path.to_string_lossy().into(), file_name: "src.cmir".into(), heading_id: id, heading_text: "Blk".into(), heading_type: "block".into(), stamp: None };
+        card.set_link(&link);
+        // No stamp: the file is read, and the card comes back refreshed with the header.
+        let r = resolve(&card);
+        assert!(r.live && r.problem.is_none());
+        assert_eq!(r.paras.iter().map(|p| p.text()).collect::<Vec<_>>(), ["Blk", "first version"]);
+        let fresh = r.refreshed.unwrap();
+        assert!(fresh.link().unwrap().stamp.is_some());
+        // The header is found by text when its id no longer matches.
+        let mut by_text = fresh.clone();
+        let mut l = by_text.link().unwrap();
+        l.heading_id = "gone".into();
+        by_text.set_link(&l);
+        assert!(find_linked_heading(&cardmirror_core::native::parse_native(&std::fs::read(&path).unwrap()).unwrap().doc, &l).is_some());
+        // A copy read within the racy window of the file's own edit is not trusted.
+        let (m, s, _) = fresh.link().unwrap().stamp.unwrap();
+        let mut l2 = fresh.link().unwrap();
+        l2.stamp = Some((m, s, m + 100.0));
+        assert!(!stored_copy_is_current(&l2, m, s));
+        l2.stamp = Some((m, s, m + 5000.0));
+        assert!(stored_copy_is_current(&l2, m, s));
+        assert!(!stored_copy_is_current(&l2, m + 1.0, s));
+        // A missing file: the stored copy, with the reason.
+        std::fs::remove_file(&path).unwrap();
+        let r = resolve(&fresh);
+        assert_eq!(r.problem, Some(Problem::FileMissing));
+        assert!(!r.live && !r.paras.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -762,8 +762,9 @@ Custom Save's **AI comments** box (AI isn't planned).
 
 **Linked copies can come from a Word file.** **Insert linked copy from file…** takes a `.docx` as well as a `.cmir`. A raw Word heading has no stable id, so it asks first ("Add a live-update anchor to this file?") and then writes one small `pmd-heading` bookmark around that heading, copying every other part of the file as it was and checking it reads back before it replaces your file (Retry if Word has it open). Files CardMirror saved already carry the bookmarks. Checked with unit tests only: the file picker doesn't open in the headless Linux test setup, so the prompt itself was not clicked through.
 
-**Found in the second audit (2026-12) and not done yet:** Add Quick Card from File (it rewrites Word files to add a header
-bookmark, which wasn't worth the risk here), and the shared-session change history in Recover Previous Version.
+**Quick cards from a file** are in: **File → Add Quick Card from File…** (or the palette) picks a `.cmir` or `.docx`, then a header in it, then a name and tags. The card points at that header, and inserting it inserts whatever is under the header at that moment (the header with its section). It keeps its last copy and the file's time and size, uses the copy while the file is unchanged (a read made within two seconds of the file's own edit isn't trusted), and otherwise re-reads the file and saves the fresh copy. If the file or header is gone it inserts the last copy and says why. The header is found by its id, then by its text and kind, then by its text. A Word header gets a `pmd-heading` bookmark first, with the same prompt as a linked copy; decline and the card finds the header by its text. Shared with the desktop app's library. Unit-tested (refresh, text fallback, racy window, missing file); the picker and prompt weren't clicked through because the file dialog doesn't open headless.
+
+**Still not done:** the shared-session change history in Recover Previous Version (the desktop never writes that snapshot, so there is nothing to port).
 
 **Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
 hardware that can't be tested here).

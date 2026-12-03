@@ -478,6 +478,8 @@ pub struct App {
     /// Linked-copy heading picker.
     zone_pick: Option<ZonePick>,
     zone_anchor: Option<AnchorAsk>,
+    qc_file_pick: Option<QcFilePick>,
+    qc_add_link: Option<QcPendingLink>,
     /// When linked copies are next checked against their sources: (tab
     /// changes seen, due, next idle check). `checkAllZoneDivergence` runs soon
     /// after edits (in-document copies) and every ten quiet minutes.
@@ -617,16 +619,34 @@ impl Default for PresetSettings {
 
 /// A Word source waiting for the user's OK to write its heading anchor.
 struct AnchorAsk {
-    source: Doc,
     heading: String,
-    sref: String,
-    base: &'static str,
-    abs: String,
-    name: String,
-    live: bool,
     path: PathBuf,
     bytes: Vec<u8>,
     error: Option<String>,
+    then: AnchorThen,
+}
+
+/// What happens once the Word file has its anchor (or the user declines).
+enum AnchorThen {
+    Zone { source: Doc, sref: String, base: &'static str, abs: String, name: String, live: bool },
+    /// A quick card from the file, saved with the anchored id (or none).
+    Card(Box<crate::quick_cards::QuickCard>),
+}
+
+/// "Add Quick Card from File": the file and header picked, waiting for a name.
+struct QcFilePick {
+    source: Doc,
+    path: PathBuf,
+    filter: String,
+    src_paras: Vec<(usize, u32)>,
+    bytes: Vec<u8>,
+}
+
+/// The link a quick card being added will carry, and what a Word source needs.
+struct QcPendingLink {
+    link: crate::quick_cards::Link,
+    /// (file bytes, source paragraph index, heading text) of a Word source.
+    docx: Option<(Vec<u8>, u32, String)>,
 }
 
 struct ZonePick {
@@ -807,6 +827,8 @@ impl App {
             cut_running: None,
             zone_pick: None,
             zone_anchor: None,
+            qc_file_pick: None,
+            qc_add_link: None,
             zone_check: (usize::MAX, 0, None, std::time::Instant::now() + std::time::Duration::from_secs(600)),
             slot_of: Default::default(),
             slot_active: [None; 3],
@@ -1663,6 +1685,67 @@ impl App {
         self.qc_search = Some(QcSearch { focused: false, ..Default::default() });
     }
 
+    /// "Add Quick Card from File": pick the file, then a header in it.
+    fn pick_qc_file(&mut self, ctx: &egui::Context) {
+        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror and Word", &["cmir", "docx"]).add_filter("CardMirror", &["cmir"]).add_filter("Word", &["docx"]).pick_file() else { return };
+        match crate::quick_cards::read_doc_file(&p) {
+            Ok((source, src_paras, bytes)) => self.qc_file_pick = Some(QcFilePick { source, path: p, filter: String::new(), src_paras, bytes }),
+            Err(e) => self.say(format!("Couldn't open the file: {e}"), ctx),
+        }
+    }
+
+    fn qc_file_pick_ui(&mut self, ctx: &egui::Context) {
+        let Some(pick) = self.qc_file_pick.as_mut() else { return };
+        let mut open = true;
+        let mut chosen: Option<usize> = None;
+        let file = pick.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        egui::Window::new(format!("Quick card from {file}")).default_width(420.0).open(&mut open).show(ctx, |ui| {
+            ui.label("Choose the header. The quick card points at it and inserts whatever is under it at the time.");
+            ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
+            let f = pick.filter.to_lowercase();
+            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                for it in pick.source.outline() {
+                    if !f.is_empty() && !it.title.to_lowercase().contains(&f) {
+                        continue;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space((it.level as f32 - 1.0) * 14.0);
+                        let t = if it.title.trim().is_empty() { format!("({})", it.kind.label()) } else { it.title.clone() };
+                        if ui.selectable_label(false, t).clicked() {
+                            chosen = Some(it.para);
+                        }
+                    });
+                }
+            });
+        });
+        if let Some(h) = chosen {
+            let pick = self.qc_file_pick.take().unwrap();
+            let paras = crate::quick_cards::section_with_heading(&pick.source, h);
+            let hp = &pick.source.paras[h];
+            let text = hp.text().trim().to_string();
+            let link = crate::quick_cards::Link {
+                path: pick.path.to_string_lossy().into_owned(),
+                file_name: pick.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                heading_id: hp.id.clone().unwrap_or_default(),
+                heading_text: text.clone(),
+                heading_type: crate::quick_cards::kind_name(hp.kind).to_string(),
+                stamp: None,
+            };
+            let is_docx = pick.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+            let docx = is_docx.then(|| pick.src_paras.iter().find(|(i, _)| *i == h).map(|&(_, n)| (pick.bytes.clone(), n, text.clone()))).flatten();
+            // A Word header that can't be anchored has no permanent id: find it by text.
+            let mut link = link;
+            if is_docx && docx.is_none() {
+                link.heading_id.clear();
+            }
+            self.qc.refresh();
+            self.qc_add = Some((text, String::new(), String::new(), paras, None));
+            self.qc_add_link = Some(QcPendingLink { link, docx });
+        } else if !open {
+            self.qc_file_pick = None;
+        }
+    }
+
     fn quick_card_windows(&mut self, ctx: &egui::Context) {
         use crate::quick_cards::{distinct_tags, parse_tags, search, QuickCard};
         // ---- Add ----
@@ -1697,16 +1780,46 @@ impl App {
                     *err = Some("A quick card with this name and these tags already exists.".into());
                 } else {
                     let src = self.tabs[self.active].path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let card = QuickCard::new(name, t, paras, &src, note);
+                    let mut card = QuickCard::new(name, t, paras, &src, note);
                     let label = card.name.clone();
-                    self.qc.update(|cards| cards.push(card));
-                    self.qc_add = None;
-                    self.status = Some((format!("Added quick card \"{label}\""), ctx.input(|i| i.time) + 4.0));
+                    if let Some(pl) = self.qc_add_link.take() {
+                        card.source_name = String::new();
+                        card.set_link(&pl.link);
+                        self.qc_add = None;
+                        // A Word file has no permanent header ids: give this header one.
+                        let anchored = pl.docx.as_ref().map(|(bytes, src, text)| cardmirror_core::anchor_docx::ensure_heading_anchor(bytes, *src, &pl.link.heading_id, text));
+                        let mut keep = Some(card);
+                        match anchored {
+                            Some(Ok(a)) if a.added => {
+                                self.zone_anchor = Some(AnchorAsk { heading: a.heading_id, path: PathBuf::from(&pl.link.path), bytes: a.bytes, error: None, then: AnchorThen::Card(Box::new(keep.take().unwrap())) });
+                            }
+                            Some(other) => {
+                                let id = other.map(|a| a.heading_id).unwrap_or_default();
+                                let mut c = keep.take().unwrap();
+                                if let Some(mut l) = c.link() {
+                                    l.heading_id = id;
+                                    c.set_link(&l);
+                                }
+                                keep = Some(c);
+                            }
+                            None => {}
+                        }
+                        if let Some(c) = keep {
+                            self.qc.update(|cards| cards.push(c));
+                            self.status = Some((format!("Added quick card \"{label}\""), ctx.input(|i| i.time) + 4.0));
+                        }
+                    } else {
+                        self.qc.update(|cards| cards.push(card));
+                        self.qc_add = None;
+                        self.status = Some((format!("Added quick card \"{label}\""), ctx.input(|i| i.time) + 4.0));
+                    }
                 }
             } else if !open {
                 self.qc_add = None;
+                self.qc_add_link = None;
             }
         }
+        self.qc_file_pick_ui(ctx);
         // ---- Search ----
         let mut insert: Option<usize> = None;
         let mut close_search = false;
@@ -1791,7 +1904,19 @@ impl App {
             });
         }
         if let Some(i) = insert {
-            let paras = self.qc.cards[i].paras();
+            let r = crate::quick_cards::resolve(&self.qc.cards[i]);
+            if let Some(card) = r.refreshed {
+                let id = card.id.clone();
+                self.qc.update(|cards| {
+                    if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
+                        *c = card;
+                    }
+                });
+            }
+            if let (Some(pr), Some(l)) = (&r.problem, self.qc.cards[i].link()) {
+                self.say(format!("{} Inserted its last copy, which may be out of date.", pr.message(&l)), ctx);
+            }
+            let paras = r.paras;
             self.tabs[self.active].editor.insert_paras(&paras);
             self.tabs[self.active].editor.request_focus = true;
             close_search = true;
@@ -2029,13 +2154,7 @@ impl App {
     /// A linked-copy source file: its document, where its paragraphs came from
     /// (Word only) and its bytes.
     fn read_source(p: &std::path::Path) -> Result<(Doc, Vec<(usize, u32)>, Vec<u8>), String> {
-        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
-            let (doc, rep) = cardmirror_core::docx_import::import_docx(&bytes).map_err(|e| e.to_string())?;
-            return Ok((doc, rep.src_paras, bytes));
-        }
-        let doc = parse_native(&bytes).map_err(|e| e.to_string())?.doc;
-        Ok((doc, Vec::new(), bytes))
+        crate::quick_cards::read_doc_file(p)
     }
 
     /// Read a zone's source: this document, or its .cmir file.
@@ -2198,7 +2317,7 @@ impl App {
                         return;
                     }
                     Ok(a) if a.added => {
-                        self.zone_anchor = Some(AnchorAsk { source: pick.source, heading: a.heading_id, sref, base, abs, name, live: pick.live, path, bytes: a.bytes, error: None });
+                        self.zone_anchor = Some(AnchorAsk { heading: a.heading_id, path, bytes: a.bytes, error: None, then: AnchorThen::Zone { source: pick.source, sref, base, abs, name, live: pick.live } });
                         return;
                     }
                     Ok(_) => {}
@@ -2233,14 +2352,37 @@ impl App {
             });
         });
         if cancel {
-            self.zone_anchor = None;
-            self.say("Linked copy not created. The Word file was left unchanged.", ctx);
+            let a = self.zone_anchor.take().unwrap();
+            match a.then {
+                AnchorThen::Zone { .. } => self.say("Linked copy not created. The Word file was left unchanged.", ctx),
+                // The card still saves; it finds the header by its text.
+                AnchorThen::Card(mut card) => {
+                    if let Some(mut l) = card.link() {
+                        l.heading_id.clear();
+                        card.set_link(&l);
+                    }
+                    let name = card.name.clone();
+                    self.qc.update(|cards| cards.push(*card));
+                    self.say(format!("Saved quick card \"{name}\". The Word file was left unchanged, so it will find the header by its text."), ctx);
+                }
+            }
         } else if go {
             let ask = self.zone_anchor.as_mut().unwrap();
             match crate::persist::write_atomic(&ask.path, &ask.bytes) {
                 Ok(()) => {
                     let a = self.zone_anchor.take().unwrap();
-                    self.finish_zone_insert(&a.source, &a.heading, &a.sref, a.base, &a.abs, &a.name, a.live, ctx);
+                    match a.then {
+                        AnchorThen::Zone { source, sref, base, abs, name, live } => self.finish_zone_insert(&source, &a.heading, &sref, base, &abs, &name, live, ctx),
+                        AnchorThen::Card(mut card) => {
+                            if let Some(mut l) = card.link() {
+                                l.heading_id = a.heading.clone();
+                                card.set_link(&l);
+                            }
+                            let name = card.name.clone();
+                            self.qc.update(|cards| cards.push(*card));
+                            self.say(format!("Saved quick card \"{name}\"."), ctx);
+                        }
+                    }
                 }
                 Err(_) => ask.error = Some("Couldn't write to the Word file. It may be read-only or open in Word. Close it there and retry.".into()),
             }
@@ -4093,6 +4235,7 @@ impl App {
                     "closeDocOrWindow" => Cmd::CloseTab,
                     "openSettings" => Cmd::Settings,
                     "addQuickCard" => Cmd::AddQuickCard,
+                    "addQuickCardFromFile" => Cmd::AddQuickCardFromFile,
                     "manageQuickCards" => Cmd::ManageQuickCards,
                     "insertFootnote" => Cmd::InsertFootnote,
                     "insertLiveZone" => Cmd::LinkedCopyFromFile,
@@ -4231,6 +4374,10 @@ impl App {
                 if ui.button("Search Quick Cards (with tags)").clicked() {
                     ui.close();
                     self.open_qc_search();
+                }
+                if ui.button("Add Quick Card from File…").clicked() {
+                    ui.close();
+                    self.pick_qc_file(ctx);
                 }
                 if ui.button("Manage Quick Cards…").clicked() {
                     ui.close();
@@ -7246,6 +7393,7 @@ impl App {
             CloseTab => self.request_close_tab(a),
             Settings => self.show_settings = true,
             AddQuickCard => self.open_qc_add(ctx),
+            AddQuickCardFromFile => self.pick_qc_file(ctx),
             QuickCards => self.open_qc_search(),
             ManageQuickCards => self.qc_manage = true,
             InsertFootnote => self.tabs[a].editor.insert_note(false),
