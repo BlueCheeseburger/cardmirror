@@ -71,7 +71,7 @@ fn docx_round_trip_preserves_structure_and_marks() {
     let doc = sample();
     let bytes = export_docx(&doc, &ExportOptions::default());
     let (back, report) = import_docx(&bytes).expect("import");
-    assert_eq!(report, ImportReport::default());
+    assert_eq!((report.images_dropped, report.comments_dropped, report.tables_flattened), (0, 0, 0));
     assert_eq!(back.paras.len(), doc.paras.len());
     for (a, b) in doc.paras.iter().zip(&back.paras) {
         assert_eq!(a.kind, b.kind, "kind of {:?}", a.text());
@@ -777,6 +777,11 @@ fn library_root_source_refs() {
     let mut evil = z.clone();
     evil.source_ref = "../secret.cmir".into();
     assert!(resolve_source(Some(&doc_path), &evil, &[lib.clone()]).is_none());
+    // A Word source resolves too (it needs a heading bookmark to refresh).
+    std::fs::write(t.join("lib/b/src.docx"), b"x").unwrap();
+    let mut w = z.clone();
+    w.source_ref = "b/src.docx".into();
+    assert!(resolve_source(Some(&doc_path), &w, &[lib.clone()]).unwrap().ends_with("lib/b/src.docx"));
     let _ = std::fs::remove_dir_all(&t);
 }
 

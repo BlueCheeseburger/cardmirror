@@ -760,6 +760,8 @@ Custom Save's **AI comments** box (AI isn't planned).
 
 **The outline's Doc / Card submenus and content search** are in: right-click a heading for **Doc** and **Card** submenus (the same actions as the ribbon menus, run on that section) and the read time. The search box has a level filter, **Hide non-matches**, **Search content** (a hit is credited to the nearest searched heading whose section holds the text, and shown with a bullet), typography-folded matching (curly and straight quotes, dashes, `...` and `…` match each other), a match count, and Up / Down / Enter to walk the hits and jump to the lit one.
 
+**Linked copies can come from a Word file.** **Insert linked copy from file…** takes a `.docx` as well as a `.cmir`. A raw Word heading has no stable id, so it asks first ("Add a live-update anchor to this file?") and then writes one small `pmd-heading` bookmark around that heading, copying every other part of the file as it was and checking it reads back before it replaces your file (Retry if Word has it open). Files CardMirror saved already carry the bookmarks. Checked with unit tests only: the file picker doesn't open in the headless Linux test setup, so the prompt itself was not clicked through.
+
 **Found in the second audit (2026-12) and not done yet:** Add Quick Card from File (it rewrites Word files to add a header
 bookmark, which wasn't worth the risk here), and the shared-session change history in Recover Previous Version.
 

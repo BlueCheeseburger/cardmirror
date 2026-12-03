@@ -477,6 +477,7 @@ pub struct App {
     cut_running: Option<(u64, u64, crate::cutter::Focused, String)>,
     /// Linked-copy heading picker.
     zone_pick: Option<ZonePick>,
+    zone_anchor: Option<AnchorAsk>,
     /// When linked copies are next checked against their sources: (tab
     /// changes seen, due, next idle check). `checkAllZoneDivergence` runs soon
     /// after edits (in-document copies) and every ten quiet minutes.
@@ -614,8 +615,25 @@ impl Default for PresetSettings {
     }
 }
 
+/// A Word source waiting for the user's OK to write its heading anchor.
+struct AnchorAsk {
+    source: Doc,
+    heading: String,
+    sref: String,
+    base: &'static str,
+    abs: String,
+    name: String,
+    live: bool,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    error: Option<String>,
+}
+
 struct ZonePick {
     source: Doc,
+    /// For a Word source: where each paragraph came from, and the file's bytes.
+    src_paras: Vec<(usize, u32)>,
+    bytes: Vec<u8>,
     /// None = this document.
     path: Option<PathBuf>,
     filter: String,
@@ -788,6 +806,7 @@ impl App {
             cut_rx,
             cut_running: None,
             zone_pick: None,
+            zone_anchor: None,
             zone_check: (usize::MAX, 0, None, std::time::Instant::now() + std::time::Duration::from_secs(600)),
             slot_of: Default::default(),
             slot_active: [None; 3],
@@ -1997,14 +2016,26 @@ impl App {
         }
         if !from_file {
             let source = self.tabs[self.active].editor.doc.clone();
-            self.zone_pick = Some(ZonePick { source, path: None, filter: String::new(), live: false });
+            self.zone_pick = Some(ZonePick { source, src_paras: Vec::new(), bytes: Vec::new(), path: None, filter: String::new(), live: false });
             return;
         }
-        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror", &["cmir"]).pick_file() else { return };
-        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| parse_native(&b).map_err(|e| e.to_string())) {
-            Ok(f) => self.zone_pick = Some(ZonePick { source: f.doc, path: Some(p), filter: String::new(), live: false }),
+        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror and Word", &["cmir", "docx"]).add_filter("CardMirror", &["cmir"]).add_filter("Word", &["docx"]).pick_file() else { return };
+        match Self::read_source(&p) {
+            Ok((doc, src_paras, bytes)) => self.zone_pick = Some(ZonePick { source: doc, src_paras, bytes, path: Some(p), filter: String::new(), live: false }),
             Err(e) => self.say(format!("Couldn't open the source: {e}"), ctx),
         }
+    }
+
+    /// A linked-copy source file: its document, where its paragraphs came from
+    /// (Word only) and its bytes.
+    fn read_source(p: &std::path::Path) -> Result<(Doc, Vec<(usize, u32)>, Vec<u8>), String> {
+        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+            let (doc, rep) = cardmirror_core::docx_import::import_docx(&bytes).map_err(|e| e.to_string())?;
+            return Ok((doc, rep.src_paras, bytes));
+        }
+        let doc = parse_native(&bytes).map_err(|e| e.to_string())?.doc;
+        Ok((doc, Vec::new(), bytes))
     }
 
     /// Read a zone's source: this document, or its .cmir file.
@@ -2018,8 +2049,7 @@ impl App {
         if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path.as_path())) {
             return Ok((t.editor.doc.clone(), name));
         }
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        Ok((parse_native(&bytes).map_err(|e| e.to_string())?.doc, name))
+        Ok((Self::read_source(&path)?.0, name))
     }
 
     /// Divergence / missing-source check for every linked copy in a tab
@@ -2108,6 +2138,7 @@ impl App {
                 }
             }
         }
+        self.anchor_ask_ui(ctx);
         // Heading picker.
         let Some(pick) = self.zone_pick.as_mut() else { return };
         let mut open = true;
@@ -2154,11 +2185,65 @@ impl App {
                     }
                 }
             };
-            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, base, &abs, &name, pick.live) {
-                self.say(format!("Couldn't insert the linked copy: {e}"), ctx);
+            // A Word source can only refresh if the heading carries a bookmark.
+            if let Some(path) = pick.path.clone().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"))) {
+                let Some(si) = pick.source.paras.iter().position(|p| p.id.as_deref() == Some(h.as_str())) else { return };
+                let Some(&(_, src)) = pick.src_paras.iter().find(|(i, _)| *i == si) else {
+                    self.say("This Word heading can't be tracked for live updates. Save the source as .cmir.", ctx);
+                    return;
+                };
+                match cardmirror_core::anchor_docx::ensure_heading_anchor(&pick.bytes, src, &h, &pick.source.paras[si].text()) {
+                    Err(e) => {
+                        self.say(e.to_string(), ctx);
+                        return;
+                    }
+                    Ok(a) if a.added => {
+                        self.zone_anchor = Some(AnchorAsk { source: pick.source, heading: a.heading_id, sref, base, abs, name, live: pick.live, path, bytes: a.bytes, error: None });
+                        return;
+                    }
+                    Ok(_) => {}
+                }
             }
+            self.finish_zone_insert(&pick.source, &h, &sref, base, &abs, &name, pick.live, ctx);
         } else if !open {
             self.zone_pick = None;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_zone_insert(&mut self, source: &Doc, h: &str, sref: &str, base: &str, abs: &str, name: &str, live: bool, ctx: &egui::Context) {
+        if let Err(e) = self.tabs[self.active].editor.insert_zone(source, h, sref, base, abs, name, live) {
+            self.say(format!("Couldn't insert the linked copy: {e}"), ctx);
+        }
+    }
+
+    /// "Add a live-update anchor to this Word file?" and the write.
+    fn anchor_ask_ui(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.zone_anchor.as_mut() else { return };
+        let file = ask.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (mut go, mut cancel) = (false, false);
+        egui::Window::new(format!("Add a live-update anchor to \u{201c}{file}\u{201d}?")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label("This writes a small bookmark to the Word file so this section can be refreshed later. Nothing else in the file changes.");
+            if let Some(e) = &ask.error {
+                ui.colored_label(egui::Color32::from_rgb(200, 60, 60), e);
+            }
+            ui.horizontal(|ui| {
+                go = ui.button(if ask.error.is_some() { "Retry" } else { "Add anchor" }).clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if cancel {
+            self.zone_anchor = None;
+            self.say("Linked copy not created. The Word file was left unchanged.", ctx);
+        } else if go {
+            let ask = self.zone_anchor.as_mut().unwrap();
+            match crate::persist::write_atomic(&ask.path, &ask.bytes) {
+                Ok(()) => {
+                    let a = self.zone_anchor.take().unwrap();
+                    self.finish_zone_insert(&a.source, &a.heading, &a.sref, a.base, &a.abs, &a.name, a.live, ctx);
+                }
+                Err(_) => ask.error = Some("Couldn't write to the Word file. It may be read-only or open in Word. Close it there and retry.".into()),
+            }
         }
     }
 

@@ -266,13 +266,13 @@ pub fn choose_source_ref(doc_path: &str, source_abs: &str, roots: &[String]) -> 
 /// inside a library root or the document's folder; then, for a "root" ref,
 /// the ref under each root (the roots that hold the document first, deepest
 /// first); for a "doc" ref, next to the document. Every candidate must be a
-/// `.cmir`, stay inside its allowed folder after symlinks are resolved, and
+/// `.cmir` or `.docx`, stay inside its allowed folder after symlinks are resolved, and
 /// be a regular file. The ref can travel in a document someone else wrote,
 /// so a `..` or a symlink must never lead outside the allowed folders.
 pub fn resolve_source(doc_path: Option<&Path>, z: &Zone, roots: &[String]) -> Option<PathBuf> {
     let roots: Vec<PathBuf> = roots.iter().filter(|r| !r.is_empty()).map(PathBuf::from).collect();
     let doc_dir = doc_path.and_then(|d| d.parent()).map(Path::to_path_buf);
-    let is_cmir = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmir"));
+    let is_cmir = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmir") || e.eq_ignore_ascii_case("docx"));
     // (candidate, folders it must stay inside)
     let mut cands: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     let mut with_doc = roots.clone();

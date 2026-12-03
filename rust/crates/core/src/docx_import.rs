@@ -47,6 +47,9 @@ pub struct ImportReport {
     pub images_dropped: usize,
     pub comments_dropped: usize,
     pub tables_flattened: usize,
+    /// `(index in the imported paragraphs, index of its `<w:p>` among the body's own
+    /// paragraphs)`: where each paragraph came from, for anchoring a heading in a Word file.
+    pub src_paras: Vec<(usize, u32)>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -65,6 +68,7 @@ struct Ctx<'a> {
     /// Zip path (`word/media/image1.png`) → bytes.
     media: &'a HashMap<String, Vec<u8>>,
     report: &'a mut ImportReport,
+    src_n: u32,
     /// Comment id → thread (root comment) id.
     comment_thread: HashMap<String, String>,
     /// Thread ids whose range is open at the current point.
@@ -239,7 +243,7 @@ fn import_with(
     let xml = Document::parse_with_options(document_xml, opts).map_err(|e| ImportError::Xml(e.to_string()))?;
     let styles = styles_xml.map(parse_styles).unwrap_or_default();
     let rels = rels_xml.map(parse_rels).unwrap_or_default();
-    let mut ctx = Ctx { styles, rels, media, report, comment_thread, open_comments: Vec::new(), legacy: None, footnotes, endnotes, card_num: HashMap::new() };
+    let mut ctx = Ctx { styles, rels, media, report, src_n: 0, comment_thread, open_comments: Vec::new(), legacy: None, footnotes, endnotes, card_num: HashMap::new() };
 
     let root = xml.root_element();
     let mut raw_ns: Vec<(String, String)> = Vec::new();
@@ -265,7 +269,11 @@ fn import_with(
 fn walk_body(parent: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
     for n in parent.children().filter(|n| n.is_element()) {
         match local(&n) {
-            "p" => out.push(parse_paragraph(n, ctx)),
+            "p" => {
+                ctx.report.src_paras.push((out.len(), ctx.src_n));
+                ctx.src_n += 1;
+                out.push(parse_paragraph(n, ctx));
+            }
             "tbl" => parse_table(n, src, ctx, out),
             "sdt" => {
                 if let Some(c) = n.children().find(|c| is_w(c, "sdtContent")) {
