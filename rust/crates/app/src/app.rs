@@ -394,6 +394,9 @@ pub struct App {
     table_win: Option<TableWin>,
     /// Button ids of the Card / Doc menus, and a menu a command wants opened.
     menu_ids: [Option<egui::Id>; 2],
+    /// Cloud-sync service of each open file's folder (looked up once per path).
+    cloud_cache: std::collections::HashMap<PathBuf, Option<cardmirror_core::cloud::Provider>>,
+    cloud_env: Option<cardmirror_core::cloud::CloudEnv>,
     open_menu: Option<usize>,
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
     auto_scroll_tab: Option<usize>,
@@ -694,6 +697,8 @@ impl App {
             outline_focus: false,
             table_win: None,
             menu_ids: [None; 2],
+            cloud_cache: Default::default(),
+            cloud_env: None,
             open_menu: None,
             auto_scroll_tab: None,
             timer_was_running: false,
@@ -5257,6 +5262,35 @@ impl App {
         });
     }
 
+    /// Which cloud-sync service holds `path` (cached; symlinks resolved).
+    fn cloud_for(&mut self, path: &Path) -> Option<cardmirror_core::cloud::Provider> {
+        if let Some(c) = self.cloud_cache.get(path) {
+            return *c;
+        }
+        let env = self.cloud_env.get_or_insert_with(|| {
+            let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+            let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
+            let info: Option<serde_json::Value> = [var("APPDATA").map(|d| PathBuf::from(d).join("Dropbox/info.json")), var("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Dropbox/info.json")), Some(PathBuf::from(&home).join(".dropbox/info.json"))]
+                .into_iter()
+                .flatten()
+                .find_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok());
+            let dropbox_roots = info.as_ref().and_then(|v| v.as_object()).map(|o| o.values().filter_map(|a| a.get("path")?.as_str().map(String::from)).collect()).unwrap_or_default();
+            cardmirror_core::cloud::CloudEnv {
+                windows: cfg!(windows),
+                mac: cfg!(target_os = "macos"),
+                home,
+                onedrive_roots: ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"].iter().filter_map(|k| var(k)).collect(),
+                dropbox_roots,
+            }
+        });
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let shown = real.to_string_lossy().into_owned();
+        // Windows' canonical form carries a \\?\ prefix the sync clients' paths don't.
+        let hit = cardmirror_core::cloud::classify(shown.strip_prefix(r"\\?\").unwrap_or(&shown), env);
+        self.cloud_cache.insert(path.to_path_buf(), hit);
+        hit
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         ui.horizontal(|ui| {
@@ -5308,6 +5342,7 @@ impl App {
             }
             self.sharing_pills(ui);
             ui.separator();
+            let cloud = self.tabs[self.active].path.clone().and_then(|p| self.cloud_for(&p));
             let tab = &mut self.tabs[self.active];
             let tip = if tab.path.is_some() {
                 "Save this document automatically 5 seconds after you stop typing"
@@ -5339,6 +5374,15 @@ impl App {
                     self.disk_prompt = Some(uid);
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+            }
+            if let Some(p) = cloud {
+                if let Some(path) = self.tabs[self.active].path.clone() {
+                    ui.separator();
+                    let r = ui.add(egui::Button::new(RichText::new(format!("☁ {}", p.label())).small()).frame(false));
+                    if r.on_hover_text(format!("This file is in {}. What you see is this computer's copy, as of the last sync. Click to show it in its folder.", p.label())).clicked() {
+                        reveal_path(path.parent().unwrap_or(&path));
+                    }
+                }
             }
             self.updater.chip(ui);
             if let Some((msg, until)) = &self.status {
