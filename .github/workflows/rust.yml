@@ -28,10 +28,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      # A restored cache can keep sherpa-onnx-sys's build output but not the
-      # library it downloaded into target/, which fails the link ("could not
-      # find native static library"). Rebuilding that one crate re-downloads it.
-      - run: cargo clean -p sherpa-onnx-sys
+      # A restored cache can leave target/sherpa-onnx-prebuilt/<archive>/lib
+      # as an empty folder, which the build script takes for a finished download
+      # and the link then fails ("could not find native static library").
+      # Dropping the folder makes the build script fetch the archive again.
+      - shell: bash
+        run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
       - run: cargo test --workspace --locked
 
   # Installers for the native app, uploaded as workflow artifacts only
