@@ -786,6 +786,19 @@ impl Palette {
                 self.toggle_or_reveal(&rows[k]);
             }
         }
+        if let (Some(k), None) = (preview.filter(|_| self.in_file.is_none()), self.preview.as_ref()) {
+            if let Row::Logos(r) = &rows[k] {
+                let title = if r.tag.trim().is_empty() { r.cite.clone() } else { r.tag.clone() };
+                self.logos.start_preview(&r.id, &title, &display.highlight, ctx);
+            }
+        }
+        if let Some((title, res)) = self.logos.take_preview() {
+            let paras = res.unwrap_or_else(|m| vec![Para::text_para(cardmirror_core::Kind::Normal, &format!("Couldn't load the card from Logos: {m}"))]);
+            let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
+            e.read_only = true;
+            e.request_focus = false;
+            self.preview = Some((title, e, paras));
+        }
         if let Some(k) = preview.filter(|_| self.in_file.is_none()) {
             if let Some((title, paras)) = card_paras(&rows[k], src) {
                 let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
@@ -859,7 +872,8 @@ impl Palette {
                     Action::FocusWindow(*id)
                 }
                 Row::Logos(r) => {
-                    self.open = false;
+                    // Like your own cards: the bar stays open for the next one.
+                    self.focus = true;
                     Action::Logos(r.id.clone(), at_end)
                 }
                 Row::Section(_) => Action::None,

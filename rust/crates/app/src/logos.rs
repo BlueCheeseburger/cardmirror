@@ -57,6 +57,8 @@ pub struct State {
     due: Option<Instant>,
     rx: Option<Receiver<(String, Result<Vec<LogosResult>, String>)>>,
     fetching: Option<Receiver<Result<Vec<Para>, String>>>,
+    /// A card being fetched for the right-click preview (its title, for the window).
+    previewing: Option<(String, Receiver<Result<Vec<Para>, String>>)>,
 }
 
 pub enum Answer<'a> {
@@ -135,6 +137,22 @@ impl State {
             let _ = tx.send(fetch_card(&id).map(|card| build_card_paras(&card, &hl)));
             c.request_repaint();
         });
+    }
+
+    pub fn start_preview(&mut self, id: &str, title: &str, highlight: &str, ctx: &eframe::egui::Context) {
+        let (tx, rx) = channel();
+        self.previewing = Some((title.to_string(), rx));
+        let (id, hl, c) = (id.to_string(), highlight.to_string(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(fetch_card(&id).map(|card| build_card_paras(&card, &hl)));
+            c.request_repaint();
+        });
+    }
+
+    pub fn take_preview(&mut self) -> Option<(String, Result<Vec<Para>, String>)> {
+        let r = self.previewing.as_ref()?.1.try_recv().ok()?;
+        let (title, _) = self.previewing.take()?;
+        Some((title, r))
     }
 
     pub fn fetching(&self) -> bool {
