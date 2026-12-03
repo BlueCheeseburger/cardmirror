@@ -384,6 +384,9 @@ pub struct App {
     outline_focus: bool,
     /// The table editor window: (paragraph, focused cell, edit session started).
     table_win: Option<TableWin>,
+    /// Button ids of the Card / Doc menus, and a menu a command wants opened.
+    menu_ids: [Option<egui::Id>; 2],
+    open_menu: Option<usize>,
     /// The tab Auto-Scroll runs in, and whether the clock ran last frame.
     auto_scroll_tab: Option<usize>,
     timer_was_running: bool,
@@ -682,6 +685,8 @@ impl App {
             outline_search: false,
             outline_focus: false,
             table_win: None,
+            menu_ids: [None; 2],
+            open_menu: None,
             auto_scroll_tab: None,
             timer_was_running: false,
             last_copy_folder: None,
@@ -3493,6 +3498,8 @@ impl App {
                     say = Some("This document can't be edited right now".into());
                 }
             }
+            "openCardToolsMenu" => self.open_menu = Some(0),
+            "openDocToolsMenu" => self.open_menu = Some(1),
             "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "splitTableCell" => {
                 let ed = &self.tabs[a].editor;
                 let at = ed.sel.head.para;
@@ -4580,7 +4587,7 @@ impl App {
             ]);
         }
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
-        ui.menu_button("Card", |ui| {
+        let mb = ui.menu_button("Card", |ui| {
             for (k, (head, id, _)) in items.iter().enumerate() {
                 if let Some(h) = head {
                     if k > 0 {
@@ -4594,6 +4601,11 @@ impl App {
                 }
             }
         });
+        self.menu_ids[0] = Some(mb.response.id);
+        if self.open_menu == Some(0) {
+            self.open_menu = None;
+            egui::Popup::open_id(ctx, mb.response.id.with("popup"));
+        }
         if let Some(id) = run {
             self.exec(id, ctx);
         }
@@ -4625,7 +4637,7 @@ impl App {
             (Some("Text size"), "shrinkAll", "Shrink All"),
         ];
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
-        ui.menu_button("Doc", |ui| {
+        let mb = ui.menu_button("Doc", |ui| {
             for (k, (head, id, _)) in items.iter().enumerate() {
                 if let Some(h) = head {
                     if k > 0 {
@@ -4641,6 +4653,11 @@ impl App {
                 }
             }
         });
+        self.menu_ids[1] = Some(mb.response.id);
+        if self.open_menu == Some(1) {
+            self.open_menu = None;
+            egui::Popup::open_id(ctx, mb.response.id.with("popup"));
+        }
         if let Some(id) = run {
             self.exec(id, ctx);
         }

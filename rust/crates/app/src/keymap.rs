@@ -41,6 +41,8 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("applyFontColor", "Apply Font Color", "Color pickers & menus", &[]),
     ("insertTable", "Insert Table", "Table", &[]),
     ("openTableMenu", "Edit Table", "Table", &[]),
+    ("openCardToolsMenu", "Open Card Tools Menu", "Menus", &[]),
+    ("openDocToolsMenu", "Open Doc Tools Menu", "Menus", &[]),
     ("addRowAfter", "Add Row After", "Table", &[]),
     ("addRowBefore", "Add Row Before", "Table", &[]),
     ("deleteTableRow", "Delete Row", "Table", &[]),
