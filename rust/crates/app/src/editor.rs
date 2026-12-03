@@ -1606,7 +1606,7 @@ impl Editor {
     }
 
     /// The sections headed by `starts`, outermost only, in document order.
-    fn outer_sections(&self, starts: &[usize]) -> Vec<std::ops::Range<usize>> {
+    pub fn outer_sections(&self, starts: &[usize]) -> Vec<std::ops::Range<usize>> {
         let mut v: Vec<usize> = starts.iter().copied().filter(|s| *s < self.doc.paras.len() && self.doc.paras[*s].kind.outline_level().is_some()).collect();
         v.sort_unstable();
         v.dedup();

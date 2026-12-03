@@ -2,6 +2,7 @@
 //! `.docx` / `.cmir` file formats. No UI code lives here.
 
 pub mod autocorrect;
+pub mod outlinesearch;
 pub mod cloud;
 pub mod cites;
 pub mod cleanup;

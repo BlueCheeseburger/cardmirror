@@ -82,6 +82,10 @@ pub struct Settings {
     pub display: Display,
     pub recent: Vec<PathBuf>,
     pub outline_max_level: u8,
+    /// Outline search: the one heading level searched (0 = all), whether to keep non-matching rows (the desktop hides them by default), and whether text under a heading counts.
+    pub nav_search_level: u8,
+    pub nav_search_show_all: bool,
+    pub nav_search_content: bool,
     /// Chrome Scale: whole-window UI scale in percent (50 to 300, step 10).
     pub chrome_scale_pct: u32,
     /// New Speech Document: filename template (empty = the default), save as .cmir, folder, and no pocket heading.
@@ -394,6 +398,12 @@ pub struct App {
     outline_query: String,
     outline_search: bool,
     outline_focus: bool,
+    /// Keyboard-active match in the outline search, and a request to scroll to it.
+    outline_active: usize,
+    outline_enter: bool,
+    outline_active_moved: bool,
+    outline_hits_shown: usize,
+    outline_cache: std::collections::HashMap<u64, (u64, String, std::sync::Arc<cardmirror_core::outlinesearch::OutlineSearch>)>,
     /// The table editor window: (paragraph, focused cell, edit session started).
     table_win: Option<TableWin>,
     /// Button ids of the Card / Doc menus, and a menu a command wants opened.
@@ -520,10 +530,15 @@ enum OutlineAct {
     Star(usize, usize),
     /// Cut, copy, delete or alphabetize the selected (or clicked) sections.
     Edit(usize, OutlineEdit, Vec<usize>),
+    /// A Doc or Card menu command run over the clicked heading(s) and what is under them.
+    Run(usize, Vec<usize>, &'static str),
+    /// Card menu: Export as New File… for those sections.
+    Export(usize, Vec<usize>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum OutlineEdit {
+    Select,
     Cut,
     Copy,
     Delete,
@@ -713,6 +728,11 @@ impl App {
             outline_query: String::new(),
             outline_search: false,
             outline_focus: false,
+            outline_active: 0,
+            outline_enter: false,
+            outline_active_moved: false,
+            outline_hits_shown: 0,
+            outline_cache: Default::default(),
             table_win: None,
             menu_ids: [None; 2],
             cloud_cache: Default::default(),
@@ -5333,14 +5353,50 @@ impl App {
             });
         });
         if self.outline_search {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.outline_query).hint_text("Search headings").desired_width(ui.available_width()));
+            // Up / Down walk the matches, Enter jumps to the lit one: taken before the box sees them.
+            let box_id = egui::Id::new("outline-search-box");
+            if ui.memory(|m| m.has_focus(box_id)) {
+                let (up, down, enter) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)));
+                let n = self.outline_hits_shown;
+                if n > 0 && (up || down) {
+                    self.outline_active = (self.outline_active + if down { 1 } else { n - 1 }) % n;
+                    self.outline_active_moved = true;
+                }
+                if enter {
+                    self.outline_enter = true;
+                }
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.outline_query).id(box_id).hint_text("Search headings").desired_width(ui.available_width()));
             if self.outline_focus {
                 r.request_focus();
                 self.outline_focus = false;
             }
+            if r.changed() {
+                self.outline_active = 0;
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.outline_search = false;
                 self.outline_query.clear();
+            }
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("outline-search-level")
+                    .selected_text(["All", "Pocket", "Hat", "Block", "Tag"][self.settings.nav_search_level.min(4) as usize])
+                    .show_ui(ui, |ui| {
+                        for (v, name) in [(1u8, "Pocket"), (2, "Hat"), (3, "Block"), (4, "Tag"), (0, "All")] {
+                            ui.selectable_value(&mut self.settings.nav_search_level, v, name);
+                        }
+                    })
+                    .response
+                    .on_hover_text("Which heading level to search");
+                let mut hide = !self.settings.nav_search_show_all;
+                if ui.checkbox(&mut hide, "Hide non-matches").on_hover_text("Hide outline entries that are neither a match nor above one").changed() {
+                    self.settings.nav_search_show_all = !hide;
+                }
+                ui.checkbox(&mut self.settings.nav_search_content, "Search content").on_hover_text("Also match headings whose text underneath contains the search");
+            });
+            if !self.outline_query.trim().is_empty() {
+                let n = self.outline_hits_shown;
+                ui.label(RichText::new(if n == 0 { "No matches".to_string() } else { format!("{n} {}", if n == 1 { "match" } else { "matches" }) }).small().weak());
             }
         }
         ui.separator();
@@ -5380,6 +5436,17 @@ impl App {
                 let ctx = ui.ctx().clone();
                 let n = starts.len();
                 match what {
+                    OutlineEdit::Select => {
+                        // `selectHeadingAndContents`: the first section's heading to the end of the last one.
+                        let ranges = self.tabs[ti].editor.outer_sections(&starts);
+                        if let (Some(f), Some(l)) = (ranges.first(), ranges.last()) {
+                            let uid = self.tabs[ti].uid;
+                            self.focus_uid(uid);
+                            let e = &mut self.tabs[ti].editor;
+                            let last = l.end - 1;
+                            e.sel = cardmirror_core::Selection { anchor: cardmirror_core::Pos::new(f.start, 0), head: cardmirror_core::Pos::new(last, e.doc.paras[last].len()) };
+                        }
+                    }
                     OutlineEdit::Copy | OutlineEdit::Cut => match self.tabs[ti].editor.sections_clip(&starts) {
                         Some(c) => {
                             crate::clip::publish(&ctx, &c, &self.settings.display);
@@ -5405,6 +5472,41 @@ impl App {
                             self.say(if n < 2 { "Select two or more headings first" } else { "Already in order" }, &ctx);
                         }
                     }
+                }
+            }
+            Some(OutlineAct::Run(ti, starts, id)) => {
+                let ctx = ui.ctx().clone();
+                let uid = self.tabs[ti].uid;
+                self.focus_uid(uid);
+                let a = self.active;
+                let ranges = self.tabs[a].editor.outer_sections(&starts);
+                let saved = self.tabs[a].editor.sel.clone();
+                // Last range first, so earlier positions stay put when a command changes the paragraph count.
+                for r in ranges.iter().rev() {
+                    let last = r.end - 1;
+                    let (from, to) = (cardmirror_core::Pos::new(r.start, 0), cardmirror_core::Pos::new(last, self.tabs[a].editor.doc.paras[last].len()));
+                    self.tabs[a].editor.sel = cardmirror_core::Selection { anchor: from, head: to };
+                    self.exec(id, &ctx);
+                }
+                let e = &mut self.tabs[a].editor;
+                e.sel = cardmirror_core::Selection { anchor: e.doc.clamp(saved.anchor), head: e.doc.clamp(saved.head) };
+            }
+            Some(OutlineAct::Export(ti, starts)) => {
+                let ctx = ui.ctx().clone();
+                let ed = &self.tabs[ti].editor;
+                let paras: Vec<cardmirror_core::Para> = ed.outer_sections(&starts).into_iter().flat_map(|r| ed.doc.paras[r].to_vec()).map(|mut p| {
+                    // A copy leaves the source's linked copies and live views behind.
+                    p.zone = None;
+                    p
+                }).collect();
+                if paras.is_empty() {
+                    self.say("Nothing to export", &ctx);
+                } else {
+                    self.new_tab();
+                    let a = self.active;
+                    self.tabs[a].editor = Editor::new(Doc::new(paras), self.fresh_id());
+                    self.tabs[a].editor.dirty = true;
+                    self.say("Exported to a new document. Save it to keep it.", &ctx);
                 }
             }
             Some(OutlineAct::Jump(ti, p)) => {
@@ -5442,14 +5544,31 @@ impl App {
         }
         let all: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
         let has_kids: std::collections::HashSet<usize> = all.windows(2).filter(|w| w[1].level > w[0].level).map(|w| w[0].para).collect();
-        let q = self.outline_query.trim().to_lowercase();
-        let items: Vec<cardmirror_core::OutlineItem> = if !q.is_empty() {
-            all.iter().filter(|it| it.title.to_lowercase().contains(&q)).cloned().collect()
+        // The search is live only while its bar is open.
+        let q = if self.outline_search { self.outline_query.trim().to_string() } else { String::new() };
+        let (qlevel, qcontent, qshow_all) = (self.settings.nav_search_level, self.settings.nav_search_content, self.settings.nav_search_show_all);
+        let search: Option<std::sync::Arc<cardmirror_core::outlinesearch::OutlineSearch>> = if q.is_empty() {
+            None
+        } else {
+            let key = format!("{qlevel}|{qcontent}|{max}|{q}");
+            match self.outline_cache.get(&uid) {
+                Some((ch, k, s)) if *ch == ed.changes && *k == key => Some(s.clone()),
+                _ => {
+                    let s = std::sync::Arc::new(cardmirror_core::outlinesearch::search(&ed.doc, &all, &q, qlevel, qcontent));
+                    self.outline_cache.insert(uid, (ed.changes, key, s.clone()));
+                    Some(s)
+                }
+            }
+        };
+        // `item_idx`: each shown row's index in `all`, which is what a search's hits are keyed by.
+        let (items, item_idx): (Vec<cardmirror_core::OutlineItem>, Vec<usize>) = if let Some(s) = &search {
+            all.iter().enumerate().filter(|(i, _)| qshow_all || s.keep.contains(i)).map(|(i, it)| (it.clone(), i)).unzip()
         } else {
             // Skip everything under a folded heading.
             let mut keep = Vec::with_capacity(all.len());
+            let mut idx = Vec::with_capacity(all.len());
             let mut hide_below: Option<u8> = None;
-            for it in &all {
+            for (i, it) in all.iter().enumerate() {
                 if let Some(l) = hide_below {
                     if it.level > l {
                         continue;
@@ -5460,11 +5579,26 @@ impl App {
                     hide_below = Some(it.level);
                 }
                 keep.push(it.clone());
+                idx.push(i);
             }
-            keep
+            (keep, idx)
         };
-        let current = ed.current_heading();
+        // The matches among the shown rows, in order: what Up / Down walk.
+        let hit_rows: Vec<usize> = search.as_ref().map(|s| (0..items.len()).filter(|k| s.hits.contains_key(&item_idx[*k])).collect()).unwrap_or_default();
+        if ti == self.active {
+            self.outline_hits_shown = search.as_ref().map_or(0, |s| s.hits.len());
+        }
+        if !hit_rows.is_empty() && self.outline_active >= hit_rows.len() {
+            self.outline_active = 0;
+        }
+        let active_row = (!hit_rows.is_empty()).then(|| hit_rows[self.outline_active.min(hit_rows.len() - 1)]);
         let mut act = None;
+        if ti == self.active && std::mem::take(&mut self.outline_enter) {
+            if let Some(k) = active_row {
+                act = Some(OutlineAct::Jump(ti, items[k].para));
+            }
+        }
+        let current = ed.current_heading();
         let row_h = 21.0;
         // Only the visible rows are built, so a 5,000-card file costs nothing extra.
         egui::ScrollArea::vertical().id_salt(("outline", self.tabs[ti].uid)).auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
@@ -5485,17 +5619,46 @@ impl App {
                 if title.chars().count() > 80 {
                     title = title.chars().take(80).collect::<String>() + "…";
                 }
-                let text = match it.kind {
-                    Kind::Pocket | Kind::Hat => RichText::new(title).strong(),
-                    Kind::Block => RichText::new(title),
-                    Kind::Analytic => RichText::new(title).italics(),
-                    _ => RichText::new(title).small(),
+                let hit = search.as_ref().and_then(|s| s.hits.get(&item_idx[k]).copied());
+                let rich = match it.kind {
+                    Kind::Pocket | Kind::Hat => RichText::new(title.clone()).strong(),
+                    Kind::Block => RichText::new(title.clone()),
+                    Kind::Analytic => RichText::new(title.clone()).italics(),
+                    _ => RichText::new(title.clone()).small(),
+                };
+                // A search hit marks the matched text; a match only in the text under the heading gets a dot.
+                let text: egui::WidgetText = match hit {
+                    None => rich.into(),
+                    Some(range) => {
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        let size = if matches!(it.kind, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Analytic) { font.size } else { font.size * 0.85 };
+                        let fmt = |bg: Color32, col: Color32| egui::TextFormat { font_id: egui::FontId::new(size, font.family.clone()), color: col, background: bg, ..Default::default() };
+                        let tc = ui.visuals().text_color();
+                        let lead = it.title.chars().take_while(|c| c.is_whitespace()).count();
+                        let n = title.chars().count();
+                        let (s, e) = range.map_or((0, 0), |(s, e)| (s.saturating_sub(lead).min(n), e.saturating_sub(lead).min(n)));
+                        let part = |a: usize, b: usize| title.chars().skip(a).take(b.saturating_sub(a)).collect::<String>();
+                        let mut job = egui::text::LayoutJob::default();
+                        if range.is_none() {
+                            job.append("• ", 0.0, fmt(Color32::TRANSPARENT, Color32::from_rgb(0xE0, 0x9A, 0x00)));
+                        }
+                        job.append(&part(0, s), 0.0, fmt(Color32::TRANSPARENT, tc));
+                        job.append(&part(s, e), 0.0, fmt(Color32::from_rgba_unmultiplied(0xFF, 0xD2, 0x00, 130), tc));
+                        job.append(&part(e, n), 0.0, fmt(Color32::TRANSPARENT, tc));
+                        job.into()
+                    }
                 };
                 // Starred headings get a tinted row.
                 if ed.doc.paras[it.para].starred {
                     ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(0xF2, 0xB7, 0x05, 60));
                 }
                 let picked = self.outline_sel.contains(&it.para);
+                if active_row == Some(k) {
+                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.5, Color32::from_rgb(0xE0, 0x9A, 0x00)), egui::StrokeKind::Inside);
+                    if std::mem::take(&mut self.outline_active_moved) {
+                        ui.scroll_to_rect(rect, None);
+                    }
+                }
                 let mut rect = rect;
                 if q.is_empty() && has_kids.contains(&it.para) {
                     // Drawn by hand: a Button here made the side panel grow every frame.
@@ -5549,6 +5712,18 @@ impl App {
                     let targets: Vec<usize> = if on_sel { self.outline_sel.clone() } else { vec![it.para] };
                     let what = if targets.len() > 1 { format!("{} headings", targets.len()) } else { "heading".to_string() };
                     r.context_menu(|ui| {
+                        // Search results: only what leaves the document as it is.
+                        if search.is_some() {
+                            if ui.button(format!("Select {what} and contents")).clicked() {
+                                act = Some(OutlineAct::Edit(ti, OutlineEdit::Select, targets.clone()));
+                                ui.close();
+                            }
+                            if ui.button(format!("Copy {what} and contents")).clicked() {
+                                act = Some(OutlineAct::Edit(ti, OutlineEdit::Copy, targets.clone()));
+                                ui.close();
+                            }
+                            return;
+                        }
                         if ui.button(format!("Cut {what} and contents")).clicked() {
                             act = Some(OutlineAct::Edit(ti, OutlineEdit::Cut, targets.clone()));
                             ui.close();
@@ -5564,6 +5739,78 @@ impl App {
                         if targets.len() > 1 && ui.button(format!("Alphabetize {what}")).on_hover_text("Sorts the selected sections into the places they occupy").clicked() {
                             act = Some(OutlineAct::Edit(ti, OutlineEdit::Alphabetize, targets.clone()));
                             ui.close();
+                        }
+                        ui.separator();
+                        // The toolbar's Doc and Card menus, acting on the clicked heading(s) and what is under them.
+                        // Doc is for pockets, hats and blocks only (a tag is one card: the Card menu covers it).
+                        let c = self.settings.colors.clone();
+                        let hl_except = format!("Standardize Highlighting (except {})", cardmirror_core::colors::highlight_label(&c.highlight_exception));
+                        let sh_except = format!("Standardize Background Color (except {})", cardmirror_core::colors::shading_label(&c.shading_exception));
+                        let shrink_to = format!("Shrink to {} pt", self.settings.shrink_to_pt.unwrap_or(4.0));
+                        if targets.iter().all(|&t| ed.doc.paras[t].kind.outline_level().is_some_and(|l| l < 4)) {
+                            ui.menu_button("Doc", |ui| {
+                                let sections: [(&str, Vec<(&'static str, String)>); 4] = [
+                                    ("Cleanup", vec![("convertAnalyticsToTags", "Convert Analytics to Tags".into()), ("convertCitedAnalyticsToTags", "Convert Cited Analytics to Tags".into()), ("fixFormattingGaps", "Fix Formatting Gaps".into()), ("removeHyperlinks", "Remove Hyperlinks".into()), ("linkUrls", "Link URLs".into())]),
+                                    ("Highlighting", vec![("standardizeHighlight", "Standardize Highlighting".into()), ("standardizeShading", "Standardize Background Color".into()), ("standardizeHighlightExcept", hl_except.clone()), ("standardizeShadingExcept", sh_except.clone())]),
+                                    ("Select", vec![("selectSimilar", "Select Similar Formatting".into())]),
+                                    ("Text size", vec![("shrinkAll", "Shrink All".into())]),
+                                ];
+                                for (k, (title, rows)) in sections.iter().enumerate() {
+                                    if k > 0 {
+                                        ui.separator();
+                                    }
+                                    ui.label(RichText::new(*title).small().weak());
+                                    for (id, label) in rows {
+                                        if ui.button(label).clicked() {
+                                            act = Some(OutlineAct::Run(ti, targets.clone(), id));
+                                            ui.close();
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        ui.menu_button("Card", |ui| {
+                            let rehl = ed.offers_rehighlight();
+                            let sections: [(&str, Vec<(&'static str, String)>); 5] = [
+                                ("Condense", vec![("condenseDefault", "Condense".into()), ("condenseNoIntegrity", "Condense without paragraph integrity".into()), ("condenseNoIntegrityWithPilcrows", "Condense with pilcrows".into()), ("condenseWithWarning", "Condense with warning".into()), ("uncondense", "Uncondense".into())]),
+                                ("Excerpt", vec![("createReference", "Create Reference".into()), ("extractUndertag", "Extract Undertag".into())]),
+                                ("Export", vec![("@export", "Export as New File…".into())]),
+                                ("Highlighting", vec![("lockHighlighting", "Lock Highlighting".into()), if rehl { ("rehighlightCard", "Rehighlight Card".into()) } else { ("unhighlightCard", "Unhighlight Card".into()) }, ("highlightToShading", "Highlight to Background".into()), ("shadingToHighlight", "Background to Highlight".into())]),
+                                ("Shrink", vec![("shrink", "Shrink".into()), ("shrinkToSize", shrink_to.clone())]),
+                            ];
+                            for (k, (title, rows)) in sections.iter().enumerate() {
+                                if k > 0 {
+                                    ui.separator();
+                                }
+                                ui.label(RichText::new(*title).small().weak());
+                                for (id, label) in rows {
+                                    if ui.button(label).clicked() {
+                                        act = Some(if *id == "@export" { OutlineAct::Export(ti, targets.clone()) } else { OutlineAct::Run(ti, targets.clone(), id) });
+                                        ui.close();
+                                    }
+                                }
+                            }
+                        });
+                        // How long the readers take over this much (their first two).
+                        let readers: Vec<_> = self.settings.reading.readers.iter().take(2).cloned().collect();
+                        if !readers.is_empty() {
+                            ui.separator();
+                            let key = egui::Id::new(("outline-read-times", ti, targets.clone(), ed.changes));
+                            let counts = match ui.data(|d| d.get_temp::<cardmirror_core::readtime::ReadCounts>(key)) {
+                                Some(c) => c,
+                                None => {
+                                    let mut c = cardmirror_core::readtime::ReadCounts::default();
+                                    for r in ed.outer_sections(&targets) {
+                                        let last = r.end - 1;
+                                        c = c.add(cardmirror_core::readtime::range_counts(&ed.doc, cardmirror_core::Pos::new(r.start, 0), cardmirror_core::Pos::new(last, ed.doc.paras[last].len())));
+                                    }
+                                    ui.data_mut(|d| d.insert_temp(key, c));
+                                    c
+                                }
+                            };
+                            for r in &readers {
+                                ui.label(RichText::new(format!("{}: {}", r.name, cardmirror_core::readtime::format_time_for(counts, r, ed.lay))).weak());
+                            }
                         }
                         if it.kind != Kind::Pocket {
                             ui.separator();

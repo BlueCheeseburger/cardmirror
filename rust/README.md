@@ -758,8 +758,9 @@ Custom Save's **AI comments** box (AI isn't planned).
 
 **Tables** are drawn as a grid in the page and you type straight into a cell: click one, then Tab / Shift+Tab move between cells, Enter goes down a row, Esc or a click elsewhere leaves, and one Undo takes back the whole edit. Row, column, merge and split commands are still in the **Edit Table** window (**Insert Table**, **Merge Cell Right / Down**, **Split Cell**). A table you edit is rebuilt from its cells on save, and formatting inside cells is lost (cells show plain text).
 
-**Found in the second audit (2026-12) and not done yet:** the outline's Doc / Card
-submenus and its content search, Add Quick Card from File (it rewrites Word files to add a header
+**The outline's Doc / Card submenus and content search** are in: right-click a heading for **Doc** and **Card** submenus (the same actions as the ribbon menus, run on that section) and the read time. The search box has a level filter, **Hide non-matches**, **Search content** (a hit is credited to the nearest searched heading whose section holds the text, and shown with a bullet), typography-folded matching (curly and straight quotes, dashes, `...` and `…` match each other), a match count, and Up / Down / Enter to walk the hits and jump to the lit one.
+
+**Found in the second audit (2026-12) and not done yet:** Add Quick Card from File (it rewrites Word files to add a header
 bookmark, which wasn't worth the risk here), and the shared-session change history in Recover Previous Version.
 
 **Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
