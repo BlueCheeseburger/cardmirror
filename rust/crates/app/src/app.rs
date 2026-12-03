@@ -467,6 +467,10 @@ pub struct App {
     cut_running: Option<(u64, u64, crate::cutter::Focused, String)>,
     /// Linked-copy heading picker.
     zone_pick: Option<ZonePick>,
+    /// When linked copies are next checked against their sources: (tab
+    /// changes seen, due, next idle check). `checkAllZoneDivergence` runs soon
+    /// after edits (in-document copies) and every ten quiet minutes.
+    zone_check: (usize, u64, Option<std::time::Instant>, std::time::Instant),
     /// Workspace: which of the three slots each tab (by uid) lives in, the
     /// document showing in each slot, and the focused slot.
     slot_of: std::collections::HashMap<u64, usize>,
@@ -764,6 +768,7 @@ impl App {
             cut_rx,
             cut_running: None,
             zone_pick: None,
+            zone_check: (usize::MAX, 0, None, std::time::Instant::now() + std::time::Duration::from_secs(600)),
             slot_of: Default::default(),
             slot_active: [None; 3],
             focused_slot: 0,
@@ -2000,9 +2005,18 @@ impl App {
     /// Divergence / missing-source check for every linked copy in a tab
     /// (`checkAllZoneDivergence`).
     fn check_zones(&mut self, tab: usize) {
+        self.check_zones_scoped(tab, false);
+    }
+
+    /// `in_doc_only`: re-read just the copies of this document (cheap, run
+    /// after edits); other copies keep their last verdict.
+    fn check_zones_scoped(&mut self, tab: usize, in_doc_only: bool) {
         let zones = self.tabs[tab].editor.doc.zones.clone();
-        let mut status = std::collections::HashMap::new();
+        let mut status = if in_doc_only { self.tabs[tab].editor.zone_status.clone() } else { std::collections::HashMap::new() };
         for z in &zones {
+            if in_doc_only && !z.in_doc() {
+                continue;
+            }
             let st = match self.zone_source(tab, z) {
                 Ok((src, _)) => match src.extract_section(&z.source_heading_id) {
                     Some((sec, _, _)) => crate::editor::ZoneStatus { diverged: self.tabs[tab].editor.doc.zone_diverged(z.id, &sec), missing: false },
@@ -6671,6 +6685,28 @@ impl App {
         }
         // Live views follow their source sections.
         self.tabs[self.active].editor.sync_live_views();
+        // Linked copies: badge the ones whose source changed (advisory).
+        if !self.tabs[self.active].editor.doc.zones.is_empty() && !self.tabs[self.active].editor.read_mode {
+            let now = std::time::Instant::now();
+            let ch = self.tabs[self.active].editor.changes;
+            if (self.zone_check.0, self.zone_check.1) != (self.active, ch) {
+                self.zone_check.0 = self.active;
+                self.zone_check.1 = ch;
+                self.zone_check.2 = Some(now + std::time::Duration::from_millis(500));
+                self.zone_check.3 = now + std::time::Duration::from_secs(600);
+            }
+            let idle = now >= self.zone_check.3;
+            if idle || self.zone_check.2.is_some_and(|d| now >= d) {
+                self.zone_check.2 = None;
+                if idle {
+                    self.zone_check.3 = now + std::time::Duration::from_secs(600);
+                }
+                self.check_zones_scoped(self.active, !idle);
+            } else {
+                let next = self.zone_check.2.map_or(self.zone_check.3, |d| d.min(self.zone_check.3));
+                ctx.request_repaint_after(next.saturating_duration_since(now));
+            }
+        }
         // This document's flashcards, highlighted (re-resolved when either changes).
         {
             let key = (self.tabs[self.active].editor.changes, self.learn.generation, self.tabs[self.active].editor.doc.doc_id.clone());

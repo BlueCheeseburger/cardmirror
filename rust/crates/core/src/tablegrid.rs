@@ -335,8 +335,98 @@ impl Grid {
     }
 }
 
+
+/// What read mode keeps of a table inside a card: each cell's highlighted
+/// text, in cell order (a gap between kept stretches becomes one space, and
+/// cells with nothing highlighted give nothing). The desktop flattens the table
+/// so these flow inline with the card's text.
+pub fn read_text(xml: Option<&str>, json: Option<&str>) -> Vec<String> {
+    fn add(out: &mut String, gap: &mut bool, t: &str) {
+        for c in t.chars() {
+            if c.is_whitespace() {
+                *gap = true;
+                continue;
+            }
+            if *gap && !out.is_empty() {
+                out.push(' ');
+            }
+            *gap = false;
+            out.push(c);
+        }
+    }
+    let mut cells: Vec<String> = Vec::new();
+    if let Some(xml) = xml {
+        let wrapped = format!("<root xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">{xml}</root>");
+        if let Ok(doc) = roxmltree::Document::parse(&wrapped) {
+            for tc in doc.descendants().filter(|d| is_w(d, "tc")) {
+                let mut out = String::new();
+                let mut gap;
+                for p in tc.children().filter(|c| is_w(c, "p")) {
+                    gap = true;
+                    for r in p.descendants().filter(|d| is_w(d, "r")) {
+                        let pr = r.children().find(|c| is_w(c, "rPr"));
+                        let hl = pr.is_some_and(|pr| {
+                            pr.children().any(|c| is_w(&c, "highlight") && !matches!(wval(&c, "val"), Some("none") | Some("white")))
+                                || pr.children().any(|c| is_w(&c, "rStyle") && wval(&c, "val").is_some_and(|v| v.to_ascii_lowercase().contains("highlight")))
+                        });
+                        let text: String = r.children().filter(|c| is_w(c, "t")).filter_map(|t| t.text()).collect();
+                        if hl {
+                            add(&mut out, &mut gap, &text);
+                        } else if !text.is_empty() {
+                            gap = true;
+                        }
+                    }
+                }
+                cells.push(out);
+            }
+        }
+    } else if let Some(json) = json {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json) {
+            fn walk(v: &serde_json::Value, cells: &mut Vec<String>, cur: &mut Option<(String, bool)>) {
+                let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                if matches!(ty, "table_cell" | "table_header" | "tableCell" | "tableHeader") {
+                    let mut c = Some((String::new(), false));
+                    for k in v.get("content").and_then(|c| c.as_array()).into_iter().flatten() {
+                        if let Some((_, g)) = c.as_mut() {
+                            *g = true;
+                        }
+                        walk(k, cells, &mut c);
+                    }
+                    cells.push(c.map(|c| c.0).unwrap_or_default());
+                    return;
+                }
+                if ty == "text" {
+                    if let (Some((out, gap)), Some(t)) = (cur.as_mut(), v.get("text").and_then(|t| t.as_str())) {
+                        let hl = v.get("marks").and_then(|m| m.as_array()).is_some_and(|m| m.iter().any(|k| k.get("type").and_then(|t| t.as_str()) == Some("highlight") && !matches!(k.get("attrs").and_then(|a| a.get("color")).and_then(|c| c.as_str()), Some("none") | Some("white"))));
+                        if hl {
+                            add(out, gap, t);
+                        } else if !t.is_empty() {
+                            *gap = true;
+                        }
+                    }
+                    return;
+                }
+                for k in v.get("content").and_then(|c| c.as_array()).into_iter().flatten() {
+                    walk(k, cells, cur);
+                }
+            }
+            walk(&v, &mut cells, &mut None);
+        }
+    }
+    cells.retain(|c| !c.is_empty());
+    cells
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn read_text_keeps_only_highlighted() {
+        let xml = r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>skip </w:t></w:r><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>keep</w:t></w:r><w:r><w:t> no </w:t></w:r><w:r><w:rPr><w:highlight w:val="cyan"/></w:rPr><w:t>this</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>nothing</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        assert_eq!(read_text(Some(xml), None), vec!["keep this".to_string()]);
+        let json = r#"{"type":"table","content":[{"type":"table_row","content":[{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"a "},{"type":"text","text":"hi","marks":[{"type":"highlight","attrs":{"color":"yellow"}}]}]}]}]}]}"#;
+        assert_eq!(read_text(None, Some(json)), vec!["hi".to_string()]);
+    }
+
     use super::*;
 
     fn g(rows: usize, cols: usize) -> Grid {

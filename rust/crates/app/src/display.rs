@@ -300,7 +300,7 @@ impl Display {
         (w.max(4.0), h.max(4.0))
     }
 
-    fn format(&self, kind: Kind, m: &Marks, base_pt: f32, _read_mode: bool) -> TextFormat {
+    pub fn format(&self, kind: Kind, m: &Marks, base_pt: f32, _read_mode: bool) -> TextFormat {
         let pal = self.palette();
         let structural = kind.bold_by_default();
         let mut bold = (structural || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
@@ -352,7 +352,10 @@ impl Display {
                 }
             }
         }
-        if background != Color32::TRANSPARENT {
+        // Text after a reading marker is red even on a highlight (the desktop's
+        // `.pmd-unread` colour is `!important`).
+        let marker_red = m.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cardmirror_core::edit::READING_MARKER_COLOR));
+        if background != Color32::TRANSPARENT && !marker_red {
             // Text on a highlight follows the highlight's brightness, not the theme.
             color = if luma(background) < 0.4 { Color32::WHITE } else { Color32::BLACK };
         }

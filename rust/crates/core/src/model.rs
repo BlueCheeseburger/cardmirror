@@ -434,6 +434,15 @@ impl Para {
         p
     }
 
+    /// What read mode keeps of a table: its highlighted cell text, joined by
+    /// spaces. Empty for a table that was edited here (its formatting is gone).
+    pub fn table_read_text(&self) -> String {
+        if self.kind != Kind::Raw || self.table.is_empty() {
+            return String::new();
+        }
+        crate::tablegrid::read_text(self.raw.as_deref(), self.raw_json.as_deref()).join(" ")
+    }
+
     /// Replace a table's cells. The original XML / JSON is dropped, so saves
     /// rebuild the table from this text (formatting inside cells is lost).
     pub fn set_grid(&mut self, cells: Vec<Vec<String>>) {
