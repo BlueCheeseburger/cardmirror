@@ -1968,7 +1968,7 @@ impl App {
         if z.in_doc() {
             return Ok((self.tabs[tab].editor.doc.clone(), None));
         }
-        let path = cardmirror_core::zones::resolve_source(self.tabs[tab].path.as_deref(), z).ok_or("the source file wasn't found")?;
+        let path = cardmirror_core::zones::resolve_source(self.tabs[tab].path.as_deref(), z, &self.settings.file_search.roots).ok_or("the source file wasn't found")?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         // An open tab's live copy wins over the file on disk.
         if let Some(t) = self.tabs.iter().find(|t| t.path.as_deref() == Some(path.as_path())) {
@@ -2043,7 +2043,7 @@ impl App {
                         if let Some(h) = e.doc.paras.iter().position(|p| p.id.as_deref() == Some(z.source_heading_id.as_str())) {
                             e.jump_to(h);
                         }
-                    } else if let Some(p) = cardmirror_core::zones::resolve_source(self.tabs[self.active].path.as_deref(), &z) {
+                    } else if let Some(p) = cardmirror_core::zones::resolve_source(self.tabs[self.active].path.as_deref(), &z, &self.settings.file_search.roots) {
                         self.open_path(&p);
                         let e = &mut self.tabs[self.active].editor;
                         if let Some(h) = e.doc.paras.iter().position(|p| p.id.as_deref() == Some(z.source_heading_id.as_str())) {
@@ -2086,12 +2086,14 @@ impl App {
         if let Some(h) = chosen {
             let pick = self.zone_pick.take().unwrap();
             let doc_path = self.tabs[self.active].path.clone();
-            let (sref, abs, name) = match &pick.path {
-                None => (cardmirror_core::SELF_SOURCE_REF.to_string(), String::new(), String::new()),
+            let roots = self.settings.file_search.roots.clone();
+            let (sref, base, abs, name) = match &pick.path {
+                None => (cardmirror_core::SELF_SOURCE_REF.to_string(), "doc", String::new(), String::new()),
                 Some(p) => {
-                    let rel = doc_path.as_ref().and_then(|d| cardmirror_core::zones::relative_source_ref(&d.to_string_lossy(), &p.to_string_lossy()));
+                    // Root-relative when both files are under one File search folder.
+                    let rel = doc_path.as_ref().and_then(|d| cardmirror_core::zones::choose_source_ref(&d.to_string_lossy(), &p.to_string_lossy(), &roots));
                     match rel {
-                        Some(r) => (r, p.to_string_lossy().into_owned(), p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                        Some((r, b)) => (r, b, p.to_string_lossy().into_owned(), p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
                         None => {
                             self.say("The source is on another drive, so it can't be linked relative to this document.", ctx);
                             return;
@@ -2099,7 +2101,7 @@ impl App {
                     }
                 }
             };
-            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, &abs, &name, pick.live) {
+            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, base, &abs, &name, pick.live) {
                 self.say(format!("Couldn't insert the linked copy: {e}"), ctx);
             }
         } else if !open {

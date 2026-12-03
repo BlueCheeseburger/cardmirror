@@ -13,7 +13,7 @@ fn main() {
     let hid = src.paras[0].id.clone().unwrap();
     let mut host = Doc::new(vec![Para::text_para(Kind::Hat, "1AC"), Para::text_para(Kind::Normal, "Intro text before the linked copy."), Para::text_para(Kind::Normal, "")]);
     let sp = dir.join("source.cmir");
-    host.insert_zone(Pos::new(2, 0), &src, &hid, "source.cmir", &sp.to_string_lossy(), "source.cmir", false, 1.0).unwrap();
+    host.insert_zone(Pos::new(2, 0), &src, &hid, "source.cmir", "doc", &sp.to_string_lossy(), "source.cmir", false, 1.0).unwrap();
     host.paras.push(Para::text_para(Kind::Normal, "Text after the linked copy."));
     std::fs::write(dir.join("host.cmir"), serialize_native(&host, "t")).unwrap();
     src.insert_text(Pos::new(3, 0), "UPDATED IN SOURCE: ", &Marks::default());

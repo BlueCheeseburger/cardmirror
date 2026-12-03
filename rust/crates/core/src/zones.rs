@@ -64,6 +64,7 @@ impl Doc {
         source: &Doc,
         heading_id: &str,
         source_ref: &str,
+        source_ref_base: &str,
         source_abs: &str,
         source_name: &str,
         live_view: bool,
@@ -79,7 +80,7 @@ impl Doc {
             id,
             live_view,
             source_ref: source_ref.into(),
-            source_ref_base: "doc".into(),
+            source_ref_base: if source_ref_base == "root" { "root" } else { "doc" }.into(),
             source_heading_id: heading_id.into(),
             source_abs: source_abs.into(),
             source_content_hash: content_hash(&content),
@@ -185,13 +186,87 @@ pub fn relative_source_ref(from_file: &str, to_file: &str) -> Option<String> {
     Some(if rel.is_empty() { ".".into() } else { rel.join("/") })
 }
 
-/// Where a zone's source file is on this machine: its absolute path if that
-/// still exists (the tie-breaker), else `source_ref` next to the document.
-pub fn resolve_source(doc_path: Option<&Path>, z: &Zone) -> Option<PathBuf> {
-    if !z.source_abs.is_empty() && Path::new(&z.source_abs).is_file() {
-        return Some(PathBuf::from(&z.source_abs));
+/// Collapse `.` and `..` lexically (`path.resolve`), with no filesystem access.
+fn normalize(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
     }
-    let dir = doc_path?.parent()?;
-    let p = dir.join(z.source_ref.replace('\\', "/"));
-    p.is_file().then_some(p)
+    out
+}
+
+/// `isWithin`: `target` is `base` or sits inside it (no `..` escape).
+pub fn is_within(base: &Path, target: &Path) -> bool {
+    normalize(target).starts_with(normalize(base))
+}
+
+/// `chooseSourceRef`: how to store a link to `source_abs` from the document at
+/// `doc_path`. Root-relative when both live under the same library root (the
+/// deepest such root), so the link survives the document moving around inside
+/// the shared folder; otherwise document-relative. Returns `(ref, base)`, base
+/// being "root" or "doc"; None when no portable ref exists (another drive).
+pub fn choose_source_ref(doc_path: &str, source_abs: &str, roots: &[String]) -> Option<(String, &'static str)> {
+    let (d, s) = (Path::new(doc_path), Path::new(source_abs));
+    let mut matching: Vec<&String> = roots.iter().filter(|r| !r.is_empty() && is_within(Path::new(r), d) && is_within(Path::new(r), s)).collect();
+    matching.sort_by_key(|r| std::cmp::Reverse(r.len()));
+    for r in matching {
+        let rel = normalize(s).strip_prefix(normalize(Path::new(r))).ok().map(|x| x.to_string_lossy().replace('\\', "/"));
+        if let Some(rel) = rel.filter(|x| !x.is_empty()) {
+            return Some((rel, "root"));
+        }
+    }
+    relative_source_ref(doc_path, source_abs).map(|r| (r, "doc"))
+}
+
+/// Where a zone's source file is on this machine (`resolveCmirCandidates` +
+/// `safeResolveCmirPath`): the absolute path it was made against, if that is
+/// inside a library root or the document's folder; then, for a "root" ref,
+/// the ref under each root (the roots that hold the document first, deepest
+/// first); for a "doc" ref, next to the document. Every candidate must be a
+/// `.cmir`, stay inside its allowed folder after symlinks are resolved, and
+/// be a regular file. The ref can travel in a document someone else wrote,
+/// so a `..` or a symlink must never lead outside the allowed folders.
+pub fn resolve_source(doc_path: Option<&Path>, z: &Zone, roots: &[String]) -> Option<PathBuf> {
+    let roots: Vec<PathBuf> = roots.iter().filter(|r| !r.is_empty()).map(PathBuf::from).collect();
+    let doc_dir = doc_path.and_then(|d| d.parent()).map(Path::to_path_buf);
+    let is_cmir = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmir"));
+    // (candidate, folders it must stay inside)
+    let mut cands: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    let mut with_doc = roots.clone();
+    with_doc.extend(doc_dir.clone());
+    if !z.source_abs.is_empty() && Path::new(&z.source_abs).is_absolute() {
+        cands.push((normalize(Path::new(&z.source_abs)), with_doc.clone()));
+    }
+    let rel = z.source_ref.replace('\\', "/");
+    if z.source_ref_base == "root" {
+        let contains = |r: &PathBuf| doc_path.is_some_and(|d| is_within(r, d));
+        let mut ordered: Vec<&PathBuf> = roots.iter().filter(|r| contains(r)).collect();
+        ordered.sort_by_key(|r| std::cmp::Reverse(r.as_os_str().len()));
+        ordered.extend(roots.iter().filter(|r| !contains(r)));
+        for r in ordered {
+            cands.push((normalize(&r.join(&rel)), vec![r.clone()]));
+        }
+    } else if let Some(d) = &doc_dir {
+        cands.push((normalize(&d.join(&rel)), with_doc));
+    }
+    for (abs, allowed) in cands {
+        if !is_cmir(&abs) || !allowed.iter().any(|b| is_within(b, &abs)) {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(&abs) else { continue };
+        let inside = allowed.iter().any(|b| is_within(&std::fs::canonicalize(b).unwrap_or_else(|_| b.clone()), &real));
+        if inside && std::fs::metadata(&real).is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024 * 1024) {
+            return Some(real);
+        }
+    }
+    None
 }

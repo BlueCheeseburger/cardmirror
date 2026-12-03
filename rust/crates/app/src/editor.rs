@@ -3564,14 +3564,14 @@ impl Editor {
 
     // ---------- linked copies ----------
 
-    pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_abs: &str, source_name: &str, live: bool) -> Result<(), String> {
+    pub fn insert_zone(&mut self, source: &Doc, heading: &str, source_ref: &str, source_ref_base: &str, source_abs: &str, source_name: &str, live: bool) -> Result<(), String> {
         if self.locked() {
             return Err("editing is locked".into());
         }
         self.checkpoint(EditKind::Other);
         let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
         let now = now_ms();
-        match self.doc.insert_zone(at, source, heading, source_ref, source_abs, source_name, live, now) {
+        match self.doc.insert_zone(at, source, heading, source_ref, source_ref_base, source_abs, source_name, live, now) {
             Ok(end) => {
                 self.sel = Selection::caret(end);
                 self.moved();

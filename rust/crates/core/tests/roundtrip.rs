@@ -706,7 +706,7 @@ fn source_doc() -> Doc {
 fn linked_copy_lifecycle() {
     let src = source_doc();
     let mut d = doc_of(&[(Kind::Hat, "Host"), (Kind::Normal, "")]);
-    d.insert_zone(Pos::new(1, 0), &src, "blk", "src.cmir", "/x/src.cmir", "src.cmir", false, 5.0).unwrap();
+    d.insert_zone(Pos::new(1, 0), &src, "blk", "src.cmir", "doc", "/x/src.cmir", "src.cmir", false, 5.0).unwrap();
     let id = d.zones[0].id;
     assert_eq!(d.zone_paras(id).iter().map(|p| p.text()).collect::<Vec<_>>(), vec!["Warming bad", "body one", "Second", "body two"]);
     assert_eq!(d.zones[0].source_label, "src \u{203A} Impacts");
@@ -729,7 +729,7 @@ fn linked_copy_lifecycle() {
     assert_eq!(d.paras[2].text(), "changed body one");
     // A tag copies its whole card; detach makes it plain.
     let mut e = doc_of(&[(Kind::Normal, "")]);
-    e.insert_zone(Pos::new(0, 0), &src, "tag1", " self", "", "", false, 1.0).unwrap();
+    e.insert_zone(Pos::new(0, 0), &src, "tag1", " self", "doc", "", "", false, 1.0).unwrap();
     assert_eq!(e.plain_text(), "Warming bad\nbody one");
     let zid = e.zones[0].id;
     e.detach_zone(zid);
@@ -745,4 +745,37 @@ fn hash_primitives_match_javascript() {
     assert_eq!(cardmirror_core::native::cyrb53(""), 3338908027751811);
     assert_eq!(cardmirror_core::zones::relative_source_ref("/a/b/doc.cmir", "/a/c/src.cmir").as_deref(), Some("../c/src.cmir"));
     assert_eq!(cardmirror_core::zones::relative_source_ref("C:\\a\\doc.cmir", "D:\\src.cmir"), None);
+}
+
+#[test]
+fn library_root_source_refs() {
+    use cardmirror_core::zones::{choose_source_ref, resolve_source};
+    let roots = vec!["/lib".to_string(), "/lib/team".to_string()];
+    // Both under a root: root-relative, deepest root wins.
+    assert_eq!(choose_source_ref("/lib/team/a/doc.cmir", "/lib/team/b/src.cmir", &roots), Some(("b/src.cmir".into(), "root")));
+    assert_eq!(choose_source_ref("/lib/x/doc.cmir", "/lib/y/src.cmir", &roots), Some(("y/src.cmir".into(), "root")));
+    // Outside every root: document-relative.
+    assert_eq!(choose_source_ref("/a/doc.cmir", "/a/s/src.cmir", &roots), Some(("s/src.cmir".into(), "doc")));
+
+    // Resolving: a root ref finds the file under the root wherever the document is,
+    // and a `..` escape is refused.
+    let t = std::env::temp_dir().join(format!("cm-roots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&t);
+    std::fs::create_dir_all(t.join("lib/b")).unwrap();
+    std::fs::create_dir_all(t.join("lib/a")).unwrap();
+    std::fs::write(t.join("lib/b/src.cmir"), b"x").unwrap();
+    std::fs::write(t.join("secret.cmir"), b"x").unwrap();
+    let src = source_doc();
+    let mut d = doc_of(&[(Kind::Hat, "Host"), (Kind::Normal, "")]);
+    d.insert_zone(Pos::new(1, 0), &src, "blk", "b/src.cmir", "root", "", "src.cmir", false, 1.0).unwrap();
+    let z = d.zones[0].clone();
+    let lib = t.join("lib").to_string_lossy().into_owned();
+    let doc_path = t.join("lib/a/doc.cmir");
+    let got = resolve_source(Some(&doc_path), &z, &[lib.clone()]).unwrap();
+    assert!(got.ends_with("lib/b/src.cmir"));
+    assert!(resolve_source(Some(&doc_path), &z, &[]).is_none());
+    let mut evil = z.clone();
+    evil.source_ref = "../secret.cmir".into();
+    assert!(resolve_source(Some(&doc_path), &evil, &[lib.clone()]).is_none());
+    let _ = std::fs::remove_dir_all(&t);
 }
