@@ -56,6 +56,7 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("selectSpeechDoc", "Select Speech Document", "Speech", &[]),
     ("markActiveAsSpeech", "Mark Active Doc as Speech Doc", "Speech", &[]),
     ("openShortcutsReference", "Keyboard Shortcuts", "Help", &[]),
+    ("startUiTour", "Take the UI Tour", "Help", &[]),
     ("showPerformanceStats", "Memory and CPU Use", "Help", &[]),
     ("insertSelfLiveZone", "Insert Live View of This Document", "Editing utilities", &[]),
     ("openArchive", "Open Archive", "Sharing", &[]),

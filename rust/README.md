@@ -761,7 +761,8 @@ table you edit is rebuilt from its text on save), the outline's Doc / Card
 submenus and its content search, Add Note to Selection, Use Selection as Cutter Context and Edit File Cutting
 Guidance (all three need the desktop's private-notes layer, which isn't
 ported), Add Quick Card from File (it rewrites Word files to add a header
-bookmark, which wasn't worth the risk here), the
+bookmark, which wasn't worth the risk here), library-root source
+paths, and the shared-session change history in Recover Previous Version.
 
 **Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
 hardware that can't be tested here).
@@ -771,7 +772,7 @@ text with the Keep entire cite, Bold as cite, Show undertags and Show
 background settings, but a card's body paragraphs are not yet fused into one
 paragraph: a paragraph with nothing read aloud takes no room, but one card
 paragraph still ends where it ends, and Paragraph integrity only affects
-Convert Cards to Read Mode), the UI tour, Add Quick Card
+Convert Cards to Read Mode), Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 Unlink
 Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.

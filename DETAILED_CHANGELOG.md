@@ -14,6 +14,8 @@ Upstream release details are in the sections below under
 
 ### Native Rust rewrite (`cardmirror-rust` branch, `rust/`)
 
+**UI tour (`startUiTour`).** A 13-step card near the bottom of the window with Back / Next / Skip, arrow keys and Esc. Rejected: the desktop's spotlight cut-out around each part, since it needs screen rects for every ribbon and panel element and would break whenever the layout changes. Step text is written for this UI and names no function keys. Checked by opening it from Search Everything on Linux; not checked on macOS or Windows.
+
 The user asked for a full native rewrite in Rust on this branch only. It lives
 in `rust/` as a Cargo workspace beside the TypeScript app, which stays as the
 shipping app and the behavioral reference until the Rust edition reaches

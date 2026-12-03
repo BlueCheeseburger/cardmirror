@@ -383,6 +383,8 @@ pub struct App {
     speech_prompt: Option<String>,
     speech_pick: bool,
     shortcuts_open: bool,
+    /// The UI tour: the step showing.
+    tour: Option<usize>,
     perf_open: bool,
     perf_sys: Option<(sysinfo::System, f64)>,
     shortcuts_filter: String,
@@ -693,6 +695,7 @@ impl App {
             speech_prompt: None,
             speech_pick: false,
             shortcuts_open: false,
+            tour: None,
             perf_open: false,
             perf_sys: None,
             shortcuts_filter: String::new(),
@@ -3611,6 +3614,7 @@ impl App {
                 self.table_win = Some(TableWin { para: at, cell: (r, c), snapped: before || changed });
             }
             "openShortcutsReference" => self.shortcuts_open = true,
+            "startUiTour" => self.tour = Some(0),
             "showPerformanceStats" => self.perf_open = true,
             "newSpeechDocument" => self.speech_prompt = Some(String::new()),
             "selectSpeechDoc" => self.speech_pick = true,
@@ -4356,6 +4360,54 @@ impl App {
     }
 
     /// Keyboard Shortcuts reference: every command with the keys it has now.
+    /// The UI tour (`startUiTour`): a card walking through the main parts of the
+    /// window. Back / Next, the arrow keys to move, Esc to skip. The desktop dims the page
+    /// around the part it is describing; this edition names where each part is.
+    fn tour_window(&mut self, ctx: &egui::Context) {
+        const STEPS: &[(&str, &str)] = &[
+            ("Welcome to CardMirror", "A quick tour of the interface, about a minute. Use the buttons or the arrow keys to move, and Esc to skip. You can run it again any time from Search Everything: \"Take the UI Tour\"."),
+            ("The editor", "The big page in the middle is a live document: everything in it can be typed in, styled and rearranged. Right-click for cut, copy and paste."),
+            ("Structural styles", "At the top of the ribbon, Pocket, Hat, Block, Tag and Analytic turn a paragraph into that heading with one click, or with a keystroke (Keyboard Shortcuts lists every key)."),
+            ("Character styles", "Cite, Underline, Emphasis and Highlight sit beside them, each with its own key. Highlight has a color picker, and Background shades the paragraph."),
+            ("The outline", "Every heading those styles create shows up in the panel on the left. Click to jump, drag to reorder, use the Pocket / Hat / Block / Tag buttons to set how deep it shows, and the magnifier to search it."),
+            ("Open, new, save", "The File menu opens and saves the same .docx files as Verbatim, and .cmir files too. Autosave is a tick-box in the status bar."),
+            ("Speech docs", "Build the doc you'll actually read: mark one as the speech doc, then Send to speech from your prep as you go. File → New Speech Document starts one named from your template."),
+            ("Read mode", "Read mode hides everything but tags, cites, analytics and highlighted text, and locks typing so a stray key can't edit the doc at the podium. Reading view shows the pages."),
+            ("Read time, live", "The status bar keeps a running read-aloud word count and read-time estimate for each of your readers as you edit. Set the readers and their speeds in Settings."),
+            ("Timer", "The Timer button opens the speech and prep timers, with presets, a pace guide and a blue bar beside the document showing where you should be reading."),
+            ("One shortcut to rule them all", "Press Ctrl+Shift+Space (Cmd+Shift+Space on a Mac) now: Search Everything looks through commands, settings, files and your cards from one box. Type c to search commands only."),
+            ("Settings and shortcuts", "File → Settings gets you to every option, and Keyboard Shortcuts (from Search Everything) lists every key on one searchable sheet."),
+            ("That's the tour", "Run it again any time with \"Take the UI Tour\" in Search Everything. Welcome aboard!"),
+        ];
+        let Some(mut i) = self.tour else { return };
+        let (left, right, esc) = ctx.input(|s| (s.key_pressed(egui::Key::ArrowLeft), s.key_pressed(egui::Key::ArrowRight), s.key_pressed(egui::Key::Escape)));
+        let mut done = esc;
+        egui::Window::new("UI tour").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0]).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.label(RichText::new(format!("{} of {}", i + 1, STEPS.len())).small().weak());
+            ui.heading(STEPS[i].0);
+            ui.label(STEPS[i].1);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(i > 0, egui::Button::new("Back")).clicked() || (left && i > 0) {
+                    i = i.saturating_sub(1);
+                }
+                let last = i + 1 == STEPS.len();
+                if ui.button(if last { "Done" } else { "Next" }).clicked() || (right && !last) {
+                    if last {
+                        done = true;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if !last && ui.button("Skip").clicked() {
+                    done = true;
+                }
+            });
+        });
+        self.tour = if done { None } else { Some(i) };
+    }
+
     fn shortcuts_window(&mut self, ctx: &egui::Context) {
         if !self.shortcuts_open {
             return;
@@ -6387,6 +6439,7 @@ impl App {
         if dialogs {
             self.speech_windows(ctx);
             self.shortcuts_window(ctx);
+            self.tour_window(ctx);
             self.perf_window(ctx);
             self.picker_window(ctx);
             self.table_window(ctx);
