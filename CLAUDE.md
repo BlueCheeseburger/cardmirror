@@ -52,7 +52,7 @@ resolved. Omit it entirely when nothing is open.
 
 **Standing release decisions:** every release ships Linux installers; no CardMirror Lite builds; releases are never marked pre-release.
 
-**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships Linux-only GitHub **pre-releases** tagged `native-vX.Y.Z`, never marked latest, cut by pushing the tag (`rust-release.yml`; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. Once the Rust edition is done testing, its releases move to `main`.
+**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships Linux-only GitHub **pre-releases** tagged `native-vX.Y.Z`, never marked latest, cut by bumping `[workspace.package] version` in `rust/Cargo.toml` and pushing (`rust-release.yml` makes the tag; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. Once the Rust edition is done testing, its releases move to `main`.
 
 ## Upstream syncs
 

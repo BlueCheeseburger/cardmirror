@@ -6,10 +6,10 @@ GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux only for now). The
 app's own history is in the top-level `CHANGELOG.md`.
 
 To cut one: bump `version` under `[workspace.package]` in `rust/Cargo.toml`,
-add its `## X.Y.Z — YYYY-MM-DD` section here, commit and push to
-`cardmirror-rust`, then push the tag `native-vX.Y.Z` on that commit. The
-`Rust release` workflow builds the Linux installers and publishes the
-pre-release.
+add its `## X.Y.Z — YYYY-MM-DD` section here, and push to `cardmirror-rust`.
+The `Rust release` workflow sees a version with no release yet, builds the
+Linux installers, tags the commit and publishes the pre-release. No tag push
+needed.
 
 ## 0.2.0 — 2026-12-03
 

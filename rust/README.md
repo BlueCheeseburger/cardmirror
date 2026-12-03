@@ -52,8 +52,9 @@ published as GitHub **pre-releases** (never "latest", so the Electron app's
 updater never sees them) with the AppImage, .deb, pacman package and a
 `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
 `[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z`
-section to `rust/CHANGELOG.md`, push, then push the tag on that commit; the
-**Rust release** workflow (`rust-release.yml`) tests, builds and publishes.
+section to `rust/CHANGELOG.md` and push; the **Rust release** workflow
+(`rust-release.yml`) sees a version with no release yet, then tests, builds,
+tags and publishes.
 Once the Rust edition is done testing, its releases move to `main`.
 
 ## What works

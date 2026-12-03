@@ -1,59 +1,76 @@
 name: Rust release
 
 # Linux preview releases of the native Rust edition, cut from the
-# `cardmirror-rust` branch. Push a tag `native-vX.Y.Z` (X.Y.Z = the
-# workspace version in rust/Cargo.toml) on a commit of that branch and this
-# builds the AppImage, .deb and pacman package, writes SHA256SUMS, and
-# publishes a GitHub *pre-release* that is never marked "latest", so the
-# Electron app's updater (which skips pre-releases) never sees it. The Rust
-# app's updater reads every `native-v*` release, pre-releases included, that
-# has an installer for its OS.
-#
-# Tag-triggered rather than workflow_dispatch: a dispatch needs the workflow
-# on the default branch, and this one lives on `cardmirror-rust` only.
+# `cardmirror-rust` branch. Raising `[workspace.package] version` in
+# rust/Cargo.toml and pushing to the branch is the whole release: when no
+# `native-vX.Y.Z` release exists for that version yet, this tests, builds the
+# AppImage, .deb and pacman package, writes SHA256SUMS, and publishes a
+# GitHub *pre-release* (creating the tag on the pushed commit). It is never
+# marked "latest", so the Electron app's updater (which skips pre-releases)
+# never sees it. The Rust app's updater reads every `native-v*` release,
+# pre-releases included, that has an installer for its OS. A push whose
+# version already has a release does nothing.
 on:
   push:
-    tags: ['native-v*']
+    branches: [cardmirror-rust]
+    paths: ['rust/Cargo.toml', '.github/workflows/rust-release.yml']
 
 permissions:
   contents: write
 
 concurrency:
-  group: rust-release-${{ github.ref }}
+  group: rust-release
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: New version?
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' rust/Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "native-v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || git ls-remote --exit-code --tags origin "refs/tags/native-v$version" >/dev/null 2>&1; then
+            echo "native-v$version already exists: nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Releasing native-v$version."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
   linux:
     name: Linux pre-release
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check the tag
+      - name: Release notes
         shell: bash
         run: |
           set -euo pipefail
-          git fetch -q origin cardmirror-rust
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/cardmirror-rust; then
-            echo "::error::$TAG is not on the cardmirror-rust branch"; exit 1
-          fi
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' rust/Cargo.toml)
-          if [ "native-v$version" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match rust/Cargo.toml version $version"; exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=native-v$VERSION" >> "$GITHUB_ENV"
           # Notes: the `## X.Y.Z` section of rust/CHANGELOG.md.
-          awk -v v="$version" '
+          awk -v v="$VERSION" '
             /^## / { if (on) exit; if ($2 == v) { on = 1; next } }
             on { print }
           ' rust/CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
-            echo "::error::rust/CHANGELOG.md has no '## $version' section"; exit 1
+            echo "::error::rust/CHANGELOG.md has no '## $VERSION' section"; exit 1
           fi
           {
             echo
@@ -110,7 +127,7 @@ jobs:
             echo "::error::a release for $TAG already exists"; exit 1
           fi
           gh release create "$TAG" out/* \
-            --verify-tag \
+            --target "$GITHUB_SHA" \
             --prerelease \
             --latest=false \
             --title "CardMirror Native $VERSION (Linux preview)" \
