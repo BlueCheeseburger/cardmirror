@@ -261,7 +261,7 @@ fn url_encode(s: &str) -> String {
 
 /// Build the provider's HTTP request. `temperature` is passed separately so
 /// the caller can retry without it.
-pub fn build_http(cfg: &AiConfig, req: &Request, temperature: Option<f64>) -> Result<Http, LlmError> {
+pub fn build_http(cfg: &AiConfig, req: &Request, temperature: Option<f64>, stream: bool) -> Result<Http, LlmError> {
     let key = cfg.active_key();
     if key.is_empty() {
         return Err(LlmError::new("API key is not set - open Settings to add one.", None, Kind::NoKey));
@@ -273,6 +273,7 @@ pub fn build_http(cfg: &AiConfig, req: &Request, temperature: Option<f64>) -> Re
             let mut body = json!({"model":model,"max_tokens":max,"messages": req.messages.iter().map(|m| json!({"role": if m.assistant {"assistant"} else {"user"}, "content": blocks_anthropic(&m.content)})).collect::<Vec<_>>()});
             if let Some(t) = temperature { body["temperature"] = json!(t); }
             if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) { body["system"] = json!(s); }
+            if stream { body["stream"] = json!(true); }
             Http {
                 url: ANTHROPIC_URL.into(),
                 headers: vec![("content-type".into(), "application/json".into()), ("x-api-key".into(), key.into()), ("anthropic-version".into(), ANTHROPIC_VERSION.into())],
@@ -285,6 +286,7 @@ pub fn build_http(cfg: &AiConfig, req: &Request, temperature: Option<f64>) -> Re
             }
             let mut body = json!({"model":model,"max_tokens":max,"messages":openrouter_messages(req)});
             if let Some(t) = temperature { body["temperature"] = json!(t); }
+            if stream { body["stream"] = json!(true); }
             Http {
                 url: OPENROUTER_URL.into(),
                 headers: vec![("content-type".into(), "application/json".into()), ("authorization".into(), format!("Bearer {key}"))],
@@ -297,7 +299,7 @@ pub fn build_http(cfg: &AiConfig, req: &Request, temperature: Option<f64>) -> Re
             let mut body = json!({"contents":gemini_contents(req),"generationConfig":gc});
             if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) { body["systemInstruction"] = json!({"parts":[{"text":s}]}); }
             Http {
-                url: format!("{GEMINI_URL}{}:generateContent", url_encode(&model)),
+                url: if stream { format!("{GEMINI_URL}{}:streamGenerateContent?alt=sse", url_encode(&model)) } else { format!("{GEMINI_URL}{}:generateContent", url_encode(&model)) },
                 headers: vec![("content-type".into(), "application/json".into()), ("x-goog-api-key".into(), key.into())],
                 body,
             }
@@ -559,27 +561,27 @@ mod tests {
     #[test]
     fn requests_have_each_providers_shape() {
         let req = Request { system: Some("sys".into()), messages: vec![Message::user("hi"), Message::assistant("yo"), Message { assistant: false, content: vec![Block::Image { media_type: "image/png".into(), data: "AAA".into() }, Block::Text("what".into())] }], ..Default::default() };
-        let h = build_http(&cfg(Provider::Anthropic), &req, Some(0.0)).unwrap();
+        let h = build_http(&cfg(Provider::Anthropic), &req, Some(0.0), false).unwrap();
         assert_eq!(h.url, ANTHROPIC_URL);
         assert_eq!(h.body["system"], "sys");
         assert_eq!(h.body["temperature"], 0.0);
         assert_eq!(h.body["messages"][0]["content"], "hi");
         assert_eq!(h.body["messages"][2]["content"][0]["source"]["data"], "AAA");
         assert!(h.headers.iter().any(|(k, v)| k == "x-api-key" && v == "k1"));
-        let h = build_http(&cfg(Provider::OpenRouter), &req, None).unwrap();
+        let h = build_http(&cfg(Provider::OpenRouter), &req, None, false).unwrap();
         assert_eq!(h.body["messages"][0]["role"], "system");
         assert_eq!(h.body["messages"][3]["content"][0]["image_url"]["url"], "data:image/png;base64,AAA");
         assert!(h.body.get("temperature").is_none());
-        let h = build_http(&cfg(Provider::Gemini), &req, None).unwrap();
+        let h = build_http(&cfg(Provider::Gemini), &req, None, false).unwrap();
         assert!(h.url.ends_with("gemini-2.5-flash:generateContent"));
         assert_eq!(h.body["contents"][1]["role"], "model");
         assert_eq!(h.body["systemInstruction"]["parts"][0]["text"], "sys");
         let mut none = cfg(Provider::Anthropic);
         none.anthropic_key.clear();
-        assert_eq!(build_http(&none, &req, None).err().unwrap().kind, Kind::NoKey);
+        assert_eq!(build_http(&none, &req, None, false).err().unwrap().kind, Kind::NoKey);
         let mut or = cfg(Provider::OpenRouter);
         or.openrouter_model.clear();
-        assert_eq!(build_http(&or, &req, None).err().unwrap().kind, Kind::Model);
+        assert_eq!(build_http(&or, &req, None, false).err().unwrap().kind, Kind::Model);
     }
 
     #[test]
@@ -632,5 +634,137 @@ mod tests {
         let l = parse_json_list(cut, "items");
         assert_eq!(l.len(), 2);
         assert_eq!(l[0]["a"], "x}");
+    }
+}
+
+/// A streamed reply, folded back into the non-streaming body (`readSse` and
+/// the three `read*Stream` functions). Feed each event's parsed `data:`
+/// payload; `text()` is what has arrived so far, `body()` the folded reply
+/// for [`parse_reply`].
+pub struct StreamFolder {
+    provider: Provider,
+    text: String,
+    stop: Option<String>,
+    prompt_feedback: Option<Value>,
+    error: Option<Value>,
+}
+
+impl StreamFolder {
+    pub fn new(provider: Provider) -> Self {
+        StreamFolder { provider, text: String::new(), stop: None, prompt_feedback: None, error: None }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// One event. Ok(true) when more text arrived.
+    pub fn feed(&mut self, ev: &Value) -> Result<bool, LlmError> {
+        let before = self.text.len();
+        match self.provider {
+            Provider::Anthropic => match ev["type"].as_str() {
+                Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => self.text.push_str(ev["delta"]["text"].as_str().unwrap_or("")),
+                Some("message_delta") => {
+                    if let Some(s) = ev["delta"]["stop_reason"].as_str() {
+                        self.stop = Some(s.into());
+                    }
+                }
+                Some("error") => {
+                    return Err(LlmError::new(format!("Anthropic stopped mid-reply: {}", ev["error"]["message"].as_str().unwrap_or("unknown error")), None, Kind::Server));
+                }
+                _ => {}
+            },
+            Provider::OpenRouter => {
+                if !ev["error"].is_null() {
+                    self.error = Some(ev["error"].clone());
+                }
+                let c = &ev["choices"][0];
+                if let Some(t) = c["delta"]["content"].as_str() {
+                    self.text.push_str(t);
+                }
+                if let Some(f) = c["finish_reason"].as_str() {
+                    self.stop = Some(f.into());
+                }
+            }
+            Provider::Gemini => {
+                if !ev["promptFeedback"].is_null() {
+                    self.prompt_feedback = Some(ev["promptFeedback"].clone());
+                }
+                let c = &ev["candidates"][0];
+                if let Some(parts) = c["content"]["parts"].as_array() {
+                    for p in parts.iter().filter(|p| p["thought"] != true) {
+                        self.text.push_str(p["text"].as_str().unwrap_or(""));
+                    }
+                }
+                if let Some(f) = c["finishReason"].as_str() {
+                    self.stop = Some(f.into());
+                }
+            }
+        }
+        Ok(self.text.len() > before)
+    }
+
+    /// The folded reply body, in the provider's non-streaming shape.
+    pub fn body(&self) -> String {
+        match self.provider {
+            Provider::Anthropic => json!({"content":[{"type":"text","text":self.text}],"stop_reason":self.stop}).to_string(),
+            Provider::OpenRouter => {
+                if let (Some(e), true) = (&self.error, self.text.is_empty()) {
+                    return json!({"error": e}).to_string();
+                }
+                json!({"choices":[{"message":{"content":self.text},"finish_reason":self.stop}]}).to_string()
+            }
+            Provider::Gemini => {
+                let mut v = json!({"candidates":[{"content":{"parts":[{"text":self.text}]},"finishReason":self.stop}]});
+                if let Some(p) = &self.prompt_feedback {
+                    v["promptFeedback"] = p.clone();
+                }
+                v.to_string()
+            }
+        }
+    }
+}
+
+/// The `data:` payload of one SSE event block (lines joined), or None for
+/// `[DONE]` and an empty block.
+pub fn sse_data(block: &str) -> Option<String> {
+    let data: Vec<&str> = block.lines().filter(|l| l.starts_with("data:")).map(|l| l[5..].strip_prefix(' ').unwrap_or(&l[5..])).collect();
+    let d = data.join("\n");
+    (!d.is_empty() && d != "[DONE]").then_some(d)
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_replies_fold_into_the_normal_shape() {
+        let mut f = StreamFolder::new(Provider::Anthropic);
+        for ev in [r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}"#, r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}"#, r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#] {
+            f.feed(&serde_json::from_str(ev).unwrap()).unwrap();
+        }
+        assert_eq!(f.text(), "Hello");
+        let r = parse_reply(Provider::Anthropic, &f.body(), 200).unwrap();
+        assert_eq!((r.text.as_str(), r.stop_reason.as_deref()), ("Hello", Some("max_tokens")));
+        let mut f = StreamFolder::new(Provider::Anthropic);
+        assert!(f.feed(&serde_json::from_str(r#"{"type":"error","error":{"message":"boom"}}"#).unwrap()).is_err());
+
+        let mut f = StreamFolder::new(Provider::OpenRouter);
+        f.feed(&serde_json::from_str(r#"{"choices":[{"delta":{"content":"a"}}]}"#).unwrap()).unwrap();
+        f.feed(&serde_json::from_str(r#"{"choices":[{"delta":{"content":"b"},"finish_reason":"length"}]}"#).unwrap()).unwrap();
+        assert_eq!(parse_reply(Provider::OpenRouter, &f.body(), 200).unwrap().stop_reason.as_deref(), Some("max_tokens"));
+
+        let mut f = StreamFolder::new(Provider::Gemini);
+        f.feed(&serde_json::from_str(r#"{"candidates":[{"content":{"parts":[{"text":"x","thought":true},{"text":"y"}]}}]}"#).unwrap()).unwrap();
+        assert_eq!(f.text(), "y");
+        assert_eq!(parse_reply(Provider::Gemini, &f.body(), 200).unwrap().text, "y");
+    }
+
+    #[test]
+    fn sse_blocks_yield_their_data() {
+        assert_eq!(sse_data("event: x\ndata: {\"a\":1}").as_deref(), Some("{\"a\":1}"));
+        assert_eq!(sse_data("data: [DONE]"), None);
+        assert_eq!(sse_data(": comment"), None);
+        assert_eq!(sse_data("data: a\ndata: b").as_deref(), Some("a\nb"));
     }
 }
