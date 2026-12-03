@@ -613,6 +613,82 @@ impl Service {
     }
 }
 
+// ------------------------------------------------------------ cleanup (cleanup.ts)
+
+/// How long a dictation waits for the model before the raw transcript lands.
+pub const CLEANUP_TIMEOUT_MS: u64 = 2500;
+
+pub const CLEANUP_SYSTEM: &str = "You clean up a dictated fragment for a competitive-debate document. Return ONLY the cleaned text. Rules: keep every idea and every word the speaker meant; never paraphrase, summarize, or add content. Resolve mid-sentence self-corrections (\"actually make that\", \"no,\", \"I mean\") by keeping the final version. Drop fillers (um, uh, like, you know). Add sentence punctuation and capitalization; keep spoken punctuation words such as \"period\", \"comma\", \"dash\", \"open quote\", \"close quote\" AS WORDS \u{2014} the editor resolves them. Keep debate shorthand as spoken: 1AC, 2NC, aff, neg, DA, CP, K, perm, uniqueness, link, impact, solvency. Spell names to match the provided names when the sound matches. Output plain text, one fragment, no quotes around it.";
+
+/// The user message for one dictated fragment.
+pub fn cleanup_user(raw: &str, before: &str, names: &[String]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if !names.is_empty() {
+        lines.push(format!("Names in play: {}", names.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
+    }
+    if !before.trim().is_empty() {
+        let tail: Vec<char> = before.chars().collect();
+        let tail: String = tail[tail.len().saturating_sub(120)..].iter().collect();
+        lines.push(format!("Text just before the cursor: {}", serde_json::to_string(&tail).unwrap_or_default()));
+    }
+    lines.push(format!("Dictated: {}", raw.trim()));
+    lines.join("\n")
+}
+
+/// The model's reply, or the raw transcript when it did something other
+/// than clean (nothing back, or wildly longer).
+pub fn accept_cleaned(raw: &str, reply: &str) -> String {
+    let raw = raw.trim();
+    let mut c = reply.trim();
+    c = c.strip_prefix(['"', '\u{201c}']).unwrap_or(c);
+    c = c.strip_suffix(['"', '\u{201d}']).unwrap_or(c);
+    if c.is_empty() || c.chars().count() > raw.chars().count() * 2 + 20 {
+        return raw.to_string();
+    }
+    c.to_string()
+}
+
+/// `namesNear`: capitalized words near the cursor plus those in every tag
+/// and cite paragraph: the names the speaker is likely to say.
+pub fn names_near(doc: &crate::model::Doc, para: usize) -> Vec<String> {
+    use crate::model::Kind;
+    let n = doc.paras.len();
+    let (mut lo, mut hi) = (para.min(n.saturating_sub(1)), para.min(n.saturating_sub(1)));
+    let mut near = String::new();
+    // About 2500 characters either side of the cursor's paragraph.
+    let mut before = 0;
+    while lo > 0 && before < 2500 {
+        lo -= 1;
+        before += doc.paras[lo].text().chars().count();
+    }
+    let mut after = 0;
+    while hi + 1 < n && after < 2500 {
+        hi += 1;
+        after += doc.paras[hi].text().chars().count();
+    }
+    for p in lo..=hi.min(n.saturating_sub(1)) {
+        near.push_str(&doc.paras[p].text());
+        near.push(' ');
+    }
+    for p in &doc.paras {
+        if p.kind == Kind::Tag || (p.kind == Kind::Normal && p.has_cite()) {
+            near.push_str(&p.text());
+            near.push(' ');
+        }
+    }
+    let re = Regex::new(r"\b[A-Z][a-zA-Z'\u{2019}-]{2,}\b").unwrap();
+    let mut seen: Vec<String> = Vec::new();
+    for m in re.find_iter(&near) {
+        if !seen.iter().any(|s| s == m.as_str()) {
+            seen.push(m.as_str().to_string());
+        }
+        if seen.len() >= 60 {
+            break;
+        }
+    }
+    seen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +826,24 @@ mod tests {
         let mut t2 = 0.0;
         feed(&mut q, &mut e, 0, 1200, &mut t2, &mut out);
         assert!(out.iter().any(|e| matches!(e, Event::Mode { to: Mode::Asleep, .. })));
+    }
+
+    #[test]
+    fn cleanup_replies_are_only_taken_when_they_clean() {
+        assert_eq!(accept_cleaned("um so the aff", "\"So, the aff.\""), "So, the aff.");
+        assert_eq!(accept_cleaned("um so the aff", ""), "um so the aff");
+        assert_eq!(accept_cleaned("short", &"x".repeat(60)), "short");
+        let u = cleanup_user(" hello there ", "Before text", &["Smith".into()]);
+        assert_eq!(u, "Names in play: Smith\nText just before the cursor: \"Before text\"\nDictated: hello there");
+        assert_eq!(cleanup_user("x", "  ", &[]), "Dictated: x");
+    }
+
+    #[test]
+    fn names_come_from_near_the_cursor_and_the_tags() {
+        use crate::model::{Doc, Kind, Para};
+        let d = Doc::new(vec![Para::text_para(Kind::Tag, "Kissinger says deterrence holds"), Para::text_para(Kind::Normal, "then Waltz argued the opposite")]);
+        let n = names_near(&d, 1);
+        assert!(n.contains(&"Kissinger".to_string()) && n.contains(&"Waltz".to_string()));
+        assert!(!n.contains(&"then".to_string()));
     }
 }

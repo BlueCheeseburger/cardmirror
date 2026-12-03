@@ -125,6 +125,7 @@ pub struct AiState {
     confirm_all: Option<(u64, usize)>,
     pub tr: super::translate::TrState,
     pub ask: super::askai::AskState,
+    pub clean: super::voiceclean::CleanState,
 }
 
 /// A cite paragraph with something in it.
@@ -401,6 +402,10 @@ impl App {
                     }
                 }
                 AiEvent::Done(id, res) => {
+                    if self.clean_owns(id) {
+                        self.clean_done(id, res, ctx);
+                        continue;
+                    }
                     if self.ask_owns(id) {
                         self.ask_done(id, res, ctx);
                         continue;
@@ -421,6 +426,7 @@ impl App {
         }
         self.translate_frame(ctx);
         self.ask_frame(ctx);
+        self.clean_frame(ctx);
         self.ai_reconcile(ctx);
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);

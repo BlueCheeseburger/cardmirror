@@ -18,6 +18,7 @@ mod aiui;
 mod aipanels;
 mod translate;
 mod askai;
+mod voiceclean;
 mod accountui;
 mod home;
 mod linked;
@@ -8693,7 +8694,7 @@ impl App {
         for act in self.voice.tick(ctx, &mut self.settings.voice) {
             match act {
                 crate::voice::Action::Command { raw, verb } => self.voice_command(&raw, verb, ctx),
-                crate::voice::Action::Dictation(text) => self.voice_dictation(&text),
+                crate::voice::Action::Dictation(text) => self.voice_heard(&text, ctx),
                 crate::voice::Action::Toast(m) => self.say(m, ctx),
             }
         }

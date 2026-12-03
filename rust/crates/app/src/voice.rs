@@ -40,6 +40,8 @@ pub struct VoiceSettings {
     pub profiles: BTreeMap<String, Profile>,
     /// Where the status card sits (None = the right edge).
     pub card_pos: Option<[f32; 2]>,
+    /// Clean up dictation with your AI key before it lands (`voiceCleanupEnabled`).
+    pub cleanup: bool,
 }
 
 impl Default for VoiceSettings {
@@ -53,6 +55,7 @@ impl Default for VoiceSettings {
             dictate_silence_s: 6.0,
             profiles: BTreeMap::new(),
             card_pos: None,
+            cleanup: true,
         }
     }
 }
@@ -1091,6 +1094,8 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut VoiceSettings, voice: &mut Voice, 
     })
     .response
     .on_hover_text("The glyph dictated by the bare word \"dash\". Explicit names always work regardless of this setting: \"hyphen\", \"n dash\", \"m dash\", \"double dash\", \"triple dash\", each optionally followed by \"spaced\".");
+    ui.checkbox(&mut s.cleanup, "Clean up dictation with AI")
+        .on_hover_text("Fillers, self-corrections and punctuation are fixed by your AI provider before the text lands. Needs AI features on and a key; if the model takes longer than 2.5 s or fails, what you said lands as heard.");
     ui.horizontal(|ui| {
         ui.label("Voice recognition model");
         if let Some(st) = voice.download_status() {
