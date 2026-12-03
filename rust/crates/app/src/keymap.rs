@@ -53,6 +53,8 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("newSpeechDocument", "New Speech Document", "Speech", &[]),
     ("selectSpeechDoc", "Select Speech Document", "Speech", &[]),
     ("markActiveAsSpeech", "Mark Active Doc as Speech Doc", "Speech", &[]),
+    ("openShortcutsReference", "Keyboard Shortcuts", "Help", &[]),
+    ("showPerformanceStats", "Memory and CPU Use", "Help", &[]),
     ("convertCardsToReadMode", "Convert Cards to Read Mode", "Edit", &[]),
     ("focusSlot1", "Focus Slot 1", "Multi-pane workspace", &["Mod-1"]),
     ("focusSlot2", "Focus Slot 2", "Multi-pane workspace", &["Mod-2"]),

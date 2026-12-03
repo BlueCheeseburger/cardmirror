@@ -768,8 +768,7 @@ hardware that can't be tested here).
 text with the Keep entire cite, Bold as cite, Show undertags and Show
 background settings, but a card's body paragraphs are not yet fused into one
 paragraph, so hidden paragraphs leave a hairline gap and Paragraph integrity
-has nothing to do), the UI tour, Memory and CPU Use, the shortcuts reference,
-Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
+has nothing to do), the UI tour, Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
 Insert Live View / Unlink
 Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.

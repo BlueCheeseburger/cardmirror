@@ -372,6 +372,10 @@ pub struct App {
     /// New Speech Document's "Which speech?" box, and Select Speech Document's list.
     speech_prompt: Option<String>,
     speech_pick: bool,
+    shortcuts_open: bool,
+    perf_open: bool,
+    perf_sys: Option<(sysinfo::System, f64)>,
+    shortcuts_filter: String,
     /// Outline: headings whose contents are folded, the tab and paragraph count they were set against, and the search box.
     outline_folded: std::collections::HashSet<usize>,
     outline_folded_for: (u64, usize),
@@ -666,6 +670,10 @@ impl App {
             picker: None,
             speech_prompt: None,
             speech_pick: false,
+            shortcuts_open: false,
+            perf_open: false,
+            perf_sys: None,
+            shortcuts_filter: String::new(),
             outline_folded: Default::default(),
             outline_folded_for: (0, 0),
             outline_query: String::new(),
@@ -3521,6 +3529,8 @@ impl App {
                 }
                 self.table_win = Some(TableWin { para: at, cell: (r, c), snapped: before || changed });
             }
+            "openShortcutsReference" => self.shortcuts_open = true,
+            "showPerformanceStats" => self.perf_open = true,
             "newSpeechDocument" => self.speech_prompt = Some(String::new()),
             "selectSpeechDoc" => self.speech_pick = true,
             "markActiveAsSpeech" | "markSpeechDoc" => {
@@ -4225,6 +4235,86 @@ impl App {
         }
     }
 
+    /// Memory and CPU Use: this process, and what each open document costs.
+    fn perf_window(&mut self, ctx: &egui::Context) {
+        if !self.perf_open {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let pid = sysinfo::get_current_pid().ok();
+        let due = self.perf_sys.as_ref().map_or(true, |(_, t)| now - *t > 1.0);
+        if due {
+            let (mut sys, _) = self.perf_sys.take().unwrap_or_else(|| (sysinfo::System::new(), 0.0));
+            if let Some(p) = pid {
+                sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[p]), true, sysinfo::ProcessRefreshKind::nothing().with_cpu().with_memory());
+            }
+            self.perf_sys = Some((sys, now));
+        }
+        let (mem, cpu) = match (&self.perf_sys, pid) {
+            (Some((s, _)), Some(p)) => s.process(p).map(|p| (p.memory(), p.cpu_usage())).unwrap_or((0, 0.0)),
+            _ => (0, 0.0),
+        };
+        let wins = 1 + self.others.len();
+        let mut open = true;
+        egui::Window::new("Memory and CPU Use").open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.label(RichText::new("CardMirror").strong());
+            ui.label(format!("Memory: {:.0} MB    CPU: {:.1}%", mem as f64 / 1_048_576.0, cpu));
+            ui.weak(format!("{wins} window{} share this one process, so the figure is for all of them.", if wins == 1 { "" } else { "s" }));
+            ui.separator();
+            ui.label(RichText::new("Open documents").strong());
+            for t in &self.tabs {
+                let paras = t.editor.doc.paras.len();
+                let chars: usize = t.editor.doc.paras.iter().map(|p| p.len()).sum();
+                ui.label(format!("{}: {paras} paragraphs, {chars} characters", t.label()));
+            }
+        });
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        if !open {
+            self.perf_open = false;
+        }
+    }
+
+    /// Keyboard Shortcuts reference: every command with the keys it has now.
+    fn shortcuts_window(&mut self, ctx: &egui::Context) {
+        if !self.shortcuts_open {
+            return;
+        }
+        let mut open = true;
+        let o = self.settings.key_overrides.clone();
+        egui::Window::new("Keyboard Shortcuts").open(&mut open).default_width(460.0).default_height(520.0).show(ctx, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.shortcuts_filter).hint_text("Filter commands or keys").desired_width(f32::INFINITY));
+            let q = self.shortcuts_filter.trim().to_lowercase();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut last = "";
+                for (id, label, group, _) in crate::keymap::commands() {
+                    let keys: Vec<String> = crate::keymap::keys_for(id, &o).iter().map(|k| crate::keymap::display(k)).collect();
+                    let shown = keys.join(", ");
+                    if !q.is_empty() && !label.to_lowercase().contains(&q) && !shown.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    if *group != last {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(*group).strong());
+                        last = group;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(*label);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if shown.is_empty() {
+                                ui.weak("unbound");
+                            } else {
+                                ui.label(RichText::new(shown).monospace());
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        if !open {
+            self.shortcuts_open = false;
+        }
+    }
+
     fn speech_windows(&mut self, ctx: &egui::Context) {
         if self.speech_prompt.is_some() {
             let mut open = true;
@@ -4234,7 +4324,7 @@ impl App {
                     ui.label("Which speech? (e.g. 1NC, 2AC Round 3 vs Hogwarts)");
                     let r = ui.add(egui::TextEdit::singleline(text).hint_text("1NC").desired_width(320.0));
                     r.request_focus();
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.button("Create").clicked() || enter {
                         go = true;
                     }
@@ -6025,6 +6115,8 @@ impl App {
         crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
         if dialogs {
             self.speech_windows(ctx);
+            self.shortcuts_window(ctx);
+            self.perf_window(ctx);
             self.picker_window(ctx);
             self.table_window(ctx);
         }

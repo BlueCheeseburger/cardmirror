@@ -385,6 +385,10 @@ impl Palette {
         let cmds = |query: &str| -> Vec<Row> {
             let items: Vec<usize> = (0..COMMANDS.len()).collect();
             let mut rows: Vec<Row> = search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect();
+            // Every other command in the key table, by its label, after the curated ones.
+            let known: std::collections::HashSet<&str> = COMMANDS.iter().map(|c| c.2).collect();
+            let rest_cmds: Vec<&'static (&'static str, &'static str, &'static str, &'static [&'static str])> = crate::keymap::commands().filter(|c| !known.contains(c.0) && !c.0.starts_with("custom-style.")).collect();
+            rows.extend(search::rank(&rest_cmds, query, |c| c.1.to_lowercase(), |c| c.2.to_lowercase(), |a, b| a.1.cmp(b.1)).into_iter().map(|c| Row::Command(Cmd::Run(c.0))));
             let styles: Vec<usize> = (0..src.custom_styles.len()).collect();
             rows.extend(search::rank(&styles, query, |&i| format!("style: {}", src.custom_styles[i].name.to_lowercase()), |_| "custom style format".to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Style(src.custom_styles[i].id.clone())));
             let pcs: Vec<usize> = (0..src.plugin_commands.len()).collect();
@@ -704,7 +708,13 @@ fn describe(row: &Row, src: &Sources) -> (&'static str, String, String) {
         }
         Row::Dropzone(id) => ("DROP ", src.dropzone.and_then(|d| d.items.iter().find(|i| i.id == *id)).map(|i| i.label.clone()).unwrap_or_default(), String::new()),
         Row::Command(c) => {
-            let (_, label, id, _) = COMMANDS.iter().find(|x| x.0 == *c).unwrap();
+            let (label, id) = match COMMANDS.iter().find(|x| x.0 == *c) {
+                Some(x) => (x.1, x.2),
+                None => match c {
+                    Cmd::Run(id) => crate::keymap::commands().find(|k| k.0 == *id).map(|k| (k.1, k.0)).unwrap_or((id, id)),
+                    _ => ("", ""),
+                },
+            };
             let keys = crate::keymap::keys_for(id, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
             ("CMD  ", label.to_string(), keys)
         }
