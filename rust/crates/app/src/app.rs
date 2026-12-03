@@ -84,6 +84,11 @@ pub struct Settings {
     pub outline_max_level: u8,
     /// Chrome Scale: whole-window UI scale in percent (50 to 300, step 10).
     pub chrome_scale_pct: u32,
+    /// New Speech Document: filename template (empty = the default), save as .cmir, folder, and no pocket heading.
+    pub speech_template: String,
+    pub speech_cmir: bool,
+    pub speech_folder: String,
+    pub speech_no_pocket: bool,
     pub show_outline: bool,
     pub strip_highlight_on_clear: bool,
     pub export_font: String,
@@ -364,6 +369,9 @@ pub struct App {
     word_count_open: bool,
     /// Floating picker opened by a command: 0 highlight, 1 background, 2 font color, 3 font size.
     picker: Option<u8>,
+    /// New Speech Document's "Which speech?" box, and Select Speech Document's list.
+    speech_prompt: Option<String>,
+    speech_pick: bool,
     /// Outline: headings whose contents are folded, the tab and paragraph count they were set against, and the search box.
     outline_folded: std::collections::HashSet<usize>,
     outline_folded_for: (u64, usize),
@@ -656,6 +664,8 @@ impl App {
             repair_focus: false,
             word_count_open: false,
             picker: None,
+            speech_prompt: None,
+            speech_pick: false,
             outline_folded: Default::default(),
             outline_folded_for: (0, 0),
             outline_query: String::new(),
@@ -3496,7 +3506,6 @@ impl App {
                     "deleteTable" => {
                         self.tabs[a].editor.delete_table(at);
                         self.table_win = None;
-                        changed = false;
                         return;
                     }
                     "deleteTableRow" | "deleteTableColumn" => {
@@ -3511,6 +3520,13 @@ impl App {
                     self.tabs[a].editor.set_table_grid(at, g, !before);
                 }
                 self.table_win = Some(TableWin { para: at, cell: (r, c), snapped: before || changed });
+            }
+            "newSpeechDocument" => self.speech_prompt = Some(String::new()),
+            "selectSpeechDoc" => self.speech_pick = true,
+            "markActiveAsSpeech" | "markSpeechDoc" => {
+                let uid = self.tabs[a].uid;
+                self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
+                say = Some(if self.speech.is_some() { "This is now the speech document" } else { "No speech document" }.into());
             }
             "openHighlightPicker" => self.picker = Some(0),
             "openShadingPicker" => self.picker = Some(1),
@@ -4160,6 +4176,99 @@ impl App {
         }
         if !open {
             self.table_win = None;
+        }
+    }
+
+    /// Creates the speech document named by the "Which speech?" answer: a
+    /// pocket heading (unless turned off) and an empty line, named from the
+    /// template, saved into the speech folder when one is set.
+    fn create_speech_doc(&mut self, speech: &str, ctx: &egui::Context) {
+        use chrono::{Datelike, Timelike};
+        use cardmirror_core::speechname as sn;
+        let n = chrono::Local::now();
+        let now = sn::Parts { year: n.year(), month: n.month(), day: n.day(), weekday: n.weekday().num_days_from_sunday(), hour: n.hour(), minute: n.minute(), second: n.second() };
+        let tpl = if self.settings.speech_template.trim().is_empty() { sn::DEFAULT_TEMPLATE.to_string() } else { self.settings.speech_template.clone() };
+        let (ext, format) = if self.settings.speech_cmir { ("cmir", Format::Cmir) } else { ("docx", Format::Docx) };
+        let fname = sn::filename(&tpl, speech, ext, &now);
+        let stem = fname.trim_end_matches(&format!(".{ext}")).to_string();
+        let doc = if self.settings.speech_no_pocket {
+            Doc::default()
+        } else {
+            Doc::new(vec![cardmirror_core::Para::text_para(Kind::Pocket, &stem), cardmirror_core::Para::new(Kind::Normal, Vec::new())])
+        };
+        let id = self.fresh_id();
+        let uid = self.next_id;
+        let autosave = self.settings.autosave_default;
+        let folder = self.settings.speech_folder.trim().to_string();
+        let mut path = None;
+        let mut title = fname.clone();
+        if !folder.is_empty() {
+            let dir = PathBuf::from(&folder);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                // A taken name becomes "name (1)" instead of clobbering it.
+                let mut p = dir.join(&fname);
+                let mut k = 1;
+                while p.exists() {
+                    p = dir.join(format!("{stem} ({k}).{ext}"));
+                    k += 1;
+                }
+                title = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or(fname.clone());
+                path = Some(p);
+            }
+        }
+        self.tabs.push(Tab::new(Editor::new(doc, id), path.clone(), format, title, uid, autosave));
+        self.active = self.tabs.len() - 1;
+        self.speech = Some(uid);
+        if let Some(p) = path {
+            let i = self.active;
+            self.save_to(i, p, ctx);
+        }
+    }
+
+    fn speech_windows(&mut self, ctx: &egui::Context) {
+        if self.speech_prompt.is_some() {
+            let mut open = true;
+            let mut go = false;
+            if let Some(text) = self.speech_prompt.as_mut() {
+                egui::Window::new("New Speech Document").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 120.0]).show(ctx, |ui| {
+                    ui.label("Which speech? (e.g. 1NC, 2AC Round 3 vs Hogwarts)");
+                    let r = ui.add(egui::TextEdit::singleline(text).hint_text("1NC").desired_width(320.0));
+                    r.request_focus();
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Create").clicked() || enter {
+                        go = true;
+                    }
+                });
+            }
+            if go {
+                let t = self.speech_prompt.take().unwrap_or_default().trim().to_string();
+                if !t.is_empty() {
+                    self.create_speech_doc(&t, ctx);
+                }
+            } else if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.speech_prompt = None;
+            }
+        }
+        if self.speech_pick {
+            let mut open = true;
+            let mut chosen: Option<Option<u64>> = None;
+            egui::Window::new("Select Speech Document").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 120.0]).show(ctx, |ui| {
+                ui.label("Cards you send to speech land in this document.");
+                for t in &self.tabs {
+                    if ui.selectable_label(self.speech == Some(t.uid), t.label()).clicked() {
+                        chosen = Some(Some(t.uid));
+                    }
+                }
+                if self.speech.is_some() && ui.button("No speech document").clicked() {
+                    chosen = Some(None);
+                }
+            });
+            if let Some(c) = chosen {
+                self.speech = c;
+                self.speech_pick = false;
+            } else if !open {
+                self.speech_pick = false;
+            }
         }
     }
 
@@ -5266,6 +5375,17 @@ impl App {
             ui.label(RichText::new("Custom styles").strong());
             self.custom_styles_settings(ui);
             ui.separator();
+            head(ui, "Speech documents");
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.speech_template).hint_text("Speech {speech} {date:M-D h-mmA}").desired_width(260.0));
+            }).response.on_hover_text("Fields: {speech} is what you type at the prompt, {date:FORMAT} a date with tokens YYYY YY MMMM MMM MM M dddd ddd DD D HH H hh h mm m ss s A a; text in [brackets] is literal. Empty uses the default.");
+            ui.checkbox(&mut self.settings.speech_cmir, "Save new speech documents as .cmir (otherwise .docx)");
+            ui.checkbox(&mut self.settings.speech_no_pocket, "Start new speech documents blank (no pocket heading with the file name)");
+            ui.horizontal(|ui| {
+                ui.label("Folder");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.speech_folder).hint_text("empty = don't save automatically").desired_width(260.0));
+            });
             head(ui, "Typing aids");
             let ac = &mut self.settings.autocorrect;
             ui.horizontal(|ui| {
@@ -5904,6 +6024,7 @@ impl App {
         }
         crate::reading::speed_card(ctx, &mut self.tabs[self.active].editor);
         if dialogs {
+            self.speech_windows(ctx);
             self.picker_window(ctx);
             self.table_window(ctx);
         }

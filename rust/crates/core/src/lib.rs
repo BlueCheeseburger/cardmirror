@@ -27,6 +27,7 @@ pub mod model;
 pub mod native;
 pub mod readmode;
 pub mod readtime;
+pub mod speechname;
 pub mod search;
 pub mod shrink;
 pub mod similar;

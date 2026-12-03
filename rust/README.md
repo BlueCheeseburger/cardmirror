@@ -771,7 +771,7 @@ paragraph, so hidden paragraphs leave a hairline gap and Paragraph integrity
 has nothing to do), the UI tour, Memory and CPU Use, the shortcuts reference,
 Open Archive, Preview Received Card, Invite Starred Partner, Add Quick Card
 from File, File Cutting Guidance, Use Selection as Cutter Context, Select /
-New Speech Document and Mark Active as Speech Doc, Insert Live View / Unlink
+Insert Live View / Unlink
 Copy / Refresh Linked Copy, Open Card / Doc Tools Menu.
 
 **Sharing and sessions:** opening a session's saved file
