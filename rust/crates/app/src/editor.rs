@@ -3437,12 +3437,25 @@ impl Editor {
                         );
                         painter.rect_stroke(r, 0.0, Stroke::new(2.5 * display.zoom, pal.border), egui::StrokeKind::Inside);
                     }
-                    Kind::Hat => {
-                        let y = o.y + g.size().y + 1.0;
-                        let x0 = origin.x + self.text_left + page_w * 0.2;
-                        let x1 = origin.x + self.text_left + page_w * 0.8;
-                        painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, pal.border));
-                        painter.line_segment([Pos2::new(x0, y + 3.0), Pos2::new(x1, y + 3.0)], Stroke::new(1.0_f32, pal.border));
+                    // Hat: `text-decoration: underline double`; Block: a single
+                    // underline. Under each line of the text only, as the
+                    // desktop draws them.
+                    Kind::Hat | Kind::Block if self.fused[i].is_none() => {
+                        let double = p.kind == Kind::Hat;
+                        let w = (1.0 * display.zoom).max(1.0);
+                        let ink = pal.text;
+                        for row in &g.rows {
+                            let r = row.rect();
+                            let (x0, x1) = (o.x + r.min.x, o.x + r.max.x);
+                            if x1 - x0 < 1.0 {
+                                continue;
+                            }
+                            let y = o.y + r.max.y - row.row.height() * 0.12;
+                            painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(w, ink));
+                            if double {
+                                painter.line_segment([Pos2::new(x0, y + 2.5 * w), Pos2::new(x1, y + 2.5 * w)], Stroke::new(w, ink));
+                            }
+                        }
                     }
                     Kind::Raw if self.fused[i].is_none() && p.table.is_empty() => {
                         let r = Rect::from_min_size(

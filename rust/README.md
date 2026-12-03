@@ -51,13 +51,17 @@ To build locally: `cargo install cargo-packager --locked`, then
 
 - **Looks like the desktop app.** The chrome uses the desktop app's colors
   (light and dark), its system UI font, white bordered buttons and the blue
-  accent. The ribbon is grouped in two-row stacks with each style previewed
-  and its key in the corner (groups wrap onto a second row in a narrow
-  window). The active document is the blue bar under the ribbon. The nav pane
-  has the 1-4 depth buttons and a tinted current heading. The Home screen has
-  the desktop's card grid and uppercase section labels. Settings is a modal
-  with a section sidebar. The document itself (fonts, sizes, page) is
-  unchanged.
+  accent. The ribbon is the desktop's: one strip of two-row icon panels
+  (file, speech, styles, cite, colors, Doc/Card, undo, B I U, table,
+  numbering, integrity, view, three-pane, comments, custom buttons) with
+  the shortcuts / settings / GitHub / timer / home grid on the right, using
+  the desktop's own Untitled UI icons. A narrow window drops the optional
+  panels instead of wrapping. **File** and **Collaborate** sit in a slim
+  menu bar above it. The active document is the blue bar under the ribbon.
+  The nav pane has the 1-4 depth buttons and a tinted current heading. The
+  Home screen has the desktop's card grid and uppercase section labels.
+  Settings is a modal with a section sidebar. Hat and Block underlines run
+  under the text only, double for a Hat, as in the desktop.
 - Opens and saves `.docx` with Verbatim's canonical styles, the
   `Debate.dotm` attached-template hook and compatibility mode 15, so files
   open cleanly for Verbatim teammates. Heading ids round-trip as

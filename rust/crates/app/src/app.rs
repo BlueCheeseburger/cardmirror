@@ -448,6 +448,8 @@ pub struct App {
     settings_jump: Option<&'static str>,
     /// The Settings section at the top of the view (lit in its sidebar).
     settings_section: &'static str,
+    /// The Doc / Card menu buttons' shared width (the wider label's).
+    ribbon_menu_w: f32,
     /// Reload From Disk over unsaved edits: waiting for the go-ahead (tab uid).
     confirm_reload: Option<u64>,
     damaged: Option<crate::damaged::DamagedOffer>,
@@ -811,6 +813,7 @@ impl App {
             file_index: Default::default(),
             settings_jump: None,
             settings_section: "Appearance",
+            ribbon_menu_w: 0.0,
             confirm_reload: None,
             damaged: None,
             compare: Default::default(),
@@ -4362,7 +4365,7 @@ impl App {
         }
     }
 
-    fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn file_menu_items(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Menu labels carry each command's current key.
         let hint: std::collections::HashMap<&str, String> = [
             ("newDocument", "New"), ("openFile", "Open…"), ("reloadFromDisk", "Reload From Disk"), ("printDocument", "Print…"),
@@ -4373,7 +4376,7 @@ impl App {
         .into_iter()
         .map(|(id, l)| (id, self.with_key(l, id)))
         .collect();
-        ui.menu_button("File", |ui| {
+        {
             if ui.button(&hint["newDocument"]).clicked() {
                 self.new_tab();
                 ui.close();
@@ -4508,11 +4511,11 @@ impl App {
                 ui.close();
                 self.request_close_tab(self.active);
             }
-        });
+        }
     }
 
-    fn collab_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button("Collaborate", |ui| {
+    fn collab_menu_items(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        {
             let in_session = self.tabs[self.active].collab.is_some();
             if !in_session && ui.button("Start a session…").clicked() {
                 ui.close();
@@ -4540,166 +4543,447 @@ impl App {
                     self.leave_session(self.active, host);
                 }
             }
+        }
+    }
+
+    /// The ribbon, laid out as the desktop app's (`index.html` `#ribbon`):
+    /// two-row panels of icon buttons left to right, the shortcuts /
+    /// settings / timer / home grid on the far right. A window too narrow
+    /// for every panel drops the optional ones (custom buttons first), as
+    /// the desktop's narrow cascade does, rather than wrapping.
+    fn ribbon(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::chrome::{REM, ROW_GAP, ROW_H};
+        let full = ui.available_rect_before_wrap();
+        let h = 2.0 * ROW_H + ROW_GAP;
+        let right_w = 3.0 * 1.6 * REM + 2.0 * 3.0;
+        // Which panels fit: drop from the end of the cascade until they do.
+        let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "docops", "view", "panes", "comments"];
+        if !self.settings.ribbon_buttons.is_empty() {
+            panels.push("custom");
+        }
+        let budget = full.width() - right_w - 12.0;
+        let widths: std::collections::HashMap<&str, f32> = ui.data(|d| d.get_temp(egui::Id::new("ribbon-widths"))).unwrap_or_default();
+        for drop in ["custom", "speech", "comments", "panes", "table", "marks", "numbering"] {
+            let total: f32 = panels.iter().map(|p| widths.get(p).copied().unwrap_or(0.0)).sum();
+            if total <= budget {
+                break;
+            }
+            panels.retain(|p| *p != drop);
+        }
+        let top = full.min.y + (full.height().max(h) - h) / 2.0;
+        let left = egui::Rect::from_min_size(egui::pos2(full.min.x, top), egui::vec2(full.width() - right_w, h));
+        let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        lui.set_clip_rect(left.intersect(ui.clip_rect()));
+        lui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        let mut new_widths = widths.clone();
+        for p in &panels {
+            let x0 = lui.cursor().min.x;
+            self.ribbon_panel(&mut lui, ctx, p);
+            new_widths.insert(p, lui.cursor().min.x - x0);
+        }
+        if new_widths != widths {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("ribbon-widths"), new_widths));
+            ctx.request_repaint();
+        }
+        // The right grid.
+        let right = egui::Rect::from_min_size(egui::pos2(full.max.x - right_w, top), egui::vec2(right_w, h));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
+        self.ribbon_right(&mut rui, ctx);
+        ui.allocate_rect(egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, top + h)), egui::Sense::hover());
+    }
+
+    /// Two rows of controls: `top` then `bottom`, each left to right.
+    fn ribbon_rows(ui: &mut egui::Ui, mut row: impl FnMut(&mut egui::Ui, usize)) {
+        use crate::chrome::{COL_GAP, ROW_GAP};
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(COL_GAP, ROW_GAP);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(COL_GAP, 0.0);
+                row(ui, 0)
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(COL_GAP, 0.0);
+                row(ui, 1)
+            });
         });
     }
 
-    fn ribbon(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        use crate::chrome::{bold, key_button, ribbon_button, ribbon_group};
-        use cardmirror_core::similar::StyleSel;
-        ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(12.5));
-        ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 4.0);
-            // File and sharing, undo and redo.
-            ribbon_group(ui, "file", false, |ui| {
+    fn ribbon_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, which: &str) {
+        use crate::chrome::{icon_btn, job, job_width, panel_gap, panel_rule, text_btn, REM, ROW_H};
+        let tk = crate::chrome::tokens_ui(ui);
+        let ib = 1.5 * REM; // `.ribbon-button-stack button` / `.ribbon-doc-ops-btn` width
+        let tip = |s: &Self, label: &str, id: &str| s.with_key(label, id);
+        let mut run: Option<&'static str> = None;
+        match which {
+            "file" => {
+                let has_path = self.tabs[self.active].path.is_some();
+                let auto = self.tabs[self.active].autosave;
+                let (t_open, t_new, t_save) = (tip(self, "Open a document", "openFile"), tip(self, "New document", "newDocument"), tip(self, "Save", "save"));
+                let mut toggle_auto = false;
                 ui.horizontal(|ui| {
-                    self.file_menu(ui, ctx);
-                    self.collab_menu(ui, ctx);
-                });
-                ui.horizontal(|ui| {
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "Undo", false).on_hover_text("Ctrl+Z").clicked() {
-                        e.undo();
-                    }
-                    if ribbon_button(ui, "Redo", false).on_hover_text("Ctrl+Y").clicked() {
-                        e.redo();
-                    }
-                });
-            });
-            // The styles, each previewed in its own look with its key. A click
-            // runs the style; a right-click selects every instance of it
-            // (`selectAllOfStyle`), for the format commands to act on.
-            let mut run: Option<&'static str> = None;
-            let mut all: Option<StyleSel> = None;
-            let styles: [[(RichText, &str, &str, &'static str, StyleSel); 4]; 2] = [
-                [
-                    (bold("Pocket"), "F4", "Pocket", "setPocket", StyleSel::Block(Kind::Pocket)),
-                    (bold("Hat").underline(), "F5", "Hat", "setHat", StyleSel::Block(Kind::Hat)),
-                    (bold("Block").underline(), "F6", "Block", "setBlock", StyleSel::Block(Kind::Block)),
-                    (bold("Analytic").italics(), "^F7", "Analytic", "setAnalytic", StyleSel::Block(Kind::Analytic)),
-                ],
-                [
-                    (bold("Tag"), "F7", "Tag", "setTag", StyleSel::Block(Kind::Tag)),
-                    (bold("Cite"), "F8", "Cite", "applyCite", StyleSel::Mark(Evidence::Cite)),
-                    (RichText::new("Underline").underline(), "F9", "Underline", "applyUnderline", StyleSel::Mark(Evidence::Underline)),
-                    (bold("Emphasis").underline(), "F10", "Emphasis", "applyEmphasis", StyleSel::Mark(Evidence::Emphasis)),
-                ],
-            ];
-            ribbon_group(ui, "styles", true, |ui| {
-                for row in styles {
-                    ui.horizontal(|ui| {
-                        for (text, key, name, id, sel) in row {
-                            let r = key_button(ui, text, key, 82.0).on_hover_text(format!("{name} ({}) \u{2014} right-click: select every {}", key.replace('^', "Ctrl+"), name.to_lowercase()));
-                            if r.clicked() {
-                                run = Some(id);
-                            }
-                            if r.secondary_clicked() {
-                                all = Some(sel);
-                            }
+                    ui.spacing_mut().item_spacing = egui::vec2(crate::chrome::COL_GAP, 0.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                        if icon_btn(ui, "open", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&t_open).clicked() {
+                            run = Some("openFile");
+                        }
+                        if icon_btn(ui, "new", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&t_new).clicked() {
+                            run = Some("newDocument");
                         }
                     });
-                }
-            });
-            if let Some(id) = run {
-                self.exec(id, ctx);
-            }
-            if let Some(sel) = all {
-                if !self.tabs[self.active].editor.select_all_of_style(sel) {
-                    self.say("None in this document.", ctx);
-                }
-                self.refocus_editor = true;
-            }
-            // Colors, and Clear.
-            ribbon_group(ui, "colors", true, |ui| {
-                ui.horizontal(|ui| self.color_controls(ui, ctx));
-                ui.horizontal(|ui| {
-                    self.font_color_control(ui, ctx);
-                    if key_button(ui, RichText::new("Clear"), "F12", 64.0).on_hover_text("F12: back to plain text").clicked() {
-                        self.exec("clearToNormal", ctx);
-                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                        if icon_btn(ui, "save", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&t_save).clicked() {
+                            run = Some("save");
+                        }
+                        let t = if !has_path { "Save the document once to turn on autosave" } else if auto { "Autosave is on — click to turn off" } else { "Autosave is off — click to turn on" };
+                        if icon_btn(ui, "autosave", ib, ROW_H, 0.78 * REM, auto, has_path).on_hover_text(t).clicked() {
+                            toggle_auto = true;
+                        }
+                    });
                 });
-            });
-            // Condense and shrink, the card and document menus.
-            ribbon_group(ui, "condense", true, |ui| {
-                ui.horizontal(|ui| {
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "Condense", false).on_hover_text("F3: clean up whitespace (merges paragraphs when paragraph integrity is off). Alt+F3 merge with spaces, Ctrl+Alt+F3 with pilcrows, Ctrl+Alt+Shift+F3 uncondense, Shift+F3 case").clicked() {
-                        if let Some(m) = e.condense() {
-                            self.say(m, ctx);
+                if toggle_auto {
+                    let tab = &mut self.tabs[self.active];
+                    tab.autosave = !tab.autosave;
+                }
+            }
+            "speech" => {
+                panel_rule(ui);
+                let marked = self.speech == Some(self.tabs[self.active].uid);
+                let tips = [
+                    tip(self, "New speech document", "newSpeechDocument"),
+                    tip(self, "Mark / unmark the active doc as the speech doc", "markActiveAsSpeech"),
+                    tip(self, "Send to speech doc at cursor", "sendToSpeechAtCursor"),
+                    tip(self, "Send to speech doc at end", "sendToSpeechAtEnd"),
+                ];
+                Self::ribbon_rows(ui, |ui, r| {
+                    let items: [(&str, &'static str, bool); 2] = if r == 0 { [("mic", "newSpeechDocument", false), ("speech-mark", "markActiveAsSpeech", marked)] } else { [("send-cursor", "sendToSpeechAtCursor", false), ("send-end", "sendToSpeechAtEnd", false)] };
+                    for (k, (icon, id, on)) in items.into_iter().enumerate() {
+                        if icon_btn(ui, icon, ib, ROW_H, 0.78 * REM, on, true).on_hover_text(&tips[r * 2 + k]).clicked() {
+                            run = Some(id);
                         }
                     }
-                    let integ = !self.settings.integrity_off;
-                    if ribbon_button(ui, "\u{b6}", integ).on_hover_text("Paragraph integrity: F3 keeps paragraphs separate").clicked() {
-                        self.settings.integrity_off = integ;
-                    }
-                    let e = &mut self.tabs[self.active].editor;
-                    let normal = self.settings.display.body_pt;
-                    let protect = !self.settings.shrink_unprotected;
-                    let mut shrink_msg = None;
-                    if ribbon_button(ui, "Shrink", false).on_hover_text("Ctrl+8: cycle unread text smaller (Ctrl+Alt+8 Smart Shrink, Ctrl+Shift+8 Regrow)").clicked() {
-                        shrink_msg = e.shrink(crate::editor::ShrinkMode::Cycle, normal, protect);
-                    }
-                    if let Some(m) = shrink_msg {
-                        self.say(m, ctx);
-                    }
                 });
-                ui.horizontal(|ui| {
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "Condense w/ warning", false).on_hover_text("Merge the selected body paragraphs between PARAGRAPH INTEGRITY PAUSES / RESUMES lines").clicked() {
-                        if let Some(m) = e.condense_cmd(crate::editor::CondenseMode::Warning) {
-                            self.say(m, ctx);
+            }
+            "styles" => {
+                panel_rule(ui);
+                let e = &self.tabs[self.active].editor;
+                let kind = e.doc.paras[e.sel.head.para].kind;
+                let (analytic, undertag) = if ui.visuals().dark_mode { (Color32::from_rgb(0x8a, 0xa9, 0xd1), Color32::from_rgb(0x8f, 0xb3, 0x77)) } else { (Color32::from_rgb(0x1f, 0x38, 0x64), Color32::from_rgb(0x38, 0x56, 0x23)) };
+                // Column-major: Pocket / Tag, Hat / Block, Analytic / Undertag.
+                let cells: [[(&str, &'static str, Kind); 3]; 2] = [
+                    [("Pocket", "setPocket", Kind::Pocket), ("Hat", "setHat", Kind::Hat), ("Analytic", "setAnalytic", Kind::Analytic)],
+                    [("Tag", "setTag", Kind::Tag), ("Block", "setBlock", Kind::Block), ("Undertag", "setUndertag", Kind::Undertag)],
+                ];
+                let size = 0.78 * REM;
+                let face = |ui: &egui::Ui, label: &str, k: Kind| {
+                    let mut f = crate::chrome::fmt(size, k != Kind::Undertag, tk.text);
+                    match k {
+                        Kind::Block => f.underline = egui::Stroke::new(1.0_f32, tk.text),
+                        Kind::Analytic => f.color = analytic,
+                        Kind::Undertag => {
+                            f.color = undertag;
+                            f.italics = true;
+                        }
+                        _ => {}
+                    }
+                    let _ = ui;
+                    job(label, f)
+                };
+                // Equal columns (`repeat(3, 1fr)`), at least 3rem.
+                let col_w = cells.iter().flatten().map(|(l, _, k)| job_width(ui, &face(ui, l, *k))).fold(0.0_f32, f32::max) + 0.45 * REM * 2.0 + 10.0;
+                let col_w = col_w.max(3.0 * REM);
+                let keys: Vec<String> = cells.iter().flatten().map(|(_, id, _)| crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default()).collect();
+                let mut all: Option<cardmirror_core::similar::StyleSel> = None;
+                Self::ribbon_rows(ui, |ui, r| {
+                    for (c, (label, id, k)) in cells[r].iter().enumerate() {
+                        let (resp, rect) = text_btn(ui, face(ui, label, *k), col_w, ROW_H, kind == *k);
+                        if *k == Kind::Pocket {
+                            // `border-width: 2px` in the emphasis-box color.
+                            ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0_f32, tk.text), egui::StrokeKind::Inside);
+                        }
+                        if *k == Kind::Hat {
+                            // The double underline (`text-decoration: underline double`).
+                            let g = ui.painter().layout_job(face(ui, label, *k));
+                            let x0 = rect.center().x - g.size().x / 2.0;
+                            let y = rect.center().y + g.size().y / 2.0 - 1.5;
+                            for dy in [0.0, 2.0] {
+                                ui.painter().hline(x0..=x0 + g.size().x, y + dy, egui::Stroke::new(1.0_f32, tk.text));
+                            }
+                        }
+                        let key = &keys[r * 3 + c];
+                        if !key.is_empty() {
+                            crate::chrome::key_badge(ui, rect, key);
+                        }
+                        let resp = resp.on_hover_text(format!("{label}{}  — right-click: select every {}", if key.is_empty() { String::new() } else { format!(" ({key})") }, label.to_lowercase()));
+                        if resp.clicked() {
+                            run = Some(id);
+                        }
+                        if resp.secondary_clicked() {
+                            all = Some(cardmirror_core::similar::StyleSel::Block(*k));
                         }
                     }
-                    self.card_menu(ui, ctx);
+                });
+                if let Some(sel) = all {
+                    if !self.tabs[self.active].editor.select_all_of_style(sel) {
+                        self.say("None in this document.", ctx);
+                    }
+                    self.refocus_editor = true;
+                }
+            }
+            "cite" => {
+                ui.add_space(0.35 * REM + 0.4 * REM);
+                let e = &self.tabs[self.active].editor;
+                let h = e.sel.head;
+                let ev = e.doc.paras[h.para].marks_at(h.offset.saturating_sub(1)).evidence;
+                let size = 0.78 * REM;
+                let cells: [[(&str, &'static str, Option<Evidence>); 2]; 2] = [
+                    [("Cite", "applyCite", Some(Evidence::Cite)), ("Emphasis", "applyEmphasis", Some(Evidence::Emphasis))],
+                    [("Underline", "applyUnderline", Some(Evidence::Underline)), ("Clear", "clearToNormal", None)],
+                ];
+                let face = |label: &str, ev: Option<Evidence>| {
+                    let mut f = crate::chrome::fmt(size, ev == Some(Evidence::Cite) || ev == Some(Evidence::Emphasis), tk.text);
+                    if matches!(ev, Some(Evidence::Underline) | Some(Evidence::Emphasis)) {
+                        f.underline = egui::Stroke::new(1.0_f32, tk.text);
+                    }
+                    job(label, f)
+                };
+                let pad = 0.45 * REM * 2.0 + 10.0;
+                let col_w: Vec<f32> = (0..2).map(|c| (0..2).map(|r| job_width(ui, &face(cells[r][c].0, cells[r][c].2)) + pad).fold(3.0 * REM, f32::max)).collect();
+                let keys: Vec<String> = cells.iter().flatten().map(|(_, id, _)| crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default()).collect();
+                let mut all = None;
+                Self::ribbon_rows(ui, |ui, r| {
+                    for (c, (label, id, e2)) in cells[r].iter().enumerate() {
+                        let on = e2.is_some() && ev == *e2;
+                        let (resp, rect) = text_btn(ui, face(label, *e2), col_w[c], ROW_H, on);
+                        if *e2 == Some(Evidence::Emphasis) {
+                            // The emphasis box.
+                            let g = ui.painter().layout_job(face(label, *e2));
+                            let b = egui::Rect::from_center_size(rect.center(), g.size() + egui::vec2(4.0, 1.0));
+                            ui.painter().rect_stroke(b, 0.0, egui::Stroke::new(1.0_f32, tk.text), egui::StrokeKind::Outside);
+                        }
+                        let key = &keys[r * 2 + c];
+                        if !key.is_empty() {
+                            crate::chrome::key_badge(ui, rect, key);
+                        }
+                        let resp = resp.on_hover_text(if key.is_empty() { label.to_string() } else { format!("{label} ({key})") });
+                        if resp.clicked() {
+                            run = Some(id);
+                        }
+                        if let (true, Some(e2)) = (resp.secondary_clicked(), e2) {
+                            all = Some(cardmirror_core::similar::StyleSel::Mark(*e2));
+                        }
+                    }
+                });
+                if let Some(sel) = all {
+                    if !self.tabs[self.active].editor.select_all_of_style(sel) {
+                        self.say("None in this document.", ctx);
+                    }
+                    self.refocus_editor = true;
+                }
+            }
+            "colors" => {
+                panel_rule(ui);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(crate::chrome::COL_GAP, 0.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                        self.color_split(ui, ctx, 0);
+                        self.color_split(ui, ctx, 1);
+                    });
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                        self.color_split(ui, ctx, 2);
+                        self.font_size_control(ui);
+                    });
+                });
+            }
+            "docmenu" => {
+                panel_rule(ui);
+                // Both buttons as wide as the wider (`grid-template-columns: auto`).
+                let w = ["Doc", "Card"].iter().map(|l| job_width(ui, &job(l, crate::chrome::fmt(0.78 * REM, false, tk.text)))).fold(0.0_f32, f32::max) + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM;
+                self.ribbon_menu_w = w;
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
                     self.doc_menu(ui, ctx);
+                    self.card_menu(ui, ctx);
                 });
-            });
-            // Cards: cutting, quick cards, the speech doc, numbering.
-            ribbon_group(ui, "cards", true, |ui| {
-                ui.horizontal(|ui| {
-                    if self.settings.card_cutter_enabled && ribbon_button(ui, "Cut Card", false).on_hover_text("Cut the card at the cursor with the card-cutter engine").clicked() {
-                        self.open_cut_panel(ctx);
+            }
+            "undo" => {
+                panel_gap(ui);
+                let (tu, tr) = (tip(self, "Undo", "undo"), tip(self, "Redo", "redo"));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                    if icon_btn(ui, "undo", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&tu).clicked() {
+                        run = Some("undo");
                     }
-                    if ribbon_button(ui, "Quick Card", false).on_hover_text("Search quick cards (Ctrl+Shift+Space); right-click to add one").clicked() {
-                        self.open_qc_search();
-                    }
-                    if ribbon_button(ui, "Send to speech", false).on_hover_text("` (backtick): copy the card or section at the cursor into the speech doc").clicked() {
-                        self.send_to_speech(ctx);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "1.", false).on_hover_text("Number this card").clicked() && e.toggle_num_role(cardmirror_core::NumRole::Number) {
-                        self.settings.display.show_numbering = true;
-                    }
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "a)", false).on_hover_text("Mark as substructure").clicked() && e.toggle_num_role(cardmirror_core::NumRole::Sub) {
-                        self.settings.display.show_numbering = true;
-                    }
-                    let e = &mut self.tabs[self.active].editor;
-                    if ribbon_button(ui, "Restart", false).on_hover_text("Restart numbering here (on a block: continue the count through it)").clicked() && e.toggle_num_restart() {
-                        self.settings.display.show_numbering = true;
-                    }
-                    let shown = self.settings.display.show_numbering;
-                    if ribbon_button(ui, "#", shown).on_hover_text("Show or hide card numbering").clicked() {
-                        self.settings.display.show_numbering = !shown;
+                    if icon_btn(ui, "redo", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&tr).clicked() {
+                        run = Some("redo");
                     }
                 });
-            });
-            // Comments.
-            ribbon_group(ui, "comments", true, |ui| {
-                if ribbon_button(ui, "Comment", false).on_hover_text("Comment on the selection").clicked() {
-                    self.new_comment(ctx);
+            }
+            "marks" => {
+                panel_rule(ui);
+                let e = &self.tabs[self.active].editor;
+                let h = e.sel.head;
+                let m = e.doc.paras[h.para].marks_at(h.offset.saturating_sub(1));
+                let size = 0.78 * REM;
+                let w = 1.45 * REM;
+                Self::ribbon_rows(ui, |ui, r| {
+                    let cells: [(&str, &'static str, bool, &str); 3] = if r == 0 {
+                        [("B", "toggleBold", m.bold, "Bold"), ("I", "toggleItalic", m.italic, "Italic"), ("U", "applyUnderline", m.evidence == Some(Evidence::Underline), "Underline")]
+                    } else {
+                        [("S", "toggleStrikethrough", m.strike, "Strikethrough"), ("x2", "toggleSuperscript", m.superscript, "Superscript"), ("x2", "toggleSubscript", m.subscript, "Subscript")]
+                    };
+                    for (k, (label, id, on, name)) in cells.into_iter().enumerate() {
+                        let mut j = egui::text::LayoutJob::default();
+                        let mut f = crate::chrome::fmt(size, r == 0 && k == 0, tk.text);
+                        match (r, k) {
+                            (0, 1) => f.italics = true,
+                            (0, 2) => f.underline = egui::Stroke::new(1.0_f32, tk.text),
+                            (1, 0) => f.strikethrough = egui::Stroke::new(1.0_f32, tk.text),
+                            _ => {}
+                        }
+                        if r == 1 && k > 0 {
+                            j.append("x", 0.0, f.clone());
+                            let mut small = crate::chrome::fmt(size * 0.7, false, tk.text);
+                            small.valign = if k == 1 { egui::Align::TOP } else { egui::Align::BOTTOM };
+                            j.append("2", 0.0, small);
+                        } else {
+                            j.append(label, 0.0, f);
+                        }
+                        let (resp, _) = text_btn(ui, j, w, ROW_H, on);
+                        if resp.on_hover_text(self.with_key(name, id)).clicked() {
+                            run = Some(id);
+                        }
+                    }
+                });
+            }
+            "table" => {
+                panel_rule(ui);
+                let w = 2.0 * 1.45 * REM + crate::chrome::COL_GAP;
+                let mut pick: Option<&'static str> = None;
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                    crate::chrome::menu_btn(ui, "Table", w, |ui| {
+                        for (id, l) in [("insertTable", "Insert Table…"), ("openTableMenu", "Edit Table…"), ("addRowAfter", "Add Row After"), ("addRowBefore", "Add Row Before"), ("addColumnAfter", "Add Column After"), ("addColumnBefore", "Add Column Before"), ("deleteTableRow", "Delete Row"), ("deleteTableColumn", "Delete Column"), ("mergeTableCells", "Merge Cell Right"), ("mergeTableCellsDown", "Merge Cell Down"), ("splitTableCell", "Split Cell"), ("deleteTable", "Delete Table")] {
+                            if ui.button(l).clicked() {
+                                pick = Some(id);
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Table operations");
+                    if icon_btn(ui, "image", 1.45 * REM, ROW_H, 0.78 * REM, false, true).on_hover_text("Insert image at cursor").clicked() {
+                        pick = Some("insertImage");
+                    }
+                });
+                if pick.is_some() {
+                    run = pick;
                 }
+            }
+            "numbering" => {
+                panel_rule(ui);
+                let shown = self.settings.display.show_numbering;
+                let size = 0.85 * REM;
+                let mut toggle_shown = false;
+                Self::ribbon_rows(ui, |ui, r| {
+                    if r == 0 {
+                        for (label, id, t) in [("1.", "toggleNumberRole", "Number this card"), ("a.", "toggleSubRole", "Mark as substructure")] {
+                            let (resp, _) = text_btn(ui, job(label, crate::chrome::fmt(size, false, tk.text)), ib, ROW_H, false);
+                            if resp.on_hover_text(t).clicked() {
+                                run = Some(id);
+                            }
+                        }
+                    } else {
+                        let (resp, _) = text_btn(ui, job("\u{21BB}", crate::chrome::fmt(size, false, tk.text)), ib, ROW_H, false);
+                        if resp.on_hover_text("Restart numbering here").clicked() {
+                            run = Some("toggleNumRestart");
+                        }
+                        if icon_btn(ui, "list", ib, ROW_H, size, shown, true).on_hover_text("Show or hide card numbering").clicked() {
+                            toggle_shown = true;
+                        }
+                    }
+                });
+                if toggle_shown {
+                    self.settings.display.show_numbering = !shown;
+                }
+            }
+            "docops" => {
+                panel_rule(ui);
+                let integ = !self.settings.integrity_off;
+                let mut flip = false;
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                    if icon_btn(ui, "paragraph-integrity", ib, ROW_H, 0.85 * REM, integ, true).on_hover_text("Paragraph Integrity").clicked() {
+                        flip = true;
+                    }
+                    let (resp, _) = text_btn(ui, job("T", crate::chrome::fmt(0.85 * REM, false, tk.text)), ib, ROW_H, false);
+                    if resp.on_hover_text(self.with_key("Paste Text — paste the clipboard as unformatted text", "pasteAsText")).clicked() {
+                        run = Some("pasteAsText");
+                    }
+                });
+                if flip {
+                    self.settings.integrity_off = integ;
+                }
+            }
+            "view" => {
+                panel_rule(ui);
+                let e = &self.tabs[self.active].editor;
+                let (read, auto, reader, nav) = (e.read_mode, e.auto_scroll.is_some(), e.reader_view, self.settings.show_outline);
+                let tips = [
+                    tip(self, "Read mode", "toggleReadMode"),
+                    tip(self, "Auto-scroll (paced to reading speed)", "toggleAutoScroll"),
+                    tip(self, "Reading view", "toggleReaderView"),
+                    tip(self, "Show / hide the navigation pane", "toggleNavPane"),
+                ];
+                Self::ribbon_rows(ui, |ui, r| {
+                    let items: [(&str, &'static str, bool); 2] = if r == 0 { [("read-mode", "toggleReadMode", read), ("auto-scroll", "toggleAutoScroll", auto)] } else { [("book", "toggleReaderView", reader), ("nav-toggle", "toggleNavPane", nav)] };
+                    for (k, (icon, id, on)) in items.into_iter().enumerate() {
+                        if icon_btn(ui, icon, ib, ROW_H, 0.85 * REM, on, true).on_hover_text(&tips[r * 2 + k]).clicked() {
+                            run = Some(id);
+                        }
+                    }
+                });
+            }
+            "panes" => {
+                panel_rule(ui);
+                let on = self.settings.workspace;
+                if icon_btn(ui, "three-pane", ib, ROW_H, 0.78 * REM, on, true).on_hover_text("Three-pane workspace").clicked() {
+                    self.settings.workspace = !on;
+                }
+            }
+            "comments" => {
+                panel_rule(ui);
                 let shown = !self.settings.hide_comments;
-                if ribbon_button(ui, "Comments", shown).on_hover_text("Show the comments sidebar").clicked() {
-                    self.settings.hide_comments = shown;
-                }
-            });
-            // Your own buttons (Settings → Appearance → Custom ribbon buttons),
-            // split over the two rows.
-            if !self.settings.ribbon_buttons.is_empty() {
-                    let mut run = None;
+                let ai = self.settings.ai.enabled;
+                let tips = [
+                    tip(self, "Show/hide comments", "toggleCommentsVisible"),
+                    tip(self, "Add a comment on the selection", "addCommentToSelection"),
+                    tip(self, "Add a private note on the selection", "addNoteToSelection"),
+                    tip(self, "Manage flashcards", "manageFlashcards"),
+                    tip(self, "Create flashcard from selection", "createFlashcard"),
+                    tip(self, "Ask AI about selection", "aiAskAboutSelection"),
+                ];
+                Self::ribbon_rows(ui, |ui, r| {
+                    let items: [(&str, &'static str, bool); 3] = if r == 0 {
+                        [("comments", "toggleCommentsVisible", shown), ("plus", "addCommentToSelection", false), ("note", "addNoteToSelection", false)]
+                    } else {
+                        [("manage", "manageFlashcards", false), ("flashcard", "createFlashcard", false), ("ai", "aiAskAboutSelection", false)]
+                    };
+                    for (k, (icon, id, on)) in items.into_iter().enumerate() {
+                        if id == "aiAskAboutSelection" && !ai {
+                            continue;
+                        }
+                        if icon_btn(ui, icon, ib, ROW_H, 0.85 * REM, on, true).on_hover_text(&tips[r * 3 + k]).clicked() {
+                            run = Some(id);
+                        }
+                    }
+                });
+            }
+            "custom" => {
+                panel_rule(ui);
                 let plugin_cmds = self.plugin_commands();
                 let buttons: Vec<(String, String, String)> = self
                     .settings
@@ -4709,64 +4993,237 @@ impl App {
                     .map(|(cmd, label)| {
                         let name = plugin_cmds.iter().find(|c| &c.id == cmd).map_or_else(|| crate::keymap::label(cmd), |c| c.label.as_str());
                         let text = if label.trim().is_empty() { name.to_string() } else { label.clone() };
-                        let text = if text.chars().count() > 18 { format!("{}\u{2026}", text.chars().take(17).collect::<String>()) } else { text };
+                        let text = if text.chars().count() > 12 { format!("{}\u{2026}", text.chars().take(11).collect::<String>()) } else { text };
                         (cmd.clone(), text, self.with_key(name, cmd))
                     })
                     .collect();
                 let half = buttons.len().div_ceil(2);
-                ribbon_group(ui, "custom", true, |ui| {
-                        for chunk in [&buttons[..half], &buttons[half..]] {
-                        ui.horizontal(|ui| {
-                            for (cmd, text, tip) in chunk {
-                                if ribbon_button(ui, text.as_str(), false).on_hover_text(tip.as_str()).clicked() {
-                                    run = Some(cmd.clone());
-                                }
-                            }
-                        });
+                let mut go = None;
+                Self::ribbon_rows(ui, |ui, r| {
+                    let chunk = if r == 0 { &buttons[..half] } else { &buttons[half..] };
+                    for (cmd, text, t) in chunk {
+                        let j = job(text, crate::chrome::fmt(0.78 * REM, false, tk.text));
+                        let w = job_width(ui, &j) + 0.5 * REM;
+                        let (resp, _) = text_btn(ui, j, w.max(ib), ROW_H, false);
+                        if resp.on_hover_text(t.as_str()).clicked() {
+                            go = Some(cmd.clone());
+                        }
                     }
                 });
-                if let Some(id) = run {
+                if let Some(id) = go {
                     self.exec(&id, ctx);
                 }
             }
-            // View.
-            ribbon_group(ui, "view", true, |ui| {
-                ui.horizontal(|ui| {
-                    let on = self.tabs[self.active].editor.auto_scroll.is_some();
-                    if ribbon_button(ui, "Auto-Scroll", on).on_hover_text("Scroll at the pace the text takes to read aloud (Esc, a scroll or a click stops it)").clicked() {
-                        self.toggle_auto_scroll(ctx);
-                    }
-                    let tv = self.settings.reading.timer.visible;
-                    if ribbon_button(ui, "Timer", tv).on_hover_text("Show or hide the speech and prep timer").clicked() {
-                        self.settings.reading.timer.set_visible(!tv, crate::reading::now_ms());
-                    }
+            _ => {}
+        }
+        if let Some(id) = run {
+            self.exec(id, ctx);
+        }
+    }
+
+    /// The far-right 2×2: shortcuts, settings / timer, home.
+    fn ribbon_right(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::chrome::{icon_btn, REM, ROW_H};
+        let w = 1.6 * REM;
+        let tv = self.settings.reading.timer.visible;
+        let tips = [
+            self.with_key("Keyboard shortcuts", "openShortcutsReference"),
+            self.with_key("Settings", "openSettings"),
+            self.with_key("Show / hide the timer panel", "timerToggleVisible"),
+            self.with_key("Home", "goHome"),
+        ];
+        let mut run: Option<&'static str> = None;
+        let mut timer = false;
+        Self::ribbon_rows(ui, |ui, r| {
+            if r == 0 {
+                ui.add_space(w);
+                if icon_btn(ui, "shortcuts", w, ROW_H, 0.85 * REM, false, true).on_hover_text(&tips[0]).clicked() {
+                    run = Some("openShortcutsReference");
+                }
+                if icon_btn(ui, "settings", w, ROW_H, 0.85 * REM, false, true).on_hover_text(&tips[1]).clicked() {
+                    run = Some("openSettings");
+                }
+            } else {
+                if icon_btn(ui, "github", w, ROW_H, 0.85 * REM, false, true).on_hover_text("CardMirror on GitHub").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/BlueCheeseburger/cardmirror"));
+                }
+                // The timer toggle fills with the accent while the timer shows.
+                let r = icon_btn(ui, "timer", w, ROW_H, 0.85 * REM, false, true);
+                if tv {
+                    let t = crate::chrome::tokens_ui(ui);
+                    ui.painter().rect_filled(r.rect, 3.0, t.accent);
+                    crate::chrome::paint_icon(ui, r.rect.center(), 0.85 * REM, "timer", Color32::WHITE);
+                }
+                if r.on_hover_text(&tips[2]).clicked() {
+                    timer = true;
+                }
+                if icon_btn(ui, "home", w, ROW_H, 0.85 * REM, false, true).on_hover_text(&tips[3]).clicked() {
+                    run = Some("goHome");
+                }
+            }
+        });
+        if timer {
+            self.settings.reading.timer.set_visible(!tv, crate::reading::now_ms());
+        }
+        if let Some(id) = run {
+            self.exec(id, ctx);
+        }
+    }
+
+    /// One of the color split buttons (`.ribbon-color-control`): the main
+    /// face applies the pen (its icon over a bar in the pen's color), the
+    /// arrow opens the swatches. `which`: 0 highlight, 1 background, 2 font.
+    fn color_split(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, which: u8) {
+        use cardmirror_core::colors::{shading_colors, HIGHLIGHT_COLORS};
+        use crate::chrome::{REM, ROW_H};
+        let tk = crate::chrome::tokens_ui(ui);
+        let c = self.settings.colors.clone();
+        let (bar, tip, armed) = match which {
+            0 => {
+                let hl = self.settings.display.highlight.clone();
+                let hex = if c.no_highlight { "FFFFFF".to_string() } else { cardmirror_core::docx_import::highlight_hex(&hl).unwrap_or("FFFF00").to_string() };
+                let t = if c.no_highlight { "F11: remove highlighting (No highlight pen)".to_string() } else { format!("Highlight ({}) — F11. With nothing selected it arms the highlighter: select text to paint it, Esc stops.", cardmirror_core::colors::highlight_label(&hl)) };
+                (hex, t, self.paintbrush == Some(false))
+            }
+            1 => {
+                let hex = c.shading.clone().unwrap_or_else(|| "FFFFFF".into());
+                let t = match &c.shading {
+                    Some(h) => format!("Background color ({}) — Ctrl+Shift+F11", cardmirror_core::colors::shading_label(h)),
+                    None => "Remove background color (No background pen)".into(),
+                };
+                (hex, t, self.paintbrush == Some(true))
+            }
+            _ => {
+                let t = match &c.font { Some(h) => format!("Font color ({})", cardmirror_core::colors::shading_label(h)), None => "Font color (Automatic)".into() };
+                (c.font.clone().unwrap_or_else(|| "000000".into()), t, false)
+            }
+        };
+        let (mw, aw) = (1.75 * REM, 1.05 * REM);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(mw + aw - 1.0, ROW_H), egui::Sense::hover());
+        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw, ROW_H));
+        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw - 1.0, 0.0), egui::vec2(aw, ROW_H));
+        let _ = resp;
+        let main = ui.interact(main_r, egui::Id::new(("color-main", which)), egui::Sense::click()).on_hover_text(tip);
+        let arrow = ui.interact(arrow_r, egui::Id::new(("color-arrow", which)), egui::Sense::click()).on_hover_text(["Highlight color", "Background color", "Font color"][which as usize]);
+        crate::chrome::button_face(ui, main_r, &main, armed, true);
+        let arrow_open = egui::Popup::is_id_open(ctx, arrow.id.with("popup"));
+        crate::chrome::button_face(ui, arrow_r, &arrow, arrow_open, true);
+        crate::chrome::chevron(ui, arrow_r.center());
+        // Glyph above the bar (`flex-direction: column`).
+        let gy = main_r.center().y - 2.0;
+        if which == 2 {
+            ui.painter().text(egui::pos2(main_r.center().x, gy), egui::Align2::CENTER_CENTER, "A", egui::FontId::new(0.85 * REM, crate::chrome::bold_family()), tk.text);
+        } else {
+            crate::chrome::paint_icon(ui, egui::pos2(main_r.center().x, gy), 0.85 * REM, if which == 0 { "highlight" } else { "shading" }, tk.text);
+        }
+        let bar_r = egui::Rect::from_center_size(egui::pos2(main_r.center().x, main_r.max.y - 4.5), egui::vec2(0.9 * REM, 4.0));
+        ui.painter().rect(bar_r, 0.0, swatch(&bar), egui::Stroke::new(1.0_f32, Color32::from_black_alpha(26)), egui::StrokeKind::Inside);
+        if main.clicked() {
+            match which {
+                0 => self.highlight_or_arm(false, ctx),
+                1 => self.highlight_or_arm(true, ctx),
+                _ => {
+                    let fc = c.font.clone();
                     let e = &mut self.tabs[self.active].editor;
-                    let rv = e.reader_view;
-                    if ribbon_button(ui, "Reading view", rv).on_hover_text("Paged columns for reading aloud: arrows, PgUp/PgDn, Space or the wheel flip pages; Esc leaves").clicked() {
-                        e.toggle_reader_view();
+                    if !e.run_on_shadow(|e| {
+                        e.set_font_color(fc.as_deref());
+                    }) {
+                        e.set_font_color(fc.as_deref());
                     }
-                    let read = e.read_mode;
-                    if ribbon_button(ui, "Read mode", read).on_hover_text("Ctrl+Shift+R: lock editing and dim text that isn't highlighted").clicked() {
-                        e.read_mode = !read;
+                }
+            }
+        }
+        let mut pick: Option<Option<String>> = None;
+        egui::Popup::menu(&arrow).show(|ui| {
+            let none = ["No highlight", "No background color", "Automatic"][which as usize];
+            if ui.button(none).clicked() {
+                pick = Some(None);
+                ui.close();
+            }
+            egui::Grid::new(("swatches", which)).spacing([2.0, 2.0]).show(ui, |ui| {
+                let list: Vec<(String, String, String)> = if which == 1 {
+                    shading_colors().iter().map(|(rgb, l)| (rgb.to_string(), rgb.to_string(), l.to_string())).collect()
+                } else {
+                    HIGHLIGHT_COLORS.iter().map(|(n, rgb, l)| (if which == 0 { n.to_string() } else { rgb.to_string() }, rgb.to_string(), l.to_string())).collect()
+                };
+                for (k, (val, rgb, label)) in list.iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(label).clicked() {
+                        pick = Some(Some(val.clone()));
+                        ui.close();
                     }
-                });
-                ui.horizontal(|ui| {
-                    if ribbon_button(ui, "Panes", self.settings.workspace).on_hover_text("Three-pane workspace: up to three documents side by side").clicked() {
-                        self.settings.workspace = !self.settings.workspace;
+                    if k % 5 == 4 {
+                        ui.end_row();
                     }
-                    if ribbon_button(ui, "Outline", self.settings.show_outline).on_hover_text("Show or hide the navigation pane").clicked() {
-                        self.settings.show_outline = !self.settings.show_outline;
-                    }
-                    let dark = self.settings.display.dark;
-                    if ribbon_button(ui, if dark { "Dark" } else { "Light" }, false).on_hover_text("Switch between the light and dark themes").clicked() {
-                        self.settings.display.dark = !dark;
-                        apply_theme(ctx, !dark);
-                    }
-                    if ribbon_button(ui, "Home", false).on_hover_text("Go to the Home screen").clicked() {
-                        self.go_home();
-                    }
-                });
+                }
             });
+        });
+        if let Some(p) = pick {
+            let e = &mut self.tabs[self.active].editor;
+            match which {
+                0 => {
+                    self.settings.colors.no_highlight = p.is_none();
+                    if let Some(n) = &p {
+                        self.settings.display.highlight = n.clone();
+                    }
+                    if !e.run_on_shadow(|e| {
+                        e.paint(false, p.as_deref());
+                    }) {
+                        e.paint(false, p.as_deref());
+                    }
+                }
+                1 => {
+                    self.settings.colors.shading = p.clone();
+                    if !e.run_on_shadow(|e| {
+                        e.paint(true, p.as_deref());
+                    }) {
+                        e.paint(true, p.as_deref());
+                    }
+                }
+                _ => {
+                    self.settings.colors.font = p.clone();
+                    if !e.run_on_shadow(|e| {
+                        e.set_font_color(p.as_deref());
+                    }) {
+                        e.set_font_color(p.as_deref());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The font-size control: the size at the cursor and an arrow; either
+    /// opens the size picker.
+    fn font_size_control(&mut self, ui: &mut egui::Ui) {
+        use crate::chrome::{REM, ROW_H};
+        let tk = crate::chrome::tokens_ui(ui);
+        let e = &self.tabs[self.active].editor;
+        let h = e.sel.head;
+        let p = &e.doc.paras[h.para];
+        let pt = self.settings.display.run_pt(p.kind, &p.marks_at(h.offset.saturating_sub(1)));
+        let label = if (pt - pt.round()).abs() < 0.05 { format!("{}", pt.round() as i32) } else { format!("{pt:.1}") };
+        let (mw, aw) = (1.75 * REM, 1.05 * REM);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(mw + aw - 1.0, ROW_H), egui::Sense::hover());
+        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw, ROW_H));
+        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw - 1.0, 0.0), egui::vec2(aw, ROW_H));
+        let main = ui.interact(main_r, egui::Id::new("font-size-main"), egui::Sense::click()).on_hover_text("Font size at cursor");
+        let arrow = ui.interact(arrow_r, egui::Id::new("font-size-arrow"), egui::Sense::click()).on_hover_text("Font size");
+        // The input is borderless on the panel; only the arrow is a button.
+        if main.hovered() {
+            ui.painter().rect_filled(main_r, 3.0, tk.hover);
+        }
+        ui.painter().text(main_r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(0.85 * REM), tk.text);
+        crate::chrome::button_face(ui, arrow_r, &arrow, false, true);
+        crate::chrome::chevron(ui, arrow_r.center());
+        if main.clicked() || arrow.clicked() {
+            self.picker = Some(3);
+        }
+    }
+
+    fn menubar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            crate::chrome::menubar_item(ui, "File", |ui| self.file_menu_items(ui, ctx));
+            crate::chrome::menubar_item(ui, "Collaborate", |ui| self.collab_menu_items(ui, ctx));
         });
     }
 
@@ -5391,7 +5848,7 @@ impl App {
             ]);
         }
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
-        let mb = ui.menu_button("Card", |ui| {
+        let mb = crate::chrome::menu_btn(ui, "Card", self.ribbon_menu_w, |ui| {
             for (k, (head, id, _)) in items.iter().enumerate() {
                 if let Some(h) = head {
                     if k > 0 {
@@ -5441,7 +5898,7 @@ impl App {
             (Some("Text size"), "shrinkAll", "Shrink All"),
         ];
         let labels: Vec<String> = items.iter().map(|(_, id, l)| self.with_key(l, id)).collect();
-        let mb = ui.menu_button("Doc", |ui| {
+        let mb = crate::chrome::menu_btn(ui, "Doc", self.ribbon_menu_w, |ui| {
             for (k, (head, id, _)) in items.iter().enumerate() {
                 if let Some(h) = head {
                     if k > 0 {
@@ -5764,10 +6221,10 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new(RichText::new("\u{d7}").size(16.0).color(tk.text_secondary)).frame(false)).on_hover_text("Hide the navigation pane").clicked() {
+                if crate::chrome::flat_icon(ui, "close", 14.0, false).on_hover_text("Hide the navigation pane").clicked() {
                     self.settings.show_outline = false;
                 }
-                if ui.add(egui::Button::new(RichText::new("\u{1F50D}").size(13.0).color(tk.text_secondary)).frame(false).selected(self.outline_search)).on_hover_text("Search headings").clicked() {
+                if crate::chrome::flat_icon(ui, "search", 14.0, self.outline_search).on_hover_text("Search headings").clicked() {
                     self.outline_search = !self.outline_search;
                     self.outline_focus = self.outline_search;
                     if !self.outline_search {
@@ -7390,7 +7847,10 @@ impl App {
         let named = self.win_name.is_some();
         if !home {
         let tk = crate::chrome::tokens(ctx);
-        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.bg_soft).inner_margin(egui::Margin { left: 8, right: 8, top: 5, bottom: 5 })).show(ctx, |ui| {
+        egui::TopBottomPanel::top("menubar").show_separator_line(false).frame(egui::Frame::new().fill(tk.bg).inner_margin(egui::Margin { left: 4, right: 4, top: 1, bottom: 1 })).show(ctx, |ui| {
+            self.menubar(ui, ctx);
+        });
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.bg_soft).stroke(egui::Stroke::new(1.0_f32, tk.border_soft)).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 7 })).show(ctx, |ui| {
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
                 self.ribbon(ui, ctx);

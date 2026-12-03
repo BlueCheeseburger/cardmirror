@@ -337,3 +337,194 @@ pub fn doc_tab(ui: &mut egui::Ui, id: egui::Id, label: &str, active: bool, width
     }
     TabResp { tab: resp, close: close.clicked() }
 }
+
+// ---------- icons and the desktop ribbon's controls ----------
+
+/// One rem in the desktop app's CSS, in points.
+pub const REM: f32 = 16.0;
+/// A ribbon row: `1.45rem`.
+pub const ROW_H: f32 = 1.45 * REM;
+/// The gap between a panel's two rows (`gap: 2px 3px`).
+pub const ROW_GAP: f32 = 2.0;
+pub const COL_GAP: f32 = 3.0;
+
+fn icon_svg(name: &str) -> Option<&'static str> {
+    crate::icons_data::ICONS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
+/// The icon rasterized white at `px` pixels square (cached), to be tinted.
+pub fn icon_texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::TextureHandle> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(String, u32), Option<egui::TextureHandle>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (name.to_string(), px);
+    if let Some(t) = cache.lock().ok()?.get(&key) {
+        return t.clone();
+    }
+    let made = (|| {
+        let svg = icon_svg(name)?;
+        let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+        let mut pix = resvg::tiny_skia::Pixmap::new(px, px)?;
+        let s = tree.size();
+        let k = px as f32 / s.width().max(s.height());
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pix.as_mut());
+        let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pix.data());
+        Some(ctx.load_texture(format!("icon-{name}-{px}"), img, egui::TextureOptions::LINEAR))
+    })();
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, made.clone());
+    }
+    made
+}
+
+/// Paint an icon `size` points square, centered at `center`, in `color`.
+pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, name: &str, color: Color32) {
+    let ppp = ui.ctx().pixels_per_point();
+    let px = (size * ppp).round().max(4.0) as u32;
+    if let Some(t) = icon_texture(ui.ctx(), name, px) {
+        let side = px as f32 / ppp;
+        let rect = egui::Rect::from_center_size(center, egui::vec2(side, side));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(t.id(), rect, uv, color);
+    }
+}
+
+/// The desktop ribbon's button face (`#ribbon button`): white, a 1 px
+/// `--pmd-c-border`, 3 px corners; hover tints it, `aria-pressed` darkens it.
+pub fn button_face(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, on: bool, enabled: bool) {
+    let t = tokens_ui(ui);
+    let fill = if on {
+        if ui.visuals().dark_mode { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(31) }
+    } else if enabled && resp.hovered() {
+        t.hover
+    } else {
+        t.bg
+    };
+    let base = if on { t.bg } else { fill };
+    ui.painter().rect_filled(rect, 3.0, base);
+    if on {
+        ui.painter().rect_filled(rect, 3.0, fill);
+    }
+    ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+}
+
+/// A square-ish icon button: `w` × `h` with the icon at `icon` points.
+pub fn icon_btn(ui: &mut egui::Ui, name: &str, w: f32, h: f32, icon: f32, on: bool, enabled: bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), sense);
+    if ui.is_rect_visible(rect) {
+        button_face(ui, rect, &resp, on, enabled);
+        let col = if enabled { t.text } else { t.text.gamma_multiply(0.5) };
+        paint_icon(ui, rect.center(), icon, name, col);
+    }
+    resp
+}
+
+/// A button with a text face (laid out by the caller), `w` × `h`.
+pub fn text_btn(ui: &mut egui::Ui, job: egui::text::LayoutJob, w: f32, h: f32, on: bool) -> (egui::Response, egui::Rect) {
+    let t = tokens_ui(ui);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        button_face(ui, rect, &resp, on, true);
+        let g = ui.painter().layout_job(job);
+        let p = rect.center() - g.size() / 2.0;
+        ui.painter().galley(p, g, t.text);
+    }
+    (resp, rect)
+}
+
+/// A simple text format in the UI font.
+pub fn fmt(size: f32, bold: bool, color: Color32) -> egui::TextFormat {
+    egui::TextFormat { font_id: FontId::new(size, if bold { bold_family() } else { FontFamily::Proportional }), color, ..Default::default() }
+}
+
+/// A one-run layout job.
+pub fn job(text: &str, f: egui::TextFormat) -> egui::text::LayoutJob {
+    let mut j = egui::text::LayoutJob::default();
+    j.append(text, 0.0, f);
+    j
+}
+
+/// Width a job needs, in points.
+pub fn job_width(ui: &egui::Ui, j: &egui::text::LayoutJob) -> f32 {
+    ui.painter().layout_job(j.clone()).size().x
+}
+
+/// The rule and spacing before a bordered ribbon panel (`margin-left:
+/// .25rem; border-left: 1px; padding-left: .5rem`) after the section's
+/// `.35rem` gap.
+pub fn panel_rule(ui: &mut egui::Ui) {
+    let t = tokens_ui(ui);
+    let h = 2.0 * ROW_H + ROW_GAP;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(0.35 * REM + 0.25 * REM + 1.0 + 0.5 * REM, h), egui::Sense::hover());
+    let x = rect.min.x + 0.6 * REM + 0.5;
+    ui.painter().vline(x, rect.y_range(), Stroke::new(1.0_f32, t.border_soft));
+}
+
+/// The `.35rem` gap between unbordered ribbon clusters.
+pub fn panel_gap(ui: &mut egui::Ui) {
+    ui.add_space(0.35 * REM);
+}
+
+/// A dropdown arrow face (`.ribbon-color-arrow`): `w` wide, chevron icon.
+pub fn chevron(ui: &egui::Ui, center: egui::Pos2) {
+    let t = tokens_ui(ui);
+    paint_icon(ui, center, 0.65 * REM, "chevron-down", t.text_secondary);
+}
+
+/// A ribbon dropdown button (`.ribbon-doc-menu-btn`): the label and a
+/// chevron, `w` wide (0 = fit), opening `add` as a menu below it.
+pub fn menu_btn<R>(ui: &mut egui::Ui, label: &str, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>> {
+    let t = tokens_ui(ui);
+    let j = job(label, fmt(0.78 * REM, false, t.text));
+    let tw = job_width(ui, &j);
+    let w = if w > 0.0 { w } else { tw + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H), egui::Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), resp.id.with("popup"));
+    if ui.is_rect_visible(rect) {
+        button_face(ui, rect, &resp, open, true);
+        let g = ui.painter().layout_job(j);
+        let x = rect.min.x + 0.25 * REM;
+        ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.text);
+        chevron(ui, egui::pos2(rect.max.x - 0.25 * REM - 0.33 * REM, rect.center().y));
+    }
+    let inner = egui::Popup::menu(&resp).show(add).map(|r| r.inner);
+    egui::InnerResponse::new(inner, resp)
+}
+
+/// The slim menu bar above the ribbon (the desktop app's native menu bar
+/// on Windows and Linux): plain words that open menus.
+pub fn menubar_item<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let t = tokens_ui(ui);
+    let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), t.text);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), resp.id.with("popup"));
+    if open || resp.hovered() {
+        ui.painter().rect_filled(rect, 3.0, t.hover);
+    }
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, t.text);
+    egui::Popup::menu(&resp).show(add).map(|r| r.inner)
+}
+
+/// The key badge in a style button's bottom-right corner (`.ribbon-key`).
+pub fn key_badge(ui: &egui::Ui, rect: egui::Rect, key: &str) {
+    let t = tokens_ui(ui);
+    let g = ui.painter().layout_no_wrap(key.to_string(), FontId::proportional(0.5 * REM), t.text_muted);
+    let r = egui::Rect::from_min_size(rect.max - g.size() - egui::vec2(2.0, 1.0), g.size() + egui::vec2(1.0, 0.0));
+    ui.painter().rect_filled(r, 1.0, t.bg.gamma_multiply(0.8));
+    ui.painter().galley(r.min, g, t.text_muted);
+}
+
+/// A frameless icon button (the outline's search and close): a hover
+/// wash, the icon in the secondary text color, filled while `on`.
+pub fn flat_icon(ui: &mut egui::Ui, name: &str, size: f32, on: bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+    if on || resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, if on { t.hover_strong } else { t.hover });
+    }
+    paint_icon(ui, rect.center(), size, name, if on || resp.hovered() { t.text } else { t.text_secondary });
+    resp
+}

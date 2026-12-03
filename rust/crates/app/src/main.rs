@@ -17,6 +17,7 @@ mod editor;
 mod file_index;
 mod flow;
 mod chrome;
+mod icons_data;
 mod fonts;
 mod history;
 mod kbmap;
