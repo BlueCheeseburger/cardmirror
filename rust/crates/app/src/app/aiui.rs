@@ -402,6 +402,18 @@ impl App {
         self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);
         for t in &mut self.tabs {
+            // Tell partners what our AI calls hold ("AI is editing here"), every couple of seconds.
+            if let Some(h) = t.collab.as_mut() {
+                let ranges = t.leases.co.ranges();
+                let due = h.lease_sent.map_or(true, |at| at.elapsed() >= std::time::Duration::from_secs(2));
+                if !ranges.is_empty() && due {
+                    let _ = h.tx.send(crate::collab::ToWorker::Lease(ranges));
+                    h.lease_sent = Some(std::time::Instant::now());
+                } else if ranges.is_empty() && h.lease_sent.is_some() {
+                    let _ = h.tx.send(crate::collab::ToWorker::Lease(Vec::new()));
+                    h.lease_sent = None;
+                }
+            }
             t.editor.ai_ranges = t.leases.co.ranges().into_iter().map(|(a, b, _)| (a, b)).collect();
             if t.editor.ai_flash_until > now {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));

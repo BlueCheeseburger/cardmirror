@@ -336,6 +336,8 @@ pub enum ToWorker {
     Cursor(Pos, Pos),
     /// Show / broadcast cursors, and the name partners see.
     Presence { show: bool, name: String },
+    /// The ranges AI calls hold here (re-sent every couple of seconds; empty clears), for partners' "AI is editing here" tags.
+    Lease(Vec<(Pos, Pos, String)>),
     /// Get the room's view pass (for a view link).
     FetchViewPass,
     /// `keep`: stay resumable (the saved record stays); else it's deleted.
@@ -361,6 +363,35 @@ pub enum StreamEvent {
     Ended(String),
 }
 
+/// A partner's advertisement of the text their AI is working on (`LeaseAd`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeaseAd {
+    pub peer: String,
+    pub name: String,
+    pub ranges: Vec<(Pos, Pos, String)>,
+}
+
+const FRAME_LEASE: u8 = 0x02;
+
+/// The lease frame. `from`/`to` stay 0 so a desktop partner, which reads them
+/// as ProseMirror positions, ignores the range; `start`/`end` carry ours.
+fn lease_frame(peer: &str, name: &str, ranges: &[(Pos, Pos, String)]) -> Vec<u8> {
+    let rs: Vec<Value> = ranges.iter().map(|(a, b, l)| serde_json::json!({"from": 0, "to": 0, "label": l, "start": [a.para, a.offset], "end": [b.para, b.offset]})).collect();
+    let mut f = vec![FRAME_LEASE];
+    f.extend(serde_json::json!({"peer": peer, "name": name, "ranges": rs}).to_string().into_bytes());
+    f
+}
+
+fn parse_lease(frame: &[u8]) -> Option<LeaseAd> {
+    if frame.first() != Some(&FRAME_LEASE) {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&frame[1..]).ok()?;
+    let pos = |a: &Value| Some(Pos::new(a.get(0)?.as_u64()? as usize, a.get(1)?.as_u64()? as usize));
+    let ranges = v["ranges"].as_array()?.iter().filter_map(|r| Some((pos(r.get("start")?)?, pos(r.get("end")?)?, r["label"].as_str().unwrap_or("AI").to_string()))).collect();
+    Some(LeaseAd { peer: v["peer"].as_str()?.to_string(), name: v["name"].as_str().unwrap_or("Partner").trim().to_string(), ranges })
+}
+
 /// A partner in the room (`presence()` in collab-cursors.ts).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -380,6 +411,8 @@ pub enum FromWorker {
     Threads(Vec<Thread>),
     /// Everyone else in the room, with their cursors where known.
     Peers(Vec<Peer>),
+    /// What partners' AI calls hold right now.
+    Leases(Vec<LeaseAd>),
     /// How many spectators are watching.
     Watchers(u32),
     /// The room's view pass, or None when the relay has no spectators.
@@ -410,6 +443,10 @@ pub struct Handle {
     pub sent_sel: Option<(Pos, Pos)>,
     /// What the worker was last told about presence.
     pub presence_cfg: Option<(bool, String)>,
+    /// What partners' AI calls are holding.
+    pub lease_ads: Vec<LeaseAd>,
+    /// When our own leases were last advertised.
+    pub lease_sent: Option<Instant>,
     /// Joined with a view code: read-only, no cursors, no edits sent.
     pub spectator: bool,
     /// The room's id and key (for the view code).
@@ -565,7 +602,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let stream_tx = tx.clone();
     let wroom = room.clone();
     std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, host, rec, posted, wrx, stream_tx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false }
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, lease_ads: Vec::new(), lease_sent: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false }
 }
 
 // collab-cursors.ts timings.
@@ -897,6 +934,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let mut ix = cardmirror_core::collab::BlockIndex::build(&doc);
     let mut ix_vv = doc.oplog_vv();
     let mut peers_dirty = false;
+    let mut lease_ads: Vec<(LeaseAd, Instant)> = Vec::new();
     let mut threads_sent = cardmirror_core::collab::read_threads(&doc);
     let mut last_peers = Instant::now();
     // Imports remote bytes; true when the document changed.
@@ -990,6 +1028,11 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 }
                 pres.set_cursor(&ix, anchor, head);
             }
+            Ok(ToWorker::Lease(ranges)) => {
+                if !spectator {
+                    let _ = relay.post_presence(&room, &sid, &seal(&key, &lease_frame(&pres.me, &pres.name, &ranges)));
+                }
+            }
             Ok(ToWorker::Presence { show, name }) => {
                 if !show && pres.show {
                     if let Some(f) = pres.farewell() {
@@ -1046,7 +1089,15 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 },
                 StreamEvent::Presence(b) => {
                     if let Ok(f) = open(&key, &b) {
-                        if pres.show && pres.apply_remote(&f) {
+                        if let Some(ad) = parse_lease(&f) {
+                            if ad.peer != pres.me {
+                                lease_ads.retain(|(a, _)| a.peer != ad.peer);
+                                if !ad.ranges.is_empty() {
+                                    lease_ads.push((ad, Instant::now()));
+                                }
+                                send(FromWorker::Leases(lease_ads.iter().map(|(a, _)| a.clone()).collect()));
+                            }
+                        } else if pres.show && pres.apply_remote(&f) {
                             peers_dirty = true;
                         }
                     }
@@ -1190,6 +1241,12 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
             }
         }
+        // A partner whose ads stopped (crashed, left) stops showing.
+        let before = lease_ads.len();
+        lease_ads.retain(|(_, at)| at.elapsed() < Duration::from_secs(8));
+        if lease_ads.len() != before {
+            send(FromWorker::Leases(lease_ads.iter().map(|(a, _)| a.clone()).collect()));
+        }
         // Partners' cursors: after changes, and every few seconds (expiry).
         if pres.show && (peers_dirty || last_peers.elapsed() >= Duration::from_secs(3)) {
             peers_dirty = false;
@@ -1217,6 +1274,21 @@ impl Drop for StopOnDrop {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lease_ad_round_trips_and_desktop_ignores_it() {
+        use super::*;
+        let r = vec![(Pos::new(2, 3), Pos::new(4, 0), "AI".to_string())];
+        let f = lease_frame("peer1", "Priya", &r);
+        let ad = parse_lease(&f).unwrap();
+        assert_eq!((ad.peer.as_str(), ad.name.as_str(), ad.ranges.clone()), ("peer1", "Priya", r));
+        // The desktop app reads from/to as its own positions and drops empty ones.
+        let v: Value = serde_json::from_slice(&f[1..]).unwrap();
+        assert_eq!((v["ranges"][0]["from"].as_u64(), v["ranges"][0]["to"].as_u64()), (Some(0), Some(0)));
+        // A desktop ad (no start/end) shows nothing here.
+        let theirs = [vec![FRAME_LEASE], br#"{"peer":"p","name":"N","ranges":[{"from":5,"to":9,"label":"AI"}]}"#.to_vec()].concat();
+        assert!(parse_lease(&theirs).unwrap().ranges.is_empty());
+    }
+
     use super::*;
 
     #[test]

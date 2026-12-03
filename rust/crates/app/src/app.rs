@@ -2792,6 +2792,10 @@ impl App {
                             .collect();
                         h.peers = p;
                     }
+                    crate::collab::FromWorker::Leases(l) => {
+                        t.editor.partner_leases = l.iter().flat_map(|ad| ad.ranges.iter().map(|(a, b, label)| (*a, *b, format!("\u{2726} {}'s {label}", if ad.name.is_empty() { "Partner" } else { &ad.name })))).collect();
+                        h.lease_ads = l;
+                    }
                     crate::collab::FromWorker::Watchers(n) => h.watchers = n,
                     crate::collab::FromWorker::Threads(room) => {
                         // Taken unless the editor has a comment change not sent yet

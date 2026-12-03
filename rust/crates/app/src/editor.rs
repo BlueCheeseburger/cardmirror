@@ -319,6 +319,8 @@ pub struct Editor {
     /// A refused edit inside that text: flashed amber until this time (egui seconds).
     pub ai_flash: Vec<(Pos, Pos)>,
     pub ai_flash_until: f64,
+    /// What partners' AI calls hold in a shared document, with their tags.
+    pub partner_leases: Vec<(Pos, Pos, String)>,
     ai_none: Vec<(Pos, Pos)>,
     /// Bumped when a collaborator's or another window's document replaces this one.
     pub remote_gen: u64,
@@ -491,6 +493,7 @@ impl Editor {
             ai_ranges: Vec::new(),
             ai_flash: Vec::new(),
             ai_flash_until: 0.0,
+            partner_leases: Vec::new(),
             ai_none: Vec::new(),
             remote_gen: 0,
             shrink_rules: Vec::new(),
@@ -3586,6 +3589,18 @@ impl Editor {
                         let y = if b.para == i { b.offset } else { p.len() };
                         for r in range_rects(&g, x + pre, y + pre) {
                             painter.rect_filled(r.translate(o.to_vec2()), 2.0, color.gamma_multiply(0.28));
+                        }
+                    }
+                }
+                for (a, b, label) in self.partner_leases.iter().filter(|(a, b, _)| a.para <= i && i <= b.para) {
+                    let x = if a.para == i { a.offset } else { 0 };
+                    let y = if b.para == i { b.offset } else { p.len() };
+                    let purple = egui::Color32::from_rgb(0x8A, 0x4F, 0xE0);
+                    for (k, r) in range_rects(&g, x + pre, y + pre).into_iter().enumerate() {
+                        let r = r.translate(o.to_vec2());
+                        painter.rect_filled(r, 2.0, purple.gamma_multiply(0.18));
+                        if k == 0 && a.para == i {
+                            painter.text(r.left_top() - egui::vec2(0.0, 2.0), egui::Align2::LEFT_BOTTOM, label, egui::FontId::proportional(10.0), purple);
                         }
                     }
                 }
