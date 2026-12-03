@@ -138,6 +138,8 @@ pub struct Settings {
     pub ac_new_to: String,
     /// Three-pane workspace (`multiDocWorkspace`).
     pub workspace: bool,
+    /// Multi-doc layout with three documents: wide-scroll (two full panes and the edge of the third) instead of thirds.
+    pub wide_layout: bool,
     /// Arrange Windows: the speech doc takes the left side (the desktop's
     /// default is the right) and its share of the width in percent (0 =
     /// never set: 50).
@@ -467,6 +469,8 @@ pub struct App {
     /// workspace with.
     slot_hidden: [bool; 3],
     slot_expanded: Option<usize>,
+    /// Wide-scroll layout: the first of the two full panes (0 or 1).
+    wide_first: usize,
     /// The outline's selected headings (paragraph indexes) in one document
     /// (tab uid), and the last one clicked (the Shift-click anchor).
     outline_sel: Vec<usize>,
@@ -754,6 +758,7 @@ impl App {
             focused_slot: 0,
             slot_hidden: [false; 3],
             slot_expanded: None,
+            wide_first: 0,
             outline_sel: Vec::new(),
             outline_sel_uid: 0,
             outline_anchor: None,
@@ -2214,9 +2219,21 @@ impl App {
         let total_w = ui.available_width();
         let h = ui.available_height();
         let gap = 6.0;
-        let pane_w = (total_w - gap * (n as f32 - 1.0)) / n as f32;
+        let wide = n == 3 && self.settings.wide_layout;
+        // Wide-scroll: two full panes, and a sliver of the third at one edge.
+        let peek = 48.0_f32.min(total_w * 0.1);
+        if wide {
+            let f = slots.iter().position(|s| *s == self.focused_slot).unwrap_or(0);
+            if f < self.wide_first {
+                self.wide_first = f;
+            } else if f > self.wide_first + 1 {
+                self.wide_first = f - 1;
+            }
+        }
+        let pane_w = if wide { (total_w - peek - 2.0 * gap) / 2.0 } else { (total_w - gap * (n as f32 - 1.0)) / n as f32 };
         let top = ui.min_rect().top();
         let left = ui.min_rect().left();
+        let view = ui.max_rect();
         let mut focus: Option<u64> = None;
         let mut move_to: Option<(u64, usize)> = None;
         let mut close: Option<u64> = None;
@@ -2225,9 +2242,19 @@ impl App {
         let targets = self.window_targets();
         let many = self.tabs.len() > 1;
         for (k, &slot) in slots.iter().enumerate() {
-            let rect = egui::Rect::from_min_size(egui::pos2(left + k as f32 * (pane_w + gap), top), egui::vec2(pane_w, h));
+            let x = if wide {
+                // The panes slide so the two full ones are wide_first and the next; the other peeks in at an edge.
+                let lead = if self.wide_first == 1 { peek + gap } else { 0.0 };
+                left + lead + (k as f32 - self.wide_first as f32) * (pane_w + gap)
+            } else {
+                left + k as f32 * (pane_w + gap)
+            };
+            let rect = egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(pane_w, h));
             let focused = slot == self.focused_slot;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", slot)));
+            if wide {
+                child.set_clip_rect(rect.intersect(view));
+            }
             let stroke = if focused { egui::Stroke::new(2.0_f32, child.visuals().selection.bg_fill) } else { egui::Stroke::new(1.0_f32, child.visuals().widgets.noninteractive.bg_stroke.color) };
             child.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
             // Title chips: the slot's stack of documents.
@@ -2273,7 +2300,7 @@ impl App {
                 let page = display.palette().page;
                 child.painter().rect_filled(ed_rect, 0.0, page);
                 let mut ed_ui = child.new_child(egui::UiBuilder::new().max_rect(ed_rect).id_salt(("pane-ed", slot)));
-                ed_ui.set_clip_rect(ed_rect);
+                ed_ui.set_clip_rect(ed_rect.intersect(view));
                 let tab = &mut self.tabs[i];
                 tab.editor.show_comments = !self.settings.hide_comments;
                 tab.editor.ui(&mut ed_ui, &display, &mut self.clipboard);
@@ -2281,7 +2308,7 @@ impl App {
                     focus = Some(tab.uid);
                 }
                 let fr = egui::Rect::from_min_max(egui::pos2(avail.min.x, avail.max.y - footer_h), avail.max);
-                let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(fr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(fr.intersect(view)).layout(egui::Layout::left_to_right(egui::Align::Center)));
                 f_ui.add_space(6.0);
                 f_ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
                 let rs = self.settings.reading.clone();
@@ -5836,6 +5863,13 @@ impl App {
             self.updater.settings_ui(ui, ctx, &mut self.settings.no_auto_update_check, &mut self.settings.update_checks_paused_until);
             ui.separator();
             head(ui, "Workspace");
+            ui.horizontal(|ui| {
+                ui.label("Three-pane layout with three documents");
+                ui.selectable_value(&mut self.settings.wide_layout, false, "Compact");
+                ui.selectable_value(&mut self.settings.wide_layout, true, "Wide-scroll");
+            })
+            .response
+            .on_hover_text("Compact shows all three side by side, narrow. Wide-scroll shows two full panes and the edge of the third; click the edge to bring it in.");
             let mut remember = !self.settings.no_last_workspace;
             if ui.checkbox(&mut remember, "Remember my last workspace").on_hover_text("Offer the windows and documents you had open when you last quit, on the Home screen under Last workspace. Save Current Layout keeps a set on purpose.").changed() {
                 self.settings.no_last_workspace = !remember;
