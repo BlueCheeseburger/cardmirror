@@ -773,19 +773,30 @@ fn table_node(p: &Para) -> OutNode<'_> {
     if let Some(raw) = p.raw_json.as_deref().and_then(|s| serde_json::from_str::<&serde_json::value::RawValue>(s).ok()) {
         return OutNode::Raw(raw);
     }
+    let merged = !p.table_spans.is_empty() && p.table_spans.len() == p.table.len();
     let rows: Vec<Value> = p
         .table
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(ri, row)| {
             let cells: Vec<Value> = row
                 .iter()
-                .map(|t| {
+                .enumerate()
+                .filter_map(|(ci, t)| {
+                    let (cs, rs) = if merged { p.table_spans[ri].get(ci).copied().unwrap_or((1, 1)) } else { (1, 1) };
+                    if cs == 0 {
+                        return None; // covered: ProseMirror leaves it out
+                    }
                     let para = if t.is_empty() {
                         json!({ "type": "paragraph" })
                     } else {
                         json!({ "type": "paragraph", "content": [{ "type": "text", "text": t }] })
                     };
-                    json!({ "type": "table_cell", "content": [para] })
+                    Some(if (cs, rs) == (1, 1) {
+                        json!({ "type": "table_cell", "content": [para] })
+                    } else {
+                        json!({ "type": "table_cell", "attrs": { "colspan": cs, "rowspan": rs }, "content": [para] })
+                    })
                 })
                 .collect();
             json!({ "type": "table_row", "content": cells })
@@ -939,4 +950,24 @@ pub fn paras_from_slice_json(v: &Value) -> Vec<Para> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod table_span_tests {
+    use super::*;
+    use crate::tablegrid::Grid;
+
+    #[test]
+    fn merged_cells_survive_a_cmir_round_trip() {
+        let mut g = Grid::plain((0..3).map(|r| (0..3).map(|c| format!("{r}{c}")).collect()).collect());
+        g.merge(0, 0, false).unwrap();
+        g.merge(1, 2, true).unwrap();
+        let mut p = Para::table(None, None, Vec::new());
+        p.set_table_grid(g.clone());
+        let json = match table_node(&p) {
+            OutNode::Owned(v) => v.to_string(),
+            _ => panic!("rebuilt"),
+        };
+        assert_eq!(Grid::from_json(&json).unwrap(), g);
+    }
 }

@@ -30,6 +30,7 @@ pub mod authorsearch;
 pub mod readmode;
 pub mod readtime;
 pub mod speechname;
+pub mod tablegrid;
 pub mod search;
 pub mod shrink;
 pub mod similar;

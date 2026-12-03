@@ -3563,40 +3563,53 @@ impl App {
             }
             "openCardToolsMenu" => self.open_menu = Some(0),
             "openDocToolsMenu" => self.open_menu = Some(1),
-            "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "splitTableCell" => {
+            "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "mergeTableCellsDown" | "splitTableCell" => {
                 let ed = &self.tabs[a].editor;
                 let at = ed.sel.head.para;
                 let Some(mut g) = ed.table_grid(at) else {
                     self.say("Put the cursor on a table first", ctx);
                     return;
                 };
-                if matches!(id, "mergeTableCells" | "splitTableCell") {
-                    self.say("Merging and splitting cells isn't in this edition yet", ctx);
-                    return;
-                }
                 let open = self.table_win.as_ref().is_some_and(|w| w.para == at);
                 let (mut r, mut c) = self.table_win.as_ref().filter(|w| w.para == at).map(|w| w.cell).unwrap_or((0, 0));
                 if !open {
                     // Not open: "after" and delete act on the last row / column, "before" on the first.
-                    r = if id.contains("After") || id.starts_with("delete") { g.len() - 1 } else { 0 };
-                    c = if id.contains("After") || id.starts_with("delete") { g[0].len() - 1 } else { 0 };
+                    r = if id.contains("After") || id.starts_with("delete") { g.rows() - 1 } else { 0 };
+                    c = if id.contains("After") || id.starts_with("delete") { g.cols() - 1 } else { 0 };
                 }
-                r = r.min(g.len() - 1);
-                c = c.min(g[0].len() - 1);
+                r = r.min(g.rows() - 1);
+                c = c.min(g.cols() - 1);
                 let before = self.table_win.as_ref().map(|w| w.snapped).unwrap_or(false);
                 let mut changed = true;
                 match id {
                     "openTableMenu" => changed = false,
-                    "addRowAfter" => g.insert(r + 1, vec![String::new(); g[0].len()]),
-                    "addRowBefore" => g.insert(r, vec![String::new(); g[0].len()]),
-                    "deleteTableRow" if g.len() > 1 => {
-                        g.remove(r);
+                    // After a merged cell means after all of it.
+                    "addRowAfter" => {
+                        let (or, oc) = g.origin(r, c);
+                        g.insert_row(or + g.spans[or][oc].1.max(1) as usize)
                     }
-                    "addColumnAfter" => g.iter_mut().for_each(|row| row.insert(c + 1, String::new())),
-                    "addColumnBefore" => g.iter_mut().for_each(|row| row.insert(c, String::new())),
-                    "deleteTableColumn" if g[0].len() > 1 => g.iter_mut().for_each(|row| {
-                        row.remove(c);
-                    }),
+                    "addRowBefore" => g.insert_row(g.origin(r, c).0),
+                    "deleteTableRow" if g.rows() > 1 => g.delete_row(r),
+                    "addColumnAfter" => {
+                        let (or, oc) = g.origin(r, c);
+                        g.insert_col(oc + g.spans[or][oc].0.max(1) as usize)
+                    }
+                    "addColumnBefore" => g.insert_col(g.origin(r, c).1),
+                    "deleteTableColumn" if g.cols() > 1 => g.delete_col(c),
+                    "mergeTableCells" | "mergeTableCellsDown" | "splitTableCell" => {
+                        let res = match id {
+                            "splitTableCell" => g.split(r, c),
+                            "mergeTableCellsDown" => g.merge(r, c, true),
+                            _ => g.merge(r, c, false),
+                        };
+                        if let Err(m) = res {
+                            self.say(m, ctx);
+                            changed = false;
+                        } else {
+                            let o = g.origin(r, c);
+                            (r, c) = o;
+                        }
+                    }
                     "deleteTable" => {
                         self.tabs[a].editor.delete_table(at);
                         self.table_win = None;
@@ -4237,7 +4250,7 @@ impl App {
                 ui.label(RichText::new("Editing rebuilds this table from its text; formatting inside the cells is not kept.").small().weak());
             }
             ui.horizontal_wrapped(|ui| {
-                for (t, id) in [("Row above", "addRowBefore"), ("Row below", "addRowAfter"), ("Delete row", "deleteTableRow"), ("Column left", "addColumnBefore"), ("Column right", "addColumnAfter"), ("Delete column", "deleteTableColumn"), ("Delete table", "deleteTable")] {
+                for (t, id) in [("Row above", "addRowBefore"), ("Row below", "addRowAfter"), ("Delete row", "deleteTableRow"), ("Column left", "addColumnBefore"), ("Column right", "addColumnAfter"), ("Delete column", "deleteTableColumn"), ("Merge right", "mergeTableCells"), ("Merge down", "mergeTableCellsDown"), ("Split cell", "splitTableCell"), ("Delete table", "deleteTable")] {
                     if ui.small_button(t).clicked() {
                         op = Some(id);
                     }
@@ -4245,20 +4258,40 @@ impl App {
             });
             ui.separator();
             egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
-                egui::Grid::new("table-grid").spacing([4.0, 4.0]).show(ui, |ui| {
-                    for (ri, row) in g.iter_mut().enumerate() {
-                        for (ci, cell) in row.iter_mut().enumerate() {
-                            let r = ui.add(egui::TextEdit::multiline(cell).desired_rows(1).desired_width(110.0));
+                // A merged cell is one wide box (a tall one sits in its first row, with a
+                // marker under it); the cell last clicked is the one the buttons act on.
+                const CELL_W: f32 = 110.0;
+                const GAP: f32 = 4.0;
+                ui.spacing_mut().item_spacing = egui::Vec2::new(GAP, GAP);
+                let cols = g.cols();
+                for ri in 0..g.rows() {
+                    ui.horizontal(|ui| {
+                        let mut ci = 0;
+                        while ci < cols {
+                            let (cs, rs) = g.spans[ri][ci];
+                            if cs == 0 {
+                                let (_, oc) = g.origin(ri, ci);
+                                let w = g.spans[g.origin(ri, ci).0][oc].0.max(1) as f32;
+                                let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(w * CELL_W + (w - 1.0) * GAP, 22.0), egui::Sense::hover());
+                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "merged above", egui::FontId::proportional(11.0), ui.visuals().weak_text_color());
+                                ci += w as usize;
+                                continue;
+                            }
+                            let w = cs as f32 * CELL_W + (cs as f32 - 1.0) * GAP;
+                            let r = ui.add(egui::TextEdit::multiline(&mut g.text[ri][ci]).desired_rows(1).desired_width(w));
                             if r.changed() {
                                 changed = true;
                             }
                             if r.has_focus() || r.clicked() {
                                 win.cell = (ri, ci);
                             }
+                            if (cs, rs) != (1, 1) {
+                                r.on_hover_text(format!("Merged: {cs} wide, {rs} tall"));
+                            }
+                            ci += cs as usize;
                         }
-                        ui.end_row();
-                    }
-                });
+                    });
+                }
             });
         });
         let para = win.para;

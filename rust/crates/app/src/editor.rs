@@ -1811,20 +1811,20 @@ impl Editor {
     }
 
     /// The cells of the table at paragraph `i`.
-    pub fn table_grid(&self, i: usize) -> Option<Vec<Vec<String>>> {
-        self.doc.paras.get(i).filter(|p| p.kind == Kind::Raw && !p.table.is_empty()).map(|p| p.table.clone())
+    pub fn table_grid(&self, i: usize) -> Option<cardmirror_core::tablegrid::Grid> {
+        self.doc.paras.get(i).and_then(|p| p.table_grid())
     }
 
     /// Set the cells of the table at `i` (`snapshot` once per editing session
     /// so one Undo reverts it all).
-    pub fn set_table_grid(&mut self, i: usize, grid: Vec<Vec<String>>, snapshot: bool) -> bool {
+    pub fn set_table_grid(&mut self, i: usize, grid: cardmirror_core::tablegrid::Grid, snapshot: bool) -> bool {
         if self.locked() || !self.doc.paras.get(i).is_some_and(|p| p.kind == Kind::Raw) {
             return false;
         }
         if snapshot {
             self.checkpoint(EditKind::Other);
         }
-        self.doc.paras[i].set_grid(grid);
+        self.doc.paras[i].set_table_grid(grid);
         self.doc.paras[i].touch();
         true
     }
@@ -5071,18 +5071,18 @@ mod table_tests {
     fn insert_edit_and_save_a_table() {
         let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, "")]), egui::Id::new("t"));
         let i = e.insert_table(3, 3).unwrap();
-        assert_eq!(e.table_grid(i).unwrap().len(), 3);
+        assert_eq!(e.table_grid(i).unwrap().rows(), 3);
         let mut g = e.table_grid(i).unwrap();
-        g[1][2] = "hello".into();
-        g.push(vec![String::new(); 3]);
+        g.text[1][2] = "hello".into();
+        g.insert_row(3);
         assert!(e.set_table_grid(i, g, true));
-        assert_eq!(e.table_grid(i).unwrap()[1][2], "hello");
+        assert_eq!(e.table_grid(i).unwrap().text[1][2], "hello");
         let bytes = cardmirror_core::native::serialize_native(&e.doc, "test");
         let back = cardmirror_core::native::parse_native(&bytes).unwrap();
         let t = back.doc.paras.iter().find(|p| p.kind == Kind::Raw).unwrap();
         assert_eq!((t.table.len(), t.table[1][2].as_str()), (4, "hello"));
         e.undo();
-        assert!(e.table_grid(i).is_none() || e.table_grid(i).unwrap().len() == 3);
+        assert!(e.table_grid(i).is_none() || e.table_grid(i).unwrap().rows() == 3);
     }
 }
 

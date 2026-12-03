@@ -229,7 +229,7 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         if p.kind == Kind::Raw {
             match &p.raw {
                 Some(raw) => out.push_str(raw),
-                None => out.push_str(&simple_table_xml(&p.table)),
+                None => out.push_str(&simple_table_xml(&p.table, &p.table_spans)),
             }
             continue;
         }
@@ -503,7 +503,7 @@ fn drawing_xml(rid: &str, img: &Image, id: u32) -> String {
 
 /// A plain bordered table rebuilt from cell text (for tables that came from
 /// .cmir, where no original OOXML exists).
-fn simple_table_xml(rows: &[Vec<String>]) -> String {
+fn simple_table_xml(rows: &[Vec<String>], spans: &crate::tablegrid::Spans) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let w = 9360 / cols;
     let mut o = String::from(
@@ -517,15 +517,31 @@ fn simple_table_xml(rows: &[Vec<String>]) -> String {
         o.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
     }
     o.push_str("</w:tblGrid>");
-    for row in rows {
+    let grid = crate::tablegrid::Grid { text: rows.to_vec(), spans: if spans.is_empty() { Vec::new() } else { spans.clone() } };
+    let merged = !grid.spans.is_empty() && grid.spans.len() == rows.len() && grid.spans.iter().all(|r| r.len() == cols);
+    for (ri, row) in rows.iter().enumerate() {
         o.push_str("<w:tr>");
-        for c in 0..cols {
+        let mut c = 0;
+        while c < cols {
             let t = row.get(c).map(String::as_str).unwrap_or("");
-            o.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr><w:p>"));
+            let (cs, rs) = if merged { grid.spans[ri][c] } else { (1, 1) };
+            // A cell a taller one above covers continues it; one beside a
+            // wider one is not written at all.
+            let (cs, vm, t) = if cs == 0 {
+                let (r0, c0) = grid.origin(ri, c);
+                if r0 < ri && c0 == c { (grid.spans[r0][c0].0, "<w:vMerge/>", "") } else { c += 1; continue; }
+            } else if rs > 1 {
+                (cs, "<w:vMerge w:val=\"restart\"/>", t)
+            } else {
+                (cs, "", t)
+            };
+            let gs = if cs > 1 { format!("<w:gridSpan w:val=\"{cs}\"/>") } else { String::new() };
+            o.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/>{gs}{vm}</w:tcPr><w:p>", w * cs as usize));
             if !t.is_empty() {
                 o.push_str(&format!("<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc_text(t)));
             }
             o.push_str("</w:p></w:tc>");
+            c += cs.max(1) as usize;
         }
         o.push_str("</w:tr>");
     }
@@ -721,3 +737,21 @@ const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="y
 
 const SETTINGS_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="file:///Debate.dotm" TargetMode="External"/></Relationships>"#;
+
+#[cfg(test)]
+mod table_span_tests {
+    use super::*;
+    use crate::tablegrid::Grid;
+
+    #[test]
+    fn merged_cells_survive_a_docx_round_trip() {
+        let mut g = Grid::plain((0..3).map(|r| (0..3).map(|c| format!("{r}{c}")).collect()).collect());
+        g.merge(0, 0, false).unwrap(); // wide
+        g.merge(1, 2, true).unwrap(); // tall
+        let xml = simple_table_xml(&g.text, &g.spans);
+        let back = Grid::from_xml(&xml).unwrap();
+        assert_eq!(back.spans, g.spans);
+        assert_eq!(back.text[0][0], "00 01");
+        assert_eq!(back.text[1][2], "12 22");
+    }
+}

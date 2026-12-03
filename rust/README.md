@@ -755,7 +755,7 @@ Custom Save's private notes and AI comments
 boxes.
 
 **Found in the second audit (2026-12) and not done yet:** in-cell table
-editing and **merge / split cells** (tables are edited in a window of plain
+editing (tables are edited in a window of plain
 text cells: **Insert Table**, **Edit Table**, row and column commands; a
 table you edit is rebuilt from its text on save), the outline's Doc / Card
 submenus and its content search, Add Note to Selection, Use Selection as Cutter Context and Edit File Cutting

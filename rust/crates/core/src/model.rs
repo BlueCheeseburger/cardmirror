@@ -355,6 +355,9 @@ pub struct Para {
     /// Cell text of a raw table, row by row. Used to rebuild the table in
     /// the other file format when only one original form is held.
     pub table: Vec<Vec<String>>,
+    /// Merged cells of an edited table: `(colspan, rowspan)` per cell of
+    /// `table`, `(0, 0)` for a covered one. Empty when no cell is merged.
+    pub table_spans: crate::tablegrid::Spans,
     /// Original ProseMirror JSON of a raw block that came from `.cmir`.
     pub raw_json: Option<String>,
     /// The linked copy (or live view) this paragraph belongs to, if any.
@@ -381,6 +384,7 @@ impl PartialEq for Para {
             && self.raw == o.raw
             && self.raw_json == o.raw_json
             && self.table == o.table
+            && self.table_spans == o.table_spans
             && self.num_role == o.num_role
             && self.num_restart == o.num_restart
             && self.zone == o.zone
@@ -400,6 +404,7 @@ impl Para {
             raw: None,
             raw_label: String::new(),
             table: Vec::new(),
+            table_spans: Vec::new(),
             raw_json: None,
             num_role: NumRole::None,
             num_restart: kind == Kind::Block,
@@ -436,6 +441,30 @@ impl Para {
         self.raw_json = None;
         self.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
         self.table = cells;
+        self.table_spans.clear();
+    }
+
+    /// The table with its merged cells: edited ones from `table_spans`, an
+    /// untouched one from its original XML or JSON.
+    pub fn table_grid(&self) -> Option<crate::tablegrid::Grid> {
+        use crate::tablegrid::Grid;
+        if self.kind != Kind::Raw || self.table.is_empty() {
+            return None;
+        }
+        if !self.table_spans.is_empty() {
+            return Some(Grid { text: self.table.clone(), spans: self.table_spans.clone() });
+        }
+        let parsed = self.raw.as_deref().and_then(Grid::from_xml).or_else(|| self.raw_json.as_deref().and_then(Grid::from_json));
+        Some(parsed.unwrap_or_else(|| Grid::plain(self.table.clone())))
+    }
+
+    /// Replace the table with an edited grid; saves rebuild it from this.
+    pub fn set_table_grid(&mut self, g: crate::tablegrid::Grid) {
+        self.raw = None;
+        self.raw_json = None;
+        self.raw_label = g.text.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
+        self.table_spans = if g.has_spans() { g.spans } else { Vec::new() };
+        self.table = g.text;
     }
 
     pub fn text(&self) -> String {
