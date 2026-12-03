@@ -5026,6 +5026,7 @@ impl App {
         use crate::chrome::{icon_btn, REM, ROW_H};
         let w = 1.6 * REM;
         let tv = self.settings.reading.timer.visible;
+        let dark = self.settings.display.dark;
         let tips = [
             self.with_key("Keyboard shortcuts", "openShortcutsReference"),
             self.with_key("Settings", "openSettings"),
@@ -5036,7 +5037,11 @@ impl App {
         let mut timer = false;
         Self::ribbon_rows(ui, |ui, r| {
             if r == 0 {
-                ui.add_space(w);
+                // Light / dark: shows what a click switches to.
+                let t = if dark { "Switch to light mode" } else { "Switch to dark mode" };
+                if icon_btn(ui, if dark { "sun" } else { "moon" }, w, ROW_H, 0.85 * REM, false, true).on_hover_text(t).clicked() {
+                    run = Some("cycleTheme");
+                }
                 if icon_btn(ui, "shortcuts", w, ROW_H, 0.85 * REM, false, true).on_hover_text(&tips[0]).clicked() {
                     run = Some("openShortcutsReference");
                 }
@@ -7010,6 +7015,11 @@ impl App {
                         ui.set_width(body_w);
                         ui.set_max_width(body_w);
             head(ui, "Appearance");
+            let mut dark = self.settings.display.dark;
+            if ui.checkbox(&mut dark, "Dark mode").on_hover_text("Dark window and page. Also the sun / moon button on the ribbon's right, or Dark Mode in Search Everything.").changed() {
+                self.settings.display.dark = dark;
+                apply_theme(ui.ctx(), dark);
+            }
             self.ribbon_button_settings(ui);
             let mut chrome = self.settings.chrome_scale_pct;
             ui.add(egui::Slider::new(&mut chrome, 50..=300).step_by(10.0).suffix("%").text("Chrome Scale")).on_hover_text("Scales the whole window, the interface and the document together. Stacks with Zoom: if the document looks too big, lower Zoom to compensate.");

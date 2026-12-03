@@ -65,7 +65,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   accent. The ribbon is the desktop's: one strip of two-row icon panels
   (file, speech, styles, cite, colors, Doc/Card, undo, B I U, table,
   numbering, integrity, view, three-pane, comments, custom buttons) with
-  the shortcuts / settings / GitHub / timer / home grid on the right, using
+  the light/dark, shortcuts, settings / GitHub, timer, home grid on the right
+  (the sun / moon button switches dark mode, as does **Settings →
+  Appearance → Dark mode**), using
   the desktop's own Untitled UI icons. A narrow window drops the optional
   panels instead of wrapping. **File** and **Collaborate** sit in a slim
   menu bar above it. The active document is the blue bar under the ribbon.

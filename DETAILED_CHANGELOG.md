@@ -12,6 +12,10 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Rust edition: dark mode toggle
+
+Dark mode existed only as the palette's **Dark Mode** entry and the `cycleTheme` command. The ribbon's right grid had an empty top-left cell (where the desktop shows its update-download button only when an update is waiting); it now holds a moon / sun icon button that runs `cycleTheme`, showing the theme a click switches to. **Settings → Appearance** gets a **Dark mode** checkbox bound to `display.dark`. Rejected: the desktop's three-way Light → Dark → System cycle; egui here has no system-theme follow wired up, so it stays a two-way toggle. Checked by clicking the button under Xvfb (light → dark, icon flips); the checkbox was not clicked.
+
 ### Rust edition: Linux builds that start, and a distinct binary name
 
 Reported by a tester: the 0.2.0 .deb installed but didn't open, and the AppImage and pacman package didn't work. Running the released binary gives `libm.so.6: version 'GLIBC_2.43' not found`. `ubuntu-latest` has moved to an image with glibc 2.43, and a binary only runs on a glibc at least that new. The Linux jobs in `rust-release.yml` and `rust.yml` now run on `ubuntu-22.04` (glibc 2.35), and the release job checks with `objdump -T` that nothing needs a symbol newer than GLIBC_2.35 and that `ldd` finds every library, failing the release otherwise. The 22.04 jobs get their own `rust-cache` key: the first 22.04 run restored the `ubuntu-latest` cache and failed to link `rquickjs-sys`'s QuickJS object (`undefined symbol: __isoc23_strtol`, a glibc 2.38+ symbol). Rejected: building with `cargo-zigbuild` against an older glibc target (more moving parts, and the static sherpa-onnx archive would still need checking) and a musl build (eframe/winit and the dlopen'd GL/X11 libraries don't work statically).
