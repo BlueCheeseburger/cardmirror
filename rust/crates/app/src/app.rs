@@ -573,6 +573,8 @@ struct ZonePick {
     /// None = this document.
     path: Option<PathBuf>,
     filter: String,
+    /// Live View: a read-only mirror instead of an editable copy.
+    live: bool,
 }
 
 #[derive(Default)]
@@ -1913,12 +1915,12 @@ impl App {
         }
         if !from_file {
             let source = self.tabs[self.active].editor.doc.clone();
-            self.zone_pick = Some(ZonePick { source, path: None, filter: String::new() });
+            self.zone_pick = Some(ZonePick { source, path: None, filter: String::new(), live: false });
             return;
         }
         let Some(p) = rfd::FileDialog::new().add_filter("CardMirror", &["cmir"]).pick_file() else { return };
         match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| parse_native(&b).map_err(|e| e.to_string())) {
-            Ok(f) => self.zone_pick = Some(ZonePick { source: f.doc, path: Some(p), filter: String::new() }),
+            Ok(f) => self.zone_pick = Some(ZonePick { source: f.doc, path: Some(p), filter: String::new(), live: false }),
             Err(e) => self.say(format!("Couldn't open the source: {e}"), ctx),
         }
     }
@@ -2059,7 +2061,7 @@ impl App {
                     }
                 }
             };
-            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, &abs, &name) {
+            if let Err(e) = self.tabs[self.active].editor.insert_zone(&pick.source, &h, &sref, &abs, &name, pick.live) {
                 self.say(format!("Couldn't insert the linked copy: {e}"), ctx);
             }
         } else if !open {
@@ -3452,6 +3454,18 @@ impl App {
                 }
             }
             "insertInDocCopy" => self.pick_zone_source(ctx, false),
+            "insertSelfLiveZone" => {
+                self.pick_zone_source(ctx, false);
+                if let Some(p) = self.zone_pick.as_mut() {
+                    p.live = true;
+                }
+            }
+            "openArchive" => {
+                self.sharing.inbox_view = Some(crate::app::sharing::InboxView::open_archive());
+            }
+            "chromeScaleUp" => self.settings.chrome_scale_pct = (self.settings.chrome_scale_pct.max(50) / 10 * 10 + 10).min(300),
+            "chromeScaleDown" => self.settings.chrome_scale_pct = (self.settings.chrome_scale_pct.max(60) / 10 * 10 - 10).max(50),
+            "chromeScaleReset" => self.settings.chrome_scale_pct = 100,
             "checkLiveZoneSources" => {
                 self.check_zones(a);
                 say = Some("Checked linked copies.".into());

@@ -118,6 +118,13 @@ fn when(ms: u64) -> String {
     chrono::Local.timestamp_millis_opt(ms as i64).single().map(|t| t.format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
 }
 
+impl InboxView {
+    /// The inbox window, opened on its Archive.
+    pub fn open_archive() -> Self {
+        InboxView { archive: true, ..Default::default() }
+    }
+}
+
 impl App {
     fn sharing_on(&self) -> bool {
         self.settings.pairing_enabled
