@@ -141,3 +141,20 @@ impl AiHub {
         id
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs the network: a made-up key must come back as an auth error, which
+    /// proves the request reaches the provider and the answer is classified.
+    #[test]
+    #[ignore]
+    fn a_bad_key_reads_as_an_auth_error() {
+        let cfg = AiConfig { enabled: true, anthropic_key: "sk-ant-not-a-real-key".into(), ..Default::default() };
+        let req = Request { messages: vec![Message::user("hi")], max_tokens: Some(16), ..Default::default() };
+        let e = call_blocking(&cfg, &req, None, None).unwrap_err();
+        eprintln!("{e}");
+        assert_eq!(e.kind, Kind::Auth, "{e}");
+    }
+}

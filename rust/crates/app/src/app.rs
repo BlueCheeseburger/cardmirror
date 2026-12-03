@@ -4031,6 +4031,7 @@ impl App {
             "openQuickCardSearch" => self.open_palette(ctx),
             "openCardCutter" => self.open_cut_panel(ctx),
             "aiCreateCite" => self.ai_create_cite(ctx),
+            "reformatAllCites" => self.ai_reformat_all(ctx),
             "repairText" => self.ai_repair_text(ctx),
             "repairFormatting" => self.ai_repair_formatting(ctx),
             "aiCitePromptDefault" => self.ai_cite_preset(None, ctx),

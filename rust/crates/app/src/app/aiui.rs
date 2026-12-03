@@ -55,7 +55,8 @@ pub struct Leases {
 
 /// What a call in flight will do with its answer.
 enum Work {
-    Cite,
+    /// `all`: one step of Reformat Every Cite.
+    Cite { all: bool },
     Repair(Box<RepairState>),
     Format(Box<FormatState>),
 }
@@ -87,10 +88,38 @@ pub struct Task {
     streamed: usize,
 }
 
+/// A Reformat Every Cite pass (`runReformatAllCites`).
+struct Pass {
+    tab: u64,
+    /// The next paragraph to look at.
+    cursor: usize,
+    n: usize,
+    total: usize,
+    done: usize,
+    failed: usize,
+    skipped: usize,
+    unstyled: usize,
+    cancelled: bool,
+    halted: bool,
+    capped: bool,
+    /// Failures since the last success; three end the pass.
+    streak: usize,
+}
+
+const FAILURE_STREAK_LIMIT: usize = 3;
+
 #[derive(Default)]
 pub struct AiState {
     pub hub: crate::ai::AiHub,
     tasks: Vec<Task>,
+    pass: Option<Pass>,
+    /// The confirm dialog's cite count.
+    confirm_all: Option<(u64, usize)>,
+}
+
+/// A cite paragraph with something in it.
+fn is_cite_para(p: &Para) -> bool {
+    p.kind == cardmirror_core::model::Kind::Normal && p.has_cite() && !p.text().trim().is_empty()
 }
 
 fn today() -> (i32, u32, u32) {
@@ -166,8 +195,8 @@ impl App {
     }
 
     /// Claim `[from, to]` of the active tab for a call; false (and a notice) when another call holds it.
-    fn ai_claim(&mut self, from: Pos, to: Pos, label: &str, ctx: &egui::Context) -> Option<u64> {
-        let tab = &mut self.tabs[self.active];
+    fn ai_claim(&mut self, ti: usize, from: Pos, to: Pos, label: &str, ctx: &egui::Context) -> Option<u64> {
+        let tab = &mut self.tabs[ti];
         let id = tab.leases.co.claim(from, to, label);
         match id {
             Some(_) => {
@@ -180,10 +209,10 @@ impl App {
         id
     }
 
-    fn ai_start(&mut self, work: Work, lease: u64, label: &'static str, req: Request, temperature: Option<f64>, ctx: &egui::Context) {
+    fn ai_start(&mut self, ti: usize, work: Work, lease: u64, label: &'static str, req: Request, temperature: Option<f64>, ctx: &egui::Context) {
         let cfg = self.ai_config();
         let call = self.ai.hub.call(cfg, req, temperature, false, ctx);
-        let tab = self.tabs[self.active].uid;
+        let tab = self.tabs[ti].uid;
         self.ai.tasks.push(Task { call, tab, lease, label, work, streamed: 0 });
     }
 
@@ -209,9 +238,9 @@ impl App {
             self.say("Selection has no text to format.", ctx);
             return;
         }
-        let Some(lease) = self.ai_claim(from, to, "cite", ctx) else { return };
+        let Some(lease) = self.ai_claim(self.active, from, to, "cite", ctx) else { return };
         let req = Request { system: Some(self.cite_prompt_in_use()), messages: vec![Message::user(raw)], ..Default::default() };
-        self.ai_start(Work::Cite, lease, "Formatting the cite", req, None, ctx);
+        self.ai_start(self.active, Work::Cite { all: false }, lease, "Formatting the cite", req, None, ctx);
     }
 
     /// `repairText`.
@@ -230,7 +259,7 @@ impl App {
             self.say("Selection has no text to repair.", ctx);
             return;
         }
-        let Some(lease) = self.ai_claim(from, to, "repair-text", ctx) else { return };
+        let Some(lease) = self.ai_claim(self.active, from, to, "repair-text", ctx) else { return };
         // Pass 0, no model: fold the PDF-extraction whitespace artifacts.
         let ws = airepair::exotic_whitespace_fixes(&mini.paras);
         let cleaned: usize = ws.iter().map(|f| if f.to.para == f.from.para { f.to.offset - f.from.offset } else { 1 }).sum();
@@ -248,7 +277,7 @@ impl App {
             max_tokens: Some(16000),
             ..Default::default()
         };
-        self.ai_start(Work::Repair(Box::new(st)), lease, "Repairing the text", req, Some(0.0), ctx);
+        self.ai_start(self.active, Work::Repair(Box::new(st)), lease, "Repairing the text", req, Some(0.0), ctx);
     }
 
     /// `repairFormatting`.
@@ -268,7 +297,7 @@ impl App {
             return;
         }
         let groups = airepair::group_blocks_by_card(&mini, &blocks);
-        let Some(lease) = self.ai_claim(from, to, "repair-formatting", ctx) else { return };
+        let Some(lease) = self.ai_claim(self.active, from, to, "repair-formatting", ctx) else { return };
         let st = FormatState { mini, groups, next: 0, results: Vec::new() };
         self.format_next(st, lease, ctx);
     }
@@ -288,7 +317,7 @@ impl App {
                 ..Default::default()
             };
             st.results.push((a, FormatPlan::default()));
-            self.ai_start(Work::Format(Box::new(st)), lease, "Repairing the formatting", req, Some(0.0), ctx);
+            self.ai_start(self.active, Work::Format(Box::new(st)), lease, "Repairing the formatting", req, Some(0.0), ctx);
             return;
         }
         self.finish_format(st, lease, ctx);
@@ -357,6 +386,7 @@ impl App {
             }
         }
         self.ai_reconcile(ctx);
+        self.cite_all_ui(ctx);
         let now = ctx.input(|i| i.time);
         for t in &mut self.tabs {
             t.editor.ai_ranges = t.leases.co.ranges().into_iter().map(|(a, b, _)| (a, b)).collect();
@@ -365,7 +395,10 @@ impl App {
             }
         }
         if !self.ai.tasks.is_empty() {
-            let label = self.ai.tasks[0].label;
+            let label = match &self.ai.pass {
+                Some(p) if self.ai.tasks[0].label == "Reformatting cites" => format!("Reformatting cite {} of {} \u{b7} Esc to stop", p.n, p.total),
+                _ => self.ai.tasks[0].label.to_string(),
+            };
             let n = self.ai.tasks.len();
             egui::Area::new(Id::new("ai-pill")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -72.0]).show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -400,10 +433,12 @@ impl App {
     fn ai_done(&mut self, task: Task, res: Result<Reply, LlmError>, ctx: &egui::Context) {
         let Task { tab, lease, work, .. } = task;
         if !self.tabs.iter().any(|t| t.uid == tab) {
+            self.ai.pass = None;
             return;
         }
         match work {
-            Work::Cite => {
+            Work::Cite { all: true } => self.cite_all_done(res, lease, ctx),
+            Work::Cite { all: false } => {
                 let reply = match res {
                     Ok(r) => r,
                     Err(e) => return self.ai_fail("Create Cite", lease, e),
@@ -519,6 +554,182 @@ impl App {
 }
 
 impl App {
+    /// `reformatAllCites`: confirm, then one cite at a time.
+    pub fn ai_reformat_all(&mut self, ctx: &egui::Context) {
+        if self.ai.pass.is_some() || self.ai.confirm_all.is_some() {
+            self.say("A cite reformat pass is already running.", ctx);
+            return;
+        }
+        if !self.ai_gate(ctx) {
+            return;
+        }
+        let tab = &self.tabs[self.active];
+        let total = tab.editor.doc.paras.iter().filter(|p| is_cite_para(p)).count();
+        if total == 0 {
+            self.say("No cites in this document.", ctx);
+            return;
+        }
+        self.ai.confirm_all = Some((tab.uid, total));
+    }
+
+    fn cite_all_ui(&mut self, ctx: &egui::Context) {
+        if let Some((uid, total)) = self.ai.confirm_all {
+            let mut choice = None;
+            let s = if total == 1 { "" } else { "s" };
+            egui::Window::new("Reformat every cite with AI?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(format!("{total} cite{s} in this document will be sent to the AI one at a time and rewritten in place."));
+                ui.label(format!("That is {total} model request{s}, so it costs {total} call{s} against your API key and can take a while. Each cite is its own undo step, and Escape stops the pass."));
+                ui.horizontal(|ui| {
+                    if ui.button(format!("Reformat {total} cite{s}")).clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+            if let Some(go) = choice {
+                self.ai.confirm_all = None;
+                if go {
+                    self.ai.pass = Some(Pass { tab: uid, cursor: 0, n: 0, total, done: 0, failed: 0, skipped: 0, unstyled: 0, cancelled: false, halted: false, capped: false, streak: 0 });
+                    self.cite_all_next(ctx);
+                }
+            }
+        }
+        if let Some(p) = self.ai.pass.as_mut() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !p.cancelled {
+                p.cancelled = true;
+            }
+        }
+    }
+
+    /// Start the next cite, or end the pass and say how it went.
+    fn cite_all_next(&mut self, ctx: &egui::Context) {
+        loop {
+            let Some(p) = self.ai.pass.as_mut() else { return };
+            let ti = self.tabs.iter().position(|t| t.uid == p.tab);
+            let target = ti.and_then(|ti| {
+                let paras = &self.tabs[ti].editor.doc.paras;
+                (p.cursor..paras.len()).find(|&i| is_cite_para(&paras[i])).map(|i| (ti, i))
+            });
+            let stop = p.cancelled || p.streak >= FAILURE_STREAK_LIMIT || target.is_none();
+            if p.streak >= FAILURE_STREAK_LIMIT {
+                p.halted = true;
+            }
+            let Some((ti, i)) = target.filter(|_| !stop) else {
+                return self.cite_all_finish(ctx);
+            };
+            p.cursor = i + 1;
+            // The confirm authorized exactly `total` requests; cites pasted in mid-run are left alone.
+            if p.n >= p.total {
+                p.capped = true;
+                return self.cite_all_finish(ctx);
+            }
+            p.n += 1;
+            let doc = &self.tabs[ti].editor.doc;
+            let (from, to) = (Pos::new(i, 0), Pos::new(i, doc.paras[i].len()));
+            let text = doc.paras[i].text().trim().to_string();
+            match self.ai_claim(ti, from, to, "cite", ctx) {
+                Some(lease) => {
+                    let req = Request { system: Some(self.cite_prompt_in_use()), messages: vec![Message::user(text)], ..Default::default() };
+                    self.ai_start(ti, Work::Cite { all: true }, lease, "Reformatting cites", req, None, ctx);
+                    return;
+                }
+                None => {
+                    if let Some(p) = self.ai.pass.as_mut() {
+                        p.skipped += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn cite_all_done(&mut self, res: Result<Reply, LlmError>, lease: u64, ctx: &egui::Context) {
+        let mut fatal = false;
+        let outcome = match res {
+            Ok(r) => aicite::parse_cite_response(&r.text).map_err(|e| (e, false)),
+            Err(e) => {
+                fatal = matches!(e.kind, Kind::Auth | Kind::Model);
+                if fatal {
+                    self.status = Some((format!("Reformat cites failed: {e}"), f64::MAX));
+                }
+                Err((e.message, fatal))
+            }
+        };
+        let mut unstyled = false;
+        let mut end_para = None;
+        let ok = match outcome {
+            Ok(cite) => match self.tabs.iter().position(|t| t.leases.co.region(lease).is_some()) {
+                Some(ti) => {
+                    let (a, b) = self.tabs[ti].leases.co.region(lease).unwrap();
+                    self.tabs[ti].leases.co.release(lease);
+                    let applied = self.tabs[ti].editor.ai_write(|d| aicite::apply_cite(d, a, b, &cite));
+                    unstyled = aicite::unstyled_notice(&cite, applied.marked).is_some();
+                    end_para = Some(applied.caret.para.max(a.para));
+                    true
+                }
+                None => false,
+            },
+            Err((e, _)) => {
+                eprintln!("[cite-all] cite failed: {e}");
+                false
+            }
+        };
+        if !ok {
+            // Re-read the cursor from the live lease so a failed cite can't leave it behind.
+            if let Some(r) = self.tabs.iter().find_map(|t| t.leases.co.region(lease)) {
+                if let Some(p) = self.ai.pass.as_mut() {
+                    p.cursor = p.cursor.max(r.1.para + 1);
+                }
+            }
+            self.ai_release(lease);
+        }
+        if let Some(p) = self.ai.pass.as_mut() {
+            if ok {
+                p.done += 1;
+                p.streak = 0;
+                p.unstyled += unstyled as usize;
+                if let Some(e) = end_para {
+                    p.cursor = p.cursor.max(e + 1);
+                }
+            } else {
+                p.failed += 1;
+                p.streak += 1;
+                if fatal {
+                    p.halted = true;
+                    p.cancelled = true;
+                }
+            }
+        }
+        self.cite_all_next(ctx);
+    }
+
+    fn cite_all_finish(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.ai.pass.take() else { return };
+        let mut parts = vec![format!("Reformatted {} of {} cite{}", p.done, p.total, if p.total == 1 { "" } else { "s" })];
+        if p.failed > 0 {
+            parts.push(format!("{} failed", p.failed));
+        }
+        if p.skipped > 0 {
+            parts.push(format!("{} skipped (busy)", p.skipped));
+        }
+        if p.unstyled > 0 {
+            parts.push(format!("{} left unstyled \u{2014} F8 the author/date", p.unstyled));
+        }
+        if p.halted {
+            parts.push("stopped after repeated failures".into());
+        }
+        if p.capped {
+            parts.push("cites added during the run were left alone".into());
+        }
+        if p.cancelled && !p.halted {
+            parts.push("stopped".into());
+        }
+        let msg = parts.join(" \u{b7} ") + ".";
+        self.status = Some((msg, ctx.input(|i| i.time) + 14.0));
+    }
+
     /// Settings → AI.
     pub fn ai_settings_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings.ai;

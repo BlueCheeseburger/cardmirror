@@ -35,6 +35,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("addQuickCardFromFile", "Add Quick Card from File", "Quick Cards", &[]),
     ("manageQuickCards", "Manage Quick Cards", "Quick Cards", &[]),
     ("aiCreateCite", "Format Cite From Selection (AI)", "AI", &[]),
+    ("reformatAllCites", "Reformat Every Cite in Document (AI)", "AI", &[]),
     ("repairText", "Repair OCR/PDF Text (AI)", "AI", &[]),
     ("repairFormatting", "Repair Formatting (AI)", "AI", &[]),
     ("aiCitePromptDefault", "Cite Prompt: Built-in Default", "AI", &[]),
