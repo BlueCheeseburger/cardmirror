@@ -9,6 +9,7 @@
 import {
   makeFileEntry,
   searchFiles,
+  suggestFiles,
   isPathExcluded,
   fileFormat,
   type FileEntry,
@@ -85,7 +86,9 @@ export function makeFakeFileIndexClient(listing: {
       if (params.formats !== 'both') {
         pool = pool.filter((f) => fileFormat(f.path) === params.formats);
       }
-      const ranked = searchFiles(pool, params.query, params.tiebreak, params.folderPriority);
+      const ranked = params.fuzzy
+        ? suggestFiles(pool, params.query, params.limit)
+        : searchFiles(pool, params.query, params.tiebreak, params.folderPriority);
       const pins = new Set(params.pins);
       const ordered =
         !params.partitionPins || pins.size === 0

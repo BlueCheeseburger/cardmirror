@@ -1236,6 +1236,23 @@ and lists one row, **▸ Show N results from excluded folders**. **Enter** on it
 **Enter** like any file. **Enter** on the row again hides them. The everything
 search does the same at the end of its list.
 
+Card search (`q`, `e q` and `e`) does the same for cards: when no card
+matches outside your excluded folders, it offers **▸ Show N cards from
+excluded folders**.
+
+**Did you mean (fork, desktop).** When a file search finds nothing, the bar
+looks for file names a typo away and lists up to three under **No matching
+files. Did you mean:**. Each word you typed has to start one of the name's
+words, give or take one wrong, missing, extra or swapped letter (two for
+words of six letters or more); words of one or two letters have to match
+exactly. "cpa k" finds **Cap K**, "warmng" finds **Warming DA**. Open one
+with **Enter** like any file. Files in excluded folders aren't suggested.
+
+**Search Logos from an empty search (fork).** The everything search leaves
+Logos out, since each Logos search goes over the network. When it matches
+nothing at all, its last row is **Search Logos for "…"**: **Enter** turns the
+bar into a Logos search for the same words (`e g …`).
+
 **Paste a file path (fork, desktop).** Paste the path of a `.docx`, `.cmir`
 or `.cmir-journal` file into the bar and press **Enter**, and the file opens,
 just as picking it in file search does. The bar shows no hint or row for

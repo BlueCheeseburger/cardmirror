@@ -11956,7 +11956,8 @@ body.pmd-recovery-active.pmd-multi-doc #app {
 }
 /* Search Everything: files found only in excluded folders (fork). The
    toggle row reads as a disclosure, its files as set apart from the rest. */
-.pmd-qcs-badge-excludedtoggle {
+.pmd-qcs-badge-excludedtoggle,
+.pmd-qcs-badge-logossearch {
   color: var(--pmd-c-text-muted);
   border-color: var(--pmd-c-text-muted);
   border-style: dashed;

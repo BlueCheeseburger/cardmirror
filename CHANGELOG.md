@@ -12,6 +12,12 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
+- **"Did you mean" for file names in Search Everything.** When a file search finds nothing because of a typo, the bar lists up to three files whose names are a letter or two off, under **No matching files. Did you mean:** ("cpa k" finds **Cap K**). Open one with **Enter**, like any file. Desktop app only.
+
+- **Search Logos from an empty search.** When a search in Search Everything matches nothing at all, the last row offers **Search Logos for "…"**. Press **Enter** on it to run the same words as a Logos search.
+
+- **Card search looks in your excluded folders when nothing else matches.** If searching your cards finds nothing outside the folders you excluded, the bar offers **Show N cards from excluded folders**, the same way file search does.
+
 - **Search Everything looks in your excluded folders when nothing else matches.** If a file search finds nothing outside the folders you excluded from file search, the bar says so and offers **Show N results from excluded folders**. Press **Enter** on it (or click it) to list those files, shown dimmed, and open one like any other; press **Enter** on it again to hide them. Desktop app only.
 
 ### Fixed

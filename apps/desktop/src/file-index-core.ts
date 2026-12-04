@@ -36,6 +36,7 @@ import { pruneIndexRoots } from './cmir-index-prune.js';
 import {
   makeFileEntry,
   searchFiles,
+  suggestFiles,
   isPathExcluded,
   fileFormat,
   type FileEntry,
@@ -380,7 +381,9 @@ export function createFileIndexCore(opts: {
     async query(q: FileIndexQuery): Promise<FileIndexQueryResult> {
       await ensureLoaded();
       const entries = visibleEntries(q.roots, q.exclusions, q.formats);
-      const ranked = searchFiles(entries, q.query, q.tiebreak, q.folderPriority);
+      const ranked = q.fuzzy
+        ? suggestFiles(entries, q.query, q.limit)
+        : searchFiles(entries, q.query, q.tiebreak, q.folderPriority);
       // ★ manual pins float above the rest (preserving rank inside each
       // partition) in `f`-mode only — the everything search keeps pure
       // rank order, matching the pre-service palette. Flags either way.

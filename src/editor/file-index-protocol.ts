@@ -22,6 +22,9 @@ export interface FileIndexQueryParams {
   /** Float pinned rows above the rest for scoped file search. */
   partitionPins: boolean;
   limit: number;
+  /** "Did you mean": names a typo or two from `query` (`suggestFiles`)
+   *  instead of the ordinary matches. For when those found nothing. */
+  fuzzy?: boolean;
 }
 
 export interface FileIndexQueryResult {
