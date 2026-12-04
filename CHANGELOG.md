@@ -16,6 +16,8 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Fixed
 
+- **The keyboard map follows the modifier you hold, and starts with none pressed.** On the **Keyboard shortcuts** screen, holding ⌘, ⌃, ⌥ or ⇧ on its own now shows that layer right away, and letting go goes back; before, a lone modifier often did nothing unless you pressed another key or clicked a button. The map also opened with **command** already on; it now opens on the plain layer, showing what the keys do by themselves.
+
 - **CardMirror opens on the screen you last used it on.** With two displays on a Mac, the first window after a relaunch (including opening a document from Finder) could appear on the laptop screen even when the external monitor is your main display. Now the window comes back where it was, at the same size, maximized or full screen if you left it that way. If that screen is gone, it opens in the middle of your main display. Further windows open beside the one you're using, on the same screen.
 
 - **A self-hosted relay no longer freezes when someone joins a session.** With the relay server that comes with CardMirror (the one you run yourself and enter under **Custom relay URL**), a person joining or reconnecting at the same moment as someone else catching up could lock the whole relay: every session on it stopped syncing until the relay was restarted. It keeps working now. The default relay CardMirror uses is a separate service and isn't affected by this change.

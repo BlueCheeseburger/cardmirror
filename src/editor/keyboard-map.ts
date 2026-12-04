@@ -196,7 +196,9 @@ export function buildKeyboardMap(): KeyboardMapHandle {
 
   const layerMods: MapMod[] = mac ? ['Mod', 'Ctrl', 'Alt', 'Shift'] : ['Mod', 'Alt', 'Shift'];
   const state = {
-    mods: new Set<MapMod>(['Mod']),
+    // Starts on the plain layer (no modifier): what the keys do on their
+    // own. Holding a modifier, or clicking one, shows its layer.
+    mods: new Set<MapMod>(),
     held: null as Set<MapMod> | null,
     sel: '8',
     note: '',
@@ -386,7 +388,9 @@ export function buildKeyboardMap(): KeyboardMapHandle {
     return wrap;
   }
 
-  // Holding the real modifier keys previews that layer.
+  // Holding the real modifier keys previews that layer: a modifier on its
+  // own is enough (no second key, no real shortcut), and the layer goes
+  // back when it is let go.
   const heldMods = (e: KeyboardEvent): Set<MapMod> => {
     const m = new Set<MapMod>();
     if (mac) {
@@ -397,16 +401,32 @@ export function buildKeyboardMap(): KeyboardMapHandle {
     if (e.shiftKey) m.add('Shift');
     return m;
   };
+  const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Alt', 'AltGraph', 'Shift', 'OS']);
   const onKey = (e: KeyboardEvent): void => {
-    if ((e.target as HTMLElement | null)?.closest('input, select, textarea')) return;
+    // In the search box, only the modifier keys themselves count, so typing
+    // a capital letter there doesn't flip the map to the Shift layer.
+    const inField = !!(e.target as HTMLElement | null)?.closest?.('input, select, textarea');
+    if (inField && !MODIFIER_KEYS.has(e.key)) return;
     const m = heldMods(e);
     const next = m.size ? m : null;
     if (!state.held && !next) return;
+    if (state.held && next && layerKey(state.held) === layerKey(next)) return;
     state.held = next;
     draw();
   };
-  window.addEventListener('keydown', onKey);
-  window.addEventListener('keyup', onKey);
+  // Let go of the preview when the window loses focus mid-hold (Cmd-Tab
+  // away): the key-up never arrives, and the layer would stay stuck.
+  const onBlur = (): void => {
+    if (!state.held) return;
+    state.held = null;
+    draw();
+  };
+  // Capture phase on the window: the dialog this sits in stops key events
+  // in the document's capture phase whenever focus has slipped outside it,
+  // which swallowed a lone modifier press before it reached the map.
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKey, true);
+  window.addEventListener('blur', onBlur);
 
   let lastOverrides = settings.get('ribbonKeyOverrides');
   let lastMacros = settings.get('keyboardMacros');
@@ -417,8 +437,9 @@ export function buildKeyboardMap(): KeyboardMapHandle {
       draw();
     },
     destroy() {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      window.removeEventListener('blur', onBlur);
       unsubscribe();
     },
   };

@@ -4426,8 +4426,11 @@ button in the top-right ribbon, or the **Keyboard** tab in Settings, which
 opens the same screen) opens on a picture of your keyboard. Each key
 shows the command it runs. The row of modifier buttons (⌘ command, ⌃ control,
 ⌥ option, ⇧ shift on a Mac; ctrl, alt, shift elsewhere) switches the layer, so
-turning on **command** shows everything on ⌘+key. Click the buttons, or just
-hold the real keys. It detects your system on its own.
+turning on **command** shows everything on ⌘+key. It opens on the plain layer,
+with no modifier on: what the keys do by themselves. Click the buttons, or
+just hold a modifier key on its own: the map shows that layer while you hold
+it and goes back when you let go, even while you're typing in the search box.
+It detects your system on its own.
 
 - Click a key to see its command, and the same key with other modifiers below.
 - A small dot on a key means it is also used on another layer. A red **!**

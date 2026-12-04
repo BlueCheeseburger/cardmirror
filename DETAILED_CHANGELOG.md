@@ -12,6 +12,10 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Keyboard map: a lone modifier shows its layer; opens on the plain layer
+
+Reported: the map should highlight whatever modifier is held, with no second key or real shortcut, and it opened with Command pressed. The map's hold-to-preview listened on the window in the bubble phase; the Keyboard shortcuts dialog (`installModalKeys`) stops key events in the document's capture phase whenever their target is outside the dialog, so a lone modifier press often never reached the map, and the map also ignored every key while focus was in the search box. Now the map listens on the window in the capture phase (ahead of the dialog), counts modifier keys (Meta, Control, Alt, AltGraph, Shift, OS) even in the search box but not typed letters there, skips redraws when the held set hasn't changed, and drops the preview on window `blur` (Cmd-Tab away mid-hold never sends the key-up). `state.mods` starts empty: the plain layer. Tests: the six map tests that assumed the Command layer now pick it; new tests for a lone hold and release, a dialog that stops propagation, the search box, and blur. Not verified in the desktop app (macOS sends modifier-only keydowns to the page; Electron menu accelerators are not involved).
+
 ### Window position: the first window opens where the app was last used
 
 `createWindow()` gave the BrowserWindow only a width and height, so the OS placed it; macOS uses whichever screen is active, not the Main display or the last one used (reported: a 27" external main display, the window reopened on the laptop screen, on cold launch and on the `open-file` path alike). Now:
