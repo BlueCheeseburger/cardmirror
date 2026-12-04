@@ -1272,6 +1272,8 @@ const RESULT_PAGE_SIZE = 50;
 const EXCLUDED_RESULTS_LIMIT = 200;
 /** Most "Did you mean" file suggestions. */
 const SUGGESTION_LIMIT = 3;
+/** How long typing must pause before suggestions are looked for. */
+const SUGGESTION_DELAY_MS = 250;
 /** Pause after typing before a Logos query goes out — each one is a
  *  multi-second round trip to someone else's server. */
 const LOGOS_DEBOUNCE_MS = 450;
@@ -3143,6 +3145,10 @@ class QuickCardSearchUI {
     this.suggestPending = key;
     const token = this.asyncToken;
     void (async () => {
+      // Only once typing pauses: the typo pass reads the whole listing, and
+      // a query typed past meanwhile needs none.
+      await new Promise((r) => setTimeout(r, SUGGESTION_DELAY_MS));
+      if (token !== this.asyncToken || !this.root || this.suggestPending !== key) return;
       let rows: FileIndexRow[] = [];
       try {
         const client = await getFileIndexClient();

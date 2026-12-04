@@ -506,9 +506,14 @@ export function editDistance(a: string, b: string, cap = Infinity): number {
 }
 
 /** Fewest edits turning `token` into the start of `word` (so "warmng"
- *  matches "warming", and "cpa" matches "cap" in "capitalism"). */
+ *  matches "warming", and "cpa" matches "cap" in "capitalism"). A word
+ *  whose first letter differs (other than the first two swapped) is skipped
+ *  outright: typos rarely hit the first letter, and this keeps the pass
+ *  over a large library cheap. */
 function prefixDistance(token: string, word: string, cap: number): number {
   if (word.startsWith(token)) return 0;
+  if (cap === 0) return 1;
+  if (word[0] !== token[0] && !(word[0] === token[1] && word[1] === token[0])) return cap + 1;
   let best = cap + 1;
   const lo = Math.max(1, token.length - cap);
   const hi = Math.min(word.length, token.length + cap);

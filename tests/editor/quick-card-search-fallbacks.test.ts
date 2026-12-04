@@ -55,7 +55,11 @@ function type(q: string): void {
 const press = (key: string): void => {
   input().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 };
+/** Let the searches land, including "Did you mean", which waits for typing
+ *  to pause (250 ms). */
 const settle = async (): Promise<void> => {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 300));
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 };
 const rowTexts = (): string[] =>

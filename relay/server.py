@@ -851,6 +851,11 @@ async def stream_room(
 
     last_seq = await run_in_threadpool(open_stream)
 
+    # Checked again here, on the loop and with no await before the stream
+    # is registered: two streams opening at once could both pass the check
+    # in the threadpool while neither was registered yet.
+    if len(_room_streams.get(room_id, {})) >= MAX_STREAMS_PER_ROOM:
+        raise HTTPException(409, "room is full")
     queue: "asyncio.Queue[dict]" = asyncio.Queue(maxsize=STREAM_QUEUE_MAX)
     _room_streams.setdefault(room_id, {})[queue] = sid
 

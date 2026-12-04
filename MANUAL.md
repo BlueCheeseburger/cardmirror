@@ -1244,7 +1244,8 @@ excluded folders**.
 looks for file names a typo away and lists up to three under **No matching
 files. Did you mean:**. Each word you typed has to start one of the name's
 words, give or take one wrong, missing, extra or swapped letter (two for
-words of six letters or more); words of one or two letters have to match
+words of six letters or more), as long as the first letter is right (or the
+first two are swapped); words of one or two letters have to match
 exactly. "cpa k" finds **Cap K**, "warmng" finds **Warming DA**. Open one
 with **Enter** like any file. Files in excluded folders aren't suggested.
 
