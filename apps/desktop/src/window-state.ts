@@ -151,3 +151,19 @@ export function cascadeFrom(focused: Rect, workArea: Rect, offset = CASCADE_OFFS
   if (y + height > workArea.y + workArea.height) y = workArea.y;
   return clampToArea({ x, y, width, height }, workArea);
 }
+
+/**
+ * The rectangle to save for a full-screen or maximized window. `normal` is
+ * where it returns to when it leaves that state, `actual` where it is now.
+ * When the two are on different displays (it was moved to another screen,
+ * or macOS reported a stale normal rectangle), the normal size is centered
+ * on the display it is actually on, so a relaunch opens it there.
+ */
+export function normalRectOnActualDisplay(normal: Rect, normalArea: Rect, actualArea: Rect): Rect {
+  const same =
+    normalArea.x === actualArea.x &&
+    normalArea.y === actualArea.y &&
+    normalArea.width === actualArea.width &&
+    normalArea.height === actualArea.height;
+  return same ? normal : centeredIn(actualArea, normal);
+}

@@ -10,6 +10,18 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## 1.18.2-bcb.2.1 — 2026-12-04
+
+### Full-screen window reopens on the screen it was on
+
+Reported: with an external monitor set as the main display, CardMirror quit while full screen on the monitor reopened on the laptop, every time. `window-state.json` held the laptop's work-area corner with `fullScreen: true`: the saved "normal" rectangle came from `getNormalBounds()`, which on macOS can return a stale rectangle for a window in native full screen (here, where the window first opened), so the window was restored on the laptop and made full screen there.
+
+Fix: main tracks each editor window's bounds itself while it is in the normal state (`lastNormalBounds`, seeded with the placement it opened at) and saves that instead of `getNormalBounds()`. For a full-screen or maximized window, if that rectangle's display differs from the display the window is actually on, the normal size is centered on the actual display (`normalRectOnActualDisplay` in `window-state.ts`, unit-tested).
+
+Rejected: always opening on the primary display (loses the last-used screen for people who keep CardMirror on a secondary one).
+
+Not verified: by hand on a two-screen Mac (only unit tests and typecheck ran); behaviour of `isNormal()` during the full-screen transition animation; Windows and Linux. Shipped as a hotfix without the PR CI run, at the user's request.
+
 ## 1.18.2-bcb.2 — 2026-12-04
 
 ### Search Everything: "Did you mean", "Search Logos for …", and excluded cards

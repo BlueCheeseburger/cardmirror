@@ -9,6 +9,7 @@ import {
   centeredIn,
   clampToArea,
   firstWindowPlacement,
+  normalRectOnActualDisplay,
   parseWindowState,
   DEFAULT_WINDOW_SIZE,
 } from '../../apps/desktop/src/window-state';
@@ -121,5 +122,20 @@ describe('cascadeFrom', () => {
 describe('clampToArea', () => {
   it('moves a rect hanging off an edge back in', () => {
     expect(clampToArea({ x: -50, y: 0, width: 500, height: 400 }, external)).toEqual({ x: 0, y: 25, width: 500, height: 400 });
+  });
+});
+
+describe('normalRectOnActualDisplay', () => {
+  it('keeps the normal rectangle when the window is still on its display', () => {
+    const normal = { x: 300, y: 125, width: 1400, height: 900 };
+    expect(normalRectOnActualDisplay(normal, external, external)).toEqual(normal);
+  });
+
+  it('moves it onto the display a full-screen window is on', () => {
+    // Saved on the laptop, but full screen on the external monitor.
+    const normal = { x: -1500, y: 300, width: 1400, height: 870 };
+    const r = normalRectOnActualDisplay(normal, laptop, external);
+    expect(r).toEqual(centeredIn(external, normal));
+    expect(firstWindowPlacement({ ...r, maximized: false, fullScreen: true }, both, external).bounds).toEqual(r);
   });
 });

@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## 1.18.2-bcb.2.1 — 2026-12-04
+
+### Fixed
+
+- **CardMirror reopens on the screen you left it on, even in full screen.** Quitting while CardMirror was full screen or maximized on an external monitor could reopen it on the laptop screen, because the position it saved was a stale one from before. It now saves the screen the window is actually on.
+
 ## 1.18.2-bcb.2 — 2026-12-04
 
 ### Added

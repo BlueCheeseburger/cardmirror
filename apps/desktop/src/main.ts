@@ -19,6 +19,7 @@ import { arrangementRects, type ArrangeOptions } from './arrange-windows.js';
 import {
   cascadeFrom,
   firstWindowPlacement,
+  normalRectOnActualDisplay,
   parseWindowState,
   type Rect as WindowRect,
   type SavedWindowState,
@@ -732,6 +733,9 @@ const WINDOW_STATE_FILE = 'window-state.json';
 const editorWindowIds = new Set<number>();
 /** The editor window used most recently (focused last). */
 let lastFocusedEditorId: number | null = null;
+/** Each editor window's bounds the last time it was in the normal state
+ *  (not maximized, full screen or minimized). */
+const lastNormalBounds = new Map<number, WindowRect>();
 /** The saved state as last read or written; undefined until first read. */
 let windowStateCache: SavedWindowState | null | undefined;
 let windowStateWriteTimer: NodeJS.Timeout | null = null;
@@ -757,8 +761,22 @@ function readWindowState(): SavedWindowState | null {
  *  Written after the window settles, or at once with `now`. */
 function rememberWindowState(win: BrowserWindow, now = false): void {
   if (win.isDestroyed() || win.isMinimized()) return;
+  // The normal rectangle: tracked ourselves while the window is in the
+  // normal state, since macOS can report a stale getNormalBounds for a
+  // full-screen window. A full-screen or maximized window saves it on the
+  // display it is actually on, so a relaunch opens there.
+  let normal: WindowRect = win.isNormal()
+    ? win.getBounds()
+    : (lastNormalBounds.get(win.id) ?? win.getNormalBounds());
+  if (!win.isNormal()) {
+    normal = normalRectOnActualDisplay(
+      normal,
+      screen.getDisplayMatching(normal).workArea,
+      screen.getDisplayMatching(win.getBounds()).workArea,
+    );
+  }
   const state: SavedWindowState = {
-    ...win.getNormalBounds(),
+    ...normal,
     maximized: win.isMaximized(),
     fullScreen: win.isFullScreen(),
   };
@@ -812,6 +830,7 @@ function newEditorWindowPlacement(): { bounds: WindowRect; maximized: boolean; f
 function trackWindowState(win: BrowserWindow): void {
   const id = win.id;
   const remember = (): void => {
+    if (!win.isDestroyed() && win.isNormal()) lastNormalBounds.set(id, win.getBounds());
     if (!quitInitiated) rememberWindowState(win);
   };
   win.on('move', remember);
@@ -829,6 +848,7 @@ function trackWindowState(win: BrowserWindow): void {
   });
   win.on('closed', () => {
     editorWindowIds.delete(id);
+    lastNormalBounds.delete(id);
     if (lastFocusedEditorId === id) lastFocusedEditorId = null;
   });
 }
@@ -867,6 +887,7 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
 
   editorWindowIds.add(win.id);
   lastFocusedEditorId = win.id;
+  lastNormalBounds.set(win.id, placement.bounds);
   trackWindowState(win);
   // Back to the state it was left in (the first window only). Full screen
   // waits for the first frame: macOS can ignore it on a window that has
