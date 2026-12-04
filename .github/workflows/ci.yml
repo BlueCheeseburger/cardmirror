@@ -25,14 +25,17 @@ jobs:
             # got no runner at all: the job sat queued with no steps for 15
             # minutes and was cancelled, which GitHub emails as a failure.
             # The pin did not stop that (it is GitHub's macOS arm64 capacity,
-            # not the label), so retry-no-runner.yml now re-runs a job that
-            # never got a runner, up to twice.
+            # not the label), so retry-no-runner.yml re-runs a job that never
+            # got a runner, up to twice, 30 then 60 minutes later; the third
+            # attempt runs on an Intel Mac (`runs-on` below), another pool.
             # `os` stays `macos-latest` so the check keeps its displayed name
             # ("Typecheck + tests (macos-latest)"); only `runner` changes.
             runner: macos-15
           - os: windows-latest
             test-scope: tests/desktop
-    runs-on: ${{ matrix.runner || matrix.os }}
+    # Attempt 3 is retry-no-runner.yml's last: an Intel Mac, whose machines
+    # are a separate pool from the Apple Silicon ones that run out.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt >= 3 && 'macos-15-intel' || matrix.runner || matrix.os }}
     timeout-minutes: 20
 
     steps:

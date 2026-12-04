@@ -12,6 +12,15 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### CI: spaced-out re-runs, and an Intel Mac for the last one
+
+On 2026-11-30 GitHub had no macOS arm64 runners from about 19:09 to 23:43 UTC ("The job was not acquired by Runner of type hosted even after multiple attempts" / "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). `retry-no-runner.sh` re-ran at once, so its three attempts all fell in the first ~45 minutes and every Mac job that afternoon ended cancelled. Now (user's choice: both):
+
+- **Spaced:** `RETRY_DELAYS_MINUTES: '30 60'` waits 30 minutes before the 2nd attempt and 60 before the 3rd, so the attempts span about 2¼ hours. If the run was re-run by hand during a wait, the script follows that attempt instead of re-running again. The retry job's timeout goes from 150 to 240 minutes.
+- **Intel fallback:** `runs-on` in ci.yml and release.yml picks `macos-15-intel` for the Mac leg when `github.run_attempt >= 3` (the retry's last attempt), a separate pool from the Apple Silicon machines. The check keeps its name; release.yml's Mac steps are keyed on `matrix.os`, the koffi step installs both arch binaries and the dmg / zip are universal, so the output is the same.
+
+Checked: the script against a fake `gh` (two waits then the warning; a manual re-run during the wait is followed), YAML parse, `bash -n`. Not verified: an actual third attempt on `macos-15-intel` (CI only takes that path after two no-runner attempts), and a universal build on an Intel runner.
+
 ### Window position: the first window opens where the app was last used
 
 `createWindow()` gave the BrowserWindow only a width and height, so the OS placed it; macOS uses whichever screen is active, not the Main display or the last one used (reported: a 27" external main display, the window reopened on the laptop screen, on cold launch and on the `open-file` path alike). Now:
