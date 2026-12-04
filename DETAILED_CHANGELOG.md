@@ -10,6 +10,16 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## 1.18.2-bcb.2.2 — 2026-12-04
+
+### Window moved back after macOS relocates it at launch
+
+1.18.2-bcb.2.1 did not fix the report (full screen on an external monitor, reopens on the laptop). Instrumenting the packaged app showed the real cause: the window was created at the saved monitor bounds, then moved to the laptop work area's top-left corner about 4 ms later, before its first `show`, with no BrowserWindow call from CardMirror. It did not happen with a bare Electron app given the same bounds, nor with CardMirror's own code run unpackaged, so it is macOS placing the bundle's (`com.cardmirror.app`) new window on the screen it was last used on. A stale Spaces "Assign To" binding for the app existed and was removed by hand, which did not change it.
+
+Fix: `createWindow` puts the window back at its placement bounds on its first `show` when they differ, then maximizes there, and before `setFullScreen` on `ready-to-show`. Verified by patching the installed 1.18.2-bcb.2.1 bundle's `main.js` the same way: the window entered full screen on the monitor.
+
+Not verified: this exact code built and run (the patched bundle had the equivalent logic); further windows (cascade) get the same treatment, untested; Windows and Linux (the put-back is a no-op when bounds match). Shipped as a hotfix without the PR CI run, at the user's request.
+
 ## 1.18.2-bcb.2.1 — 2026-12-04
 
 ### Full-screen window reopens on the screen it was on

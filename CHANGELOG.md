@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## 1.18.2-bcb.2.2 — 2026-12-04
+
+### Fixed
+
+- **CardMirror really does reopen on the monitor you left it on.** macOS could move CardMirror's window to the screen the app was last used on, such as a laptop's, right as it opened, so it kept going full screen there. CardMirror now puts the window back where it belongs before going full screen or maximizing.
+
 ## 1.18.2-bcb.2.1 — 2026-12-04
 
 ### Fixed

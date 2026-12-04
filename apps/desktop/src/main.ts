@@ -892,11 +892,31 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
   // Back to the state it was left in (the first window only). Full screen
   // waits for the first frame: macOS can ignore it on a window that has
   // not drawn yet.
+  //
+  // macOS can move a new window to the screen the app was last used on
+  // before it first shows (seen: created on the external monitor, moved to
+  // the laptop's corner 4 ms later, with no call from us). Put it back
+  // where it was placed once it shows, before maximizing or going full
+  // screen, so those happen on the intended display.
+  const putBack = (): void => {
+    if (win.isDestroyed()) return;
+    const b = win.getBounds();
+    const p = placement.bounds;
+    if (b.x !== p.x || b.y !== p.y || b.width !== p.width || b.height !== p.height) {
+      win.setBounds(p, false);
+    }
+  };
+  win.once('show', () => {
+    putBack();
+    if (!win.isDestroyed() && placement.maximized && !placement.fullScreen) win.maximize();
+  });
   if (placement.fullScreen) {
     win.once('ready-to-show', () => {
-      if (!win.isDestroyed()) win.setFullScreen(true);
+      if (win.isDestroyed()) return;
+      if (!win.isFullScreen()) putBack();
+      win.setFullScreen(true);
     });
-  } else if (placement.maximized) win.maximize();
+  }
 
   // Mirror tagged renderer console lines to the main-process stdout —
   // renderer console output is otherwise only visible in DevTools,
