@@ -12,6 +12,17 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Window position: the first window opens where the app was last used
+
+`createWindow()` gave the BrowserWindow only a width and height, so the OS placed it; macOS uses whichever screen is active, not the Main display or the last one used (reported: a 27" external main display, the window reopened on the laptop screen, on cold launch and on the `open-file` path alike). Now:
+
+- **Saved:** `userData/window-state.json` holds the normal (restore) bounds from `getNormalBounds()` plus `maximized` / `fullScreen`. Written 500 ms after move / resize / maximize / full-screen / focus settle, and at once on a window's `close`. The window focused last wins. `before-quit` saves the last-focused editor window at once; the windows closing during the quit then don't save (their close handlers can still hold the quit for unsaved work; a cancelled quit clears `quitInitiated` and saving resumes).
+- **Restored (no editor window open):** `firstWindowPlacement` (new pure `window-state.ts`) uses the saved rectangle if at least half of it lies on one display's work area, or, when it is bigger than that work area, if it covers at least half of it; it is then fitted inside that work area (and grown to at least 400 × 300). Otherwise: 1400 × 900 centered on `screen.getPrimaryDisplay()`, not maximized. This also changes the first run (no file): centered on the main display instead of wherever macOS puts it. Maximized / full-screen state is applied after the window is created.
+- **Further windows:** `cascadeFrom` the focused editor window's normal bounds (or the last-focused one), offset 24 px, inside that display's work area, back to its top-left corner when the offset would run off the edge.
+- Only editor windows count (`editorWindowIds`): the timer float, the multi-pane chooser and the print window place themselves and are unchanged, as are Arrange Windows (`arrangementRects`) and Move / Snap, which set bounds after creation.
+
+Rejected: per-file positions (Word keeps one place per app, not per document), and remembering every window of a multi-window session (the workspace restore reopens documents; each opens beside the last). Tests: `tests/desktop/window-state.test.ts` (parse, restore on either display, off-screen and mostly-off-screen fallback, lowered resolution, first run, cascade). Not verified: a real Mac with two displays, full-screen restore at launch, and Windows / Linux behaviour.
+
 ### Search Everything: files from excluded folders when nothing else matches
 
 When the file-name search (the `f` prefix, or the file part of the everything search) settles with no match, the query isn't empty and something is excluded, the palette asks the file-index service again with `exclusions: []` (once per query, exclusions, folders and formats; up to 200 rows). Since nothing outside the exclusions matched, every file this finds is inside an excluded folder, so its total is exact; the rows are still filtered through `isPathExcluded` in case the index changed in between. If it finds any, a selectable row (`excludedtoggle` source) reads **▸ Show N results from excluded folders**, headed "No matching files outside your excluded folders" when it is the only thing listed; Enter or a click opens it into **▾ Hide…** with the files under it (ordinary file rows, dimmed, without the ⊘ exclude button). A new query starts closed; closing the bar or an index refresh forgets it. Tab does nothing on the row (it would have opened the quick-card tag filter).

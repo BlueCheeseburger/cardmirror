@@ -17,6 +17,13 @@
 
 import { arrangementRects, type ArrangeOptions } from './arrange-windows.js';
 import {
+  cascadeFrom,
+  firstWindowPlacement,
+  parseWindowState,
+  type Rect as WindowRect,
+  type SavedWindowState,
+} from './window-state.js';
+import {
   fallbackRestoreRect,
   isWindowPlaceRequest,
   matchPlacement,
@@ -44,7 +51,7 @@ import {
   nativeImage,
 } from 'electron';
 import { decideNavigation, decideWindowOpen } from './navigation-guard.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { autoUpdater } from 'electron-updater';
 import { bundlePathFromExe, launchSwapHelper, macBundleSelfUpdatable } from './mac-swap-update.js';
 import {
@@ -713,10 +720,123 @@ const skipCloseConfirm = new Set<number>();
  *  the app running the way macOS expects. */
 let quitInitiated = false;
 
+// ── Where editor windows open (window-state.ts) ─────────────────────
+// The first window comes back where CardMirror was last used (saved in
+// userData/window-state.json); further windows open beside the focused
+// one. Without this, macOS put a new window on whichever screen was
+// active, not the main display or the last one used. Only editor windows
+// (createWindow) count: the timer float, the multi-pane chooser and the
+// print window place themselves.
+const WINDOW_STATE_FILE = 'window-state.json';
+/** Ids of the editor windows that are open. */
+const editorWindowIds = new Set<number>();
+/** The editor window used most recently (focused last). */
+let lastFocusedEditorId: number | null = null;
+/** The saved state as last read or written; undefined until first read. */
+let windowStateCache: SavedWindowState | null | undefined;
+let windowStateWriteTimer: NodeJS.Timeout | null = null;
+/** How long move / resize events settle before the state is written. */
+const WINDOW_STATE_WRITE_DELAY_MS = 500;
+
+function windowStatePath(): string {
+  return path.join(app.getPath('userData'), WINDOW_STATE_FILE);
+}
+
+function readWindowState(): SavedWindowState | null {
+  if (windowStateCache !== undefined) return windowStateCache;
+  try {
+    windowStateCache = parseWindowState(JSON.parse(readFileSync(windowStatePath(), 'utf8')) as unknown);
+  } catch {
+    windowStateCache = null; // first run, or an unreadable file
+  }
+  return windowStateCache;
+}
+
+/** Save `win`'s position: its normal (restore) bounds, so a maximized or
+ *  full-screen window keeps the size it returns to, plus those states.
+ *  Written after the window settles, or at once with `now`. */
+function rememberWindowState(win: BrowserWindow, now = false): void {
+  if (win.isDestroyed() || win.isMinimized()) return;
+  const state: SavedWindowState = {
+    ...win.getNormalBounds(),
+    maximized: win.isMaximized(),
+    fullScreen: win.isFullScreen(),
+  };
+  windowStateCache = state;
+  if (windowStateWriteTimer) clearTimeout(windowStateWriteTimer);
+  windowStateWriteTimer = null;
+  const write = (): void => {
+    windowStateWriteTimer = null;
+    try {
+      writeFileSync(windowStatePath(), JSON.stringify(state));
+    } catch {
+      /* not fatal: the next launch falls back to the main display */
+    }
+  };
+  if (now) write();
+  else windowStateWriteTimer = setTimeout(write, WINDOW_STATE_WRITE_DELAY_MS);
+}
+
+/** Where a new editor window goes. With no editor window open: the saved
+ *  place if it is still on a connected display, else centered on the
+ *  main display. Otherwise: on the focused window's display, offset from
+ *  it. */
+function newEditorWindowPlacement(): { bounds: WindowRect; maximized: boolean; fullScreen: boolean } {
+  const open = [...editorWindowIds]
+    .map((id) => BrowserWindow.fromId(id))
+    .filter((w): w is BrowserWindow => !!w && !w.isDestroyed());
+  if (open.length === 0) {
+    return firstWindowPlacement(
+      readWindowState(),
+      screen.getAllDisplays().map((d) => d.workArea),
+      screen.getPrimaryDisplay().workArea,
+    );
+  }
+  const focused = BrowserWindow.getFocusedWindow();
+  const lastUsed = lastFocusedEditorId !== null ? BrowserWindow.fromId(lastFocusedEditorId) : null;
+  const ref =
+    (focused && editorWindowIds.has(focused.id) ? focused : null) ??
+    (lastUsed && !lastUsed.isDestroyed() ? lastUsed : null) ??
+    open[open.length - 1]!;
+  const from = ref.getNormalBounds();
+  return {
+    bounds: cascadeFrom(from, screen.getDisplayMatching(from).workArea),
+    maximized: false,
+    fullScreen: false,
+  };
+}
+
+/** Keep the saved state following `win`: the window used last wins. While
+ *  a quit is underway the windows closing one by one don't overwrite what
+ *  `before-quit` saved. */
+function trackWindowState(win: BrowserWindow): void {
+  const id = win.id;
+  const remember = (): void => {
+    if (!quitInitiated) rememberWindowState(win);
+  };
+  win.on('move', remember);
+  win.on('resize', remember);
+  win.on('maximize', remember);
+  win.on('unmaximize', remember);
+  win.on('enter-full-screen', remember);
+  win.on('leave-full-screen', remember);
+  win.on('focus', () => {
+    lastFocusedEditorId = id;
+    remember();
+  });
+  win.on('close', () => {
+    if (!quitInitiated) rememberWindowState(win, true);
+  });
+  win.on('closed', () => {
+    editorWindowIds.delete(id);
+    if (lastFocusedEditorId === id) lastFocusedEditorId = null;
+  });
+}
+
 function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
+  const placement = newEditorWindowPlacement();
   const win = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    ...placement.bounds,
     // Explicit 0×0 minimum: Electron + Chromium will otherwise
     // advertise its own default minimum to the WM (~800×600 on some
     // Linux compositors). Pinning both to 0 advertises "no minimum"
@@ -744,6 +864,18 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
   });
 
   hardenWindow(win);
+
+  editorWindowIds.add(win.id);
+  lastFocusedEditorId = win.id;
+  trackWindowState(win);
+  // Back to the state it was left in (the first window only). Full screen
+  // waits for the first frame: macOS can ignore it on a window that has
+  // not drawn yet.
+  if (placement.fullScreen) {
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) win.setFullScreen(true);
+    });
+  } else if (placement.maximized) win.maximize();
 
   // Mirror tagged renderer console lines to the main-process stdout —
   // renderer console output is otherwise only visible in DevTools,
@@ -5070,6 +5202,10 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  // Where the app was last used: the window focused last, saved now,
+  // before the windows start closing (they don't save during a quit).
+  const lastUsed = lastFocusedEditorId !== null ? BrowserWindow.fromId(lastFocusedEditorId) : null;
+  if (lastUsed && !lastUsed.isDestroyed() && !quitInitiated) rememberWindowState(lastUsed, true);
   // Remember that a genuine quit was asked for. The per-window
   // `close` handlers will `preventDefault()` this quit to confirm
   // unsaved work; `window-all-closed` reads this flag to actually
