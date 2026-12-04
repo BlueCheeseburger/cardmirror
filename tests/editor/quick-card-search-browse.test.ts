@@ -89,7 +89,9 @@ describe('palette prefix hint', () => {
     await settle();
     type('zzzznomatch');
     await settle();
-    expect(rows()).toEqual([]);
+    // Only the offer to search Logos: not a result.
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain('Search Logos');
     quickCardSearchUI.close();
     openPalette();
     await settle();

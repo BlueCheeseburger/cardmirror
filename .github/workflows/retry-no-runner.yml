@@ -37,9 +37,10 @@ jobs:
     name: Re-run jobs with no runner
     if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
     runs-on: ubuntu-latest
-    # Two retries can each wait 15 minutes for a runner and then run
-    # (CI ~6 min, a release build ~5 min, up to their own timeouts).
-    timeout-minutes: 150
+    # Waits 30 then 60 minutes between attempts (a runner shortage can last
+    # hours); each retry can wait 15 minutes for a runner and then run (CI
+    # ~6 min, a release build ~5–45 min). 30 + 15 + 60 + 15 + 45 + polling.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,4 +53,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           MAX_ATTEMPTS: '3'
+          # Before the 2nd and 3rd attempts. The 3rd runs on an Intel Mac
+          # (ci.yml / release.yml `runs-on`), so keep MAX_ATTEMPTS at 3.
+          RETRY_DELAYS_MINUTES: '30 60'
         run: bash .github/scripts/retry-no-runner.sh

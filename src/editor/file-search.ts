@@ -470,3 +470,94 @@ export function extractFile(
   }
   return { objects, outline };
 }
+
+// ── "Did you mean": typo-tolerant file-name suggestions (fork, 2026-12-04)
+
+/** Edits a word of this length may be off by and still suggest a file:
+ *  none for one or two letters (too many near-misses), one up to five,
+ *  two beyond. */
+export function allowedTypos(token: string): number {
+  return token.length <= 2 ? 0 : token.length <= 5 ? 1 : 2;
+}
+
+/** Edit distance with adjacent swaps counted as one edit (optimal string
+ *  alignment): "cpa" → "cap" is 1. Stops early once every path exceeds
+ *  `cap`, returning `cap + 1`. */
+export function editDistance(a: string, b: string, cap = Infinity): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  let prev2: number[] = [];
+  let prev: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur: number[] = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2]! + 1);
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > cap) return cap + 1;
+    prev2 = prev;
+    prev = cur;
+  }
+  return Math.min(prev[b.length]!, cap + 1);
+}
+
+/** Fewest edits turning `token` into the start of `word` (so "warmng"
+ *  matches "warming", and "cpa" matches "cap" in "capitalism"). A word
+ *  whose first letter differs (other than the first two swapped) is skipped
+ *  outright: typos rarely hit the first letter, and this keeps the pass
+ *  over a large library cheap. */
+function prefixDistance(token: string, word: string, cap: number): number {
+  if (word.startsWith(token)) return 0;
+  if (cap === 0) return 1;
+  if (word[0] !== token[0] && !(word[0] === token[1] && word[1] === token[0])) return cap + 1;
+  let best = cap + 1;
+  const lo = Math.max(1, token.length - cap);
+  const hi = Math.min(word.length, token.length + cap);
+  for (let len = lo; len <= hi && best > 0; len++) {
+    best = Math.min(best, editDistance(token, word.slice(0, len), Math.min(cap, best - 1)));
+  }
+  return best;
+}
+
+const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
+
+/**
+ * Files whose names are a typo or two away from `query`: every word typed
+ * must start one of the name's words, within `allowedTypos` edits. Ranked
+ * by fewest edits in all, then most recently modified. Only for when the
+ * ordinary search found nothing, so an exact match (no edits) is skipped.
+ * Empty when every word is too short to guess at.
+ */
+export function suggestFiles(files: readonly FileEntry[], query: string, limit = 3): FileEntry[] {
+  const tokens = tokenizeQuery(query)
+    .map((t) => t.split(WORD_SPLIT).filter(Boolean))
+    .flat();
+  if (tokens.length === 0 || tokens.every((t) => allowedTypos(t) === 0)) return [];
+  const scored: Array<{ f: FileEntry; edits: number }> = [];
+  for (const f of files) {
+    const words = f.nameLower.split(WORD_SPLIT).filter(Boolean);
+    if (words.length === 0) continue;
+    let edits = 0;
+    let ok = true;
+    for (const t of tokens) {
+      const cap = allowedTypos(t);
+      let best = cap + 1;
+      for (const w of words) {
+        best = Math.min(best, prefixDistance(t, w, cap));
+        if (best === 0) break;
+      }
+      if (best > cap) {
+        ok = false;
+        break;
+      }
+      edits += best;
+    }
+    if (ok && edits > 0) scored.push({ f, edits });
+  }
+  scored.sort((a, b) => a.edits - b.edits || b.f.mtimeMs - a.f.mtimeMs);
+  return scored.slice(0, Math.max(0, limit)).map((s) => s.f);
+}

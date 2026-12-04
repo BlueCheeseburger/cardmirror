@@ -186,7 +186,11 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
       fail-fast: false
-    runs-on: ${{ matrix.os }}
+    # retry-no-runner.yml's last attempt (3) builds the Mac app on an Intel
+    # Mac: Apple Silicon runners sometimes run out for hours. The steps keyed
+    # on matrix.os still run; the koffi step installs both arch binaries and
+    # the dmg / zip are universal, so the output is the same.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt >= 3 && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 45
     permissions:
       contents: write

@@ -22,6 +22,10 @@ vi.mock('../../src/editor/file-search-client.js', async () => {
     setFileIndexClientForTests: () => {},
   };
 });
+vi.mock('../../src/editor/logos-search.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../src/editor/logos-search.js')>();
+  return { ...mod, searchLogos: vi.fn(async () => []) };
+});
 vi.mock('../../src/editor/toast.js', () => ({ showToast: vi.fn() }));
 
 import type { EditorView } from 'prosemirror-view';
@@ -110,7 +114,8 @@ describe('excluded folders in file search', () => {
     type('good 2019');
     await settle();
     const texts = rowTexts();
-    expect(texts.at(-1)).toBe('▸ Show 1 result from excluded folders');
+    // The excluded-folders row, then (nothing else matched) the Logos offer.
+    expect(texts.slice(-2)).toEqual(['▸ Show 1 result from excluded folders', 'Search Logos for “good 2019”']);
   });
 
   it('nothing excluded, or nothing in the excluded folders either: no offer', async () => {

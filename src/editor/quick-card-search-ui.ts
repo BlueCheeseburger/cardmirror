@@ -512,7 +512,8 @@ interface PaletteResult {
     | 'response'
     | 'logos'
     | 'window'
-    | 'excludedtoggle';
+    | 'excludedtoggle'
+    | 'logossearch';
   name: string;
   /** Right-aligned secondary text: card tags / command keybinding /
    *  the settings tab / the file's subfolder / a cite's owning tag. */
@@ -554,9 +555,13 @@ interface PaletteResult {
   fileMtimeMs?: number;
   /** Whether this file is pinned (file source) — drives ★ + sort. */
   pinned?: boolean;
-  /** A file found only because no file outside the excluded folders
-   *  matched (file source): drawn dimmed, with no exclude button. */
+  /** A file (or card) found only because nothing outside the excluded
+   *  folders matched: drawn dimmed, with no exclude button. */
   excluded?: boolean;
+  /** Which list an excludedtoggle row opens: files or cards. */
+  toggleKind?: 'files' | 'cards';
+  /** What a logossearch row searches Logos for. */
+  logosQuery?: string;
   /** Directory target for ROOT/DIR browse rows. */
   browseLocation?: FileBrowseLocation;
   /** True for a configured-root row in the virtual browse root. */
@@ -1133,16 +1138,41 @@ function fileResult(f: FileIndexRow, excluded = false): PaletteResult {
 }
 
 /** The "Show N results from excluded folders" row: opens and closes the
- *  list of files found only in excluded folders (fork, 2026-12-02). */
-function excludedToggleResult(total: number, open: boolean, headed: boolean): PaletteResult {
-  const n = `${total} result${total === 1 ? '' : 's'}`;
+ *  list of files (or cards) found only in excluded folders (fork,
+ *  2026-12-02; cards 2026-12-04). */
+function excludedToggleResult(
+  total: number,
+  open: boolean,
+  headed: boolean,
+  kind: 'files' | 'cards' = 'files',
+): PaletteResult {
+  const noun = kind === 'cards' ? 'card' : 'result';
+  const n = `${total} ${noun}${total === 1 ? '' : 's'}`;
   return {
     source: 'excludedtoggle',
+    toggleKind: kind,
     name: open ? `▾ Hide ${n} from excluded folders` : `▸ Show ${n} from excluded folders`,
     meta: '',
     matchedName: true,
     snippet: null,
-    ...(headed ? { sectionTitle: 'No matching files outside your excluded folders' } : {}),
+    ...(headed
+      ? { sectionTitle: kind === 'cards' ? 'No matching cards outside your excluded folders' : 'No matching files outside your excluded folders' }
+      : {}),
+  };
+}
+
+/** "Search Logos for …": the everything search leaves Logos out (each
+ *  Logos search is a slow network request), so when nothing matched this
+ *  row runs it (fork, 2026-12-04). */
+function logosSearchResult(query: string, headed: boolean): PaletteResult {
+  return {
+    source: 'logossearch',
+    name: `Search Logos for “${query.trim()}”`,
+    meta: 'cards from opencaselist',
+    matchedName: true,
+    snippet: null,
+    logosQuery: query.trim(),
+    ...(headed ? { sectionTitle: 'No matches' } : {}),
   };
 }
 
@@ -1240,6 +1270,10 @@ function browseResult(row: FileBrowseRow, root: string, allRoots = false): Palet
 const RESULT_PAGE_SIZE = 50;
 /** Most files listed from excluded folders (the row still counts them all). */
 const EXCLUDED_RESULTS_LIMIT = 200;
+/** Most "Did you mean" file suggestions. */
+const SUGGESTION_LIMIT = 3;
+/** How long typing must pause before suggestions are looked for. */
+const SUGGESTION_DELAY_MS = 250;
 /** Pause after typing before a Logos query goes out — each one is a
  *  multi-second round trip to someone else's server. */
 const LOGOS_DEBOUNCE_MS = 450;
@@ -1297,6 +1331,8 @@ function badgeText(r: PaletteResult): string {
       return 'WIN';
     case 'excludedtoggle':
       return 'EXCLUDED';
+    case 'logossearch':
+      return 'LOGOS';
   }
 }
 
@@ -1305,7 +1341,8 @@ function badgeText(r: PaletteResult): string {
  *  bounce back to the top. */
 function resultKey(r: PaletteResult): string {
   // Its label flips between Show and Hide; it is one row either way.
-  if (r.source === 'excludedtoggle') return 'excludedtoggle';
+  if (r.source === 'excludedtoggle') return `excludedtoggle:${r.toggleKind ?? 'files'}`;
+  if (r.source === 'logossearch') return 'logossearch';
   const id = r.source === 'response'
     ? `${r.filePath}#h${r.headingIndex}`
     : r.source === 'tagline'
@@ -1349,6 +1386,8 @@ function enterVerb(source: PaletteResult['source']): string {
       return 'switch to';
     case 'excludedtoggle':
       return 'show / hide';
+    case 'logossearch':
+      return 'search Logos';
     default:
       return 'insert';
   }
@@ -1508,11 +1547,30 @@ class QuickCardSearchUI {
     this.excludedRows = [];
     this.excludedTotal = 0;
     this.excludedOpen = false;
+    this.excludedCardsFor = null;
+    this.excludedCardsPending = null;
+    this.excludedCardsRows = [];
+    this.excludedCardsTotal = 0;
+    this.excludedCardsOpen = false;
+    this.suggestFor = null;
+    this.suggestPending = null;
+    this.suggestRows = [];
   }
   private excludedPending: string | null = null;
   private excludedRows: FileIndexRow[] = [];
   private excludedTotal = 0;
   private excludedOpen = false;
+  /** The same for card search: the cards that matched in excluded folders. */
+  private excludedCardsFor: string | null = null;
+  private excludedCardsPending: string | null = null;
+  private excludedCardsRows: TaglineRow[] = [];
+  private excludedCardsTotal = 0;
+  private excludedCardsOpen = false;
+  /** "Did you mean": file names a typo or two from the query, for
+   *  `suggestFor`, asked of the index only when nothing matched. */
+  private suggestFor: string | null = null;
+  private suggestPending: string | null = null;
+  private suggestRows: FileIndexRow[] = [];
   /** Last file-bearing query params — lets showMore refetch a bigger
    *  window without re-deriving the mode. */
   private lastFileParams: { query: string; partitionPins: boolean } | null = null;
@@ -1895,7 +1953,8 @@ class QuickCardSearchUI {
         // Browsing folders, or picking a file: no quick cards to filter.
         // Nor on the excluded-folders row (Enter opens it).
         if (this.browseActive || this.pickFileOnly) break;
-        if (this.results[this.selected]?.source === 'excludedtoggle') break;
+        const selSource = this.results[this.selected]?.source;
+        if (selSource === 'excludedtoggle' || selSource === 'logossearch') break;
         // Otherwise: the quick-card tag filter.
         this.openTagFilter();
         break;
@@ -2026,8 +2085,15 @@ class QuickCardSearchUI {
       // Files join as the lazy tail — the service ranks in full and
       // returns the window; `fileTotal` keeps "Showing N of M" honest.
       const fileState = this.ensureFileQuery(query, /* partitionPins */ false);
+      const nothingElse = this.results.length === 0;
+      // Nothing matched at all: file names a typo away ("Did you mean").
+      if (nothingElse) this.results.push(...this.suggestionResults(query, fileState));
       // No file matched: offer what the excluded folders hold.
       this.results.push(...this.excludedResults(query, fileState, this.results.length === 0));
+      // Nothing matched at all: offer the Logos search it leaves out.
+      if (nothingElse && fileState === 'ready' && this.fileTotal === 0 && query.trim() !== '' && !isLiteBuild()) {
+        this.results.push(logosSearchResult(query, this.results.length === 0));
+      }
       this.finishSearch(this.fileRows, this.fileTotal);
       return;
     }
@@ -2755,8 +2821,9 @@ class QuickCardSearchUI {
     // The ranking, pin partition, exclusion + format filters all run in
     // the file-index service; we hold only the returned window.
     const state = this.ensureFileQuery(query, /* partitionPins */ true);
-    // No file matched: offer what the excluded folders hold.
-    this.results = this.excludedResults(query, state, true);
+    // No file matched: names a typo away, then what the excluded folders hold.
+    this.results = this.suggestionResults(query, state);
+    this.results.push(...this.excludedResults(query, state, this.results.length === 0));
     this.emptyText =
       state === 'loading' && this.fileQueryKey === null
         ? 'Searching files…'
@@ -2815,8 +2882,11 @@ class QuickCardSearchUI {
         ? `Indexing cards in your files… ${status.indexed.toLocaleString()} of ${status.files.toLocaleString()} files`
         : '';
     const fileRows = this.taglineKey === null ? [] : this.taglineRows.map(taglineResult);
+    // No card matched anywhere: offer the cards in the excluded folders.
+    const excluded =
+      quick.length === 0 && this.taglineKey !== null ? this.excludedCardResults(query, state, true) : [];
     return {
-      rows: [...quick, ...fileRows],
+      rows: [...quick, ...fileRows, ...excluded],
       emptyText:
         state === 'loading' && this.taglineKey === null
           ? 'Searching your cards…'
@@ -3046,6 +3116,125 @@ class QuickCardSearchUI {
     return 'loading';
   }
 
+  /** "Did you mean": up to three files whose names are a typo or two from
+   *  `query`, under that heading. Asked of the index (once per query) only
+   *  when the file search settled with no match. */
+  private suggestionResults(query: string, fileState: 'ready' | 'loading'): PaletteResult[] {
+    if (fileState !== 'ready' || this.fileTotal > 0 || query.trim() === '' || this.browseActive || this.inFile) {
+      return [];
+    }
+    const key = JSON.stringify([
+      query,
+      settings.get('fileSearchRoots'),
+      settings.get('fileSearchExclusions'),
+      settings.get('fileSearchFormats'),
+    ]);
+    if (this.suggestFor !== key) {
+      this.suggestRows = [];
+      this.ensureSuggestQuery(key, query);
+      return [];
+    }
+    return this.suggestRows.map((f, i) => ({
+      ...fileResult(f),
+      ...(i === 0 ? { sectionTitle: 'No matching files. Did you mean:' } : {}),
+    }));
+  }
+
+  private ensureSuggestQuery(key: string, query: string): void {
+    if (this.suggestPending === key) return;
+    this.suggestPending = key;
+    const token = this.asyncToken;
+    void (async () => {
+      // Only once typing pauses: the typo pass reads the whole listing, and
+      // a query typed past meanwhile needs none.
+      await new Promise((r) => setTimeout(r, SUGGESTION_DELAY_MS));
+      if (token !== this.asyncToken || !this.root || this.suggestPending !== key) return;
+      let rows: FileIndexRow[] = [];
+      try {
+        const client = await getFileIndexClient();
+        if (client) {
+          const res = await client.query({
+            query,
+            roots: settings.get('fileSearchRoots'),
+            exclusions: settings.get('fileSearchExclusions'),
+            formats: settings.get('fileSearchFormats'),
+            tiebreak: settings.get('fileSearchTiebreak'),
+            folderPriority: fileSearchPriority(),
+            pins: [...this.manualPinPaths()],
+            partitionPins: false,
+            limit: SUGGESTION_LIMIT,
+            fuzzy: true,
+          });
+          rows = res.rows;
+        }
+      } catch {
+        /* service down — no suggestions */
+      }
+      if (token !== this.asyncToken || !this.root || this.suggestPending !== key) return;
+      this.suggestPending = null;
+      this.suggestFor = key;
+      this.suggestRows = rows;
+      if (rows.length > 0) this.rerunPreservingView();
+    })();
+  }
+
+  /** Card search's excluded-folders rows: when no card matched (quick or
+   *  file), search the cards in the excluded folders too (once per query)
+   *  and offer "Show N cards from excluded folders". */
+  private excludedCardResults(query: string, taglineState: 'ready' | 'loading', headed: boolean): PaletteResult[] {
+    const exclusions = settings.get('fileSearchExclusions');
+    if (taglineState !== 'ready' || this.taglineRows.length > 0 || query.trim() === '' || exclusions.length === 0) {
+      return [];
+    }
+    const roots = settings.get('fileSearchRoots');
+    const key = JSON.stringify([query, exclusions, roots, settings.get('fileSearchFormats')]);
+    if (this.excludedCardsFor !== key) {
+      this.excludedCardsOpen = false;
+      this.excludedCardsRows = [];
+      this.excludedCardsTotal = 0;
+      this.ensureExcludedCardsQuery(key, query, exclusions);
+      return [];
+    }
+    if (this.excludedCardsTotal === 0) return [];
+    return [
+      excludedToggleResult(this.excludedCardsTotal, this.excludedCardsOpen, headed, 'cards'),
+      ...(this.excludedCardsOpen ? this.excludedCardsRows.map((r) => ({ ...taglineResult(r), excluded: true })) : []),
+    ];
+  }
+
+  private ensureExcludedCardsQuery(key: string, query: string, exclusions: string[]): void {
+    if (this.excludedCardsPending === key) return;
+    this.excludedCardsPending = key;
+    const token = this.asyncToken;
+    void (async () => {
+      let rows: TaglineRow[] = [];
+      let total = 0;
+      const roots = settings.get('fileSearchRoots');
+      try {
+        const client = await getFileIndexClient();
+        if (client) {
+          const res = await client.taglineQuery({
+            query,
+            roots,
+            exclusions: [],
+            formats: settings.get('fileSearchFormats'),
+            limit: EXCLUDED_RESULTS_LIMIT,
+          });
+          rows = res.rows.filter((r) => isPathExcluded(r.path, exclusions, roots));
+          total = rows.length === res.rows.length ? res.total : rows.length;
+        }
+      } catch {
+        /* service down — no excluded-folder offer */
+      }
+      if (token !== this.asyncToken || !this.root || this.excludedCardsPending !== key) return;
+      this.excludedCardsPending = null;
+      this.excludedCardsFor = key;
+      this.excludedCardsRows = rows;
+      this.excludedCardsTotal = total;
+      if (total > 0) this.rerunPreservingView();
+    })();
+  }
+
   /** The excluded-folders rows for `query`: nothing unless the file search
    *  is settled with no match, the query isn't empty and something is
    *  excluded. Then search again without exclusions (once per query); if
@@ -3146,6 +3335,8 @@ class QuickCardSearchUI {
     this.fileQueryKey = null;
     this.excludedFor = null;
     this.excludedPending = null;
+    this.suggestFor = null;
+    this.suggestPending = null;
     void this.warmPins();
     if (this.inFile) return;
     if (this.browseActive) {
@@ -3462,7 +3653,7 @@ class QuickCardSearchUI {
         : this.pickHeader && sel.source === 'fileobject'
           ? 'choose'
           : sel.source === 'excludedtoggle'
-            ? this.excludedOpen ? 'hide' : 'show'
+            ? (sel.toggleKind === 'cards' ? this.excludedCardsOpen : this.excludedOpen) ? 'hide' : 'show'
             : enterVerb(sel.source);
       segs.push(`↵ ${verb}`);
       // Alt+Enter (insert at end of doc) only applies to inserts.
@@ -3480,7 +3671,14 @@ class QuickCardSearchUI {
       else if (sel?.source === 'file' || sel?.source === 'tagline') {
         // Picking a header: Enter already goes inside (the ↵ hint says so).
         if (!this.pickFileOnly) segs.push('⇥ search inside');
-      } else if (!this.browseActive && !this.pickFileOnly && sel?.source !== 'excludedtoggle') segs.push('⇥ tags');
+      } else if (
+        !this.browseActive &&
+        !this.pickFileOnly &&
+        sel?.source !== 'excludedtoggle' &&
+        sel?.source !== 'logossearch'
+      ) {
+        segs.push('⇥ tags');
+      }
     }
     if (sel?.source === 'file') segs.push(sel.pinned ? 'alt+p unpin' : 'alt+p pin');
     // Outline browse (in-file, empty query) → mention collapse.
@@ -3543,10 +3741,12 @@ class QuickCardSearchUI {
       return;
     }
     // A typed query that produced rows: the user has found how searching works.
+    // Offer rows (Search Logos, the excluded-folders toggle) aren't results.
     if (
       !this.inFile &&
       !this.browseActive &&
       this.prefixOf(this.input.value).query.trim() !== '' &&
+      this.results.some((r) => r.source !== 'logossearch' && r.source !== 'excludedtoggle') &&
       !prefixHintSeen()
     ) {
       markPrefixHintSeen();
@@ -3563,7 +3763,7 @@ class QuickCardSearchUI {
       if (r.excluded) row.classList.add('pmd-qcs-row-excluded');
       if (r.source === 'excludedtoggle') {
         row.classList.add('pmd-qcs-row-excludedtoggle');
-        row.setAttribute('aria-expanded', String(this.excludedOpen));
+        row.setAttribute('aria-expanded', String(r.toggleKind === 'cards' ? this.excludedCardsOpen : this.excludedOpen));
       }
       row.setAttribute('role', 'option');
       if (i === this.selected) {
@@ -3799,8 +3999,16 @@ class QuickCardSearchUI {
     const result = this.results[this.selected];
     if (!result) return;
     if (result.source === 'excludedtoggle') {
-      this.excludedOpen = !this.excludedOpen;
+      if (result.toggleKind === 'cards') this.excludedCardsOpen = !this.excludedCardsOpen;
+      else this.excludedOpen = !this.excludedOpen;
       this.rerunPreservingView();
+      return;
+    }
+    // "Search Logos for …": switch the bar to the Logos-only search.
+    if (result.source === 'logossearch') {
+      this.input.value = `e g ${result.logosQuery ?? ''}`;
+      this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+      this.runSearch();
       return;
     }
     if (result.source === 'folder') {

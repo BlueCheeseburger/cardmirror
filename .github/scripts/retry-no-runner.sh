@@ -8,13 +8,24 @@
 # of type hosted". Anything else that failed (a test, a build step, a timeout,
 # a run someone cancelled by hand) means no retry.
 #
-# Env: REPO (owner/name), RUN_ID, MAX_ATTEMPTS (default 3), GH_TOKEN.
-# DRY_RUN=1 only prints what it would do (for checking it against old runs).
+# Before each re-run it waits: RETRY_DELAYS_MINUTES holds one delay per
+# attempt ("30 60": 30 minutes after the first attempt, 60 after the second).
+# A shortage of macOS runners can last hours (19:09–23:43 UTC on 2026-11-30);
+# re-running at once put all three attempts inside the first 45 minutes of it.
+# The last attempt asks for an Intel Mac instead (see `runs-on` in ci.yml and
+# release.yml, keyed on github.run_attempt), a separate pool of machines.
+#
+# Env: REPO (owner/name), RUN_ID, MAX_ATTEMPTS (default 3), GH_TOKEN,
+# RETRY_DELAYS_MINUTES (default: none), RETRY_DELAY_UNIT_SECONDS (default 60;
+# for testing). DRY_RUN=1 only prints what it would do (for checking it
+# against old runs).
 set -euo pipefail
 
 : "${REPO:?}" "${RUN_ID:?}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 POLL="${POLL_SECONDS:-30}"
+read -r -a DELAYS <<< "${RETRY_DELAYS_MINUTES:-}"
+DELAY_UNIT="${RETRY_DELAY_UNIT_SECONDS:-60}"
 
 run_field() { gh api "repos/$REPO/actions/runs/$RUN_ID" --jq "$1"; }
 
@@ -57,8 +68,18 @@ while true; do
     echo "::warning::Run $RUN_ID still had no macOS runner after $attempt attempts. Re-run it by hand later."
     exit 0
   fi
+  delay="${DELAYS[$((attempt - 1))]:-0}"
   if [ "${DRY_RUN:-0}" = "1" ]; then
-    echo "Attempt $attempt: would re-run the failed jobs."; exit 0
+    echo "Attempt $attempt: would wait $delay minutes, then re-run the failed jobs."; exit 0
+  fi
+  if [ "$delay" -gt 0 ]; then
+    echo "Attempt $attempt: waiting $delay minutes for macOS runners before re-running."
+    sleep $((delay * DELAY_UNIT))
+    # Someone may have re-run it by hand meanwhile: then follow that attempt.
+    if [ "$(run_field .run_attempt)" != "$attempt" ]; then
+      echo "Run $RUN_ID was re-run while waiting; following that attempt instead."
+      continue
+    fi
   fi
   echo "Attempt $attempt: re-running the failed jobs (attempt $((attempt + 1)) of at most $MAX_ATTEMPTS)."
   gh run rerun "$RUN_ID" --failed --repo "$REPO"

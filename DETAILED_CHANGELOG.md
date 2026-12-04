@@ -10,11 +10,31 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
-## Unreleased
+## 1.18.2-bcb.2 — 2026-12-04
+
+### Search Everything: "Did you mean", "Search Logos for …", and excluded cards
+
+Three rows for searches that come up empty (user's picks from a list of seven).
+
+- **Did you mean.** `suggestFiles` (file-search.ts, shared by the index service and the tests): every word typed must start one of the file name's words within `allowedTypos` (0 edits for 1–2 letters, 1 up to 5, 2 beyond), counted with `editDistance` (optimal string alignment, so a swap is one edit) against prefixes of the word; ranked by total edits, then newest; exact matches (0 edits) are skipped, since the ordinary search had them. `FileIndexQueryParams.fuzzy` makes the service (`file-index-core.ts`) run it in place of `searchFiles`, over the same visible entries (exclusions and formats honoured). The palette asks only when the file search settled with no match (once per query, folders, exclusions, formats; up to 3), in `f` mode always and in the everything search only when nothing else matched, under "No matching files. Did you mean:"; the rows are ordinary file rows. Rejected: matching folder names too (noisy), and rewriting the query to the suggestion (opening the file is what the search was for).
+- **Search Logos for "…".** The no-prefix search leaves Logos out (network). When nothing matched at all and the file search is settled, a `logossearch` row ends the list (headed "No matches" when alone); Enter sets the bar to `e g <words>`. Not in the Lite build.
+- **Excluded cards.** Card search (`myCardsRows`: `q`, `e q`, `e`) with no quick card and no file card matching asks `taglineQuery` again with `exclusions: []`, keeps the rows `isPathExcluded` covers, and offers "▸ Show N cards from excluded folders" (the same `excludedtoggle` row, `toggleKind: 'cards'`, its own open state); opened, the cards are dimmed.
+
+Release review (2026-12-04): a word whose first letter differs from the one typed (other than the first two swapped) is skipped before any distance is computed, and the palette waits 250 ms after typing stops before asking, dropping the request if the query moved on. Measured: 50,000 synthetic names, worst case about 90 ms in the service.
+
+Tests: `file-search-suggest.test.ts` (distance, typo allowance, ranking, short words, limit) and `quick-card-search-fallbacks.test.ts` (suggestions in `f` and everything, none when something matched or for excluded files; the Logos row, its Enter, and its absence when something matched; excluded cards under `q` and `e q`). Not verified in the desktop app (the real service; the suggestion pass runs over the whole listing, only after a no-match search).
 
 ### Keyboard map: a lone modifier shows its layer; opens on the plain layer
 
 Reported: the map should highlight whatever modifier is held, with no second key or real shortcut, and it opened with Command pressed. The map's hold-to-preview listened on the window in the bubble phase; the Keyboard shortcuts dialog (`installModalKeys`) stops key events in the document's capture phase whenever their target is outside the dialog, so a lone modifier press often never reached the map, and the map also ignored every key while focus was in the search box. Now the map listens on the window in the capture phase (ahead of the dialog), counts modifier keys (Meta, Control, Alt, AltGraph, Shift, OS) even in the search box but not typed letters there, skips redraws when the held set hasn't changed, and drops the preview on window `blur` (Cmd-Tab away mid-hold never sends the key-up). `state.mods` starts empty: the plain layer. Tests: the six map tests that assumed the Command layer now pick it; new tests for a lone hold and release, a dialog that stops propagation, the search box, and blur. Not verified in the desktop app (macOS sends modifier-only keydowns to the page; Electron menu accelerators are not involved).
+### CI: spaced-out re-runs, and an Intel Mac for the last one
+
+On 2026-11-30 GitHub had no macOS arm64 runners from about 19:09 to 23:43 UTC ("The job was not acquired by Runner of type hosted even after multiple attempts" / "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). `retry-no-runner.sh` re-ran at once, so its three attempts all fell in the first ~45 minutes and every Mac job that afternoon ended cancelled. Now (user's choice: both):
+
+- **Spaced:** `RETRY_DELAYS_MINUTES: '30 60'` waits 30 minutes before the 2nd attempt and 60 before the 3rd, so the attempts span about 2¼ hours. If the run was re-run by hand during a wait, the script follows that attempt instead of re-running again. The retry job's timeout goes from 150 to 240 minutes.
+- **Intel fallback:** `runs-on` in ci.yml and release.yml picks `macos-15-intel` for the Mac leg when `github.run_attempt >= 3` (the retry's last attempt), a separate pool from the Apple Silicon machines. The check keeps its name; release.yml's Mac steps are keyed on `matrix.os`, the koffi step installs both arch binaries and the dmg / zip are universal, so the output is the same.
+
+Checked: the script against a fake `gh` (two waits then the warning; a manual re-run during the wait is followed), YAML parse, `bash -n`. Not verified: an actual third attempt on `macos-15-intel` (CI only takes that path after two no-runner attempts), and a universal build on an Intel runner.
 
 ### Window position: the first window opens where the app was last used
 
@@ -34,6 +54,8 @@ When the file-name search (the `f` prefix, or the file part of the everything se
 Requested as "a dropdown or button"; it is one row that opens and closes, so it works from the keyboard like every other row. Rejected: listing excluded files automatically (the exclusion is the user's choice; this only offers them), and a search across excluded folders when ordinary matches exist (the request was for no-result searches). Not verified in the desktop app (the service query itself is the existing one, with no exclusions).
 
 ### Self-host relay: a room stream opening mid-fetch froze the relay
+
+Release review (2026-12-04): moving the room checks into the threadpool put an `await` between the "room is full" count and the stream's registration, so two streams opening at once could both pass it. The count is now checked again on the event loop right before registering (the threadpool check stays as the early refusal). Updates published during that `await` reach the new stream through the client's catch-up fetch on hello, which reads from its own cursor. Not run here (the relay's Python dependencies aren't installed in this container); `py_compile` only.
 
 `stream_room` (`GET /relay/rooms/{id}/stream`) is an `async def` handler that did its database work on the event loop: `db.get(RelayRoom)`, `_room_last_seq`, then `room.last_activity = …; db.commit()`, an `UPDATE relay_rooms` that waits for the room row's lock. `get_room_updates` takes a share lock on that row (`_room_or_error(…, for_share=True)`, there so a compaction can't land between the snapshot read and the tail read) and holds it until its response has been written and `get_db` closes the session. Writing the response is the event loop's job. So when a stream opened while a fetch for the same room was in flight, the UPDATE waited for the lock on the loop, the loop couldn't finish the fetch's response, and the fetch never released the lock: every request to the relay timed out until a restart (in Postgres, one `active` UPDATE and one `idle in transaction` SELECT). Ordinary use hits it: a guest's join fetch while the host's stream reconnects, or any client's hello-then-catch-up overlapping another client's connect.
 
