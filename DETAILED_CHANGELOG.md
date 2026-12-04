@@ -12,6 +12,9 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Keyboard map: a lone modifier shows its layer; opens on the plain layer
+
+Reported: the map should highlight whatever modifier is held, with no second key or real shortcut, and it opened with Command pressed. The map's hold-to-preview listened on the window in the bubble phase; the Keyboard shortcuts dialog (`installModalKeys`) stops key events in the document's capture phase whenever their target is outside the dialog, so a lone modifier press often never reached the map, and the map also ignored every key while focus was in the search box. Now the map listens on the window in the capture phase (ahead of the dialog), counts modifier keys (Meta, Control, Alt, AltGraph, Shift, OS) even in the search box but not typed letters there, skips redraws when the held set hasn't changed, and drops the preview on window `blur` (Cmd-Tab away mid-hold never sends the key-up). `state.mods` starts empty: the plain layer. Tests: the six map tests that assumed the Command layer now pick it; new tests for a lone hold and release, a dialog that stops propagation, the search box, and blur. Not verified in the desktop app (macOS sends modifier-only keydowns to the page; Electron menu accelerators are not involved).
 ### CI: spaced-out re-runs, and an Intel Mac for the last one
 
 On 2026-11-30 GitHub had no macOS arm64 runners from about 19:09 to 23:43 UTC ("The job was not acquired by Runner of type hosted even after multiple attempts" / "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). `retry-no-runner.sh` re-ran at once, so its three attempts all fell in the first ~45 minutes and every Mac job that afternoon ended cancelled. Now (user's choice: both):
