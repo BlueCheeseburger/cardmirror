@@ -72,13 +72,39 @@ export async function fetchLogosCard(id: string): Promise<LogosCard> {
   return card;
 }
 
-/** Short right-aligned label for a result row: "HS 24 · Lowell". The side
- *  is left off the row (its pill says Aff/Neg); the preview's subtitle
- *  keeps it: "HS 24 · Lowell · Neg". */
+/** Short label: "HS 24 · Lowell", with the side after it unless `withSide`
+ *  is false: "HS 24 · Lowell · Neg". */
 export function logosResultMeta(r: LogosResult, withSide = true): string {
   const div = r.division === 'ndtceda' ? 'College' : r.division === 'hspolicy' ? 'HS' : '';
   const side = !withSide ? '' : r.side === 'A' ? 'Aff' : r.side === 'N' ? 'Neg' : '';
   return [[div, r.year].filter(Boolean).join(' '), r.school, side].filter(Boolean).join(' · ');
+}
+
+/** The right-hand text of a Logos row (fork, 2026-12-07): just the school.
+ *  College or HS and the year are left to the preview; the side has its pill. */
+export function logosRowMeta(r: LogosResult): string {
+  return r.school?.trim() ?? '';
+}
+
+/** The preview's subtitle: "College policy · 2025 caselist · UTD · Neg". */
+export function logosPreviewMeta(r: LogosResult): string {
+  const div = r.division === 'ndtceda' ? 'College policy' : r.division === 'hspolicy' ? 'HS policy' : '';
+  const y = r.year?.trim() ?? '';
+  const year = /^\d{2}$/.test(y) ? `20${y} caselist` : y ? `${y} caselist` : '';
+  const side = r.side === 'A' ? 'Aff' : r.side === 'N' ? 'Neg' : '';
+  return [div, year, r.school?.trim(), side].filter(Boolean).join(' · ');
+}
+
+/** A cite cut after its year: "Burger 26 MSOL, RN, NEA-BC, …" → "Burger 26";
+ *  "Smith and Lee '21 [prof at …]" → "Smith and Lee '21". The credentials are
+ *  in the card itself. A cite with no year is cut at its first comma, bracket
+ *  or parenthesis; one that is all name stays whole. */
+export function logosShortCite(cite: string): string {
+  const c = cite.trim().replace(/\s+/g, ' ');
+  const year = c.match(/^(.*?[^\s,(\[]?)[\s,(\[]+(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|['’‘]?\d{4}|['’‘]?\d{2})(?![\d/])/u);
+  if (year && year[1]!.trim() !== '') return `${year[1]!.replace(/[\s,]+$/u, '')} ${year[2]!}`;
+  const cut = c.split(/[,(\[]/u)[0]!.trim();
+  return cut || c;
 }
 
 type Range = [number, number];

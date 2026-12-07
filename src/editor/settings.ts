@@ -17,6 +17,7 @@ import { isLiteBuild } from './lite.js';
 import { DEFAULT_SPEECH_FILENAME_TEMPLATE } from './speech-filename-default.js';
 import { ctrlOrCmdWord } from './platform.js';
 import { sanitizeCustomStyles, type CustomStyle } from './custom-styles-model.js';
+import { DEFAULT_ATTACK_WORDS, PREVIOUS_DEFAULT_ATTACK_WORDS } from './author-search.js';
 
 /** Body-text zoom bounds (percent). The live per-window / per-pane zoom AND the
  *  default-open zoom setting all clamp to these — one source of truth so
@@ -916,6 +917,11 @@ export interface Settings {
    *  `timerLeftUnderTimer` (off by default) and `paceMarker` (on by default):
    *  a stored blob that lacks this key gets it on when either was on. */
   paceGuides: boolean;
+  /** No blue reading-position bar while the speech clock holds the FIRST
+   *  preset (named Cross-ex in Settings → General → Timer): nobody reads a doc
+   *  top to bottom in cross-ex. On by default; no switch in Settings, only in
+   *  an exported settings file (fork, 2026-12-07). */
+  paceGuidesSkipCrossEx: boolean;
   /** Link Auto-Scroll to the speech clock (off by default). The Auto-Scroll
    *  button then also starts the speech clock, and stopping Auto-Scroll or
    *  pausing the clock pauses the other. The timer's own Start button never
@@ -1377,7 +1383,7 @@ export interface Settings {
   fileSearchPreferredFolders: string[];
   /** Words that make a heading naming an author read as a response to them in
    *  the author search (`e a <name>`), comma-separated. A short all-caps entry
-   *  (AT, A2) matches as written. */
+   *  (AT) matches as written. */
   authorAttackWords: string;
   /** Which file formats appear in the command-palette file search:
    *  'both' (default), 'cmir' only, or 'docx' only. */
@@ -2119,6 +2125,7 @@ const DEFAULTS: Settings = {
   timerSoundVolume: 70,
   timerCompact: false,
   paceGuides: true,
+  paceGuidesSkipCrossEx: true,
   autoScrollWithTimer: false,
   timerPrepLabel: 'both',
   timerPosition: 'beside',
@@ -2223,8 +2230,7 @@ const DEFAULTS: Settings = {
   fileSearchExclusions: [],
   fileSearchHighestFolders: [],
   fileSearchPreferredFolders: [],
-  authorAttackWords:
-    'AT, A2, answer to, hack, biased, bought, funded, unqualified, no qualifications, reject, ignore, discredit, debunked, retracted, indict',
+  authorAttackWords: DEFAULT_ATTACK_WORDS.join(', '),
   fileSearchFormats: 'both',
   fileSearchObjectTypes: ['block', 'tag'],
   fileSearchOutlineDepth: 3,
@@ -3279,7 +3285,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'authorAttackWords',
     label: 'Author search: attack words',
     description:
-      'In the author search (e a, then a last name), a heading that names the author and also holds one of these words is listed first, as a response to that author, with the word shown. Separate them with commas; a phrase like "no qualifications" is fine. A short all-caps entry such as AT or A2 matches only as written, so "look at" is not an AT.',
+      'In the author search (e a, then a last name), a heading that names the author and also holds one of these words is listed, as a response to that author, with the word shown. Separate them with commas; a phrase like "no qualifications" is fine. A short all-caps entry such as AT matches only as written, so "look at" is not an AT.',
     kind: 'text',
     category: 'files',
     section: 'File search',
@@ -3923,7 +3929,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'paceGuides',
     label: 'Show pace guides',
     description:
-      "On by default. Two things that show where you are against the speech clock. (1) The first reader's \"Left\" time (what's still unread) moves from the bottom bar to a line under the timer's digits, shown whenever the timer panel is open, even with the clock stopped; if the timer is hidden or popped out, the bottom bar shows it as usual. This part needs \"Live read time for what is left to read\" (Settings → General → Word counts). (2) A thick blue line in the margin between the outline and the speech document: once the speech clock has started and the first reader has a speed set (it stays when paused and goes away on reset), it starts at the top of the document and moves down at the steady pace that finishes the whole document exactly when the speech time runs out; while Auto-Scroll runs, a second, fainter line marks the line it thinks you are reading. The line stays hidden when the document is more than three minutes longer than the speech (probably a masterfile). Both follow read mode and the lay speaking toggle.",
+      "On by default. Two things that show where you are against the speech clock. (1) The first reader's \"Left\" time (what's still unread) moves from the bottom bar to a line under the timer's digits, shown whenever the timer panel is open, even with the clock stopped; if the timer is hidden or popped out, the bottom bar shows it as usual. This part needs \"Live read time for what is left to read\" (Settings → General → Word counts). (2) A thick blue line in the margin between the outline and the document you're looking at, timed by the speech clock (none while the first preset, Cross-ex, is on the clock): once the speech clock has started and the first reader has a speed set (it stays when paused and goes away on reset), it starts at the top of the document and moves down at the steady pace that finishes the whole document exactly when the speech time runs out; while Auto-Scroll runs, a second, fainter line marks the line it thinks you are reading. The line stays hidden when the document is more than three minutes longer than the speech (probably a masterfile). Both follow read mode and the lay speaking toggle.",
     kind: 'toggle',
     category: 'appearance',
     section: 'Timer display',
@@ -5464,6 +5470,7 @@ function sanitize(s: Settings): Settings {
         : 70,
     timerCompact: !!s.timerCompact,
     paceGuides: s.paceGuides !== false,
+    paceGuidesSkipCrossEx: s.paceGuidesSkipCrossEx !== false,
     autoScrollWithTimer: s.autoScrollWithTimer === true,
     timerPrepLabel:
       s.timerPrepLabel === 'text' || s.timerPrepLabel === 'color'
@@ -5625,7 +5632,8 @@ function sanitize(s: Settings): Settings {
       (s as { fileSearchPreferredFolders?: unknown }).fileSearchPreferredFolders,
     ),
     authorAttackWords:
-      typeof (s as { authorAttackWords?: unknown }).authorAttackWords === 'string'
+      typeof (s as { authorAttackWords?: unknown }).authorAttackWords === 'string' &&
+      (s as { authorAttackWords: string }).authorAttackWords !== PREVIOUS_DEFAULT_ATTACK_WORDS
         ? (s as { authorAttackWords: string }).authorAttackWords
         : DEFAULTS.authorAttackWords,
     fileSearchFormats:

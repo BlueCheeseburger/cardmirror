@@ -1708,10 +1708,17 @@ class Slot {
     const dots = document.createElement('span');
     dots.className = 'pmd-collab-chip-dots';
     for (const p of cp.peers) {
+      // Same dot as the status-bar chip, dimmed for someone working in
+      // another document (collab-ui's presenceDot; not imported, since the
+      // collab module loads lazily).
       const dot = document.createElement('span');
       dot.className = 'pmd-collab-presence-dot' + (p.self ? ' pmd-collab-presence-dot-self' : '');
-      dot.style.background = p.color;
-      dot.title = p.self ? `${p.name} (you)` : p.name;
+      if (p.focused === false) dot.classList.add('pmd-collab-presence-dot-away');
+      // Away: a faint fill and a dashed ring in their color (CSS, from
+      // currentColor); here: the solid fill.
+      dot.style.color = p.color;
+      if (p.focused !== false) dot.style.background = p.color;
+      dot.title = p.self ? `${p.name} (you)` : p.focused === false ? `${p.name} (in another document right now)` : p.name;
       dots.appendChild(dot);
     }
     this.copresenceEl.replaceChildren(labelEl, dots);

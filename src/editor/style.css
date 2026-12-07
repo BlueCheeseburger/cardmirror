@@ -8520,8 +8520,10 @@ body.pmd-steady-cursor .pmd-italic-caret,
 /* Code left, Copy/Regenerate pushed to the right edge — the auto margin
    absorbs the free space after the pill without stretching its
    background (same left-field / right-button shape as the account row). */
-.pmd-pairing-owncode .pmd-pairing-owncode-value {
+/* The color swatch sits right after the code, so it takes the auto margin. */
+.pmd-pairing-owncode .pmd-pairing-owncode-swatch {
   margin-right: auto;
+  margin-left: 0.15rem;
 }
 
 .pmd-shrink-protection-pattern {
@@ -11964,6 +11966,19 @@ body.pmd-recovery-active.pmd-multi-doc #app {
 }
 .pmd-qcs-row-excludedtoggle .pmd-qcs-row-name {
   color: var(--pmd-c-text-secondary);
+}
+/* Author search: a group heading that opens and closes (Responses to …,
+   Cards by …, Logos cards by …). Reads like a section title, but is a row. */
+.pmd-qcs-row-authorgroup .pmd-qcs-row-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pmd-c-text-muted);
+}
+.pmd-qcs-row-authorgroup .pmd-qcs-row-tags {
+  font-size: 0.68rem;
+  text-transform: none;
 }
 .pmd-qcs-row-excluded .pmd-qcs-row-name,
 .pmd-qcs-row-excluded .pmd-qcs-row-tags,
@@ -17470,6 +17485,29 @@ body.pmd-multi-doc .pmd-cardcutter-trim {
 .pmd-collab-presence-dot-self {
   /* You: a second ring so your own dot reads as distinct. */
   box-shadow: 0 0 0 1px var(--pmd-c-bg), 0 0 0 2px var(--pmd-c-border);
+}
+/* In the session, but working in another document or window right now:
+   a faint fill inside a dashed ring, both in the person's color. */
+.pmd-collab-presence-dot-away {
+  box-sizing: border-box;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+  border: 1.5px dashed currentColor;
+}
+
+/* A person's color, from their pairing code (Settings → Collaboration): to
+   the right of your own code, and to the left of each recipient's name. */
+.pmd-pairing-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  align-self: center;
+  box-shadow: 0 0 0 1px var(--pmd-c-bg), 0 0 0 2px var(--pmd-c-border);
+}
+.pmd-pairing-swatch-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pmd-c-border);
 }
 
 /* Send pill click-to-invite: the bar is `clickable` only when a collab

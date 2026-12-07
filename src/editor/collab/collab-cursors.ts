@@ -29,6 +29,7 @@ import type { PeerID } from 'loro-crdt';
 import { settings } from '../settings.js';
 import type { CollabSession } from './collab-session.js';
 import { leasedRanges } from '../ai/edit-coordinator.js';
+import { colorForPairingCode, displayColor, peerColor as peerIdColor, withAlpha } from './user-color.js';
 
 /** Fallback presence name when no display name is set. Desktop keeps
  *  the old 'Partner'; web guests get a STABLE per-browser 'Guest NNN'
@@ -68,11 +69,30 @@ const LEASE_MS = 2_000;
 const STORE_TIMEOUT_MS = 45_000;
 
 /** Deterministic per-peer cursor color: readable on light and dark
- *  themes (fixed S/L, hue from the peer id). */
+ *  themes, never red (user-color.ts). The fallback when a person has no
+ *  pairing code; with one, their color comes from it. */
 export function peerColor(peerId: string): string {
-  let h = 0;
-  for (const ch of peerId) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return `hsl(${h}, 70%, 45%)`;
+  return peerIdColor(peerId);
+}
+
+/** The presence `user` this machine advertises. `focused` (fork, 2026-12-07)
+ *  says whether this document is the one being worked in; an older or upstream
+ *  client never sends it, and its readers ignore the extra field. */
+interface PresenceUser {
+  name: string;
+  color: string;
+  focused?: boolean;
+}
+
+/** One person in the room, for the presence dots. */
+export interface PresencePeer {
+  peer: string;
+  name: string;
+  color: string;
+  self: boolean;
+  /** False while they're in the session but working in another document or
+   *  window (their dot is drawn dimmed). Upstream clients don't say: true. */
+  focused: boolean;
 }
 
 /** CursorEphemeralStore that can absorb a BATCH of remote payloads
@@ -97,6 +117,14 @@ export function peerColor(peerId: string): string {
  *  `subscribeBy` (whose implementation calls super.subscribe directly),
  *  NOT through `subscribe` — overriding the latter intercepts nothing. */
 class CoalescingCursorStore extends CursorEphemeralStore {
+  /** Who this machine is, kept in the room while its editor is not focused
+   *  (fork, 2026-12-07). The stock cursor plugin clears the local state on
+   *  blur, so a partner vanished from every document but the one they were
+   *  typing in; now they stay, marked `focused: false`, and their dot dims.
+   *  Null: the stock behaviour (cursors off, or set before install). */
+  presenceUser: PresenceUser | null = null;
+  /** Set while leaving (farewell / dispose): a clear is then a real clear. */
+  parting = false;
   private readonly originals = new Set<(by: 'local' | 'import' | 'timeout') => void>();
   private suppress = false;
   private pending: 'import' | 'timeout' | null = null;
@@ -118,6 +146,14 @@ class CoalescingCursorStore extends CursorEphemeralStore {
 
   override setLocal(...args: Parameters<CursorEphemeralStore['setLocal']>): ReturnType<CursorEphemeralStore['setLocal']> {
     this.invalidate();
+    const [state] = args;
+    const me = this.presenceUser;
+    if (me && !this.parting) {
+      const focused = !!(state.anchor || state.focus);
+      // The extra `focused` field rides inside the user object (a plain
+      // value the store encodes as is; readers that don't know it ignore it).
+      return super.setLocal({ ...state, user: { ...me, focused } as PresenceUser as { name: string; color: string } });
+    }
     return super.setLocal(...args);
   }
 
@@ -206,7 +242,7 @@ export interface CursorsHandle {
    *  dots. Remotes only appear once they've broadcast presence, so the
    *  remote list is populated only while cursors are enabled
    *  (`collabShowCursors`); self is always included. */
-  presence(): { peer: string; name: string; color: string; self: boolean }[];
+  presence(): PresencePeer[];
   dispose(): void;
 }
 
@@ -263,10 +299,28 @@ export function installCursorPresence(
     }
   }, KEEPALIVE_MS);
 
-  const user = {
+  // Colour from this machine's pairing code (the same everywhere, and what
+  // a partner sees beside our name in their recipients list); without one,
+  // from the peer id as before.
+  const user: PresenceUser = {
     name: settings.get('pairingDisplayName').trim() || defaultPresenceName(),
-    color: peerColor(peerId),
+    color: colorForPairingCode(settings.get('pairingOwnCode')) ?? peerColor(peerId),
   };
+  /** A peer's color as drawn: what they sent, when safe and not red. */
+  const colorOf = (peer: string): string => {
+    if (peer === String(peerId)) return user.color;
+    try {
+      const st = (store.getAllStates() as Record<string, { user?: { color?: unknown } }>)[peer];
+      return displayColor(st?.user?.color, peer);
+    } catch {
+      return peerColor(peer);
+    }
+  };
+  if (cursorsEnabled()) {
+    // In the room from the start, not only once this editor is focused.
+    store.presenceUser = user;
+    store.setLocal({});
+  }
 
   // --- inbound cursor coalescing buffer (see CURSOR_RECEIVE_COALESCE_MS) ---
   let cursorBuf: Uint8Array[] = [];
@@ -331,11 +385,10 @@ export function installCursorPresence(
   const cursorEls = new Map<string, { sig: string; el: HTMLElement }>();
   const cursorElementFor = (peer: string): HTMLElement => {
     let name = 'Partner';
-    let color = peerColor(peer);
+    const color = colorOf(peer);
     try {
       const st = (store.getAllStates() as Record<string, { user?: { name?: string; color?: string } }>)[peer];
       if (typeof st?.user?.name === 'string' && st.user.name.trim()) name = st.user.name;
-      if (typeof st?.user?.color === 'string' && st.user.color) color = st.user.color;
     } catch {
       /* store shape/timing — defaults are fine */
     }
@@ -363,7 +416,7 @@ export function installCursorPresence(
           // yellow for everyone).
           createSelection: (peer) => ({
             class: 'loro-selection',
-            style: `background-color: ${peerColor(peer).replace(')', ', 0.22)').replace('hsl', 'hsla')}`,
+            style: `background-color: ${withAlpha(colorOf(peer), 0.22)}`,
           }),
           // Memoized caret widgets: the stock createCursor built a fresh
           // <span>+<div> per peer per rebuild, so WidgetType.eq failed
@@ -383,18 +436,23 @@ export function installCursorPresence(
         return [];
       }
     },
-    presence(): { peer: string; name: string; color: string; self: boolean }[] {
-      const out = [{ peer: String(peerId), name: user.name, color: user.color, self: true }];
+    presence(): PresencePeer[] {
+      // Your own dot stays full strength: dimming it every time you click the
+      // ribbon or the outline would only flicker.
+      const out: PresencePeer[] = [{ peer: String(peerId), name: user.name, color: user.color, self: true, focused: true }];
       try {
         const states = store.getAllStates() as Record<
           string,
-          { user?: { name?: string; color?: string } }
+          { user?: { name?: string; color?: string; focused?: unknown } }
         >;
         for (const p of Object.keys(states)) {
           if (p === peerId) continue;
           const nm = states[p]?.user?.name;
           const name = (typeof nm === 'string' && nm.trim()) || 'Partner';
-          out.push({ peer: p, name, color: peerColor(p), self: false });
+          // Upstream clients never send `focused` (they leave the room on
+          // blur instead): present means focused.
+          const focused = states[p]?.user?.focused !== false;
+          out.push({ peer: p, name, color: colorOf(p), self: false, focused });
         }
       } catch {
         /* store shape / timing — self-only is safe */
@@ -433,6 +491,7 @@ export function installCursorPresence(
       // exactly the "did they leave?" moment (2026-09-01 review, PH-A10).
       // An ephemeral delete is a payload shape old clients already apply.
       if (disposed || !cursorsEnabled()) return;
+      store.parting = true;
       try {
         partingLocal = store.getLocal() ?? partingLocal;
         let bytes: Uint8Array | null = null;
@@ -453,6 +512,7 @@ export function installCursorPresence(
       // After a stream reconnect nothing re-announced presence until the
       // 15s keepalive; partners saw us absent for up to that long.
       if (disposed || !cursorsEnabled()) return;
+      store.parting = false;
       const local = store.getLocal() ?? partingLocal;
       partingLocal = undefined;
       if (local) {
@@ -462,6 +522,7 @@ export function installCursorPresence(
     },
     dispose(): void {
       disposed = true;
+      store.parting = true;
       unsubLocal();
       clearInterval(keepalive);
       clearInterval(leaseTimer);

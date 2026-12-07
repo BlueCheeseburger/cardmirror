@@ -111,9 +111,13 @@ describe('palette Logos source (g prefix)', () => {
     expect(badge.textContent).toBe('NEG');
     expect(badge.classList.contains('pmd-qcs-badge-neg')).toBe(true);
     expect(r[0]!.textContent).toContain('Warming causes extinction');
-    expect(r[0]!.textContent).toContain('HS 24 · Lowell');
-    expect(r[0]!.textContent).not.toContain('· Neg'); // the pill carries the side
-    expect(r[0]!.querySelector('.pmd-qcs-row-snippet')?.textContent).toContain('Mann 24');
+    // The pill comes after the tagline.
+    const top = [...r[0]!.querySelector('.pmd-qcs-row-top')!.children].map((e) => e.className.split(' ')[0]);
+    expect(top.indexOf('pmd-qcs-row-name')).toBeLessThan(top.indexOf('pmd-qcs-row-badge'));
+    // Right-hand text: the school only (HS or college and the year are in the preview).
+    expect(r[0]!.querySelector('.pmd-qcs-row-tags')?.textContent).toBe('Lowell');
+    // The cite ends at its year; the credentials are in the card.
+    expect(r[0]!.querySelector('.pmd-qcs-row-snippet')?.textContent).toBe('Mann 24');
   });
 
   it('reports a failed search in the results area', async () => {
@@ -339,7 +343,7 @@ describe('palette Logos source (g prefix)', () => {
     expect(openCardPreview).toHaveBeenCalledTimes(1);
     const opts = vi.mocked(openCardPreview).mock.calls[0]![0];
     expect(opts.title).toBe('Warming causes extinction');
-    expect(opts.subtitle).toBe('HS 24 · Lowell · Neg');
+    expect(opts.subtitle).toBe('HS policy · 2024 caselist · Lowell · Neg');
     const previewed = Slice.fromJSON(schema, opts.sliceJson as never).content.firstChild!;
     expect(previewed.type.name).toBe('card');
     expect(previewed.textContent).toContain('Warming is an existential threat.');

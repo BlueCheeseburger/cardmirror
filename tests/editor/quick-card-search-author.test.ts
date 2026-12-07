@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /**
- * `e a <name>` (author search) in Search Everything: the author's cards, then
- * the headings in the user's files that answer them, each group titled, the
- * responses labelled "RESPONSE TO <NAME>" with the attack word that matched.
- * Enter on a block heading inserts the whole block; on a tag, the card.
+ * `e a <name>` (author search) in Search Everything: the headings in the
+ * user's files that answer the author first, then the author's own cards, each
+ * group under a heading that opens and closes, the responses labelled
+ * "RESPONSE TO <NAME>" with the attack word that matched; then a row that looks
+ * the author's cards up on Logos. Headings that only name the author aren't
+ * listed. Enter on a block heading inserts the whole block; on a tag, the card.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -46,6 +48,16 @@ vi.mock('../../src/editor/speech-doc-send.js', async (importOriginal) => {
   };
 });
 vi.mock('../../src/editor/toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('../../src/editor/logos-search.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../src/editor/logos-search.js')>();
+  return {
+    ...mod,
+    searchLogos: vi.fn(async () => [
+      { id: 'l1', tag: 'Tariffs cause recession', cite: 'Stein 22 (econ prof)', division: 'ndtceda', year: '25', school: 'UTD', side: 'A' },
+      { id: 'l2', tag: 'Stein is wrong', cite: 'Park 23', division: 'hspolicy', year: '24', school: 'Lowell', side: 'N' },
+    ]),
+  };
+});
 
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
@@ -56,6 +68,7 @@ import { DEFAULT_ATTACK_WORDS, parseAttackWords } from '../../src/editor/author-
 import { quickCardSearchUI } from '../../src/editor/quick-card-search-ui.js';
 import { settings } from '../../src/editor/settings.js';
 import { showToast } from '../../src/editor/toast.js';
+import { searchLogos } from '../../src/editor/logos-search.js';
 
 const n = schema.nodes;
 const card = (tag: string, cite: string, body: string): PMNode =>
@@ -90,6 +103,7 @@ const sections = (): string[] => [...document.querySelectorAll('.pmd-qcs-section
 const emptyText = (): string => document.querySelector('.pmd-qcs-empty')?.textContent ?? '';
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const badge = (row: HTMLElement): string => row.querySelector('.pmd-qcs-row-badge')?.textContent ?? '';
+const names = (): string[] => rows().map((r) => r.querySelector('.pmd-qcs-row-name')?.textContent ?? '');
 
 beforeEach(() => {
   const doc = shellDoc();
@@ -113,21 +127,57 @@ describe('e a <name>', () => {
     expect(emptyText()).toMatch(/Type an author’s last name/);
   });
 
-  it("lists the author's cards, then the responses to them, then headings that only name them", async () => {
+  it('lists the responses to the author first, then their cards; headings that only name them are left out', async () => {
     type('e a stein');
     await settle();
     await settle();
-    expect(sections()).toEqual([
-      'CARDS BY STEIN · 1',
-      'RESPONSES TO STEIN · 2 (STRONGEST FIRST)',
-      'HEADINGS THAT NAME STEIN · 1',
+    expect(sections()).toEqual([]);
+    expect(names()).toEqual([
+      '▾ Responses to Stein · 2',
+      'Stein is a hack: funded by industry', // two attack words: first
+      'AT: Stein', // one
+      '▾ Cards by Stein · 1',
+      'Tariffs raise prices',
+      'Search Logos for cards by Stein',
     ]);
-    const r = rows();
-    expect(r.map((x) => badge(x))).toEqual(['STEIN', 'RESPONSE TO STEIN', 'RESPONSE TO STEIN', 'NAMES STEIN']);
-    expect(r[0]!.textContent).toContain('Tariffs raise prices');
-    expect(r[1]!.textContent).toContain('Stein is a hack: funded by industry'); // two attack words: first
-    expect(r[2]!.textContent).toContain('AT: Stein'); // one
-    expect(r[3]!.textContent).toContain('Stein fails on causation'); // none: only names them
+    expect(rows().map((x) => badge(x))).toEqual(['', 'RESPONSE TO STEIN', 'RESPONSE TO STEIN', '', 'STEIN', 'LOGOS']);
+    // "Stein fails on causation" names Stein with no attack word: not listed.
+    expect(names().some((t) => t.includes('causation'))).toBe(false);
+    // The bar opens on the first response, not on the heading above it.
+    expect(rows()[1]!.classList.contains('pmd-qcs-row-active')).toBe(true);
+  });
+
+  it('each group opens and closes like a dropdown', async () => {
+    type('e a stein');
+    await settle();
+    await settle();
+    press('ArrowUp'); // the Responses heading
+    press('Enter');
+    await settle();
+    expect(names()).toEqual(['▸ Responses to Stein · 2', '▾ Cards by Stein · 1', 'Tariffs raise prices', 'Search Logos for cards by Stein']);
+    expect(rows()[0]!.getAttribute('aria-expanded')).toBe('false');
+    press('ArrowDown'); // the Cards heading
+    press('Enter');
+    await settle();
+    expect(names()).toEqual(['▸ Responses to Stein · 2', '▸ Cards by Stein · 1', 'Search Logos for cards by Stein']);
+    press('ArrowUp');
+    press('Enter');
+    await settle();
+    expect(names()[1]).toBe('Stein is a hack: funded by industry');
+  });
+
+  it("the last row looks the author's cards up on Logos and lists only theirs", async () => {
+    type('e a stein');
+    await settle();
+    await settle();
+    for (let i = 0; i < 4; i++) press('ArrowDown'); // from the first response to the last row
+    expect(document.querySelector('.pmd-qcs-row-active .pmd-qcs-row-name')?.textContent).toBe('Search Logos for cards by Stein');
+    press('Enter');
+    await settle();
+    await settle();
+    expect(vi.mocked(searchLogos)).toHaveBeenCalledWith('stein', expect.anything());
+    // "Stein is wrong" (cited Park 23) is about Stein, not by Stein: left out.
+    expect(names().slice(-2)).toEqual(['▾ Logos cards by Stein · 1', 'Tariffs cause recession']);
   });
 
   it('shows the attack words that matched, as chips', async () => {
@@ -138,7 +188,7 @@ describe('e a <name>', () => {
       [...row.querySelectorAll('.pmd-qcs-chip-attack')].map((c) => c.textContent);
     expect(chips(rows()[1]!)).toEqual(['hack', 'funded']);
     expect(chips(rows()[2]!)).toEqual(['AT']);
-    expect(chips(rows()[3]!)).toEqual([]);
+    expect(chips(rows()[4]!)).toEqual([]);
   });
 
   it('says what each response inserts: the whole block, or the card', async () => {
@@ -155,13 +205,14 @@ describe('e a <name>', () => {
     await settle();
     await settle();
     expect(rows().map((r) => badge(r))).not.toContain('STEIN'); // no Stein 19 card
+    expect(names().some((t) => t.startsWith('▾ Cards by'))).toBe(false);
   });
 
   it('Enter on a tag response inserts just that card, and keeps the bar open', async () => {
     type('e a stein');
     await settle();
     await settle();
-    press('ArrowDown'); // from the Stein card to the hack heading
+    // The bar opens on the first response, the hack heading.
     press('Enter');
     await settle();
     await settle();
@@ -181,7 +232,6 @@ describe('e a <name>', () => {
     type('e a stein');
     await settle();
     await settle();
-    press('ArrowDown');
     press('ArrowDown'); // the AT: Stein block
     press('Enter');
     await settle();
@@ -208,12 +258,15 @@ describe('e a <name>', () => {
     type('e a nobody');
     await settle();
     await settle();
-    expect(emptyText()).toMatch(/No cards by Nobody and no headings that name Nobody/);
+    expect(names()).toEqual(['Search Logos for cards by Nobody']);
   });
 });
 
 describe('the attack-word setting', () => {
-  it('defaults to the built-in list', () => {
-    expect(parseAttackWords(settings.get('authorAttackWords'))).toEqual([...DEFAULT_ATTACK_WORDS]);
+  it('defaults to the built-in list: no A2; strike and the forms of agree', () => {
+    const words = parseAttackWords(settings.get('authorAttackWords'));
+    expect(words).toEqual([...DEFAULT_ATTACK_WORDS]);
+    expect(words).not.toContain('A2');
+    expect(words).toEqual(expect.arrayContaining(['strike', 'agree', 'agrees', 'agreed', 'agreeing']));
   });
 });

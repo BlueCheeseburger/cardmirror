@@ -58,6 +58,8 @@ import {
 import { CATEGORY_TABS, visibleCategoryTabs, type SettingsTarget } from './settings-categories.js';
 import { compileSettingsQuery } from './settings-search.js';
 import { generateGroupId, normalizePairingCode } from './pairing/pairing-ids.js';
+import { colorForPairingCode } from './collab/user-color.js';
+import { setElementTooltip } from './ribbon-tooltips.js';
 import { exportContacts, importContacts } from './pairing/contacts-ui.js';
 import { inboxStore, recentSenders } from './pairing/inbox-store.js';
 import { regenerateOwnCode } from './pairing/pairing-wiring.js';
@@ -3350,10 +3352,24 @@ function buildPairingOwnCodeEditor(): HTMLElement {
     })();
   });
 
-  wrap.append(codeEl, copyBtn, regenBtn);
+  // Your color in co-editing sessions, from the code (it changes when you
+  // regenerate). Partners see the same color beside your name.
+  const swatch = document.createElement('span');
+  swatch.className = 'pmd-pairing-swatch pmd-pairing-owncode-swatch';
+
+  wrap.append(codeEl, swatch, copyBtn, regenBtn);
 
   function refresh(): void {
     const code = settings.get('pairingOwnCode');
+    const color = colorForPairingCode(code);
+    swatch.style.background = color ?? '';
+    swatch.classList.toggle('pmd-pairing-swatch-empty', !color);
+    setElementTooltip(
+      swatch,
+      color
+        ? 'Your color in co-editing sessions. It comes from your pairing code, so partners see the same color beside your name; regenerating the code changes it.'
+        : 'Your color appears once you have a pairing code.',
+    );
     if (code) {
       codeEl.textContent = code;
       codeEl.classList.remove('pmd-pairing-owncode-empty');
@@ -3477,11 +3493,29 @@ function buildPairingPartnersEditor(): HTMLElement {
       const row = document.createElement('div');
       row.className = 'pmd-pairing-row';
 
+      // Their color in co-editing sessions, worked out from their code.
+      const swatch = document.createElement('span');
+      swatch.className = 'pmd-pairing-swatch pmd-pairing-partner-swatch';
+      const paint = (code: string): void => {
+        const color = colorForPairingCode(code);
+        swatch.style.background = color ?? '';
+        swatch.classList.toggle('pmd-pairing-swatch-empty', !color);
+        const who = nameInput.value.trim() || partner.name || 'This recipient';
+        setElementTooltip(
+          swatch,
+          color
+            ? `${who}'s color in co-editing sessions, worked out from their pairing code. It changes only if they regenerate their code.`
+            : 'Their color appears once you paste their code.',
+        );
+      };
+      row.appendChild(swatch);
+
       const nameInput = document.createElement('input');
       nameInput.type = 'text';
       nameInput.className = 'pmd-pairing-name';
       nameInput.value = partner.name;
       nameInput.placeholder = 'Name';
+      paint(partner.code);
       nameInput.addEventListener('change', () => {
         commit(
           settings
@@ -3498,6 +3532,8 @@ function buildPairingPartnersEditor(): HTMLElement {
       codeInput.placeholder = 'paste their code (cmk1.…)';
       codeInput.spellcheck = false;
       codeInput.autocomplete = 'off';
+      // The swatch follows the code as it is typed or pasted.
+      codeInput.addEventListener('input', () => paint(normalizePairingCode(codeInput.value)));
       codeInput.addEventListener('change', () => {
         const code = normalizePairingCode(codeInput.value);
         codeInput.value = code;
@@ -5487,7 +5523,9 @@ function buildTimerProfileDurationsEditor(): HTMLElement {
     // broken.
     const presetCount = settings.get('timerShowFourthPreset') ? 4 : 3;
     for (let i = 0; i < presetCount; i++) {
-      const labels = ['Preset 1', 'Preset 2', 'Preset 3', 'Preset 4'];
+      // Named for what each is for (fork, 2026-12-07). The first is always
+      // Cross-ex: no blue reading-position bar while it runs.
+      const labels = ['Cross-ex', 'Rebuttal', 'Constructive', 'Preset 4'];
       const field = makeField(
         labels[i]!,
         () => presets[i] ?? 0,

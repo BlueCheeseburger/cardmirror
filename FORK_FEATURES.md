@@ -80,16 +80,22 @@ your document, so you don't have to do the math on the timer.
 - **Time left.** The first reader's **Left 3:07** (what's still unread) sits in a
   small line under the timer's digits, inside the timer's box.
 - **A blue line beside the document.** A thick blue line in the margin between the
-  outline and your document starts at the top and glides down at that same pace, so
-  you can see where you *should* be reading. It stays when you pause and goes away
+  outline and the document you're looking at starts at the top and glides down at that
+  same pace, so you can see where you *should* be reading. It goes on whichever pane or
+  window you're in, timed by the speech clock. It stays when you pause and goes away
   when you reset the clock. If your document is more than three minutes longer than the
-  speech (probably a masterfile) it stays hidden.
+  speech (probably a masterfile) it stays hidden. There's no blue line while the
+  first preset, **Cross-ex**, is on the clock.
 
 It works in read mode and Reading view, follows the lay-speaking toggle, and counts from the line
 you're actually reading, a third of the way down the screen.
 
 **Settings:** **Settings → Appearance → Timer display → Show pace guides** (on by
-default) turns the time-left line and the blue line on or off together. The time
+default) turns the time-left line and the blue line on or off together. The presets
+are named in **Settings → General → Timer → Timer durations**: **Cross-ex**,
+**Rebuttal**, **Constructive**; the first is always the one with no blue line. To get
+the line in cross-ex too, export your settings, set `paceGuidesSkipCrossEx` to `false`
+and import them again. The time
 left also needs **Settings → General → Word counts → Live read time for what is left
 to read**. Set your reading speed under **Readers for read-time estimates** in the
 same section.
@@ -188,13 +194,20 @@ all from one prefix.
    highlighting intact. Right-click a result to read the card first. The bar stays
    open for the next card.
 
-**Author search (`e a stein`).** Lists the cards by that author, then **responses
-to them**: headings in your files that name the author, like `AT: Stein` or `Stein
-is a hack`, each labelled **RESPONSE TO STEIN** with the word that matched
-(**hack**, **funded**, **AT**). A block inserts whole, so `AT: Stein` brings all the
+**Author search (`e a stein`).** Lists **Responses to Stein** first: headings in your
+files that name the author along with an attack word, like `AT: Stein`, `Stein is a
+hack` or `Even Stein agrees`, each labelled **RESPONSE TO STEIN** with the words that
+matched (**hack**, **agrees**, **AT**), strongest first. Then **Cards by Stein**. Each
+group opens and closes like a dropdown (**Enter** or a click on its heading). The last
+row, **Search Logos for cards by Stein**, looks the author up on Logos and lists only
+the cards whose cite names them. A block inserts whole, so `AT: Stein` brings all the
 answers under it. Add a year for a common name (`e a smith 19`). It goes by the
-wording of the headings, so a response that never names the author in a heading
-isn't found.
+wording of the headings, so a response that never names the author with one of the
+attack words isn't found.
+
+**Logos results** show the tagline, then the **Aff** / **Neg** pill, the school on the
+right, and the cite up to its year (`Burger 26`). Right-click to preview the card: its
+heading says college or HS, the caselist year, the school and the side.
 
 The plain `q ` and `g ` prefixes still work on their own.
 

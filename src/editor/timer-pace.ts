@@ -107,6 +107,21 @@ export function speechClockStarted(s: TimerState): boolean {
   return s.speechTotalMs > 0 && getVisibleRemainingMs(s) < s.speechTotalMs;
 }
 
+/** Whether the speech clock holds the first preset, Cross-ex (fork,
+ *  2026-12-07): the clock's total equals preset 1's minutes. A time typed in
+ *  by hand that happens to match counts too. */
+export function isCrossExClock(s: TimerState, presets: readonly number[]): boolean {
+  const first = presets[0];
+  if (s.mode !== 'speech' || isStopwatch(s) || first === undefined || !(first > 0)) return false;
+  return s.speechTotalMs === Math.floor(first * 60 * 1000);
+}
+
+/** Whether the blue reading-position bar sits out this clock: Cross-ex, unless
+ *  the user turned `paceGuidesSkipCrossEx` off in their settings file. */
+export function paceBarSkipsClock(s: TimerState): boolean {
+  return settings.get('paceGuidesSkipCrossEx') && isCrossExClock(s, settings.get('timerSpeechPresets'));
+}
+
 /** A doc that reads this much longer (three minutes) than the speech is almost certainly a
  *  masterfile, not a speech, so the reading-position marker stays hidden. */
 export const MASTERFILE_OVER_SEC = 180;

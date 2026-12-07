@@ -10,7 +10,55 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
-## Unreleased
+## 1.18.2-bcb.3 — 2026-12-07
+
+### One color per person, and partners present in every document of a session
+
+**Color.** `collab/user-color.ts`: a person's color is FNV-1a of their pairing code (`pairingOwnCode`, trimmed, spaces dropped, case kept) mapped into hues 28°–334° at the old 70% / 45%. The red band (335°–27°) is left out, and so is the peer-id fallback (`peerColor`, used with no code: web guests). The color rides in the presence `user.color` the stock loro-prosemirror cursor plugin already carries, so nothing new goes on the wire for it. Settings → Collaboration shows a swatch right of your own code and left of each recipient's name, computed synchronously from the code (it follows the code field as you type). Hovering a swatch shows the app's own tooltip (`setElementTooltip`, instant, unlike a `title`), saying whose color it is, where it comes from and when it changes. The code is the X25519 public key, an address rather than a secret, and only the derived color is sent.
+
+**Received colors are checked** (`displayColor`): only a plain `hsl(h, s%, l%)` that isn't red is drawn. Anything else, including an upstream peer's red peer-id color, is replaced by that peer's local `peerColor`. Before this, a remote `user.color` went straight into the caret's `style` attribute. Dots, carets and selection tints now all use the same color per peer; before, the dots and tints used the local peer-id hash while the caret used the sent color.
+
+**Presence when unfocused.** The stock plugin `setLocal({})`s on blur, which deletes the peer from the room, so a partner vanished from every document but the one they were typing in. `CoalescingCursorStore.setLocal` now keeps `{ user: { name, color, focused: false } }` (no anchor or focus, so no caret is drawn) instead, unless leaving (`farewell` / `dispose` set `parting`; `rebroadcast` clears it). Presence is also set at install, so a joiner shows up before first focusing the doc. `presence()` reports `focused` (`user.focused !== false`, so an upstream peer, which never sends it, reads as focused), and the chip and pane-footer dots draw `focused: false` as a 35% fill inside a 1.5px dashed ring, both in the person's color (`currentColor`; the JS sets `color`, and the solid `background` only when focused) with "(in another document right now)". Your own dot stays full strength, so it doesn't flicker as you click the ribbon.
+
+**Backward compatibility with upstream CardMirror:**
+- The wire format is unchanged: still 0x01 EphemeralStore frames.
+- `focused` is an extra field inside the plain `user` value. A stock `CursorEphemeralStore` applies it and ignores it; this is tested by encoding from one store and applying in another.
+- A user-only state has a null anchor and focus. The cursor decorations skip that, upstream's too (`if (!cursor.anchor || !cursor.focus) continue`).
+- So upstream partners now see a fork user's dot while that user is unfocused; before, they saw nothing. They still color it with their own peer-id hash.
+- Leaving is still the ephemeral delete old clients apply.
+
+Not verified across two real machines, or with a real upstream build in the same room.
+
+### Author search: responses first, groups that open and close, Logos by author
+
+- `authorResults` now builds three groups:
+  - responses (strongest first);
+  - cards by the author;
+  - a Logos part.
+- Each group is headed by an `authorgroup` row: Enter or a click toggles it, and every group starts open for a new query. The bar opens on the first response rather than the heading (`finishSearch`).
+- `HEADINGS THAT NAME …` is no longer shown. The pure search still computes `mentions` (its tests rely on them), and the UI ignores them.
+- The Logos row (`logossearch` with `logosAuthor`) runs `searchLogos(name)` and keeps the results whose cite names the author, through `citeNamesAuthor`. That reuses `authorsFromCite` and the year check, because Logos has no author search of its own: only the first page of a text search is filtered, so a prolific author's cards can be missed. With none, the row falls back to the plain `e g <name>` search.
+- Attack words: A2 is out; strike, agree, agrees, agreed and agreeing are in. `PREVIOUS_DEFAULT_ATTACK_WORDS` maps a stored, never-edited copy of the old default to the new one in `sanitize`, which is tested. An edited list is kept as is.
+
+### Logos rows
+
+The row's right-hand text is the school only (`logosRowMeta`), and the snippet is the cite cut after its year (`logosShortCite`: "Burger 26 MSOL, RN…" → "Burger 26"; with no year, it cuts at the first comma or bracket). The preview subtitle is `logosPreviewMeta`: "College policy · 2025 caselist · UTD · Neg". It reads a two-digit year as 20YY, and "caselist" is the opencaselist season year Logos reports, which is not checked against the season naming. The Aff / Neg pill is drawn after the tagline on Logos rows only.
+
+### Blue reading bar: the focused document; none in cross-ex
+
+`mountPaceMarker` now gets the focused view (the module `view`, which is the active pane in three-pane) with that view's lay toggle; the pace row under the timer still uses the speech doc. `paceBarSkipsClock`: no bar while the speech clock's total equals preset 1's minutes. That is `isCrossExClock`, so a hand-typed time that equals preset 1 counts too, and Auto-Scroll's follow-the-clock mode has no bar to follow then either. `paceGuidesSkipCrossEx` (default true) has no Settings row; it can be changed through settings export and import. The Timer durations fields are labelled Cross-ex / Rebuttal / Constructive / Preset 4.
+
+### Search Everything: paths after `f `, loose paths, typed paths
+
+- The renderer drops a leading `f ` before `looksLikePastedPath` (`pastedPathText`).
+- `pastedPathCandidates` now also tries these:
+  - backslashes as slashes on macOS and Linux;
+  - a full path missing its leading slash (or, on Windows, its drive);
+  - the text under the home folder, or under its parent when it starts with the home folder's name;
+  - under each Dropbox root with a leading `Dropbox…` segment dropped.
+- Order: with a leading slash, Dropbox comes before home (Copy Dropbox file path's form); without one, home comes first.
+- Read scope is widened on purpose: besides readable or just-pasted paths, a `.docx` / `.cmir` inside the home folder or a Dropbox root is served when typed, so `Downloads/1AC.docx` opens. The cost: a compromised renderer could open documents in the home folder by name, still only documents of those types and nothing outside home and Dropbox. Elsewhere a path must be pasted, and is never stat'ed otherwise.
+- Still hidden: no row and no hint.
 
 ### Shrink All is plain Shrink, not Smart Shrink
 

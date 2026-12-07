@@ -205,7 +205,7 @@ setCollabCopresenceProvider((uid) => {
     // the flows also stamp lastStatus so an offline join/resume reads correctly.
     connected: sess.lastStatus?.connected ?? true,
     queued: sess.lastStatus?.queuedUpdates ?? 0,
-    peers: sess.cursors.presence().map((p) => ({ name: p.name, color: p.color, self: p.self })),
+    peers: sess.cursors.presence().map((p) => ({ name: p.name, color: p.color, self: p.self, focused: p.focused })),
     watchers: sess.watchers,
   };
 });
@@ -394,17 +394,27 @@ function renderPresenceDots(container: HTMLElement): void {
   const peers = chipSession()?.cursors.presence() ?? [];
   // Skip the DOM rebuild when the roster is unchanged (the 3s presence
   // timer and every chip update land here).
-  const sig = peers.map((p) => `${p.peer}\u0000${p.name}\u0000${p.color}\u0000${p.self ? 1 : 0}`).join('\n');
+  const sig = peers
+    .map((p) => `${p.peer}\u0000${p.name}\u0000${p.color}\u0000${p.self ? 1 : 0}\u0000${p.focused ? 1 : 0}`)
+    .join('\n');
   if (container.dataset['sig'] === sig) return;
   container.dataset['sig'] = sig;
-  container.replaceChildren();
-  for (const p of peers) {
-    const dot = document.createElement('span');
-    dot.className = 'pmd-collab-presence-dot' + (p.self ? ' pmd-collab-presence-dot-self' : '');
-    dot.style.background = p.color;
-    dot.title = p.self ? `${p.name} (you)` : p.name;
-    container.appendChild(dot);
-  }
+  container.replaceChildren(...peers.map((p) => presenceDot(p)));
+}
+
+/** One person's dot: their color, dimmed while they're working in another
+ *  document or window (fork, 2026-12-07); hover for the name. Shared with the
+ *  three-pane footers. */
+export function presenceDot(p: { name: string; color: string; self: boolean; focused?: boolean }): HTMLElement {
+  const dot = document.createElement('span');
+  dot.className = 'pmd-collab-presence-dot' + (p.self ? ' pmd-collab-presence-dot-self' : '');
+  if (p.focused === false) dot.classList.add('pmd-collab-presence-dot-away');
+  // Away: a faint fill and a dashed ring in their color (CSS, from
+      // currentColor); here: the solid fill.
+      dot.style.color = p.color;
+      if (p.focused !== false) dot.style.background = p.color;
+  dot.title = p.self ? `${p.name} (you)` : p.focused === false ? `${p.name} (in another document right now)` : p.name;
+  return dot;
 }
 
 /** Re-render just the dots (peers join/leave/expire between chip updates). */
