@@ -35,3 +35,15 @@ describe('Card menu AI rows', () => {
     expect(ai).toHaveBeenNthCalledWith(2, 'cred', [range]);
   });
 });
+
+describe('Card menu Shrink row', () => {
+  it('runs plain Shrink (the Mod-8 command), never Smart Shrink', () => {
+    const run = vi.fn();
+    const sec = buildCardMenuSections(host({ run })).find((s) => s.title === 'Shrink')!;
+    const shrinkRow = sec.items.find((i) => i.label === 'Shrink')!;
+    expect(shrinkRow.commandId).toBe('shrink');
+    shrinkRow.run(null as never);
+    expect(run).toHaveBeenCalledWith('shrink');
+    expect(sec.items.some((i) => i.commandId === 'smartShrink')).toBe(false);
+  });
+});

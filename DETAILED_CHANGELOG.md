@@ -12,6 +12,16 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Shrink All is plain Shrink, not Smart Shrink
+
+The user found cards in a tournament 1NC split between 8pt and 5pt unread text and asked that **Shrink All** do only Shrink, and that the Card menu's **Shrink** do only Shrink. The split was Smart Shrink's design (bare paragraphs to 5pt, connective text in marked paragraphs to 8pt), and `shrinkAllText` was Smart Shrink widened to the whole document.
+
+`shrinkAllText` now wraps `shrinkText` (the Mod-8 size cycle) instead of `smartShrinkText`, keeping the same caret → `AllSelection` widening and step replay. On mixed sizes the cycle picks 8pt (`SHRINK_NORMAL_TO_SMALL_PT`), so a smart-shrunk card evens out to 8pt. This gives up the idempotency the original entry chose Smart Shrink for: a second click goes to 7pt, then 6, 5, 4 and back to Normal, as Mod-8 does. That follows the request ("only do shrink"); say if a fixed, non-cycling 8pt is wanted instead. Exemptions (underline, emphasis), cite-line refusal and omission protections are Shrink's, which were already Smart Shrink's.
+
+The Card menu's **Shrink** row (`card-menu-sections.ts`) already ran `shrink`, never `smartShrink`; a test now pins that (`card-menu-ai-rows.test.ts`). Smart Shrink (Mod-Alt-8) and the Logos import option are unchanged.
+
+Not verified in the running app, only by unit tests (`smart-shrink.test.ts`: 8pt across cards, no 5pt/8pt split, a smart-shrunk card evened out, selection-only, the second click cycling to 7pt).
+
 ### Mode switch: the window doing the file work leaves its other windows the document
 
 Open since 1.18.0-bcb.1 (noted under the 1.18.2-bcb.1 sync): in single-pane, with a document shown in several windows (New Window), switching the FIRST window (the one doing the journal, autosave and saving) to three-pane or back journaled the document and reopened it after the reload as its own, unlinked copy, while the other windows carried on with the live document in the background host. The same document was then open twice, with edits split between the two.

@@ -3868,22 +3868,25 @@ export function smartShrinkText(
   };
 }
 
-/** Shrink All (Doc menu): Smart Shrink over the selection, or over every body
- *  paragraph in the document when nothing is selected. Smart Shrink on its own
- *  with a caret only reaches the caret's card, so the empty-selection case runs
- *  it against a state whose selection is the whole document and replays its
- *  steps onto the real one. Same eligibility, protections and idempotency. */
+/** Shrink All (Doc menu): plain Shrink (the same command as Mod-8 and the
+ *  Card menu's Shrink) over the selection, or over every body paragraph in
+ *  the document when nothing is selected. It is NOT Smart Shrink: every
+ *  eligible character goes to one size (8pt the first time on mixed text),
+ *  never a 5pt/8pt split. Like Shrink, clicking again keeps cycling smaller.
+ *  Shrink with a caret only reaches the caret's card, so the
+ *  empty-selection case runs it against a state whose selection is the whole
+ *  document and replays its steps onto the real one. */
 export function shrinkAllText(
   effectivePt: (node: PMNode | null, parent: PMNode) => number,
   normalPt: () => number,
   restoreOmissions: () => boolean,
   protectionPatterns: () => readonly RegExp[],
 ): Command {
-  const smart = smartShrinkText(effectivePt, normalPt, restoreOmissions, protectionPatterns);
+  const shrink = shrinkText(effectivePt, normalPt, restoreOmissions, protectionPatterns);
   return (state, dispatch) => {
-    if (!state.selection.empty) return smart(state, dispatch);
+    if (!state.selection.empty) return shrink(state, dispatch);
     const whole = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
-    return smart(
+    return shrink(
       whole,
       dispatch
         ? (tr) => {

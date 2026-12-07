@@ -10,6 +10,10 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ## Unreleased
 
+### Changed
+
+- **Shrink All now does a plain Shrink, not Smart Shrink.** Before, **Shrink All** in the Doc menu sent paragraphs with no underlining to 5pt and the rest of the card's unread text to 8pt, so one card ended up in two sizes. Now it works like **Shrink** (Mod-8) over the whole document: all unread text goes to one size, 8pt the first time, and a card already split between 5pt and 8pt is evened out to 8pt. Clicking it again keeps shrinking, the same as pressing Mod-8 again. The Card menu's **Shrink** was already a plain Shrink and still is. **Smart Shrink** (Mod-Alt-8) is unchanged for anyone who wants the 5pt/8pt split.
+
 ### Fixed
 
 - **Switching layout no longer opens a document twice.** When a document was open in several windows with **New Window**, switching the first of those windows to or from the three-pane workspace reopened the document there as a separate copy, while the other windows kept the original, so edits went to two different copies. Now the document stays in its other windows, and the switch confirmation says so.
