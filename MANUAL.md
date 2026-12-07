@@ -458,10 +458,10 @@ Two caveats:
 - When there is no selection, some commands will act on the **whole
   document** — the bulk cleanup commands like **Standardize Highlighting**
   and **Select Similar Formatting**. **Shrink All** (Fork) in the Doc menu does
-  too: it runs a plain **Shrink** (Mod-8) over every body paragraph in the
-  document, so all unread text goes to one size (8pt the first time; click
-  again to keep shrinking). It is not Smart Shrink and never splits a card
-  into 5pt and 8pt.
+  too: it puts the unread text of every body paragraph in the document at
+  **8pt**, with the same rules as **Shrink** (Mod-8). Clicking it again changes
+  nothing; use Mod-8 on a card to go smaller. It is not Smart Shrink and never
+  splits a card into 5pt and 8pt.
 - A few inline-mark commands fall back to the **word at the cursor**
   (**Underline**, **Emphasis**, **Cite**). Some **do nothing** when there's no selection
   (**Highlight**), since that's text you would normally select on purpose.

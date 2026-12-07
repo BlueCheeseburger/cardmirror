@@ -16,11 +16,11 @@ Upstream release details are in the sections below under
 
 The user found cards in a tournament 1NC split between 8pt and 5pt unread text and asked that **Shrink All** do only Shrink, and that the Card menu's **Shrink** do only Shrink. The split was Smart Shrink's design (bare paragraphs to 5pt, connective text in marked paragraphs to 8pt), and `shrinkAllText` was Smart Shrink widened to the whole document.
 
-`shrinkAllText` now wraps `shrinkText` (the Mod-8 size cycle) instead of `smartShrinkText`, keeping the same caret → `AllSelection` widening and step replay. On mixed sizes the cycle picks 8pt (`SHRINK_NORMAL_TO_SMALL_PT`), so a smart-shrunk card evens out to 8pt. This gives up the idempotency the original entry chose Smart Shrink for: a second click goes to 7pt, then 6, 5, 4 and back to Normal, as Mod-8 does. That follows the request ("only do shrink"); say if a fixed, non-cycling 8pt is wanted instead. Exemptions (underline, emphasis), cite-line refusal and omission protections are Shrink's, which were already Smart Shrink's.
+`shrinkAllText` now runs Shrink's size command (`sizeCycleCommand`, the code behind Mod-8) with the size fixed at 8pt (`SHRINK_NORMAL_TO_SMALL_PT`) instead of `smartShrinkText`, keeping the same caret → `AllSelection` widening and step replay. A smart-shrunk card evens out to 8pt, and text already below 8pt comes back up to 8pt. It does not cycle: a first version did (a second click went to 7pt, as Mod-8 does), and the user chose a fixed 8pt so an accidental double-click can't shrink the whole document further. A run that changes nothing returns false (the transaction's doc equals the old one), so no empty undo step. Exemptions (underline, emphasis), cite-line refusal and omission protections are Shrink's, which were already Smart Shrink's.
 
 The Card menu's **Shrink** row (`card-menu-sections.ts`) already ran `shrink`, never `smartShrink`; a test now pins that (`card-menu-ai-rows.test.ts`). Smart Shrink (Mod-Alt-8) and the Logos import option are unchanged.
 
-Not verified in the running app, only by unit tests (`smart-shrink.test.ts`: 8pt across cards, no 5pt/8pt split, a smart-shrunk card evened out, selection-only, the second click cycling to 7pt).
+Not verified in the running app, only by unit tests (`smart-shrink.test.ts`: 8pt across cards, no 5pt/8pt split, a smart-shrunk card evened out, selection-only, the second click a no-op, sub-8pt text raised to 8pt).
 
 ### Mode switch: the window doing the file work leaves its other windows the document
 

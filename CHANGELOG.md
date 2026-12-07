@@ -12,7 +12,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Changed
 
-- **Shrink All now does a plain Shrink, not Smart Shrink.** Before, **Shrink All** in the Doc menu sent paragraphs with no underlining to 5pt and the rest of the card's unread text to 8pt, so one card ended up in two sizes. Now it works like **Shrink** (Mod-8) over the whole document: all unread text goes to one size, 8pt the first time, and a card already split between 5pt and 8pt is evened out to 8pt. Clicking it again keeps shrinking, the same as pressing Mod-8 again. The Card menu's **Shrink** was already a plain Shrink and still is. **Smart Shrink** (Mod-Alt-8) is unchanged for anyone who wants the 5pt/8pt split.
+- **Shrink All now does a plain Shrink, not Smart Shrink.** Before, **Shrink All** in the Doc menu sent paragraphs with no underlining to 5pt and the rest of the card's unread text to 8pt, so one card ended up in two sizes. Now all unread text in the document goes to 8pt, with the same rules as **Shrink** (Mod-8), and a card already split between 5pt and 8pt is evened out to 8pt. Clicking it again changes nothing, so an accidental double-click won't shrink further; use Mod-8 on a card to go smaller. The Card menu's **Shrink** was already a plain Shrink and still is. **Smart Shrink** (Mod-Alt-8) is unchanged for anyone who wants the 5pt/8pt split.
 
 ### Fixed
 

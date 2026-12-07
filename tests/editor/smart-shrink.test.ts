@@ -164,7 +164,7 @@ describe('smartShrinkText', () => {
   });
 });
 
-describe('shrinkAllText (Doc menu: Shrink All) — plain Shrink, not Smart Shrink', () => {
+describe('shrinkAllText (Doc menu: Shrink All) — one 8pt size, not Smart Shrink', () => {
   const all = () =>
     shrinkAllText(
       effectivePt,
@@ -240,14 +240,23 @@ describe('shrinkAllText (Doc menu: Shrink All) — plain Shrink, not Smart Shrin
     expect(ptOf(next!.doc, 'second unmarked')).toBe(NORMAL_PT);
   });
 
-  it('clicking again keeps cycling like Shrink (8pt, then 7pt)', () => {
+  it('stops at 8pt: clicking again is a no-op (no cycling to 7pt)', () => {
     let state = EditorState.create({ doc: twoCards() });
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
     let once: EditorState = state;
     all()(state, (tr) => { once = state.apply(tr); });
-    let twice: EditorState = once;
-    expect(all()(once, (tr) => { twice = once.apply(tr); })).toBe(true);
-    expect(ptOf(twice.doc, 'first unmarked')).toBe(7);
-    expect(ptOf(twice.doc, 'second unmarked')).toBe(7);
+    expect(ptOf(once.doc, 'first unmarked')).toBe(8);
+    expect(all()(once, () => {})).toBe(false);
+  });
+
+  it('brings text already shrunk below 8pt back up to 8pt', () => {
+    const doc = makeDoc(
+      card(tag('Tiny'), body(t('was four', m('font_size', { halfPoints: 8, origin: 'shrink' })))),
+    );
+    let state = EditorState.create({ doc });
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+    let next: EditorState | null = null;
+    expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
+    expect(ptOf(next!.doc, 'was four')).toBe(8);
   });
 });

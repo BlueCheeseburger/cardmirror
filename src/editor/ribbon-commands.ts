@@ -3868,12 +3868,13 @@ export function smartShrinkText(
   };
 }
 
-/** Shrink All (Doc menu): plain Shrink (the same command as Mod-8 and the
- *  Card menu's Shrink) over the selection, or over every body paragraph in
- *  the document when nothing is selected. It is NOT Smart Shrink: every
- *  eligible character goes to one size (8pt the first time on mixed text),
- *  never a 5pt/8pt split. Like Shrink, clicking again keeps cycling smaller.
- *  Shrink with a caret only reaches the caret's card, so the
+/** Shrink All (Doc menu): Shrink's first step (the same eligibility,
+ *  exemptions and protections as Mod-8 and the Card menu's Shrink) over the
+ *  selection, or over every body paragraph in the document when nothing is
+ *  selected. It is NOT Smart Shrink: every eligible character goes to 8pt,
+ *  never a 5pt/8pt split. Unlike Shrink it does not cycle: once everything is
+ *  at 8pt, clicking again changes nothing (and reports false, so no empty
+ *  undo step). Shrink with a caret only reaches the caret's card, so the
  *  empty-selection case runs it against a state whose selection is the whole
  *  document and replays its steps onto the real one. */
 export function shrinkAllText(
@@ -3882,7 +3883,23 @@ export function shrinkAllText(
   restoreOmissions: () => boolean,
   protectionPatterns: () => readonly RegExp[],
 ): Command {
-  const shrink = shrinkText(effectivePt, normalPt, restoreOmissions, protectionPatterns);
+  const toEight = sizeCycleCommand(
+    effectivePt,
+    normalPt,
+    restoreOmissions,
+    protectionPatterns,
+    () => SHRINK_NORMAL_TO_SMALL_PT,
+  );
+  // The size command always emits steps; drop the ones that change nothing,
+  // so a second click is an honest no-op.
+  const shrink: Command = (state, dispatch) => {
+    let out: Transaction | null = null;
+    if (!toEight(state, (tr) => { out = tr; })) return false;
+    const tr = out as Transaction | null;
+    if (!tr || tr.doc.eq(state.doc)) return false;
+    if (dispatch) dispatch(tr);
+    return true;
+  };
   return (state, dispatch) => {
     if (!state.selection.empty) return shrink(state, dispatch);
     const whole = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
