@@ -59,3 +59,13 @@ export function modeSwitchDirtyMap(docs: ModeSwitchDoc[]): Map<string, boolean> 
   }
   return map;
 }
+
+/** The line the switch's confirm adds when this single-pane window's
+ *  document is also open in other windows (New Window): the document
+ *  stays there instead of moving into the new layout. Empty otherwise. */
+export function modeSwitchSiblingNote(name: string, otherWindows: number): string {
+  if (otherWindows < 1) return '';
+  return otherWindows === 1
+    ? ` “${name}” stays open in its other window instead.`
+    : ` “${name}” stays open in its other ${otherWindows} windows instead.`;
+}

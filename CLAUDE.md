@@ -13,6 +13,10 @@ When a change lands, update these in the same commit:
 - **`MANUAL.md`**: the user manual; mark fork features **(Fork)**.
 - **`README.md`**: keep the fork notice and its top-8 list current (the 8 biggest features by user impact, each short), and keep it pointing at `FORK_FEATURES.md`.
 
+## Pinned ideas
+
+`IDEAS.md` holds ideas the user pinned for later. Don't build any of them until the user asks for that one; when one is built or dropped, remove it there.
+
 ## End a response with an "Outstanding" list, once
 
 If something is open (a question the user hasn't answered, a decision you flagged),

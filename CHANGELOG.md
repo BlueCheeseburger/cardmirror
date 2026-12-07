@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Fixed
+
+- **Switching layout no longer opens a document twice.** When a document was open in several windows with **New Window**, switching the first of those windows to or from the three-pane workspace reopened the document there as a separate copy, while the other windows kept the original, so edits went to two different copies. Now the document stays in its other windows, and the switch confirmation says so.
+
 ## 1.18.2-bcb.2.2 — 2026-12-04
 
 ### Fixed

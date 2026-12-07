@@ -106,6 +106,7 @@ import {
   decodeModeSwitchMarker,
   encodeModeSwitchMarker,
   modeSwitchDirtyMap,
+  modeSwitchSiblingNote,
   type ModeSwitchDoc,
 } from './mode-switch.js';
 import { installWindowCoordination } from './window-coordination.js';
@@ -13001,6 +13002,11 @@ async function handleModeSwitchInner(newValue: boolean): Promise<void> {
       ? 'The editor will reload and your open documents will each reopen in their own window.'
       : 'This window keeps the current document. Your other open documents will be closed — you’ll be prompted to save any with unsaved changes — and stay available in Recent Files.';
   }
+  // A document also open in other windows (New Window) stays there and
+  // does not come along (see journalAllForModeSwitch) — say so.
+  if (hasSiblingWindows()) {
+    message += modeSwitchSiblingNote(docDisplayName(singleDocHost.displayName), remoteWindow!.count - 1);
+  }
   // Co-edited docs don't survive the reload as live sessions (they close and
   // stay resumable) — say so before the user commits.
   const liveSessions = collabLiveSessionCount();
@@ -13130,6 +13136,15 @@ async function journalAllForModeSwitch(): Promise<ModeSwitchDoc[]> {
   // (Upstream 1.18.1. The fork's switch leaves other windows open, so the
   // owning window is still there and still has the document.)
   if (fileWorkIsElsewhere()) return [];
+  // The window doing the file work, with other windows still showing the
+  // document: it hands the file work to the next window (as closing it
+  // would) and leaves the document to them. Journaling it reopened it
+  // here as an unlinked copy while the other windows carried on with the
+  // live one, so the document was open twice.
+  if (hasSiblingWindows()) {
+    await leaveSiblingWindows();
+    return [];
+  }
   // Untouched onboarding starter — nothing real is open in this
   // window. Journaling it would reopen a redundant Untitled doc
   // in the new layout.

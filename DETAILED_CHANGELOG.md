@@ -10,6 +10,18 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### Mode switch: the window doing the file work leaves its other windows the document
+
+Open since 1.18.0-bcb.1 (noted under the 1.18.2-bcb.1 sync): in single-pane, with a document shown in several windows (New Window), switching the FIRST window (the one doing the journal, autosave and saving) to three-pane or back journaled the document and reopened it after the reload as its own, unlinked copy, while the other windows carried on with the live document in the background host. The same document was then open twice, with edits split between the two.
+
+`journalAllForModeSwitch` now treats that window like one being closed: `leaveSiblingWindows()` hands the file work and the path claim to the next window (which re-registers the path with `inherit`), and nothing is journaled, so the switched window reloads without the document. That matches upstream 1.18.1's rule for the other windows (`fileWorkIsElsewhere()` → nothing journaled). The confirm adds "“Name” stays open in its other window(s) instead." (`modeSwitchSiblingNote`, tested). Three-pane is unaffected: its views of one document all live in the same window and are journaled once.
+
+Rejected: rejoining the document as a view after the reload (the marker would have to carry the host's document id and the join would race the reload); asking the user to close the other views first (a dead end for a layout switch).
+
+Not verified in the desktop app. If the switch fails after this point (only the marker write remains), the window keeps the document's text but is no longer linked to the other windows and has no file location.
+
 ## 1.18.2-bcb.2.2 — 2026-12-04
 
 ### Window moved back after macOS relocates it at launch

@@ -8,6 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  modeSwitchSiblingNote,
   encodeModeSwitchMarker,
   decodeModeSwitchMarker,
   modeSwitchDirtyMap,
@@ -61,5 +62,13 @@ describe('mode-switch marker', () => {
     expect(map.get('b')).toBe(true);
     expect(map.get('c')).toBe(false);
     expect(map.has('d')).toBe(false);
+  });
+});
+
+describe('modeSwitchSiblingNote', () => {
+  it('says the document stays in its other window(s), or nothing when there are none', () => {
+    expect(modeSwitchSiblingNote('1AC', 0)).toBe('');
+    expect(modeSwitchSiblingNote('1AC', 1)).toBe(' “1AC” stays open in its other window instead.');
+    expect(modeSwitchSiblingNote('1AC', 2)).toBe(' “1AC” stays open in its other 2 windows instead.');
   });
 });
