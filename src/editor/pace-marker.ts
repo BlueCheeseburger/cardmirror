@@ -1,6 +1,8 @@
 /**
  * The reading-position marker: a blue bar in the margin between the outline
- * and the speech document.
+ * and the document you are looking at (the focused pane or window; it was the
+ * speech document until 2026-12-07), timed by the speech clock. Not drawn
+ * while the clock holds the first preset, Cross-ex (`paceBarSkipsClock`).
  *
  *   - EXPECTED bar: once the speech clock has started (it stays when paused and
  *     goes only on a reset) and the first
@@ -32,7 +34,7 @@ import type { EditorView } from 'prosemirror-view';
 import { settings } from './settings.js';
 import { docReadCounts, posAtReadSeconds } from './live-read-time.js';
 import { readTimeSeconds } from './word-count.js';
-import { expectedReadSec, speechClockStarted, type PaceTarget } from './timer-pace.js';
+import { expectedReadSec, paceBarSkipsClock, speechClockStarted, type PaceTarget } from './timer-pace.js';
 import { getTimerState, getVisibleRemainingMs, subscribeTimer } from './timer-state.js';
 import { autoScrollingView, isAutoScrollFollowing } from './auto-scroll.js';
 import { nearestScroller } from './precise-scroll.js';
@@ -151,7 +153,7 @@ function caretRect(view: EditorView, pos: number): { top: number; bottom: number
 function computeExpectedPos(): { view: EditorView; pos: number; atEnd: boolean } | null {
   if (!settings.get('paceGuides')) return null;
   const timer = getTimerState();
-  if (!speechClockStarted(timer)) return null;
+  if (!speechClockStarted(timer) || paceBarSkipsClock(timer)) return null;
   const reader = settings.get('readers')[0];
   const target = getTargetFn?.();
   if (!reader || !target) return null;
@@ -293,7 +295,7 @@ export interface PaceBar {
 let lastOnDemand = -Infinity;
 export function paceBarFor(view: EditorView): PaceBar | null {
   if (!getTargetFn || !settings.get('paceGuides')) return null;
-  if (!speechClockStarted(getTimerState())) return null;
+  if (!speechClockStarted(getTimerState()) || paceBarSkipsClock(getTimerState())) return null;
   const now = performance.now();
   // The frame loop keeps `expected` fresh while the clock runs; measure on
   // demand only when it has nothing yet (a clock started a moment ago).

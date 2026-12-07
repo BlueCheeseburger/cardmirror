@@ -10,8 +10,23 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ## Unreleased
 
+### Added
+
+- **Everyone gets their own color in co-editing.** Your color comes from your pairing code, so it's the same in every session and on every machine, and it changes only if you regenerate the code. You'll see it beside your code in **Settings → Collaboration**, and each recipient's color beside their name. No one is ever red.
+- **Partners stay on every document they're in.** A partner who is working in another document of the session now shows as a dimmed dot instead of disappearing. Hover it to see they're in another document.
+- **Author search can look the author up on Logos.** The last row of an author search, **Search Logos for cards by Stein**, lists that author's own cards from Logos.
+
+### Changed
+
+- **Author search shows answers first.** `e a waldenstrom` now lists **Responses to Waldenstrom** first, then **Cards by Waldenstrom**, and each group opens and closes like a dropdown. Headings that only mention the author are no longer listed.
+- **New attack words for author search.** Headings with **strike**, **agree**, **agrees**, **agreed** or **agreeing** now count as responses, and **A2** no longer does. A list you never edited updates by itself.
+- **Logos results are easier to read.** A row now shows the tagline, then its **Aff** or **Neg** pill, the school, and the cite only up to its year (**Burger 26**). Right-click to preview the card and see college or HS, the caselist year and the side.
+- **The blue reading bar follows the document you're looking at.** It used to stay on the speech document. It's still timed by the speech clock.
+- **No blue reading bar during cross-ex.** The timer presets are now named **Cross-ex**, **Rebuttal** and **Constructive** in **Settings → General → Timer**, and the blue bar stays off while the first one, Cross-ex, runs.
+
 ### Fixed
 
+- **Opening a file by its path works in more cases.** Pasting a path now works after the file-search **f** prefix too, and looser paths work: backslashes, no leading slash, or starting at **Downloads**, **Dropbox** or your home folder.
 - **Switching layout no longer opens a document twice.** When a document was open in several windows with **New Window**, switching the first of those windows to or from the three-pane workspace reopened the document there as a separate copy, while the other windows kept the original, so edits went to two different copies. Now the document stays in its other windows, and the switch confirmation says so.
 
 ## 1.18.2-bcb.2.2 — 2026-12-04

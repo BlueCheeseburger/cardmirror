@@ -13,7 +13,8 @@ import { schema, newHeadingId } from '../../src/schema/index.js';
 import { docReadCounts, posAtReadSeconds } from '../../src/editor/live-read-time.js';
 import { countReadAloudSplit } from '../../src/editor/word-count.js';
 import { readTimeSeconds } from '../../src/editor/word-count.js';
-import { MASTERFILE_OVER_SEC, expectedReadSec, pacedNeedSec, speechClockStarted } from '../../src/editor/timer-pace.js';
+import { MASTERFILE_OVER_SEC, expectedReadSec, isCrossExClock, paceBarSkipsClock, pacedNeedSec, speechClockStarted } from '../../src/editor/timer-pace.js';
+import { settings } from '../../src/editor/settings.js';
 import {
   getTimerState,
   loadSpeechPreset,
@@ -149,5 +150,42 @@ describe('speechClockStarted', () => {
     pauseTimer();
     selectMode('affPrep');
     expect(speechClockStarted(getTimerState())).toBe(false);
+  });
+});
+
+describe('no blue bar in cross-ex (the first preset)', () => {
+  afterEach(() => {
+    settings.set('paceGuidesSkipCrossEx', true);
+    settings.set('timerSpeechPresets', [3, 6, 9, 12]);
+    resetTimer();
+  });
+
+  it('the first preset on the clock is cross-ex; the others are not', () => {
+    const presets = [3, 5, 8];
+    loadSpeechPreset(3);
+    expect(isCrossExClock(getTimerState(), presets)).toBe(true);
+    loadSpeechPreset(5);
+    expect(isCrossExClock(getTimerState(), presets)).toBe(false);
+    loadSpeechPreset(8);
+    expect(isCrossExClock(getTimerState(), presets)).toBe(false);
+    // Whatever preset 1 is set to.
+    loadSpeechPreset(2);
+    expect(isCrossExClock(getTimerState(), [2, 5, 8])).toBe(true);
+    // A prep clock is never cross-ex.
+    loadSpeechPreset(3);
+    selectMode('affPrep');
+    expect(isCrossExClock(getTimerState(), presets)).toBe(false);
+  });
+
+  it('on by default; off only through the settings file', () => {
+    settings.set('timerSpeechPresets', [3, 5, 8]);
+    loadSpeechPreset(3);
+    expect(settings.get('paceGuidesSkipCrossEx')).toBe(true);
+    expect(paceBarSkipsClock(getTimerState())).toBe(true);
+    settings.set('paceGuidesSkipCrossEx', false);
+    expect(paceBarSkipsClock(getTimerState())).toBe(false);
+    settings.set('paceGuidesSkipCrossEx', true);
+    loadSpeechPreset(8);
+    expect(paceBarSkipsClock(getTimerState())).toBe(false);
   });
 });

@@ -33,6 +33,12 @@ export function looksLikePastedPath(text: string): boolean {
   return /[\\/]/u.test(s) && /\.(cmir|docx|cmir-journal)$/iu.test(s) && !/[\r\n]/u.test(s);
 }
 
+/** The bar's text with a leading file-search prefix (`f `) dropped: a path
+ *  pasted after `f ` opens too (fork, 2026-12-07). */
+export function pastedPathText(barText: string): string {
+  return barText.replace(/^\s*f\s+/iu, '');
+}
+
 /** The file name at the end of a path, either slash. */
 export function pathFileName(p: string): string {
   return p.split(/[\\/]/u).pop() || p;

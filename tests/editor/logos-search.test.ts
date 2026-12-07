@@ -7,7 +7,10 @@ import type { Node as PMNode } from 'prosemirror-model';
 import {
   buildLogosCardSlice,
   fetchLogosCard,
+  logosPreviewMeta,
   logosResultMeta,
+  logosRowMeta,
+  logosShortCite,
   searchLogos,
   type LogosCard,
 } from '../../src/editor/logos-search.js';
@@ -126,5 +129,23 @@ describe('fetch helpers', () => {
   it('fetchLogosCard rejects an off-shape card', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ tag: 'x' }), { status: 200 })));
     await expect(fetchLogosCard('id')).rejects.toThrow(/unexpected shape/);
+  });
+});
+
+describe('Logos rows and preview (2026-12-07)', () => {
+  const r = { id: '1', tag: 't', cite: 'c', division: 'ndtceda', year: '25', school: 'UTD', side: 'N' };
+  it('the row shows just the school; the preview has the level, caselist year and side', () => {
+    expect(logosRowMeta(r)).toBe('UTD');
+    expect(logosRowMeta({ id: '1', tag: 't', cite: 'c' })).toBe('');
+    expect(logosPreviewMeta(r)).toBe('College policy · 2025 caselist · UTD · Neg');
+    expect(logosPreviewMeta({ id: '1', tag: 't', cite: 'c', division: 'hspolicy', year: '2024', side: 'A' })).toBe('HS policy · 2024 caselist · Aff');
+  });
+  it('cuts a cite after its year', () => {
+    expect(logosShortCite('Burger 26 MSOL, RN, NEA-BC, LNC, is the Founder and CEO')).toBe('Burger 26');
+    expect(logosShortCite("Smith and Lee '21 [prof at Yale]")).toBe("Smith and Lee '21");
+    expect(logosShortCite('Waldenström, 2019, Uppsala')).toBe('Waldenström 2019');
+    expect(logosShortCite('Doe 2/3/24 "Title"')).toBe('Doe 2/3/24');
+    expect(logosShortCite('Kim, prof at Yale')).toBe('Kim');
+    expect(logosShortCite('Jones')).toBe('Jones');
   });
 });

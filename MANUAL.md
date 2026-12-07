@@ -1285,15 +1285,28 @@ prefixes still work on their own, so nothing you have typed from habit breaks;
 they are just no longer listed in the bar. The no-prefix search still leaves
 Logos out, since every Logos search is a slow request over the network.
 
-**Author search (`e a`, fork, desktop).** `e a stein` lists, in groups with
-their own titles, **Cards by Stein** (cards whose cite names that author: "Stein
-21", "Stein and Lee 23", "Stein et al. 23") and then **Responses to Stein**:
-headings in your files that name the author *and* hold an attack word, such as
-**AT: Stein**, **Stein is a hack** or **Reject Stein**, each labelled **RESPONSE
-TO STEIN** with the word that matched shown beside it (**hack**, **funded**, **AT**), the
-ones with the most such words first. Headings that name the author with no
-attack word follow in a third group, **Headings that name Stein**. Add a year to
-narrow a common name (`e a smith 19`). Enter on a response that is a **Block**,
+**Author search (`e a`, fork, desktop).** `e a stein` lists **Responses to
+Stein** first: headings in your files that name the author *and* hold an attack
+word, such as **AT: Stein**, **Stein is a hack**, **Strike Stein** or **Even Stein
+agrees**, each labelled **RESPONSE TO STEIN** with the words that matched shown
+beside it, the ones with the most such words first. Then **Cards by Stein** (cards
+whose cite names that author: "Stein 21", "Stein and Lee 23", "Stein et al. 23").
+Each group sits under a heading that opens and closes like a dropdown: **Enter**
+on it, or a click. The bar opens on the first response. Headings that name the
+author with no attack word aren't listed. The last row, **Search Logos for cards
+by Stein**, looks the author up on Logos (a text search for the name, keeping only
+the cards whose cite names them) and lists them under **Logos cards by Stein**; when
+none turn up, **Enter** on the row runs an ordinary Logos search for the name.
+Add a year to narrow a common name (`e a smith 19`).
+
+The attack words that come with the app are **AT**, **answer to**, **hack**,
+**biased**, **bought**, **funded**, **unqualified**, **no qualifications**,
+**reject**, **ignore**, **discredit**, **debunked**, **retracted**, **indict**,
+**strike**, **agree**, **agrees**, **agreed** and **agreeing**. These are also the
+only pills a response can show, plus any words you add. **AT** matches only in
+capitals, so "look at" isn't one; the rest match whole words in any case
+("disagree" isn't "agree"). **A2** is no longer on the list (add it back in the
+setting if you use it). A list you never edited moves to the new one by itself. Enter on a response that is a **Block**,
 **Hat** or **Pocket** inserts the whole thing, so `AT: Stein` brings all the
 answers under it; Enter on a tag inserts just that card. The author's own cards
 are never listed as responses to them, and a short name matches whole words only
@@ -1345,8 +1358,10 @@ someone else. It covers cards from the round docs teams open-source on
 opencaselist, for college and high school policy only. It doesn't include
 openEv camp files, teams that disclose cites only, or teams that don't
 disclose. Results appear shortly after you stop typing, since every search
-is a request to Logos' server. Each row shows the tag, the cite, and the
-division, year, school and side. **Enter** (or **Alt-Enter** for the end of
+is a request to Logos' server. Each row shows the tag, then an **Aff** or
+**Neg** pill, the school on the right, and under it the cite up to its year
+(**Burger 26**), with no credentials. The preview (right-click) adds college or
+HS policy, the caselist year and the side. **Enter** (or **Alt-Enter** for the end of
 the document) downloads the full card and inserts it with its cite,
 underlining, emphasis and highlighting, and **the bar stays open** with your search and results, so you can press **Enter** on the next card (**Esc** closes it). **Right-click** a result to preview
 the full card first, without inserting it. The preview has **Copy to
@@ -2002,7 +2017,13 @@ display**, **Start / Pause** (▶), three **speech preset** buttons, and the
   prep balance at 0:00 is spent.
 
 - **Reading-position marker** *(fork)*. A blue bar in the margin between the
-  outline and the speech document shows where you should be reading by the clock.
+  outline and the document you're looking at (the pane or window you're in)
+  shows where you should be reading by the speech clock. It isn't drawn while
+  the first preset is on the clock: the presets are named **Cross-ex**,
+  **Rebuttal** and **Constructive** in Settings → General → Timer → Timer
+  durations, and nobody reads a document through in cross-ex. (To get the bar in
+  cross-ex anyway, export your settings, set `paceGuidesSkipCrossEx` to `false`
+  and import them.)
   It appears once the **speech** clock has started and the first reader has a
   speed set (it stays when you pause and goes away when you reset), starts at the top of the document and moves down at the steady pace
   that finishes the whole document exactly when the speech time runs out (whatever
@@ -2518,6 +2539,17 @@ The document belongs to the **host**; everyone else edits a synced copy,
 and everyone keeps their copy when the session ends. A session is not a 
 permanent shared document: when the host ends it — or after about a week 
 idle — it's gone and participants retain local copies.
+
+**Who's here (fork).** Each person in the session has a colored dot on the
+session chip and the pane footer. A person's color comes from their pairing
+code, so it's the same in every session, on every machine, and matches the
+swatch beside their name in Settings → Collaboration → Recipients (yours is
+beside your own code). It changes only when they regenerate their code. Nobody
+is ever red. Someone who is in the session but working in another document or
+window shows as a **dimmed** dot instead of disappearing; hover it for "in
+another document right now". Partners on CardMirror without this fork still
+work in the same sessions: they see you with their own colors, and you see
+them at full strength while they have the document open.
 
 **Invite from your recipients:** click the **Send** pill and press the
 invite button on a recipient or group row. That starts a session on the

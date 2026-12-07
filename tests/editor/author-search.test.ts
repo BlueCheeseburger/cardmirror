@@ -58,10 +58,18 @@ describe('attackWordsIn', () => {
     expect(attackWordsIn('Hackathon results', words)).toEqual([]);
     expect(attackWordsIn('Rejection of tariffs', words)).toEqual([]);
   });
-  it('matches a short all-caps entry (AT, A2) only as written', () => {
+  it('matches a short all-caps entry (AT, or a user-added A2) only as written', () => {
     expect(attackWordsIn('AT: Stein', words)).toEqual(['AT']);
-    expect(attackWordsIn('A2: Stein', words)).toEqual(['A2']);
+    expect(attackWordsIn('A2: Stein', words)).toEqual([]); // no longer in the default list
+    expect(attackWordsIn('A2: Stein', ['A2'])).toEqual(['A2']);
+    expect(attackWordsIn('a2 stein', ['A2'])).toEqual([]);
     expect(attackWordsIn('look at Stein', words)).toEqual([]);
+  });
+  it('strike and the forms of agree count as responses', () => {
+    expect(attackWordsIn('Strike Stein', words)).toEqual(['strike']);
+    expect(attackWordsIn('Even Stein agrees', words)).toEqual(['agrees']);
+    expect(attackWordsIn('Stein agreed in 2019', words)).toEqual(['agreed']);
+    expect(attackWordsIn('Disagreement with Stein', words)).toEqual([]);
   });
   it('reads the setting as a comma list', () => {
     expect(parseAttackWords('AT, A2 ,hack,, no qualifications')).toEqual(['AT', 'A2', 'hack', 'no qualifications']);

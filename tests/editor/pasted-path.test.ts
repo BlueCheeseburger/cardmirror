@@ -91,6 +91,30 @@ describe('Search Everything: Enter on a pasted path', () => {
     expect(quickCardSearchUI.isOpen()).toBe(true);
   });
 
+  it('works after the file-search prefix too (f /Users/…/1AC.docx)', async () => {
+    host.resolved.set('/Users/me/Downloads/1AC.docx', '/Users/me/Downloads/1AC.docx');
+    paste('f /Users/me/Downloads/1AC.docx');
+    enter();
+    await settle();
+    expect(host.asked).toEqual(['/Users/me/Downloads/1AC.docx']);
+    expect(opened).toEqual([['/Users/me/Downloads/1AC.docx', '1AC.docx']]);
+  });
+
+  it('a loose path (no leading slash, backslashes) is passed to main as typed', async () => {
+    host.resolved.set('Downloads\\1AC.docx', '/Users/me/Downloads/1AC.docx');
+    paste('Downloads\\1AC.docx');
+    enter();
+    await settle();
+    expect(opened).toEqual([['/Users/me/Downloads/1AC.docx', '1AC.docx']]);
+  });
+
+  it('no hint anywhere that a path can be opened', async () => {
+    paste('f /Users/me/Downloads/1AC.docx');
+    await settle();
+    const text = document.querySelector('.pmd-quick-card-search')?.textContent ?? document.body.textContent ?? '';
+    expect(text.toLowerCase()).not.toMatch(/paste|path|open file/);
+  });
+
   it('ordinary searches never ask main', async () => {
     paste('1NC.docx');
     enter();

@@ -76,7 +76,7 @@ import { getHost, getElectronHost, isWindowsHost } from './host/index.js';
 import type { WindowListEntry } from './host/electron-host.js';
 import { namesSpeechDoc, renderDocNames, renderWindowPills, windowPillKinds, type WindowPillKind } from './window-pills.js';
 import { showToast } from './toast.js';
-import { looksLikePastedPath, pathFileName, unquotePastedPath } from './pasted-path.js';
+import { looksLikePastedPath, pastedPathText, pathFileName, unquotePastedPath } from './pasted-path.js';
 import { confirmDialog } from './text-prompt.js';
 import { showConfirm } from './confirm-dialog.js';
 import {
@@ -99,7 +99,9 @@ import { openCardPreview } from './card-preview-modal.js';
 import {
   buildLogosCardSlice,
   fetchLogosCard,
-  logosResultMeta,
+  logosPreviewMeta,
+  logosRowMeta,
+  logosShortCite,
   restoreCaretFromEnd,
   searchLogos,
   selectInsertedCardBody,
@@ -130,7 +132,7 @@ import {
   type AuthorQueryResult,
 } from './file-search-client.js';
 import { findTaglineEntry, findHeadingEntry, type TaglineRow } from './tagline-search.js';
-import { parseAuthorQuery, parseAttackWords, type AuthorRow } from './author-search.js';
+import { citeNamesAuthor, parseAuthorQuery, parseAttackWords, type AuthorRow } from './author-search.js';
 import { computeHeadingRange } from './headings.js';
 import { toggleManualPin, recordUsage, effectivePins } from './pins-store.js';
 import { listRecents } from './recents-store.js';
@@ -513,7 +515,8 @@ interface PaletteResult {
     | 'logos'
     | 'window'
     | 'excludedtoggle'
-    | 'logossearch';
+    | 'logossearch'
+    | 'authorgroup';
   name: string;
   /** Right-aligned secondary text: card tags / command keybinding /
    *  the settings tab / the file's subfolder / a cite's owning tag. */
@@ -562,6 +565,12 @@ interface PaletteResult {
   toggleKind?: 'files' | 'cards';
   /** What a logossearch row searches Logos for. */
   logosQuery?: string;
+  /** A logossearch row in the author search: looks for this author's own
+   *  cards on Logos (the name as typed, maybe with a year) and lists them
+   *  in place, instead of switching to the Logos search. */
+  logosAuthor?: string;
+  /** Which author-search group an authorgroup row opens and closes. */
+  authorGroup?: AuthorGroupKind;
   /** Directory target for ROOT/DIR browse rows. */
   browseLocation?: FileBrowseLocation;
   /** True for a configured-root row in the virtual browse root. */
@@ -658,20 +667,79 @@ function authorDisplayName(name: string): string {
 
 const LEVEL_LABELS: Record<number, string> = { 1: 'Pocket', 2: 'Hat', 3: 'Block', 4: 'Tag' };
 
-/** The rows for an author answer: the author's cards, then the responses to
- *  them, then plain mentions. The first row of each group carries its title. */
-function authorResults(res: AuthorQueryResult, display: string): PaletteResult[] {
+/** The author-search groups that open and close. */
+type AuthorGroupKind = 'responses' | 'by' | 'logos';
+
+/** The author's own cards found on Logos, once asked for. */
+interface AuthorLogosState {
+  query: string;
+  status: 'loading' | 'done' | 'error';
+  rows: LogosResult[];
+  error?: string;
+}
+
+/** The heading row of an author-search group: Enter (or a click) opens and
+ *  closes it. */
+function authorGroupResult(kind: AuthorGroupKind, label: string, count: number, open: boolean, meta = ''): PaletteResult {
+  return {
+    source: 'authorgroup',
+    authorGroup: kind,
+    name: `${open ? '▾' : '▸'} ${label} · ${count}`,
+    meta,
+    matchedName: true,
+    snippet: null,
+  };
+}
+
+/** The rows for an author answer (fork, 2026-12-07): the responses to the
+ *  author first (strongest first), then the author's own cards, each under a
+ *  heading that opens and closes; then the author's cards on Logos, looked
+ *  for only when asked. Headings that only name the author, with no attack
+ *  word, aren't listed. */
+function authorResults(
+  res: AuthorQueryResult,
+  display: string,
+  ui: { closed: ReadonlySet<AuthorGroupKind>; logos: AuthorLogosState | null; logosAvailable: boolean; query: string },
+): PaletteResult[] {
   const upper = display.toUpperCase();
   const out: PaletteResult[] = [];
-  const group = (rows: PaletteResult[], title: string): void => {
+  const group = (kind: AuthorGroupKind, label: string, total: number, rows: PaletteResult[], meta: string): void => {
     if (rows.length === 0) return;
-    rows[0]!.sectionTitle = title;
-    out.push(...rows);
+    const open = !ui.closed.has(kind);
+    out.push(authorGroupResult(kind, label, total, open, meta));
+    if (open) out.push(...rows);
   };
-  group(res.by.map((r) => authorByRow(r, upper, display)), `CARDS BY ${upper} · ${res.totalBy}`);
-  group(res.responses.map((r) => authorAboutRow(r, upper)), `RESPONSES TO ${upper} · ${res.totalResponses} (STRONGEST FIRST)`);
-  group(res.mentions.map((r) => authorAboutRow(r, upper)), `HEADINGS THAT NAME ${upper} · ${res.totalMentions}`);
+  group('responses', `Responses to ${display}`, res.totalResponses, res.responses.map((r) => authorAboutRow(r, upper)), 'strongest first');
+  group('by', `Cards by ${display}`, res.totalBy, res.by.map((r) => authorByRow(r, upper, display)), 'newest first');
+  if (ui.logosAvailable) out.push(...authorLogosRows(display, ui));
   return out;
+}
+
+/** The Logos part of an author answer: a row that looks the author up on
+ *  Logos, then (once answered) the author's cards there. */
+function authorLogosRows(
+  display: string,
+  ui: { closed: ReadonlySet<AuthorGroupKind>; logos: AuthorLogosState | null; query: string },
+): PaletteResult[] {
+  const row = (name: string, meta: string, plain = false): PaletteResult => ({
+    source: 'logossearch',
+    name,
+    meta,
+    matchedName: true,
+    snippet: null,
+    logosQuery: parseAuthorQuery(ui.query)?.name ?? ui.query,
+    // Once nothing was found, Enter falls back to the ordinary Logos search.
+    ...(plain ? {} : { logosAuthor: ui.query }),
+  });
+  const st = ui.logos;
+  if (!st || st.query !== ui.query) return [row(`Search Logos for cards by ${display}`, 'cards from opencaselist')];
+  if (st.status === 'loading') return [row(`Searching Logos for cards by ${display}…`, '')];
+  if (st.status === 'error') return [row(`Couldn’t reach Logos: ${st.error ?? 'error'}`, 'Enter to try again')];
+  if (st.rows.length === 0) {
+    return [row(`No cards by ${display} on Logos. Search Logos for “${parseAuthorQuery(ui.query)?.name ?? ui.query}”`, 'any card that mentions them', true)];
+  }
+  const open = !ui.closed.has('logos');
+  return [authorGroupResult('logos', `Logos cards by ${display}`, st.rows.length, open, 'opencaselist'), ...(open ? st.rows.map(logosResult) : [])];
 }
 
 /** A card by the author: a file-card row (inserts the card) badged with the name. */
@@ -1286,12 +1354,12 @@ function logosResult(r: LogosResult): PaletteResult {
   return {
     source: 'logos',
     name: r.tag.trim() || r.cite.trim(),
-    meta: logosResultMeta(r, false),
-    previewMeta: logosResultMeta(r),
-    // false so the row shows its snippet line — the cite, trimmed, which
-    // is what tells two same-tagged cards apart.
+    meta: logosRowMeta(r),
+    previewMeta: logosPreviewMeta(r),
+    // false so the row shows its snippet line — the cite up to its year,
+    // which is what tells two same-tagged cards apart.
     matchedName: false,
-    snippet: r.cite.trim() ? truncate(r.cite.trim(), 160) : null,
+    snippet: r.cite.trim() ? truncate(logosShortCite(r.cite), 160) : null,
     logosId: r.id,
     logosSide: r.side === 'A' || r.side === 'N' ? r.side : undefined,
   };
@@ -1333,6 +1401,8 @@ function badgeText(r: PaletteResult): string {
       return 'EXCLUDED';
     case 'logossearch':
       return 'LOGOS';
+    case 'authorgroup':
+      return '';
   }
 }
 
@@ -1343,6 +1413,7 @@ function resultKey(r: PaletteResult): string {
   // Its label flips between Show and Hide; it is one row either way.
   if (r.source === 'excludedtoggle') return `excludedtoggle:${r.toggleKind ?? 'files'}`;
   if (r.source === 'logossearch') return 'logossearch';
+  if (r.source === 'authorgroup') return `authorgroup:${r.authorGroup ?? ''}`;
   const id = r.source === 'response'
     ? `${r.filePath}#h${r.headingIndex}`
     : r.source === 'tagline'
@@ -1388,6 +1459,8 @@ function enterVerb(source: PaletteResult['source']): string {
       return 'show / hide';
     case 'logossearch':
       return 'search Logos';
+    case 'authorgroup':
+      return 'show / hide';
     default:
       return 'insert';
   }
@@ -1616,6 +1689,12 @@ class QuickCardSearchUI {
   private authorGen = 0;
   private authorGenApplied = 0;
   private authorResult: AuthorQueryResult | null = null;
+  /** The author query the open/closed groups and the Logos lookup belong
+   *  to; a different name starts over with every group open. */
+  private authorUiQuery: string | null = null;
+  private authorClosed = new Set<AuthorGroupKind>();
+  private authorLogos: AuthorLogosState | null = null;
+  private authorLogosAbort: AbortController | null = null;
   private authorUnsub: (() => void) | null = null;
   private taglineUnsub: (() => void) | null = null;
   /** Unsubscribe from main's live `.cmir` index-refresh broadcasts
@@ -1755,6 +1834,12 @@ class QuickCardSearchUI {
     // Closed (or the query changed under a new search) meanwhile.
     if (token !== this.asyncToken || !this.root) return;
     if (!found) {
+      // Not a file after all: an ordinary search that happened to look like a
+      // path ("f neg/1nc.docx") still opens what it found.
+      if (this.results[this.selected]) {
+        this.activateSelected(false);
+        return;
+      }
       showToast(`Couldn\u2019t find "${pathFileName(unquotePastedPath(text))}".`);
       return;
     }
@@ -1779,6 +1864,7 @@ class QuickCardSearchUI {
     this.authorKey = null;
     this.authorPending = null;
     this.authorResult = null;
+    this.resetAuthorUi(null);
     this.asyncToken++; // invalidate any in-flight query / read
     this.resetExcluded();
     this.cancelLogos();
@@ -1919,15 +2005,16 @@ class QuickCardSearchUI {
         // listener, which would otherwise catch this very Enter and
         // instantly dismiss itself.
         e.stopPropagation();
-        // A pasted file path opens that file (hidden: no hint, no row).
-        // Not while the bar is only picking a file and a header in it.
+        // A pasted (or typed) file path opens that file (hidden: no hint, no
+        // row), with or without the `f ` prefix. Not while the bar is only
+        // picking a file and a header in it.
         if (
           !this.inFile &&
           !this.pickFileOnly &&
-          looksLikePastedPath(this.input.value) &&
+          looksLikePastedPath(pastedPathText(this.input.value)) &&
           getElectronHost()
         ) {
-          void this.openPastedPath(this.input.value);
+          void this.openPastedPath(pastedPathText(this.input.value));
           break;
         }
         this.activateSelected(e.altKey, e.metaKey || e.ctrlKey);
@@ -1954,7 +2041,7 @@ class QuickCardSearchUI {
         // Nor on the excluded-folders row (Enter opens it).
         if (this.browseActive || this.pickFileOnly) break;
         const selSource = this.results[this.selected]?.source;
-        if (selSource === 'excludedtoggle' || selSource === 'logossearch') break;
+        if (selSource === 'excludedtoggle' || selSource === 'logossearch' || selSource === 'authorgroup') break;
         // Otherwise: the quick-card tag filter.
         this.openTagFilter();
         break;
@@ -2201,10 +2288,12 @@ class QuickCardSearchUI {
     this.runAllEvidenceSearch(query.trim());
   }
 
-  /** `e a <name>`: the author's cards, then the responses to the author (headings
-   *  in my files that name them, ones with an attack word first). */
+  /** `e a <name>`: the responses to the author (headings in my files that name
+   *  them with an attack word), then the author's own cards, then their cards
+   *  on Logos when asked for. */
   private runAuthorSearch(query: string): void {
     const q = query.trim();
+    if (this.authorUiQuery !== q) this.resetAuthorUi(q);
     const parsed = parseAuthorQuery(q);
     if (!parsed) {
       this.results = [];
@@ -2224,7 +2313,14 @@ class QuickCardSearchUI {
     const res = this.authorKey === null ? null : this.authorResult;
     const status = res?.status ?? null;
     const display = authorDisplayName(parsed.name);
-    this.results = res ? authorResults(res, display) : [];
+    this.results = res
+      ? authorResults(res, display, {
+          closed: this.authorClosed,
+          logos: this.authorLogos,
+          logosAvailable: !isLiteBuild(),
+          query: q,
+        })
+      : [];
     const progress =
       status && (status.running || status.indexed < status.files)
         ? ` Indexing the cards in your files… ${status.indexed.toLocaleString()} of ${status.files.toLocaleString()} files`
@@ -2232,8 +2328,40 @@ class QuickCardSearchUI {
     this.emptyText =
       state === 'loading' && !res
         ? 'Searching your files for authors…'
-        : `No cards by ${display} and no headings that name ${display}.${progress}`;
+        : `No cards by ${display} and no responses to ${display} in your files.${progress}`;
     this.finishSearch();
+  }
+
+  /** A new author query: every group open again, any Logos lookup dropped. */
+  private resetAuthorUi(query: string | null): void {
+    this.authorUiQuery = query;
+    this.authorClosed.clear();
+    this.authorLogosAbort?.abort();
+    this.authorLogosAbort = null;
+    this.authorLogos = null;
+  }
+
+  /** Look the author up on Logos: a text search for the name, keeping only
+   *  the cards whose cite names them (Logos has no author search of its own). */
+  private startAuthorLogos(query: string): void {
+    this.authorLogosAbort?.abort();
+    const ctl = new AbortController();
+    this.authorLogosAbort = ctl;
+    this.authorLogos = { query, status: 'loading', rows: [] };
+    const name = parseAuthorQuery(query)?.name ?? query;
+    searchLogos(name, ctl.signal)
+      .then((rows) => {
+        if (ctl.signal.aborted || !this.root || this.authorLogos?.query !== query) return;
+        this.authorLogosAbort = null;
+        this.authorLogos = { query, status: 'done', rows: rows.filter((r) => citeNamesAuthor(r.cite, query)) };
+        this.rerunPreservingView();
+      })
+      .catch((err: unknown) => {
+        if (ctl.signal.aborted || !this.root || this.authorLogos?.query !== query) return;
+        this.authorLogosAbort = null;
+        this.authorLogos = { query, status: 'error', rows: [], error: err instanceof Error ? err.message : String(err) };
+        this.rerunPreservingView();
+      });
   }
 
   /** Ensure `authorResult` (eventually) matches this name: the same latest-wins
@@ -2500,7 +2628,10 @@ class QuickCardSearchUI {
     this.materializedTail = [];
     this.visibleCount = RESULT_PAGE_SIZE;
     this.results = this.windowResults();
-    this.selected = 0;
+    // An author search opens on its first response, not on the heading above it.
+    const lead = this.results[0];
+    const next = this.results[1];
+    this.selected = lead?.source === 'authorgroup' && next && next.source !== 'authorgroup' && next.source !== 'logossearch' ? 1 : 0;
     this.renderResults();
   }
 
@@ -3654,7 +3785,9 @@ class QuickCardSearchUI {
           ? 'choose'
           : sel.source === 'excludedtoggle'
             ? (sel.toggleKind === 'cards' ? this.excludedCardsOpen : this.excludedOpen) ? 'hide' : 'show'
-            : enterVerb(sel.source);
+            : sel.source === 'authorgroup'
+              ? sel.authorGroup && this.authorClosed.has(sel.authorGroup) ? 'show' : 'hide'
+              : enterVerb(sel.source);
       segs.push(`↵ ${verb}`);
       // Alt+Enter (insert at end of doc) only applies to inserts.
       if (isInsertSource(sel.source) && !this.pickHeader) segs.push('⌥↵ at end');
@@ -3675,7 +3808,8 @@ class QuickCardSearchUI {
         !this.browseActive &&
         !this.pickFileOnly &&
         sel?.source !== 'excludedtoggle' &&
-        sel?.source !== 'logossearch'
+        sel?.source !== 'logossearch' &&
+        sel?.source !== 'authorgroup'
       ) {
         segs.push('⇥ tags');
       }
@@ -3746,7 +3880,7 @@ class QuickCardSearchUI {
       !this.inFile &&
       !this.browseActive &&
       this.prefixOf(this.input.value).query.trim() !== '' &&
-      this.results.some((r) => r.source !== 'logossearch' && r.source !== 'excludedtoggle') &&
+      this.results.some((r) => r.source !== 'logossearch' && r.source !== 'excludedtoggle' && r.source !== 'authorgroup') &&
       !prefixHintSeen()
     ) {
       markPrefixHintSeen();
@@ -3764,6 +3898,10 @@ class QuickCardSearchUI {
       if (r.source === 'excludedtoggle') {
         row.classList.add('pmd-qcs-row-excludedtoggle');
         row.setAttribute('aria-expanded', String(r.toggleKind === 'cards' ? this.excludedCardsOpen : this.excludedOpen));
+      }
+      if (r.source === 'authorgroup') {
+        row.classList.add('pmd-qcs-row-authorgroup');
+        row.setAttribute('aria-expanded', String(!(r.authorGroup && this.authorClosed.has(r.authorGroup))));
       }
       row.setAttribute('role', 'option');
       if (i === this.selected) {
@@ -3838,12 +3976,16 @@ class QuickCardSearchUI {
       badge.className = `pmd-qcs-row-badge pmd-qcs-badge-${r.source}`;
       if (r.logosSide) badge.classList.add(r.logosSide === 'A' ? 'pmd-qcs-badge-aff' : 'pmd-qcs-badge-neg');
       badge.textContent = badgeText(r);
-      top.appendChild(badge);
+      // A Logos card's Aff / Neg pill goes after its tagline (fork,
+      // 2026-12-07); an author-search group heading has none.
+      const badgeAfterName = r.source === 'logos';
+      if (badge.textContent && !badgeAfterName) top.appendChild(badge);
       const name = document.createElement('span');
       name.className = 'pmd-qcs-row-name';
       if (r.nameDocs) name.appendChild(renderDocNames(r.nameDocs.names, r.nameDocs.speechDoc).el);
       else name.textContent = r.name;
       top.appendChild(name);
+      if (badgeAfterName) top.appendChild(badge);
       for (const word of r.chips ?? []) {
         const chip = document.createElement('span');
         chip.className = 'pmd-qcs-row-badge pmd-qcs-chip-attack';
@@ -4001,6 +4143,19 @@ class QuickCardSearchUI {
     if (result.source === 'excludedtoggle') {
       if (result.toggleKind === 'cards') this.excludedCardsOpen = !this.excludedCardsOpen;
       else this.excludedOpen = !this.excludedOpen;
+      this.rerunPreservingView();
+      return;
+    }
+    if (result.source === 'authorgroup' && result.authorGroup) {
+      if (this.authorClosed.has(result.authorGroup)) this.authorClosed.delete(result.authorGroup);
+      else this.authorClosed.add(result.authorGroup);
+      this.rerunPreservingView();
+      return;
+    }
+    // Author search: look the author's own cards up on Logos, in place.
+    if (result.source === 'logossearch' && result.logosAuthor !== undefined) {
+      if (this.authorLogos?.query === result.logosAuthor && this.authorLogos.status === 'loading') return;
+      this.startAuthorLogos(result.logosAuthor);
       this.rerunPreservingView();
       return;
     }

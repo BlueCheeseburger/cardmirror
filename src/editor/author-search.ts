@@ -20,10 +20,9 @@
 import type { TaglineFile } from './tagline-search.js';
 
 /** The words that make a heading naming an author read as a response to them.
- *  Editable in Settings; a short all-caps word (AT, A2) is matched as written. */
+ *  Editable in Settings; a short all-caps word (AT) is matched as written. */
 export const DEFAULT_ATTACK_WORDS: readonly string[] = [
   'AT',
-  'A2',
   'answer to',
   'hack',
   'biased',
@@ -37,7 +36,18 @@ export const DEFAULT_ATTACK_WORDS: readonly string[] = [
   'debunked',
   'retracted',
   'indict',
+  'strike',
+  // A response can turn the author's own words around ("Stein agrees").
+  'agree',
+  'agrees',
+  'agreed',
+  'agreeing',
 ];
+
+/** The setting's default before 2026-12-07 (with A2, without strike and the
+ *  forms of agree). A stored copy of it, never edited, moves to the new list. */
+export const PREVIOUS_DEFAULT_ATTACK_WORDS =
+  'AT, A2, answer to, hack, biased, bought, funded, unqualified, no qualifications, reject, ignore, discredit, debunked, retracted, indict';
 
 /** The settings string ("AT, A2, hack, …") as a list. */
 export function parseAttackWords(setting: string): string[] {
@@ -97,6 +107,14 @@ export function parseAuthorQuery(raw: string): AuthorQuery | null {
   const words = tokens.map((t) => t.replace(/[^\p{L}\p{N}'’-]/gu, '').replace(/’/g, "'")).filter(Boolean);
   if (words.length === 0) return null;
   return { name: words.join(' '), words, year };
+}
+
+/** Whether a cite names the author typed (and the year, when one was typed):
+ *  used to keep only the author's own cards out of a Logos text search. */
+export function citeNamesAuthor(cite: string, rawQuery: string): boolean {
+  const q = parseAuthorQuery(rawQuery);
+  if (!q || !authorMatches(authorsFromCite(cite), q)) return false;
+  return q.year === null || citeYear(cite) === q.year;
 }
 
 function authorMatches(authors: readonly string[], q: AuthorQuery): boolean {

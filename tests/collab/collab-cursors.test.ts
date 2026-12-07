@@ -14,6 +14,9 @@ import { CollabSession } from '../../src/editor/collab/collab-session.js';
 import { RoomsClient } from '../../src/editor/collab/room-client.js';
 import { decodeShareCode } from '../../src/editor/collab/collab-crypto.js';
 import { installCursorPresence, peerColor } from '../../src/editor/collab/collab-cursors.js';
+import { colorForPairingCode, displayColor } from '../../src/editor/collab/user-color.js';
+import { settings } from '../../src/editor/settings.js';
+import { CursorEphemeralStore } from 'loro-prosemirror';
 import { claimRegion, leasedRanges } from '../../src/editor/ai/edit-coordinator.js';
 import { editCoordinatorPlugin } from '../../src/editor/ai/edit-coordinator.js';
 import { startRoomsMock, type RoomsMock } from './_rooms-mock.js';
@@ -356,5 +359,95 @@ describe('receive-side cursor coalescing (perf fix 2026-08-06)', () => {
 
     cursors.dispose();
     view.destroy();
+  });
+});
+
+describe('one color per person, and presence in every document (fork, 2026-12-07)', () => {
+  it("a partner's dot has the color of their pairing code, and stays (dimmed) when they work elsewhere", async () => {
+    const code = 'cmk1.DD7LB0kc531kgxm_oi29EcFokl1s72DrVElwWUoEbVs';
+    settings.set('pairingOwnCode', code);
+    const { session: a, shareCode } = await CollabSession.host({
+      pmDoc: simpleDoc('colors doc'),
+      client,
+      flushMs: 40,
+      minBackoffMs: 30,
+      maxBackoffMs: 60,
+    });
+    const bPresence: Uint8Array[] = [];
+    const b = await CollabSession.join({
+      ...decodeShareCode(shareCode)!,
+      client,
+      flushMs: 40,
+      minBackoffMs: 30,
+      maxBackoffMs: 60,
+      callbacks: { onPresence: (bytes) => bPresence.push(bytes) },
+    });
+    const aCursors = installCursorPresence(a, () => aView);
+    settings.set('pairingOwnCode', '');
+    const bCursors = installCursorPresence(b, () => bView);
+    const aView = mkView([...a.plugins(), ...aCursors.plugins()]);
+    const bView = mkView([...b.plugins(), ...bCursors.plugins()]);
+    await settle();
+    a.start();
+    b.start();
+    await sleep(300);
+    const pump = async (): Promise<void> => {
+      for (const f of bPresence.splice(0)) bCursors.applyRemote(f);
+      await sleep(250);
+    };
+    const aOnB = () => bCursors.presence().find((p) => p.peer === a.loroDoc.peerIdStr);
+    // Before A ever focuses the doc: already in the room, dimmed. (The keepalive
+    // or a reconnect carries it in real use; poke the rebroadcast here.)
+    aCursors.rebroadcast();
+    await sleep(400);
+    await pump();
+    expect(aOnB()?.focused).toBe(false);
+    expect(aOnB()?.color).toBe(colorForPairingCode(code));
+
+    // A works in this doc: full strength.
+    (aView as unknown as { hasFocus: () => boolean }).hasFocus = () => true;
+    aView.dispatch(aView.state.tr.setSelection(TextSelection.create(aView.state.doc, 2, 6)));
+    await sleep(400);
+    await pump();
+    expect(aOnB()?.focused).toBe(true);
+
+    // A clicks into another document: still here, dimmed (it used to vanish).
+    (aView as unknown as { hasFocus: () => boolean }).hasFocus = () => false;
+    aView.dispatch(aView.state.tr.setSelection(TextSelection.create(aView.state.doc, 3, 3)));
+    await sleep(400);
+    await pump();
+    expect(aOnB()).toBeDefined();
+    expect(aOnB()?.focused).toBe(false);
+
+    // Leaving still removes A at once.
+    aCursors.farewell();
+    await sleep(400);
+    await pump();
+    expect(aOnB()).toBeUndefined();
+
+    aCursors.dispose();
+    bCursors.dispose();
+    await a.stop();
+    await b.stop();
+    aView.destroy();
+    bView.destroy();
+  }, 20_000);
+
+  it('an upstream partner (no focused field, maybe a red color) reads as present and focused, never red', () => {
+    // What an upstream client puts in the store: { user: { name, color } }.
+    const up = new CursorEphemeralStore('424242' as never, 45_000);
+    up.setLocal({ user: { name: 'Upstream Sam', color: 'hsl(2, 70%, 45%)' } });
+    const bytes = up.encodeAll();
+    const store = new CursorEphemeralStore('111' as never, 45_000);
+    store.apply(bytes);
+    const st = (store.getAllStates() as Record<string, { user?: { name?: string; color?: string; focused?: unknown } }>)['424242'];
+    expect(st?.user?.focused).toBeUndefined();
+    expect(displayColor(st?.user?.color, '424242')).toBe(peerColor('424242'));
+    // And the other way: our extra field is a plain value an upstream store applies as is.
+    const ours = new CursorEphemeralStore('999' as never, 45_000);
+    ours.setLocal({ user: { name: 'Fork', color: 'hsl(200, 70%, 45%)', focused: false } as never });
+    const theirs = new CursorEphemeralStore('424242' as never, 45_000);
+    theirs.apply(ours.encodeAll());
+    expect(theirs.getAll()['999']?.user?.name).toBe('Fork');
   });
 });

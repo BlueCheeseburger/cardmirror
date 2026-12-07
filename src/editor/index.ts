@@ -5024,7 +5024,14 @@ const paceTarget = (): { view: EditorView; useLay: boolean } | null => {
   return { view: target, useLay };
 };
 mountTimerPace(paceTarget);
-mountPaceMarker(paceTarget);
+// The blue reading-position bar goes on the document you're looking at (the
+// focused pane or window), not the speech doc (fork, 2026-12-07): that's the
+// one being read from. The pace row under the timer still times the speech doc.
+mountPaceMarker(() => {
+  if (!view) return null;
+  const useLay = multiDocActive && multiDocLaySpeakingForView ? multiDocLaySpeakingForView(view) : laySpeakingOn;
+  return { view, useLay };
+});
 mountAutoScrollTimerLink();
 mountAutoScrollSpeedPopup();
 // The bottom bar's "Left" readout moves under the ribbon timer (and back)
