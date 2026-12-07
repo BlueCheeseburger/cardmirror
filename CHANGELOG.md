@@ -12,7 +12,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Added
 
-- **Everyone gets their own color in co-editing.** Your color comes from your pairing code, so it's the same in every session and on every machine, and it changes only if you regenerate the code. You'll see it beside your code in **Settings → Collaboration**, and each recipient's color beside their name. No one is ever red.
+- **Everyone gets their own color in co-editing.** Your color comes from your pairing code, so it's the same in every session and on every machine, and it changes only if you regenerate the code. You'll see it beside your code in **Settings → Collaboration**, and each recipient's color beside their name. Hover a color to see whose it is. No one is ever red.
 - **Partners stay on every document they're in.** A partner who is working in another document of the session now shows as a dimmed dot instead of disappearing. Hover it to see they're in another document.
 - **Author search can look the author up on Logos.** The last row of an author search, **Search Logos for cards by Stein**, lists that author's own cards from Logos.
 
