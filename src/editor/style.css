@@ -17486,9 +17486,12 @@ body.pmd-multi-doc .pmd-cardcutter-trim {
   /* You: a second ring so your own dot reads as distinct. */
   box-shadow: 0 0 0 1px var(--pmd-c-bg), 0 0 0 2px var(--pmd-c-border);
 }
-/* In the session, but working in another document or window right now. */
+/* In the session, but working in another document or window right now:
+   a faint fill inside a dashed ring, both in the person's color. */
 .pmd-collab-presence-dot-away {
-  opacity: 0.4;
+  box-sizing: border-box;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+  border: 1.5px dashed currentColor;
 }
 
 /* A person's color, from their pairing code (Settings → Collaboration): to

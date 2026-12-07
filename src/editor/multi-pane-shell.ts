@@ -1714,7 +1714,10 @@ class Slot {
       const dot = document.createElement('span');
       dot.className = 'pmd-collab-presence-dot' + (p.self ? ' pmd-collab-presence-dot-self' : '');
       if (p.focused === false) dot.classList.add('pmd-collab-presence-dot-away');
-      dot.style.background = p.color;
+      // Away: a faint fill and a dashed ring in their color (CSS, from
+      // currentColor); here: the solid fill.
+      dot.style.color = p.color;
+      if (p.focused !== false) dot.style.background = p.color;
       dot.title = p.self ? `${p.name} (you)` : p.focused === false ? `${p.name} (in another document right now)` : p.name;
       dots.appendChild(dot);
     }

@@ -2546,7 +2546,7 @@ code, so it's the same in every session, on every machine, and matches the
 swatch beside their name in Settings → Collaboration → Recipients (yours is
 beside your own code). It changes only when they regenerate their code. Nobody
 is ever red. Someone who is in the session but working in another document or
-window shows as a **dimmed** dot instead of disappearing; hover it for "in
+window shows as a **faint dot with a dashed outline** instead of disappearing; hover it for "in
 another document right now". Partners on CardMirror without this fork still
 work in the same sessions: they see you with their own colors, and you see
 them at full strength while they have the document open.
