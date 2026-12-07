@@ -124,6 +124,11 @@ CX if presets get names.
 - **A color for life:** derive it from the user's own CardMirror code (the
   `cmk1.` code), or let them pick it once in Settings. Send it in presence, and
   use it for the dot, cursor and selection in every doc and session.
+- **No red.** Red reads as an error or a warning, so no one's dot should be
+  red. Today's color is any hue picked from the editing id (`hsl(h, 70%, 45%)`),
+  so roughly one person in nine gets a red or red-pink dot. Skip hues from about
+  345° to 20° (squeeze the rest of the wheel into what's left). The same goes for
+  a chosen color: the picker leaves red out.
 - **Works with upstream CardMirror:** the color is an extra presence field.
   Upstream peers that don't send it get the hash color from their id as now, and
   peers that don't know the field ignore it. The room format and relay don't
