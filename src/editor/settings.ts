@@ -927,6 +927,10 @@ export interface Settings {
    *  top to bottom in cross-ex. On by default; no switch in Settings, only in
    *  an exported settings file (fork, 2026-12-07). */
   paceGuidesSkipCrossEx: boolean;
+  /** Preview of the shared-timer icon under the timer's ↻ until shared timers
+   *  exist: 'off' (default), 'synced' or 'offline'. No Settings row; set it
+   *  in an exported settings file (fork, 2026-12-07). */
+  timerSyncPreview: 'off' | 'synced' | 'offline';
   /** Link Auto-Scroll to the speech clock (off by default). The Auto-Scroll
    *  button then also starts the speech clock, and stopping Auto-Scroll or
    *  pausing the clock pauses the other. The timer's own Start button never
@@ -2131,6 +2135,7 @@ const DEFAULTS: Settings = {
   timerCompact: false,
   paceGuides: true,
   paceGuidesSkipCrossEx: true,
+  timerSyncPreview: 'off',
   autoScrollWithTimer: false,
   timerPrepLabel: 'both',
   timerPosition: 'beside',
@@ -5476,6 +5481,7 @@ function sanitize(s: Settings): Settings {
     timerCompact: !!s.timerCompact,
     paceGuides: s.paceGuides !== false,
     paceGuidesSkipCrossEx: s.paceGuidesSkipCrossEx !== false,
+    timerSyncPreview: s.timerSyncPreview === 'synced' || s.timerSyncPreview === 'offline' ? s.timerSyncPreview : 'off',
     autoScrollWithTimer: s.autoScrollWithTimer === true,
     timerPrepLabel:
       s.timerPrepLabel === 'text' || s.timerPrepLabel === 'color'

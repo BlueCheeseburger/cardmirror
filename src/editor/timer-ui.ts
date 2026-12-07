@@ -90,6 +90,28 @@ let mounted = false;
  *  closes its window when the shared state says the timer is no
  *  longer popped out (or no longer visible) — state is the single
  *  driver; the window never decides on its own. */
+/** Whether the timer is shared with a co-editing session (fork, 2026-12-07).
+ *  'off': not shared, nothing shown. 'synced': a small sync icon under ↻.
+ *  'offline': the icon crossed out, in amber. Shared timers themselves aren't
+ *  built yet; the session code will call `setTimerSyncState`. Until then,
+ *  `timerSyncPreview` in an exported settings file shows the icon. */
+export type TimerSyncState = 'off' | 'synced' | 'offline';
+let syncState: TimerSyncState = 'off';
+const syncListeners = new Set<() => void>();
+export function setTimerSyncState(state: TimerSyncState): void {
+  if (state === syncState) return;
+  syncState = state;
+  for (const fn of syncListeners) fn();
+}
+function effectiveSyncState(): TimerSyncState {
+  return syncState !== 'off' ? syncState : settings.get('timerSyncPreview');
+}
+/** Two arrows chasing each other; a slash over them when offline (CSS). */
+const SYNC_ICON_SVG =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M13 6a5 5 0 00-9-1.5M3 2.5v2.5h2.5M3 10a5 5 0 009 1.5M13 13.5v-2.5h-2.5"/>' +
+  '<path class="pmd-timer-sync-slash" d="M2.5 2.5l11 11"/></svg>';
+
 export function mountTimerUI(opts?: { popout?: boolean }): void {
   const isPopout = opts?.popout === true;
   if (mounted) return;
@@ -107,7 +129,7 @@ export function mountTimerUI(opts?: { popout?: boolean }): void {
   // without restructuring the DOM.
   panel.innerHTML = `
     <button id="timer-reset-btn" class="pmd-timer-reset" type="button"
-            title="Reset all timers" aria-label="Reset all timers">↻</button>
+            title="Reset all timers" aria-label="Reset all timers"><span class="pmd-timer-reset-glyph">↻</span><span class="pmd-timer-sync" hidden>${SYNC_ICON_SVG}</span></button>
     <div id="timer-display" class="pmd-timer-display"
          role="timer" aria-live="off"
          title="Click to edit when paused">0:00</div>
@@ -177,6 +199,24 @@ export function mountTimerUI(opts?: { popout?: boolean }): void {
   const display = document.getElementById('timer-display') as HTMLDivElement;
   const startBtn = document.getElementById('timer-start-btn') as HTMLButtonElement;
   const resetBtn = document.getElementById('timer-reset-btn') as HTMLButtonElement;
+  const syncEl = resetBtn.querySelector('.pmd-timer-sync') as HTMLSpanElement;
+  /** Show the shared-timer marker under ↻ (fork, 2026-12-07). */
+  const applySync = (): void => {
+    const state = effectiveSyncState();
+    syncEl.hidden = state === 'off';
+    panel.classList.toggle('pmd-timer-synced', state !== 'off');
+    syncEl.classList.toggle('pmd-timer-sync-offline', state === 'offline');
+    setElementTooltip(
+      syncEl,
+      state === 'synced'
+        ? 'Timer shared with this session'
+        : state === 'offline'
+          ? 'Offline: your timer keeps counting, and changes sync when you reconnect'
+          : '',
+    );
+  };
+  syncListeners.add(applySync);
+  applySync();
   const affBtn = document.getElementById('timer-aff-btn') as HTMLButtonElement;
   const negBtn = document.getElementById('timer-neg-btn') as HTMLButtonElement;
   const affTime = document.getElementById('timer-aff-time') as HTMLSpanElement;
@@ -372,6 +412,7 @@ export function mountTimerUI(opts?: { popout?: boolean }): void {
   // Compact-mode + visibility wiring — read from settings on mount
   // and resync on every settings change.
   function applyChrome(): void {
+    applySync();
     panel.classList.toggle('pmd-timer-compact', settings.get('timerCompact'));
     // Fourth speech preset (expanded only — compact hides all
     // presets); the CSS re-flows Start/Pause into its own column.

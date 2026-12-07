@@ -15107,6 +15107,31 @@ html.pmd-timer-far-left #timer-panel {
    (1,2,1) so the `height: auto` actually overrides the
    button-rule's fixed `height: 1.45rem` and the reset visually
    spans the full panel (both rows + the inter-row gap). */
+/* Shared timer (fork, 2026-12-07): a small sync icon under the ↻, in the
+   reset button's own space; ↻ moves up to make room while the timer is
+   shared. Crossed out and amber when offline. */
+.pmd-timer-sync[hidden] { display: none; }
+.pmd-timer-panel.pmd-timer-synced button.pmd-timer-reset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12rem;
+  line-height: 1;
+}
+.pmd-timer-sync {
+  display: inline-flex;
+  width: 0.5rem;
+  height: 0.5rem;
+  color: var(--pmd-c-text-secondary);
+  opacity: 0.85;
+}
+.pmd-timer-sync svg { width: 100%; height: 100%; }
+.pmd-timer-sync .pmd-timer-sync-slash { display: none; }
+.pmd-timer-sync.pmd-timer-sync-offline { color: #b7791f; opacity: 1; }
+:root[data-theme="dark"] .pmd-timer-sync.pmd-timer-sync-offline { color: #e0b070; }
+.pmd-timer-sync.pmd-timer-sync-offline .pmd-timer-sync-slash { display: inline; }
+
 :is(#ribbon, body.pmd-timer-popout-page) .pmd-timer-panel button.pmd-timer-reset {
   grid-column: 1;
   grid-row: 1 / span 2;

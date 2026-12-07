@@ -12,6 +12,10 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Timer: the shared-timer icon under ↻ (groundwork)
+
+Shared timers aren't built yet; this is the marker they will use, chosen from low-key mockups. The reset button now holds the ↻ in `.pmd-timer-reset-glyph` and a hidden `.pmd-timer-sync` icon (two chasing arrows; a slash in amber when offline). `setTimerSyncState('off' | 'synced' | 'offline')` in timer-ui.ts drives it; while it isn't 'off', the panel gets `pmd-timer-synced` and the button lays out as a column, so ↻ moves up and the icon sits under it. This works in the desktop app's half-height reset button (with ⇱ under it), checked with real Electron screenshots on Linux in dark and light, and in the web's full-height one. Hovering it shows "Timer shared with this session", or the offline text. Until the session code calls the setter, `timerSyncPreview` (JSON-only setting, default 'off') shows it, for a preview. Test: `tests/editor/timer-sync-icon.test.ts`. Not checked on macOS or in the pop-out timer window, where the reset button has a different size.
+
 ### Timer: no pace dot; preset tooltips
 
 The `::before` dot on the inline "Left" time (hue from `--pmd-pace-hue`) is removed in CSS, along with its always-reserved slot, so the time gets that width. The verdict stays in the time's tooltip, as before. `paceHue` and the `data-verdict` / `--pmd-pace-hue` stamping are left in place (tested, and harmless with nothing drawing them). The preset buttons get `setElementTooltip` with `TIMER_PRESET_NAMES` (settings.ts, shared with the Timer durations labels): Cross-ex, Rebuttal, Constructive, Preset 4. Test: `tests/editor/timer-preset-tooltips.test.ts`. Not checked in the desktop app or the pop-out timer.
