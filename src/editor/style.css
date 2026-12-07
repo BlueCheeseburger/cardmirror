@@ -15111,18 +15111,31 @@ html.pmd-timer-far-left #timer-panel {
    reset button's own space; ↻ moves up to make room while the timer is
    shared. Crossed out and amber when offline. */
 .pmd-timer-sync[hidden] { display: none; }
-.pmd-timer-panel.pmd-timer-synced button.pmd-timer-reset {
+/* Sized to fit the desktop's half-height button (1.45rem) with room to
+   spare on any font: ↻ drops to a fixed 0.62rem box, the icon is 0.4rem,
+   no padding, and overflow is clipped as a backstop. */
+:is(#ribbon, body.pmd-timer-popout-page) .pmd-timer-panel.pmd-timer-synced button.pmd-timer-reset {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.12rem;
+  gap: 0.08rem;
+  padding-top: 0;
+  padding-bottom: 0;
   line-height: 1;
+  overflow: hidden;
+}
+.pmd-timer-panel.pmd-timer-synced .pmd-timer-reset-glyph {
+  display: block;
+  font-size: 0.62rem;
+  line-height: 0.62rem;
+  height: 0.62rem;
 }
 .pmd-timer-sync {
   display: inline-flex;
-  width: 0.5rem;
-  height: 0.5rem;
+  flex: 0 0 auto;
+  width: 0.4rem;
+  height: 0.4rem;
   color: var(--pmd-c-text-secondary);
   opacity: 0.85;
 }
