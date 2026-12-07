@@ -164,7 +164,7 @@ describe('smartShrinkText', () => {
   });
 });
 
-describe('shrinkAllText (Doc menu: Shrink All)', () => {
+describe('shrinkAllText (Doc menu: Shrink All) — one 8pt size, not Smart Shrink', () => {
   const all = () =>
     shrinkAllText(
       effectivePt,
@@ -178,15 +178,51 @@ describe('shrinkAllText (Doc menu: Shrink All)', () => {
       card(tag('Two'), body(t('second unmarked paragraph'))),
     );
 
-  it('with a caret, shrinks every card in the document, not just the caret card', () => {
+  it('with a caret, shrinks every card in the document to 8pt, not just the caret card', () => {
     let state = EditorState.create({ doc: twoCards() });
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
     let next: EditorState | null = null;
     expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
-    expect(ptOf(next!.doc, 'first unmarked')).toBe(5);
-    expect(ptOf(next!.doc, 'second unmarked')).toBe(5);
+    expect(ptOf(next!.doc, 'first unmarked')).toBe(8);
+    expect(ptOf(next!.doc, 'second unmarked')).toBe(8);
     // The real state's selection is untouched.
     expect(next!.selection.from).toBe(3);
+  });
+
+  it('never splits a card into 5pt and 8pt: unmarked and marked paragraphs both go to 8pt', () => {
+    const doc = makeDoc(
+      card(
+        tag('Mixed'),
+        body(t('bare paragraph with no underline')),
+        body(t('connective '), t('underlined words', m('underline_mark')), t(' more connective')),
+      ),
+    );
+    let state = EditorState.create({ doc });
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+    let next: EditorState | null = null;
+    expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
+    expect(ptOf(next!.doc, 'bare paragraph')).toBe(8);
+    expect(ptOf(next!.doc, 'connective ')).toBe(8);
+    expect(ptOf(next!.doc, 'underlined words')).toBe(NORMAL_PT);
+  });
+
+  it('evens out text Smart Shrink left at 5pt and 8pt', () => {
+    const doc = makeDoc(
+      card(
+        tag('Smart-shrunk'),
+        body(t('was five', m('font_size', { halfPoints: 10, origin: 'shrink' }))),
+        body(
+          t('was eight', m('font_size', { halfPoints: 16, origin: 'shrink' })),
+          t('read', m('underline_mark')),
+        ),
+      ),
+    );
+    let state = EditorState.create({ doc });
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+    let next: EditorState | null = null;
+    expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
+    expect(ptOf(next!.doc, 'was five')).toBe(8);
+    expect(ptOf(next!.doc, 'was eight')).toBe(8);
   });
 
   it('with a selection, shrinks only the selected text', () => {
@@ -200,15 +236,27 @@ describe('shrinkAllText (Doc menu: Shrink All)', () => {
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos, pos + 5)));
     let next: EditorState | null = null;
     expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
-    expect(ptOf(next!.doc, 'first')).toBe(5);
+    expect(ptOf(next!.doc, 'first')).toBe(8);
     expect(ptOf(next!.doc, 'second unmarked')).toBe(NORMAL_PT);
   });
 
-  it('is a no-op the second time (idempotent)', () => {
+  it('stops at 8pt: clicking again is a no-op (no cycling to 7pt)', () => {
     let state = EditorState.create({ doc: twoCards() });
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
     let once: EditorState = state;
     all()(state, (tr) => { once = state.apply(tr); });
+    expect(ptOf(once.doc, 'first unmarked')).toBe(8);
     expect(all()(once, () => {})).toBe(false);
+  });
+
+  it('brings text already shrunk below 8pt back up to 8pt', () => {
+    const doc = makeDoc(
+      card(tag('Tiny'), body(t('was four', m('font_size', { halfPoints: 8, origin: 'shrink' })))),
+    );
+    let state = EditorState.create({ doc });
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+    let next: EditorState | null = null;
+    expect(all()(state, (tr) => { next = state.apply(tr); })).toBe(true);
+    expect(ptOf(next!.doc, 'was four')).toBe(8);
   });
 });
