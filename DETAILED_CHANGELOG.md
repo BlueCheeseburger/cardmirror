@@ -12,6 +12,53 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### Shared timer
+
+**What it is.** A timer kept in step across several people through a room of its own on the relay (`collab/shared-timer.ts`): the same room machinery as co-editing (`RoomsClient` and `RoomStream`, encrypted with a room key), with no document. The Send pill's per-contact **Share your timer** button creates it (you're the host) and sends a `timer-invite` pairing item (`pairing/timer-invite.ts`): room code, guest pass, your name. The Receive pill and Inbox show it as a **TMR** row with **Join**.
+
+**Sync.**
+- Every press posts the timer's shared fields (`SHARED_TIMER_FIELDS` in `timer-state.ts`: mode, running and its start, the three balances, overtime, the armed length) as one encrypted update.
+- Everyone applies every update in the relay's order, so the last press wins everywhere. Your own press shows at once, and a live echo of an older press of yours is skipped.
+- Each person's own things are not shared: which windows show the panel, the pop-out, the compact prep side, and the prep total from their settings.
+- An expiry alone (every machine marks 0:00 itself) isn't posted.
+- Hiding the panel no longer pauses a shared timer.
+- **Clocks:** a live update keeps the elapsed time it was sent with, so a machine with a wrong clock still shows the same time left. A catch-up update (older than 5 s) trusts the clocks.
+
+**Windows and restarts.**
+- `TimerState.shared` (code, pass, role, host name, `owner` window, status) travels with the timer state across windows and is saved with it.
+- One window, the owner, holds the connection. Other windows' presses reach it over the existing timer channel, and it posts them.
+- When the owner window closes, it clears `owner` and another window takes over. After a restart, the first window reconnects and catches up.
+
+**Rules.**
+- One shared timer at a time, and while in it your timer *is* the shared one. Sharing again invites to the same room.
+- Joining another asks to leave yours first, and joining the one you're in just says so.
+- Joining while your own timer has time on it asks first. A declined or failed join keeps the row.
+- **Leaving** posts a note and keeps the time as your own.
+- **Ending** (host only) posts a note and deletes the room. Partners get the end frame, are told, and keep the time.
+- A timer that no longer exists uses up the row.
+- The icon under ↻ (already in place) shows synced or offline, and clicking it opens Leave / End. So does the new command, **Leave or End Shared Timer**.
+
+**Compatibility.**
+- Invites carry `minReceiverVersion` 1.18.2-bcb.4, so older builds of this fork drop them with the update notice.
+- Upstream CardMirror versions compare above that floor and may receive one as an unknown item, whose label explains it ("…needs a CardMirror with shared timers").
+- Nobody on upstream joins, so nothing else changes for them.
+- No relay or wire changes: it is an ordinary room with opaque updates.
+
+**Tested** (`tests/collab/shared-timer.test.ts`, against the in-process relay):
+- sharing creates the room from your time and sends the invite;
+- a partner's press moves you, and your press reaches them;
+- re-sharing invites to the same timer;
+- notes, ending, and joining;
+- declining keeps your running timer;
+- one at a time, including the "already in it" case;
+- an ended timer, and the host ending it on a member;
+- the member menu;
+- the hooks and clock maths.
+
+Checked by screenshot in the real Electron app (on Linux): the Send pill button, the Receive row, the joined icon, its tooltip, and the Leave dialog.
+
+**Not verified:** two real machines, a relay that doesn't mint guest passes (a member without an account then can't join), the pop-out timer window, and long sessions (every press is a stored update; nothing compacts them).
+
 ### Timer: the shared-timer icon under ↻ (groundwork)
 
 Shared timers aren't built yet; this is the marker they will use, chosen from low-key mockups. The reset button now holds the ↻ in `.pmd-timer-reset-glyph` and a hidden `.pmd-timer-sync` icon (two chasing arrows; a slash in amber when offline). `setTimerSyncState('off' | 'synced' | 'offline')` in timer-ui.ts drives it; while it isn't 'off', the panel gets `pmd-timer-synced` and the button lays out as a column, so ↻ moves up and the icon sits under it. This works in the desktop app's half-height reset button (with ⇱ under it), checked with real Electron screenshots on Linux in dark and light, and in the web's full-height one. Hovering it shows "Timer shared with this session", or the offline text. Until the session code calls the setter, `timerSyncPreview` (JSON-only setting, default 'off') shows it, for a preview. Test: `tests/editor/timer-sync-icon.test.ts`. Not checked on macOS or in the pop-out timer window, where the reset button has a different size.

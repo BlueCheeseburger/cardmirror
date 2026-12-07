@@ -5208,6 +5208,7 @@ export type RibbonCommandId =
   | 'collabCopyViewLink'
   | 'collabInviteStarred'
   | 'collabEndSession'
+  | 'sharedTimerLeave'
   | 'insertImage'
   | 'openDevConsole'
   | 'zoomIn'
@@ -5505,6 +5506,7 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'collabCopyViewLink',
   'collabInviteStarred',
   'collabEndSession',
+  'sharedTimerLeave',
   'insertImage',
   'openDevConsole',
   'zoomIn',
@@ -5755,6 +5757,7 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   collabCopyViewLink: 'Copy Session View Link (Spectators)',
   collabInviteStarred: 'Invite Starred Partner to Session',
   collabEndSession: 'End or Leave Collaboration Session',
+  sharedTimerLeave: 'Leave or End Shared Timer',
   insertImage: 'Insert Image at Cursor',
   openDevConsole: 'Open Developer Console',
   zoomIn: 'Zoom In',
@@ -5862,6 +5865,7 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   collabInviteStarred: ['invite partner', 'session invite', 'invite to session'],
   openDevConsole: ['devtools', 'dev console', 'debug console', 'inspect', 'developer tools'],
   collabEndSession: ['leave session', 'stop session', 'stop collaborating'],
+  sharedTimerLeave: ['shared timer', 'leave timer', 'end timer', 'stop sharing timer', 'timer session'],
   repairParagraphIntegrity: [
     'paragraph integrity',
     'split paragraphs',
@@ -6265,6 +6269,7 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   collabCopyViewLink: '',
   collabInviteStarred: '',
   collabEndSession: '',
+  sharedTimerLeave: '',
   newSpeechDocument: '',
   markActiveAsSpeech: '',
   insertImage: '',
@@ -6591,6 +6596,7 @@ export interface RibbonContext {
   collabCopyViewLink: () => void;
   collabInviteStarred: () => void;
   collabEndSession: () => void;
+  sharedTimerLeave: () => void;
   /** Open the file picker that prompts for an image to insert at
    *  the editor's current cursor. Pasting an image from the
    *  clipboard goes through paste-plugin instead — no ctx hook
@@ -6786,6 +6792,7 @@ const DEFAULT_RIBBON_CONTEXT: RibbonContext = {
   collabCopyViewLink: () => {},
   collabInviteStarred: () => {},
   collabEndSession: () => {},
+  sharedTimerLeave: () => {},
   insertImage: () => {},
   openDevConsole: () => {},
   zoomIn: () => {},
@@ -7660,6 +7667,12 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
       return (_state, dispatch) => {
         if (!dispatch) return true;
         ctx.collabEndSession();
+        return true;
+      };
+    case 'sharedTimerLeave':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        ctx.sharedTimerLeave();
         return true;
       };
     case 'insertImage':

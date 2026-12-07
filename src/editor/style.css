@@ -17571,6 +17571,12 @@ body.pmd-multi-doc .pmd-cardcutter-trim {
 .pmd-send-invite-mode .pmd-send-invite-btn-view {
   margin-left: 2px;
 }
+/* The third, the timer (share your timer), right after the eye. */
+.pmd-send-invite-mode .pmd-send-invite-btn-timer {
+  margin-left: 2px;
+}
+/* The shared-timer icon under ↻ opens Leave / End: say it's clickable. */
+.pmd-timer-sync { cursor: pointer; }
 /* In invite mode the row itself isn't the affordance — only its button is. */
 .pmd-send-invite-mode .pmd-send-target {
   cursor: default;

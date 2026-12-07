@@ -140,7 +140,7 @@ describe('send pill actions row + hidden recipients', () => {
     expect(root.querySelector('.pmd-send-actions')!.firstElementChild!.classList.contains('pmd-send-action-contact')).toBe(true);
   });
 
-  it('each contact row offers invite-to-collaborate and invite-to-spectate', () => {
+  it('each contact row offers invite-to-collaborate, invite-to-spectate and share-your-timer', () => {
     vi.spyOn(collabGate, 'collabEnabled').mockReturnValue(true);
     setCollabSessionStarter(vi.fn());
     const invites: unknown[] = [];
@@ -150,8 +150,11 @@ describe('send pill actions row + hidden recipients', () => {
     (root.querySelector('.pmd-send-bar') as HTMLElement).click();
     const row = root.querySelector('.pmd-send-target') as HTMLElement;
     const btns = row.querySelectorAll('.pmd-send-invite-btn');
-    expect(btns.length).toBe(2);
+    expect(btns.length).toBe(3);
     expect(btns[1]!.getAttribute('aria-label')).toBe('Invite to spectate');
+    // Third, after the eye: share your timer (shared-timer.ts).
+    expect(btns[2]!.getAttribute('aria-label')).toBe('Share your timer');
+    expect(btns[2]!.classList.contains('pmd-send-invite-btn-timer')).toBe(true);
     (btns[1] as HTMLElement).click();
     expect(invites).toEqual([{ codes: ['cmk1.aaa'], label: 'Awake', via: undefined, mode: 'view' }]);
     setCollabInviter(null);

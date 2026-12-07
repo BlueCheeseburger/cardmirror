@@ -97,6 +97,9 @@ const VIEW_ICON =
 /** Chain-link glyph for "Copy link" (the session's invite URL). */
 const COPY_LINK_ICON =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+/** Stopwatch glyph for "Share your timer" (shared timers, fork 2026-12-07). */
+const TIMER_SHARE_ICON =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9.5 2.5h5"/><path d="M12 2.5V5"/><path d="M18.5 6.5l1.5-1.5"/></svg>';
 const COLLAB_INVITE_ICON =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
 
@@ -680,6 +683,22 @@ export class SendPillController {
     row.appendChild(mk(COLLAB_INVITE_ICON, 'Invite to collaborate', 'edit'));
     // Spectate: they see every edit live and cannot change anything.
     row.appendChild(mk(VIEW_ICON, 'Invite to spectate', 'view'));
+    // Share your timer: they get it in their Receive pill and join; from
+    // then on everyone's presses keep one clock (collab/shared-timer.ts).
+    const timer = document.createElement('button');
+    timer.type = 'button';
+    timer.className = 'pmd-send-invite-btn pmd-send-invite-btn-timer';
+    timer.title = 'Share your timer';
+    timer.setAttribute('aria-label', 'Share your timer');
+    timer.innerHTML = TIMER_SHARE_ICON;
+    timer.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.collapse();
+      void import('../collab/shared-timer.js').then((m) =>
+        m.shareTimerWith({ codes: target.codes, label: target.label, via: target.via }),
+      );
+    });
+    row.appendChild(timer);
   }
 
   private sectionLabel(text: string): HTMLElement {

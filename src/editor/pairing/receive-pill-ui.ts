@@ -13,7 +13,7 @@
 
 import { relTime } from '../relative-time.js';
 import { quickCardsManageUI } from '../quick-cards-manage-ui.js';
-import { appendInviteRowContent, appendReceiveRowContent } from './receive-row.js';
+import { appendInviteRowContent, appendLabeledInviteRowContent, appendReceiveRowContent, TIMER_BADGE_LABEL, timerInviteRowLabel } from './receive-row.js';
 import { openInboxModal, type InboxView } from './inbox-modal.js';
 import { Slice } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
@@ -28,6 +28,7 @@ import {
 import { insertReceivedItem, RECEIVE_NEEDS_DOC_MESSAGE } from './inbox-insert.js';
 import { showToast } from '../toast.js';
 import { parseRoomInvite } from './room-invite.js';
+import { parseTimerInvite, type TimerInvitePayload } from './timer-invite.js';
 import { collabEnabled } from '../collab/collab-gate.js';
 import { collabSettingsAvailable, collabSettingsButton } from './collab-settings-button.js';
 import { collabInviteJoiner, collabSessionJoinPrompt } from '../collab/collab-hooks.js';
@@ -374,6 +375,8 @@ export class ReceivePillController {
   private renderRow(item: InboxItem): HTMLLIElement {
     const invite = parseRoomInvite(item);
     if (invite) return this.renderInviteRow(item, invite);
+    const timerInvite = parseTimerInvite(item);
+    if (timerInvite) return this.renderTimerInviteRow(item, timerInvite);
     const row = document.createElement('li');
     row.className = 'pmd-receive-row';
     if (!item.read) row.classList.add('pmd-receive-row-unread');
@@ -477,6 +480,45 @@ export class ReceivePillController {
       }),
     );
 
+    return row;
+  }
+
+  /** A shared-timer invite (fork, 2026-12-07): Join makes your timer the
+   *  sender's (shared-timer.ts asks first when you're in another shared
+   *  timer or your own is running). Not draggable: there's nothing to
+   *  insert. */
+  private renderTimerInviteRow(item: InboxItem, invite: TimerInvitePayload): HTMLLIElement {
+    const row = document.createElement('li');
+    row.className = 'pmd-receive-row pmd-receive-row-invite pmd-receive-row-timer';
+    if (!item.read) row.classList.add('pmd-receive-row-unread');
+    appendLabeledInviteRowContent(
+      row,
+      timerInviteRowLabel(invite),
+      `${resolveSender(item)} · ${relTime(item.receivedAt)}`,
+      TIMER_BADGE_LABEL,
+      item.subject,
+    );
+    if (collabEnabled()) {
+      const join = document.createElement('button');
+      join.type = 'button';
+      join.className = 'pmd-receive-row-join';
+      join.textContent = 'Join';
+      join.title = 'Join the shared timer: your timer follows theirs until you leave';
+      join.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setOpen(false);
+        // Used up only when it lands (or the timer is gone); a cancelled
+        // or failed join keeps the row for another try.
+        void import('../collab/shared-timer.js')
+          .then((m) => m.joinSharedTimer(invite))
+          .then((done) => {
+            if (done) void inboxStore.remove(item.id);
+          });
+      });
+      row.appendChild(join);
+    }
+    row.appendChild(this.archiveButton(item));
+    row.appendChild(this.deleteButton(() => void inboxStore.remove(item.id)));
     return row;
   }
 

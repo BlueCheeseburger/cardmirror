@@ -329,6 +329,21 @@ Gemini is added as a third provider alongside Anthropic Claude and OpenRouter.
 - **Replies stream in** as they are written, and answers to **Ask AI** questions can
   use bold and italic.
 
+## 15b. Shared timer
+
+Share your timer so your partner (or the whole team) sees the same clock.
+
+1. Open the **Send** pill and press the timer button on a contact's row.
+2. They get it in their **Receive** pill and press **Join**.
+3. From then on anyone's start, pause, reset, preset or prep switch moves everyone's timer.
+
+A small icon under the timer's **↻** shows it's shared; click it to **Leave**
+(the time stays as your own), or, if you shared it, **End for everyone**. You're in
+one shared timer at a time. Needs co-editing set up, like sessions.
+
+**Settings:** none of its own; it uses **Settings → Collaboration** (card sharing
+on, and a relay connection).
+
 ## 16. A friendlier ribbon
 
 Small changes that make CardMirror easier to learn:

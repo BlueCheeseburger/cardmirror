@@ -2568,6 +2568,23 @@ however you like (**Copy Session Share Code** re-copies it). The other
 person runs **Join or Rejoin Collaboration Session** and pastes it. The shared
 document opens in a new window — in three-pane, you pick which pane.
 
+### Shared timer (fork)
+
+Share your timer so everyone in the round sees the same clock. Open the
+**Send** pill and press the timer button on a contact's row (after the invite
+and spectate buttons). They get a **TMR** row in their **Receive** pill:
+**Join** makes their timer follow yours. From then on anyone's start, pause,
+reset, preset or prep switch moves everyone's timer. Hiding your timer panel
+doesn't pause it for the others.
+
+A small icon under the timer's **↻** means the timer is shared (amber and
+crossed out while you're offline: your clock keeps counting and catches up when
+you reconnect). Click it, or run **Leave or End Shared Timer**, to **Leave**:
+your timer keeps its time and is your own again. Whoever shared it can also
+**End for everyone**. You're in one shared timer at a time: sharing again
+invites to the same one, and joining another asks you to leave yours first.
+Your partner needs this version of CardMirror or newer.
+
 ### Spectators
 
 Every session also has a **view code** and a **view link** (the Send
