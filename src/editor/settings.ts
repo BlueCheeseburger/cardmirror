@@ -19,6 +19,11 @@ import { ctrlOrCmdWord } from './platform.js';
 import { sanitizeCustomStyles, type CustomStyle } from './custom-styles-model.js';
 import { DEFAULT_ATTACK_WORDS, PREVIOUS_DEFAULT_ATTACK_WORDS } from './author-search.js';
 
+/** What each timer preset is for (fork, 2026-12-07): the Timer durations
+ *  fields and the tooltips on the timer's preset buttons. The first is always
+ *  Cross-ex, the one with no blue reading bar. */
+export const TIMER_PRESET_NAMES: readonly string[] = ['Cross-ex', 'Rebuttal', 'Constructive', 'Preset 4'];
+
 /** Body-text zoom bounds (percent). The live per-window / per-pane zoom AND the
  *  default-open zoom setting all clamp to these — one source of truth so
  *  single-doc and multi-pane can't drift. */

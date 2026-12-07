@@ -10,6 +10,12 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### Timer: no pace dot; preset tooltips
+
+The `::before` dot on the inline "Left" time (hue from `--pmd-pace-hue`) is removed in CSS, along with its always-reserved slot, so the time gets that width. The verdict stays in the time's tooltip, as before. `paceHue` and the `data-verdict` / `--pmd-pace-hue` stamping are left in place (tested, and harmless with nothing drawing them). The preset buttons get `setElementTooltip` with `TIMER_PRESET_NAMES` (settings.ts, shared with the Timer durations labels): Cross-ex, Rebuttal, Constructive, Preset 4. Test: `tests/editor/timer-preset-tooltips.test.ts`. Not checked in the desktop app or the pop-out timer.
+
 ## 1.18.2-bcb.3 — 2026-12-07
 
 ### One color per person, and partners present in every document of a session

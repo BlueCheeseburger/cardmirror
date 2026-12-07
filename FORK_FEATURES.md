@@ -75,8 +75,8 @@ your document, so you don't have to do the math on the timer.
 - **On time / Too slow / Too fast.** The timer compares the time left on the clock
   with how long the rest of your document takes to read at the steady pace that
   fits the *whole* document into the *whole* speech, so you start **On time**
-  whatever the document's length. It shows as words under the timer, or as a small
-  dot that shades from red through green to blue.
+  whatever the document's length. Hover the time left under the timer to see it,
+  with how far ahead or behind you are.
 - **Time left.** The first reader's **Left 3:07** (what's still unread) sits in a
   small line under the timer's digits, inside the timer's box.
 - **A blue line beside the document.** A thick blue line in the margin between the

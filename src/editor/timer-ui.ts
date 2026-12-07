@@ -21,7 +21,8 @@
  * timer).
  */
 
-import { settings } from './settings.js';
+import { TIMER_PRESET_NAMES, settings } from './settings.js';
+import { setElementTooltip } from './ribbon-tooltips.js';
 import { getElectronHost } from './host/index.js';
 import {
   configurePrepTotal,
@@ -191,6 +192,8 @@ export function mountTimerUI(opts?: { popout?: boolean }): void {
   for (let i = 0; i < 4; i++) {
     const b = document.getElementById(`timer-preset-${i + 1}-btn`) as HTMLButtonElement;
     presetBtns.push(b);
+    // Hover says what the preset is for: Cross-ex, Rebuttal, Constructive.
+    setElementTooltip(b, TIMER_PRESET_NAMES[i] ?? '');
   }
 
   // ─── Click wiring ────────────────────────────────────────────

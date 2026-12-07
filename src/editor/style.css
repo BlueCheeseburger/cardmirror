@@ -15021,7 +15021,7 @@ html[data-theme='dark'] #timer-panel .pmd-timer-pace[data-verdict='too-fast'] { 
 /* "Fit time left inside the timer": the same row rides over the timer's own
    box, bottom-aligned under the digits. No third grid row and no taller
    ribbon (timer-pace.ts leaves the reserve class off); the digits shift up to
-   make room, and the verdict is a coloured dot before the time. */
+   make room. The verdict is in the time's tooltip. */
 #timer-panel .pmd-timer-left-row.pmd-timer-left-inline {
   grid-column: 2;
   grid-row: 1 / span 2;
@@ -15043,33 +15043,13 @@ html[data-theme='dark'] #timer-panel .pmd-timer-pace[data-verdict='too-fast'] { 
 }
 #timer-panel .pmd-timer-left-row.pmd-timer-left-inline .pmd-timer-left-times { pointer-events: auto; display: block; overflow: hidden; text-overflow: ellipsis; }
 #timer-panel .pmd-timer-left-row.pmd-timer-left-inline .pmd-timer-pace { display: none; }
-/* The verdict is a small dot before the time. Its slot is always there
-   (transparent with no verdict) so the text doesn't shift sideways when the
-   clock starts or stops. */
-#timer-panel .pmd-timer-left-row.pmd-timer-left-inline .pmd-timer-left-times::before {
-  content: '';
-  display: inline-block;
-  width: 0.36rem;
-  height: 0.36rem;
-  margin-right: 0.2rem;
-  border-radius: 50%;
-  vertical-align: baseline;
-  background: transparent;
-}
-/* The dot's colour is a continuous scale, not three steps: timer-pace.ts sets
-   --pmd-pace-hue (red 0° → green 130° on pace → blue 215°) from how far the
-   clock is from what's left to read. */
-#timer-panel .pmd-timer-left-row.pmd-timer-left-inline[data-verdict] .pmd-timer-left-times::before {
-  background: hsl(var(--pmd-pace-hue, 130) 68% 40%);
-}
-html[data-theme='dark'] #timer-panel .pmd-timer-left-row.pmd-timer-left-inline[data-verdict] .pmd-timer-left-times::before {
-  background: hsl(var(--pmd-pace-hue, 130) 62% 66%);
-}
+/* No verdict dot before the time (removed 2026-12-07, to leave the room to
+   "Left 11:42"); On time / Too slow / Too fast is in its tooltip. */
 #timer-panel.pmd-timer-has-left-inline .pmd-timer-display {
   align-items: flex-start;
   padding-top: 0.28rem;
   padding-bottom: 0.7rem;
-  /* No min-width: the display's own width already holds the dot and "Left
+  /* No min-width: the display's own width already holds "Left
      159:37". Widening the timer by even a few px tips the ribbon's overflow
      measure and hides whole sections (Pocket / Hat / Tag). */
 }

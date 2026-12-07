@@ -8,6 +8,13 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Changed
+
+- **The colored pace dot under the timer is gone.** It sat before **Left 11:42** and squeezed it; now the time has the room to itself. Hover the time to see whether you're on time, too slow or too fast.
+- **Hover a timer preset to see what it's for.** The preset buttons now say **Cross-ex**, **Rebuttal** or **Constructive** when you hover them.
+
 ## 1.18.2-bcb.3 — 2026-12-07
 
 ### Added

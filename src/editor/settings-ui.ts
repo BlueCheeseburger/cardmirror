@@ -54,6 +54,7 @@ import {
   LOGOS_IMPORT_CONDENSE,
   LOGOS_IMPORT_SHRINK,
   MAX_CITE_PROMPT_PRESETS,
+  TIMER_PRESET_NAMES,
 } from './settings.js';
 import { CATEGORY_TABS, visibleCategoryTabs, type SettingsTarget } from './settings-categories.js';
 import { compileSettingsQuery } from './settings-search.js';
@@ -5525,9 +5526,8 @@ function buildTimerProfileDurationsEditor(): HTMLElement {
     for (let i = 0; i < presetCount; i++) {
       // Named for what each is for (fork, 2026-12-07). The first is always
       // Cross-ex: no blue reading-position bar while it runs.
-      const labels = ['Cross-ex', 'Rebuttal', 'Constructive', 'Preset 4'];
       const field = makeField(
-        labels[i]!,
+        TIMER_PRESET_NAMES[i]!,
         () => presets[i] ?? 0,
         (v) => {
           const profiles = { ...settings.get('timerProfiles') };

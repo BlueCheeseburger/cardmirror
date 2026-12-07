@@ -2056,10 +2056,9 @@ display**, **Start / Pause** (▶), three **speech preset** buttons, and the
   again. The time reads **Left 3:07** and follows the lay-speaking toggle of the
   document it's counting (in three-pane mode, that pane's). It sits in a small
   line under the timer's digits, inside the timer's own box, so the ribbon keeps
-  its normal height. A small dot before the time shows the verdict on a sliding
-  scale: green when you're on pace, shading through yellow and orange to red the
-  further behind you are, and through teal to blue the further ahead (hover the
-  text for the words and numbers).
+  its normal height. Hover the time for the verdict (**On time**, **Too slow** or
+  **Too fast**) and how far off you are. (The colored dot that used to sit before
+  the time is gone, to leave the room to the time itself.)
 
 - **Pop the timer out** *(desktop)*. The **⇱** button moves the timer into a
   small floating window that stays on top of every app — handy for keeping
