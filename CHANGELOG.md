@@ -10,6 +10,10 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ## Unreleased
 
+### Fixed
+
+- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. Aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
+
 ### Changed
 
 - **Create Reference says "Reference copied!"** The note by your pointer used to say just "Copied!", the same as other copies.

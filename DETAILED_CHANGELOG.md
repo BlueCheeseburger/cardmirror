@@ -12,6 +12,18 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### File search: Finder aliases left out
+
+The scanner (`file-index-core.ts`) now reads the first 16 bytes of each `.docx` / `.cmir` up to 4 MB, and leaves out files that start with a Finder bookmark (`book` 0000 `mark`, `looksLikeMacAlias`), which is the data of every modern Finder alias. The result is remembered per path, mtime and size, so a rescan reads only new or changed files.
+
+Two kinds of file are never read:
+- files with no allocated blocks, which are cloud placeholders such as Dropbox online-only files, where a read would download them;
+- files under 12 bytes. A zero-byte `.docx` from Windows' New > Word Document stays listed.
+
+Symlinks were already out, because a symlink's directory entry isn't a plain file. Windows `.lnk` shortcuts end in `.lnk`. Pre-OS X Carbon aliases, which keep everything in the resource fork and have an empty data fork, aren't detected. Neither are alias files that are online-only.
+
+Test: in `file-index-core.test.ts`. Not checked on a real Mac alias.
+
 ### Timer: the shared-timer icon under ↻ (groundwork)
 
 Shared timers aren't built yet; this is the marker they will use, chosen from low-key mockups. The reset button now holds the ↻ in `.pmd-timer-reset-glyph` and a hidden `.pmd-timer-sync` icon (two chasing arrows; a slash in amber when offline). `setTimerSyncState('off' | 'synced' | 'offline')` in timer-ui.ts drives it; while it isn't 'off', the panel gets `pmd-timer-synced` and the button lays out as a column, so ↻ moves up and the icon sits under it. This works in the desktop app's half-height reset button (with ⇱ under it), checked with real Electron screenshots on Linux in dark and light, and in the web's full-height one. Hovering it shows "Timer shared with this session", or the offline text. Until the session code calls the setter, `timerSyncPreview` (JSON-only setting, default 'off') shows it, for a preview. Test: `tests/editor/timer-sync-icon.test.ts`. Not checked on macOS or in the pop-out timer window, where the reset button has a different size.

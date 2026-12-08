@@ -68,6 +68,18 @@ export interface StoredEntry {
   size: number;
 }
 
+/** A macOS Finder alias's data starts with a bookmark: `book` + 4 zero
+ *  bytes + `mark` (fork, 2026-12-08). Finder names an alias "1AC.docx alias",
+ *  but renamed back to "1AC.docx" it would otherwise list as a document. */
+export function looksLikeMacAlias(head: Uint8Array): boolean {
+  if (head.length < 12) return false;
+  const ascii = (from: number, to: number): string => String.fromCharCode(...head.subarray(from, to));
+  return ascii(0, 4) === 'book' && head[4] === 0 && head[5] === 0 && head[6] === 0 && head[7] === 0 && ascii(8, 12) === 'mark';
+}
+
+/** Aliases are small; a file bigger than this is never one (and isn't read). */
+const ALIAS_MAX_BYTES = 4 * 1024 * 1024;
+
 /** Backward-compatible name used by the existing core tests. */
 export type FileIndexQuery = FileIndexQueryParams;
 
@@ -170,8 +182,38 @@ export function createFileIndexCore(opts: {
     return writeTail;
   }
 
+  /** Whether a file is a Finder alias, by its first bytes; remembered per
+   *  path + mtime + size so a rescan reads nothing new. Not read: files too
+   *  big to be one, and cloud placeholders that hold no data yet (no blocks:
+   *  reading them would download them). Shortcuts and symlinks never get
+   *  this far: a `.lnk` doesn't end in .docx or .cmir, and a symlink's
+   *  directory entry isn't a plain file. */
+  const aliasMemo = new Map<string, { mtimeMs: number; size: number; alias: boolean }>();
+  async function isAlias(full: string, st: { mtimeMs: number; size: number; blocks?: number }): Promise<boolean> {
+    if (st.size < 12 || st.size > ALIAS_MAX_BYTES) return false;
+    if (st.blocks === 0) return false;
+    const hit = aliasMemo.get(full);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.alias;
+    let alias = false;
+    try {
+      const fh = await fsp.open(full, 'r');
+      try {
+        const head = new Uint8Array(16);
+        const { bytesRead } = await fh.read(head, 0, 16, 0);
+        alias = looksLikeMacAlias(head.subarray(0, bytesRead));
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      alias = false;
+    }
+    aliasMemo.set(full, { mtimeMs: st.mtimeMs, size: st.size, alias });
+    return alias;
+  }
+
   /** Walk `root` recursively for openable files (`.cmir` + `.docx`),
-   *  recording mtime + size. (Moved verbatim from main.ts.) */
+   *  recording mtime + size. (Moved verbatim from main.ts.) Finder aliases
+   *  named like documents are left out. */
   async function scan(root: string): Promise<StoredEntry[]> {
     const out: StoredEntry[] = [];
     const isOpenable = (name: string): boolean => {
@@ -193,6 +235,7 @@ export function createFileIndexCore(opts: {
         else if (ent.isFile() && isOpenable(ent.name)) {
           try {
             const st = await fsp.stat(full);
+            if (await isAlias(full, st)) continue;
             out.push({
               path: full,
               relPath: path.relative(root, full),

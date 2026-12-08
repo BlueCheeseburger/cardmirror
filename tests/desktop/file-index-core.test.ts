@@ -12,7 +12,7 @@ import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { createFileIndexCore, type FileIndexQuery } from '../../apps/desktop/src/file-index-core.js';
+import { createFileIndexCore, looksLikeMacAlias, type FileIndexQuery } from '../../apps/desktop/src/file-index-core.js';
 
 let tmp: string;
 let dataDir: string;
@@ -75,6 +75,27 @@ describe('file-index core', () => {
     expect(res.total).toBe(2);
     expect(res.rows.map((r) => r.name)).toEqual(['Warming Aff', 'Warming Neg']);
     expect(res.rows[0]!.relPath).toBe('Warming Aff.cmir');
+  });
+
+  it('leaves out Finder aliases and symlinks named like documents (they open nothing)', async () => {
+    // A Finder alias's data: a bookmark (`book` 0000 `mark` …), here renamed
+    // to look like a document.
+    const bookmark = Buffer.concat([Buffer.from('book'), Buffer.alloc(4), Buffer.from('mark'), Buffer.alloc(40, 7)]);
+    write(path.join(rootA, 'Neg', 'Warming Neg alias.docx'), bookmark as unknown as string);
+    try {
+      fs.symlinkSync(path.join(rootA, 'Warming Aff.cmir'), path.join(rootA, 'Link to Aff.cmir'));
+    } catch {
+      /* no symlinks on this machine: the alias half still runs */
+    }
+    const core = makeCore();
+    await core.configure([rootA]);
+    await core.idle();
+    const names = (await core.query(q())).rows.map((r) => r.name);
+    expect(names).toEqual(['Warming Aff', 'Warming Neg']);
+    expect(looksLikeMacAlias(new Uint8Array(bookmark))).toBe(true);
+    // A real .docx (a zip) and a too-short file are not aliases.
+    expect(looksLikeMacAlias(new Uint8Array(Buffer.from('PK\u0003\u0004 rest of zip')))).toBe(false);
+    expect(looksLikeMacAlias(new Uint8Array(Buffer.from('book')))).toBe(false);
   });
 
   it('windows the ranked list and reports the full total', async () => {
