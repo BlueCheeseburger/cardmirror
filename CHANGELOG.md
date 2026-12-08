@@ -12,7 +12,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Fixed
 
-- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. Aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
+- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. On a Mac (and Linux), aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
 
 ### Changed
 

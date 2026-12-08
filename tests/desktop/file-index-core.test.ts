@@ -91,7 +91,8 @@ describe('file-index core', () => {
     await core.configure([rootA]);
     await core.idle();
     const names = (await core.query(q())).rows.map((r) => r.name);
-    expect(names).toEqual(['Warming Aff', 'Warming Neg']);
+    // Windows doesn't look for aliases (see isAlias): only the symlink is left out.
+    expect(names).toEqual(process.platform === 'win32' ? ['Warming Aff', 'Warming Neg', 'Warming Neg alias'] : ['Warming Aff', 'Warming Neg']);
     expect(looksLikeMacAlias(new Uint8Array(bookmark))).toBe(true);
     // A real .docx (a zip) and a too-short file are not aliases.
     expect(looksLikeMacAlias(new Uint8Array(Buffer.from('PK\u0003\u0004 rest of zip')))).toBe(false);

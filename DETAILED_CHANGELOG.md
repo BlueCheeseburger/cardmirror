@@ -16,7 +16,7 @@ Upstream release details are in the sections below under
 
 The scanner (`file-index-core.ts`) now reads the first 16 bytes of each `.docx` / `.cmir` up to 4 MB, and leaves out files that start with a Finder bookmark (`book` 0000 `mark`, `looksLikeMacAlias`), which is the data of every modern Finder alias. The result is remembered per path, mtime and size, so a rescan reads only new or changed files.
 
-Two kinds of file are never read:
+Not on Windows, where stat reports no blocks for any file, so a cloud placeholder can't be told apart. Elsewhere, two kinds of file are never read:
 - files with no allocated blocks, which are cloud placeholders such as Dropbox online-only files, where a read would download them;
 - files under 12 bytes. A zero-byte `.docx` from Windows' New > Word Document stays listed.
 
