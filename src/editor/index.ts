@@ -2110,7 +2110,7 @@ const ribbonContext: RibbonContext = {
     }).then((result) => {
       // Every outcome gets surfaced — the silent-failure version of
       // this taught a user that the button "needs five clicks".
-      if (result === 'copied') showToast('Copied!');
+      if (result === 'copied') showToast('Reference copied!');
       else if (result === 'invalid-selection')
         showToast('Create Reference: select body text inside a single card first.');
       else showToast(CLIPBOARD_BUSY_MESSAGE);

@@ -12,6 +12,8 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Changed
 
+- **Create Reference says "Reference copied!"** The note by your pointer used to say just "Copied!", the same as other copies.
+
 - **The colored pace dot under the timer is gone.** It sat before **Left 11:42** and squeezed it; now the time has the room to itself. Hover the time to see whether you're on time, too slow or too fast.
 - **Hover a timer preset to see what it's for.** The preset buttons now say **Cross-ex**, **Rebuttal** or **Constructive** when you hover them.
 
