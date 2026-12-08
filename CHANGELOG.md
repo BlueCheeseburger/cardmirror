@@ -21,6 +21,10 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 - **The colored pace dot under the timer is gone.** It sat before **Left 11:42** and squeezed it; now the time has the room to itself. Hover the time to see whether you're on time, too slow or too fast.
 - **Hover a timer preset to see what it's for.** The preset buttons now say **Cross-ex**, **Rebuttal** or **Constructive** when you hover them.
 
+### Fixed
+
+- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. Aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
+
 ## 1.18.2-bcb.3 — 2026-12-07
 
 ### Added

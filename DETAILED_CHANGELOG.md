@@ -58,6 +58,17 @@ Upstream release details are in the sections below under
 Checked by screenshot in the real Electron app (on Linux): the Send pill button, the Receive row, the joined icon, its tooltip, and the Leave dialog.
 
 **Not verified:** two real machines, a relay that doesn't mint guest passes (a member without an account then can't join), the pop-out timer window, and long sessions (every press is a stored update; nothing compacts them).
+### File search: Finder aliases left out
+
+The scanner (`file-index-core.ts`) now reads the first 16 bytes of each `.docx` / `.cmir` up to 4 MB, and leaves out files that start with a Finder bookmark (`book` 0000 `mark`, `looksLikeMacAlias`), which is the data of every modern Finder alias. The result is remembered per path, mtime and size, so a rescan reads only new or changed files.
+
+Two kinds of file are never read:
+- files with no allocated blocks, which are cloud placeholders such as Dropbox online-only files, where a read would download them;
+- files under 12 bytes. A zero-byte `.docx` from Windows' New > Word Document stays listed.
+
+Symlinks were already out, because a symlink's directory entry isn't a plain file. Windows `.lnk` shortcuts end in `.lnk`. Pre-OS X Carbon aliases, which keep everything in the resource fork and have an empty data fork, aren't detected. Neither are alias files that are online-only.
+
+Test: in `file-index-core.test.ts`. Not checked on a real Mac alias.
 
 ### Timer: the shared-timer icon under ↻ (groundwork)
 
