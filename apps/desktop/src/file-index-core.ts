@@ -191,6 +191,10 @@ export function createFileIndexCore(opts: {
   const aliasMemo = new Map<string, { mtimeMs: number; size: number; alias: boolean }>();
   async function isAlias(full: string, st: { mtimeMs: number; size: number; blocks?: number }): Promise<boolean> {
     if (st.size < 12 || st.size > ALIAS_MAX_BYTES) return false;
+    // Windows: stat reports no blocks for any file, so an online-only cloud
+    // file can't be told apart, and reading one would download it. Finder
+    // aliases are a Mac format anyway (Windows' own shortcuts end in .lnk).
+    if (process.platform === 'win32') return false;
     if (st.blocks === 0) return false;
     const hit = aliasMemo.get(full);
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.alias;
