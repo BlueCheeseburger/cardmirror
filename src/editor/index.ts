@@ -2051,6 +2051,9 @@ const ribbonContext: RibbonContext = {
   collabEndSession: () => {
     void loadCollabUi().then((m) => m.endSessionFlow(collabDeps));
   },
+  sharedTimerLeave: () => {
+    void import('./collab/shared-timer.js').then((m) => m.sharedTimerMenu());
+  },
   clearFormattingOnNamedStyleToggleOff: () =>
     settings.get('clearFormattingOnNamedStyleToggleOff'),
   clearRemovesHighlighting: () => settings.get('clearRemovesHighlighting'),
@@ -5012,6 +5015,18 @@ applyPillVisibility(); // default-off dropzone pill + quick-card cluster, at boo
 // stays hidden in the DOM until the user toggles ⏱ in the
 // ribbon.
 mountTimerUI();
+// Shared timer (fork, 2026-12-07): load its connection code only once this
+// app is in one, then keep it following (one window holds the connection).
+{
+  let sharedTimerLoaded = false;
+  const loadSharedTimer = (): void => {
+    if (sharedTimerLoaded || !getTimerStateNow().shared) return;
+    sharedTimerLoaded = true;
+    void import('./collab/shared-timer.js').then((m) => m.installSharedTimer());
+  };
+  subscribeTimer(loadSharedTimer);
+  loadSharedTimer();
+}
 const paceTarget = (): { view: EditorView; useLay: boolean } | null => {
   const speech = getSpeechDocResolver().getSpeechView();
   const target = speech ?? view;
@@ -5350,6 +5365,7 @@ const VIEWLESS_RIBBON_COMMANDS = new Set<AnyCommandId>([
   'collabCopyInviteLink',
   'collabInviteStarred',
   'collabEndSession',
+  'sharedTimerLeave',
   'openDevConsole',
   'showPerformanceStats',
 ]);
@@ -5386,6 +5402,7 @@ function runViewlessRibbon(id: AnyCommandId): void {
     case 'openDevConsole': ribbonContext.openDevConsole(); return;
     case 'showPerformanceStats': ribbonContext.showPerformanceStats(); return;
     case 'collabEndSession': ribbonContext.collabEndSession(); return;
+    case 'sharedTimerLeave': ribbonContext.sharedTimerLeave(); return;
     // Multi-pane workspace navigation. Each dispatches into the
     // shell via dynamic import — keeps single-doc bundles free
     // of the shell's deps. All no-op in single-doc mode (the

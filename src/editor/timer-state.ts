@@ -88,6 +88,61 @@ export interface TimerState {
    *  typed time), ms; 0 when unknown. The pace verdict needs it to tell a
    *  speech doc much shorter than the speech from one that fills it. */
   speechTotalMs: number;
+  /** The co-editing-style shared timer this app is in (fork, 2026-12-07),
+   *  or null. Shared across windows like the rest; the window named in
+   *  `owner` holds the relay connection (shared-timer.ts). */
+  shared: SharedTimerLink | null;
+}
+
+/** A shared timer this app belongs to. */
+export interface SharedTimerLink {
+  /** Relay room and its key: `cmshare1.<roomId>.<key>`. */
+  code: string;
+  /** Room pass for a member with no relay account of their own. */
+  guestPass: string | null;
+  /** 'host' created it (and can end it for everyone). */
+  role: 'host' | 'member';
+  /** Who started it, for the UI ("Sam's timer"). */
+  hostName: string;
+  /** The window holding the connection; null while none does (a window
+   *  closed, or the app just started), and the next window takes it. */
+  owner: string | null;
+  /** Connection state, for the icon under ↻. */
+  status: 'synced' | 'offline';
+}
+
+/** The fields everyone in a shared timer has in common. The rest (which
+ *  windows show the panel, the pop-out, the compact prep side, the prep
+ *  total from each person's settings) stays each person's own. */
+export const SHARED_TIMER_FIELDS = [
+  'mode',
+  'running',
+  'runningSince',
+  'speechBaseRemainingMs',
+  'affPrepBaseRemainingMs',
+  'negPrepBaseRemainingMs',
+  'expiredMode',
+  'stopwatch',
+  'speechStopwatchBaseMs',
+  'speechTotalMs',
+] as const;
+export type SharedTimerFields = Pick<TimerState, (typeof SHARED_TIMER_FIELDS)[number]>;
+
+export function sharedTimerFields(s: TimerState): SharedTimerFields {
+  const out: Record<string, unknown> = {};
+  for (const k of SHARED_TIMER_FIELDS) out[k] = s[k];
+  return out as SharedTimerFields;
+}
+
+/** Whether a change touches what a shared timer shares. A change to
+ *  `expiredMode` alone doesn't count: every machine marks its own clock
+ *  run out at 0:00, and N machines saying so would be N posts. */
+function sharedFieldsChanged(a: TimerState, b: TimerState): boolean {
+  for (const k of SHARED_TIMER_FIELDS) {
+    if (k === 'expiredMode') continue;
+    if (a[k] !== b[k]) return true;
+  }
+  return false;
 }
 
 const DEFAULT_PREP_MS = 10 * 60 * 1000;
@@ -108,11 +163,16 @@ function makeInitialState(): TimerState {
     stopwatch: false,
     speechStopwatchBaseMs: 0,
     speechTotalMs: 0,
+    shared: null,
   };
 }
 
 let state: TimerState = loadFromStorage() ?? makeInitialState();
 const listeners = new Set<(s: TimerState) => void>();
+/** Told about shared-field changes a person made: in this window, or in
+ *  another window of this app (over the channel). Not about changes
+ *  applied from a partner (`applySharedTimerState`). */
+const actionListeners = new Set<(s: TimerState) => void>();
 
 // BroadcastChannel for cross-window sync. Available in modern
 // browsers + Electron renderers. Wrapping in a try in case a host
@@ -127,9 +187,14 @@ try {
       if (!incoming || typeof incoming !== 'object') return;
       // Apply silently — don't re-broadcast. listeners fire so the
       // UI re-renders against the new state.
+      const prev = state;
       state = sanitize(incoming);
       saveToStorage();
       for (const fn of listeners) fn(state);
+      // Another window's action: the window holding a shared timer's
+      // connection posts it (a partner's state applied in that window
+      // never comes back here: a channel doesn't echo to its sender).
+      if (sharedFieldsChanged(prev, state)) for (const fn of actionListeners) fn(state);
     });
   }
 } catch {
@@ -159,6 +224,21 @@ function sanitize(raw: Partial<TimerState>): TimerState {
     stopwatch: raw.stopwatch === true,
     speechStopwatchBaseMs: nonNegInt(raw.speechStopwatchBaseMs, 0),
     speechTotalMs: nonNegInt(raw.speechTotalMs, 0),
+    shared: sanitizeShared(raw.shared),
+  };
+}
+
+function sanitizeShared(raw: unknown): SharedTimerLink | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r['code'] !== 'string' || !r['code']) return null;
+  return {
+    code: r['code'],
+    guestPass: typeof r['guestPass'] === 'string' ? r['guestPass'] : null,
+    role: r['role'] === 'host' ? 'host' : 'member',
+    hostName: typeof r['hostName'] === 'string' ? r['hostName'] : '',
+    owner: typeof r['owner'] === 'string' ? r['owner'] : null,
+    status: r['status'] === 'synced' ? 'synced' : 'offline',
   };
 }
 
@@ -191,7 +271,8 @@ function saveToStorage(): void {
 /** Apply a state change, persist it, broadcast to other windows,
  *  and notify local listeners. Single funnel for all mutations so
  *  these three side effects can't drift. */
-function setState(next: Partial<TimerState>): void {
+function setState(next: Partial<TimerState>, origin: 'action' | 'partner' = 'action'): void {
+  const prev = state;
   state = sanitize({ ...state, ...next });
   saveToStorage();
   if (channel) {
@@ -202,6 +283,27 @@ function setState(next: Partial<TimerState>): void {
     }
   }
   for (const fn of listeners) fn(state);
+  if (origin === 'action' && sharedFieldsChanged(prev, state)) for (const fn of actionListeners) fn(state);
+}
+
+/** Subscribe to the shared-field changes a person makes (see
+ *  `actionListeners`). Returns an unsubscribe function. */
+export function subscribeTimerActions(fn: (s: TimerState) => void): () => void {
+  actionListeners.add(fn);
+  return () => {
+    actionListeners.delete(fn);
+  };
+}
+
+/** Apply a partner's shared timer state: every window follows, nothing is
+ *  posted back. */
+export function applySharedTimerState(fields: Partial<SharedTimerFields>): void {
+  setState(fields, 'partner');
+}
+
+/** Join, leave or update the shared-timer link (not itself shared). */
+export function setSharedTimerLink(link: SharedTimerLink | null): void {
+  setState({ shared: link }, 'partner');
 }
 
 /** Subscribe to state changes. Returns an unsubscribe function. */
@@ -417,7 +519,9 @@ export function configurePrepTotal(prepTotalMs: number): void {
  *  window too. */
 export function setTimerVisible(visible: boolean): void {
   if (state.visible === visible) return;
-  if (!visible && state.running) {
+  // A shared timer keeps running for everyone when you hide your panel:
+  // hiding is about your screen, not the round.
+  if (!visible && state.running && !state.shared) {
     // Pause first so the pause snapshot lands correctly, then
     // flip visible. Two setState calls is fine — both go through
     // the same persist + broadcast path.

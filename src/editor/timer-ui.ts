@@ -104,6 +104,8 @@ export function setTimerSyncState(state: TimerSyncState): void {
   for (const fn of syncListeners) fn();
 }
 function effectiveSyncState(): TimerSyncState {
+  const shared = getTimerState().shared;
+  if (shared) return shared.status;
   return syncState !== 'off' ? syncState : settings.get('timerSyncPreview');
 }
 /** Two arrows chasing each other; a slash over them when offline (CSS). */
@@ -206,17 +208,27 @@ export function mountTimerUI(opts?: { popout?: boolean }): void {
     syncEl.hidden = state === 'off';
     panel.classList.toggle('pmd-timer-synced', state !== 'off');
     syncEl.classList.toggle('pmd-timer-sync-offline', state === 'offline');
+    const shared = getTimerState().shared;
+    const whose = shared ? (shared.role === 'host' ? 'Your shared timer' : `${shared.hostName || 'A partner'}'s shared timer`) : 'Timer shared';
     setElementTooltip(
       syncEl,
       state === 'synced'
-        ? 'Timer shared with this session'
+        ? `${whose}: everyone sees the same time. Click to leave${shared?.role === 'host' ? ' or end it' : ''}.`
         : state === 'offline'
-          ? 'Offline: your timer keeps counting, and changes sync when you reconnect'
+          ? `${whose}, offline: your timer keeps counting, and changes sync when you reconnect. Click to leave.`
           : '',
     );
   };
   syncListeners.add(applySync);
+  subscribeTimer(applySync);
   applySync();
+  // The icon opens what you can do with the shared timer (leave, or end
+  // it for everyone); it must not also reset the clock underneath.
+  syncEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (getTimerState().shared) void import('./collab/shared-timer.js').then((m) => m.sharedTimerMenu());
+  });
   const affBtn = document.getElementById('timer-aff-btn') as HTMLButtonElement;
   const negBtn = document.getElementById('timer-neg-btn') as HTMLButtonElement;
   const affTime = document.getElementById('timer-aff-time') as HTMLSpanElement;

@@ -68,7 +68,8 @@ import {
   type RecencyFilter,
 } from './inbox-search.js';
 import { parseRoomInvite } from './room-invite.js';
-import { appendInviteRowContent, appendReceiveRowContent, inviteRowLabel } from './receive-row.js';
+import { appendInviteRowContent, appendLabeledInviteRowContent, appendReceiveRowContent, inviteRowLabel, TIMER_BADGE_LABEL, timerInviteRowLabel } from './receive-row.js';
+import { parseTimerInvite } from './timer-invite.js';
 
 /** How long after the last keystroke a note is saved. */
 const NOTE_SAVE_DELAY_MS = 500;
@@ -382,7 +383,7 @@ export function openInboxModal(deps: InboxModalDeps, selectId?: string, showView
   // live only while its destination exists: card-send-buttons.ts).
   const sendButtons = buildCardSendButtons(() => {
     const item = selected();
-    if (!item || parseRoomInvite(item)) return null;
+    if (!item || parseRoomInvite(item) || parseTimerInvite(item)) return null;
     try {
       return checkedSliceFromJSON(item.sliceJson);
     } catch {
@@ -856,6 +857,34 @@ export function openInboxModal(deps: InboxModalDeps, selectId?: string, showView
     } else {
       detailSub.textContent = meta;
     }
+    const timerInvite = parseTimerInvite(item);
+    if (timerInvite) {
+      // A shared timer: nothing to preview; say what it is, offer to join.
+      detailTitle.textContent = timerInviteRowLabel(timerInvite);
+      cardControls(false);
+      const box = document.createElement('div');
+      box.className = 'pmd-inbox-invite';
+      box.appendChild(message('Join to make your timer follow theirs. You can leave any time from the icon under the timer’s ↻.'));
+      if (collabEnabled()) {
+        const join = document.createElement('button');
+        join.type = 'button';
+        join.className = 'pmd-bulk-btn pmd-bulk-btn-primary pmd-inbox-join';
+        join.textContent = 'Join';
+        join.addEventListener('click', () => {
+          flushNote();
+          flushSubject();
+          close();
+          void import('../collab/shared-timer.js')
+            .then((m) => m.joinSharedTimer(timerInvite))
+            .then((done) => {
+              if (done) void inboxStore.remove(item.id);
+            });
+        });
+        box.appendChild(join);
+      }
+      pane.appendChild(box);
+      return;
+    }
     const invite = parseRoomInvite(item);
     if (invite) {
       // No document to preview: say what it is and offer to join.
@@ -958,7 +987,9 @@ export function openInboxModal(deps: InboxModalDeps, selectId?: string, showView
       row.classList.toggle('pmd-inbox-row-selected', isSelected);
       row.setAttribute('aria-selected', isSelected ? 'true' : 'false');
       const invite = parseRoomInvite(item);
+      const timerInvite = invite ? null : parseTimerInvite(item);
       if (invite) appendInviteRowContent(row, invite, deps.metaFor(item), deps.sessionBadge, item.subject);
+      else if (timerInvite) appendLabeledInviteRowContent(row, timerInviteRowLabel(timerInvite), deps.metaFor(item), TIMER_BADGE_LABEL, item.subject);
       else appendReceiveRowContent(row, item, deps.metaFor(item));
       // A tick-box under the type chip: ticking messages brings up the
       // bulk bar. (Each row's own Archive and Delete still act on that

@@ -27,7 +27,8 @@ import { normalizeForMatch } from '../word-break.js';
 import { TYPE_TO_LEVEL } from '../headings.js';
 import { docFromSliceJson } from '../card-preview-modal.js';
 import { parseRoomInvite } from './room-invite.js';
-import { inviteRowLabel } from './receive-row.js';
+import { inviteRowLabel, timerInviteRowLabel } from './receive-row.js';
+import { parseTimerInvite } from './timer-invite.js';
 import type { InboxItem } from './inbox-store.js';
 
 /** Where a message matched, best first. */
@@ -61,6 +62,8 @@ const EMPTY_CONTENT: ContentText = { headings: [], cites: [], body: [] };
 function contentOf(item: InboxItem): ContentText {
   const invite = parseRoomInvite(item);
   if (invite) return { headings: [inviteRowLabel(invite)], cites: [], body: [] };
+  const timer = parseTimerInvite(item);
+  if (timer) return { headings: [timerInviteRowLabel(timer)], cites: [], body: [] };
   return sliceContentText(item.sliceJson);
 }
 

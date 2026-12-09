@@ -8,18 +8,21 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
-## Unreleased
+## 1.18.2-bcb.4 — 2026-12-09
 
-### Fixed
+### Added
 
-- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. On a Mac (and Linux), aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
+- **Share your timer with a partner.** Open the **Send** pill, and each contact has a timer button after the invite and spectate buttons. Your partner gets the invite in their **Receive** pill and presses **Join**. From then on everyone's presses move one clock: start, pause, reset, presets and prep. A small icon under the timer's ↻ shows the timer is shared, and crossed out in amber when you're offline. Click the icon to **Leave**, which keeps the time as your own; the person who shared it can also **End for everyone**. You're in one shared timer at a time: sharing again invites to the same one, and joining another asks you to leave yours first. Everyone needs this version or newer.
 
 ### Changed
 
 - **Create Reference says "Reference copied!"** The note by your pointer used to say just "Copied!", the same as other copies.
-
 - **The colored pace dot under the timer is gone.** It sat before **Left 11:42** and squeezed it; now the time has the room to itself. Hover the time to see whether you're on time, too slow or too fast.
 - **Hover a timer preset to see what it's for.** The preset buttons now say **Cross-ex**, **Rebuttal** or **Constructive** when you hover them.
+
+### Fixed
+
+- **File search no longer lists aliases.** A Mac Finder alias named like a document (for example one renamed from "1AC.docx alias" to "1AC.docx") showed up in file search and Search Everything, then opened nothing. On a Mac (and Linux), aliases and symbolic links are now left out; Windows shortcuts (.lnk) already were.
 
 ## 1.18.2-bcb.3 — 2026-12-07
 

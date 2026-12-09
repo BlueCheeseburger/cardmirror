@@ -73,6 +73,14 @@ export function inviteRowLabel(invite: { shareCode: string; title: string }): st
   return invite.title ? `Invited you to collaborate on “${invite.title}”` : 'Invited you to a collaboration session';
 }
 
+/** The chip on a shared-timer invite row. */
+export const TIMER_BADGE_LABEL = 'TMR';
+
+/** What a shared-timer invite row says (fork, 2026-12-07). */
+export function timerInviteRowLabel(invite: { from: string }): string {
+  return invite.from ? `${invite.from} shared a timer with you` : 'Shared a timer with you';
+}
+
 /** Append a session invite's content (chip and text column) to `row`. */
 export function appendInviteRowContent(
   row: HTMLElement,
@@ -80,6 +88,17 @@ export function appendInviteRowContent(
   meta: string,
   badgeLabel: string,
   /** The user's own name for the invite (Inbox), if they gave it one. */
+  subject?: string,
+): void {
+  appendLabeledInviteRowContent(row, inviteRowLabel(invite), meta, badgeLabel, subject);
+}
+
+/** The same row, for any invite with its own wording (shared timers). */
+export function appendLabeledInviteRowContent(
+  row: HTMLElement,
+  labelText: string,
+  meta: string,
+  badgeLabel: string,
   subject?: string,
 ): void {
   const badge = document.createElement('span');
@@ -99,7 +118,7 @@ export function appendInviteRowContent(
   const label = document.createElement('span');
   label.className = 'pmd-receive-row-label';
   if (name) label.classList.add('pmd-receive-row-label-under');
-  label.textContent = inviteRowLabel(invite);
+  label.textContent = labelText;
   label.title = label.textContent;
   main.appendChild(label);
   const metaEl = document.createElement('span');
