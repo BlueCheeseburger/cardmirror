@@ -60,6 +60,10 @@ import { isFileOpenInAnotherWindow } from './window-coordination.js';
 import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { commentsKey, loadThreads, type Thread } from './comments-plugin.js';
 import { LinkedViews, isFromHost, type ViewPort } from './doc-views.js';
+import { RemoteWindow, type RemoteWindowDeps } from './remote-window.js';
+import { docHostAvailable } from './doc-host-client.js';
+import type { SiblingNote } from './sibling-notes.js';
+import type { LinkedViewPayload, ViewWindowChoice } from './host/electron-host.js';
 import { DocumentHost } from './document-host.js';
 import { documentIo } from './document-io.js';
 import { learnStore, type ShowInContextRequest } from './learn-store-host.js';
@@ -252,7 +256,8 @@ function adoptFileForRecord(
   file: { filename: string; handle: unknown | null; format: DocFormat | null },
 ): void {
   record.host.filename = file.filename;
-  syncDocPathClaim(record.host.handle, file.handle);
+  // The path claim belongs to the window doing the document's file work.
+  if (!fileWorkElsewhere(record)) syncDocPathClaim(record.host.handle, file.handle);
   record.host.handle = file.handle;
   setViewDocPath(record.view, typeof file.handle === 'string' ? file.handle : null);
   record.host.format = file.format;
@@ -288,12 +293,197 @@ function documentOf(record: DocRecord): { state: EditorState; dispatch: (tr: Tra
  *  switch, the workspace to reopen, the quit prompt): the record itself
  *  for an ordinary document, the first view for one with several. */
 function representsDocument(record: DocRecord): boolean {
+  // Shown in several windows: the window doing the file work speaks for it.
+  if (record.remote) return record.remote.primary;
   return !record.group || record.group.records[0] === record;
 }
 
 /** 1-based view number, or 0 for a document with a single view. */
 function viewNumber(record: DocRecord): number {
+  if (record.remote) return record.remote.count > 1 ? record.remote.number : 0;
   return record.group ? record.group.records.indexOf(record) + 1 : 0;
+}
+
+/** Whether a pane in ANOTHER window does this document's file work
+ *  (journal, autosave, saving, the path claim): this pane asks it to. */
+function fileWorkElsewhere(record: DocRecord): boolean {
+  return record.remote !== null && !record.remote.primary;
+}
+
+/** Whether `record` is one of several views of its document, in this
+ *  window or others (closing it then closes a view, not the document). */
+function hasOtherViews(record: DocRecord): boolean {
+  return (record.group !== null && record.group.records.length > 1) || (record.remote !== null && record.remote.count > 1);
+}
+
+/** `hasOtherViews`, with the document host asked first for a document
+ *  shown in other windows: another window may have closed a moment ago,
+ *  and whether to ask about unsaved changes rides on the answer. */
+async function hasOtherViewsNow(record: DocRecord): Promise<boolean> {
+  if (record.group !== null && record.group.records.length > 1) return true;
+  return record.remote !== null && (await record.remote.freshCount()) > 1;
+}
+
+/** Tell the document's other windows a save landed, so they show the
+ *  same name, location and clean state. Only from the window doing the
+ *  file work, and only when what was written is what this pane shows. */
+function announceSavedFor(record: DocRecord): void {
+  const rw = record.remote;
+  if (!rw || !rw.primary || record.host.dirty) return;
+  rw.note({
+    t: 'saved',
+    version: rw.version,
+    filename: record.host.filename,
+    handle: typeof record.host.handle === 'string' ? record.host.handle : null,
+    format: record.host.format,
+    docId: record.host.docId,
+  } satisfies SiblingNote);
+}
+
+/** Save `record` in place because another window of its document asked
+ *  (its Save). Quietly: the save pulse shows in the window that asked. */
+async function saveForSiblingWindow(record: DocRecord): Promise<void> {
+  const rw = record.remote;
+  if (!rw || !rw.primary) return;
+  await rw.whenSettled();
+  // Never saved: the asking window runs Save As itself (its dialog belongs there).
+  if (typeof record.host.handle !== 'string' || !record.host.handle || !record.host.format) return;
+  try {
+    const outcome = await record.host.saveInPlace({ docId: record.host.docId });
+    if (outcome.kind === 'saved') {
+      record.autosaveError = false;
+      record.owner.refreshChipSaveState();
+      announceSavedFor(record);
+    }
+  } catch (err) {
+    console.error('[cardmirror] save for another window failed:', err);
+  }
+}
+
+/** A note from another window of `record`'s document. */
+function handleSiblingNote(record: DocRecord, note: SiblingNote, from: string): void {
+  const rw = record.remote;
+  if (!rw) return;
+  if (note.t === 'please-save') {
+    void saveForSiblingWindow(record);
+  } else if (note.t === 'take-speech') {
+    if (rw.lowestAfter(from)) getSpeechDocResolver().setSpeechByUid(record.host.uid);
+  } else if (note.t === 'saved') {
+    record.host.filename = note.filename;
+    record.host.format = note.format;
+    record.host.docId = note.docId;
+    if (note.handle !== record.host.handle) {
+      if (rw.primary) {
+        // Save As done in another window gave the document a new file:
+        // this pane does the file work, so it takes the path.
+        adoptFileForRecord(record, { filename: note.filename ?? record.host.displayName, handle: note.handle, format: note.format });
+      } else {
+        record.host.handle = note.handle;
+        setViewDocPath(record.view, typeof note.handle === 'string' ? note.handle : null);
+      }
+    }
+    // Clean only if this pane shows exactly what was written.
+    if (rw.settled && rw.version === note.version) {
+      record.host.setDirty(false);
+      record.autosaveError = false;
+      if (rw.primary) void clearJournalForRecord(record);
+    }
+    if (record.delegatedSave) {
+      record.delegatedSave = false;
+      if (record.owner.visible === record) record.owner.flashChipSaveSuccess(record);
+    }
+    record.owner.refreshChipFilename();
+    record.owner.refreshChipSaveState();
+    pushPaneDocInfo(record.host.uid, record.host.displayName);
+    refreshWindowTitle();
+  }
+  // 'disk' and 'disk-choice' belong to a single-pane window's cloud badge.
+}
+
+/** The pane of a document shown in several windows took over its file
+ *  work (the window that did it closed): claim the path, and pick up the
+ *  journal and autosave where they were. */
+function promoteToFileWork(record: DocRecord): void {
+  const handle = record.host.handle;
+  if (typeof handle === 'string' && handle) void registerDocPath(handle, { inherit: true });
+  if (record.host.dirty) {
+    scheduleAutosaveForRecord(record);
+    scheduleJournalForRecord(record);
+  }
+  record.owner.shell.reportWorkspace();
+}
+
+/** What a pane gives the document host's link (remote-window.ts). `get`
+ *  is late-bound: a joining pane's record is built from the state the
+ *  host sends. */
+function remoteDepsFor(get: () => DocRecord | null, uid: string): RemoteWindowDeps {
+  let wasPrimary: boolean | null = null;
+  return {
+    schema,
+    state: () => get()!.view.state,
+    apply: (tr) => get()!.view.dispatch(tr),
+    setState: (state) => get()!.view.updateState(state),
+    viewPlugins: () => buildEditorPlugins(uid, { history: false }),
+    onViews: () => {
+      const rec = get();
+      const rw = rec?.remote;
+      if (!rec || !rw) return;
+      if (wasPrimary === false && rw.primary) promoteToFileWork(rec);
+      wasPrimary = rw.primary;
+      refreshViewLabels(rec);
+    },
+    onHistory: () => {
+      const rec = get();
+      if (rec && getActiveView() === rec.view) setActiveView(rec.view);
+    },
+    onNote: (note, from) => {
+      const rec = get();
+      if (rec) handleSiblingNote(rec, note as SiblingNote, from);
+    },
+    onLost: (reason) => {
+      const rec = get();
+      if (!rec) return;
+      // Stand alone again with what this pane shows. The shared undo
+      // history lived in the host and is gone with the link.
+      const wasElsewhere = fileWorkElsewhere(rec);
+      rec.remote = null;
+      rec.view.updateState(rec.view.state.reconfigure({ plugins: buildEditorPlugins(rec.host.uid) }));
+      if (wasElsewhere) promoteToFileWork(rec);
+      refreshViewLabels(rec);
+      showToast(`${reason} This pane keeps its copy; undo history starts over.`);
+    },
+  };
+}
+
+/** `record`'s document stops being shown here (the pane is closing while
+ *  other windows still show it). If this pane did the file work, the next
+ *  window takes that over: it inherits the path claim, so the claim is
+ *  let go of only after a moment (a no-op once the other window has it). */
+function leaveRemoteDocument(record: DocRecord): void {
+  const rw = record.remote;
+  if (!rw) return;
+  record.remote = null;
+  const wasPrimary = rw.primary;
+  const speech = getSpeechDocResolver();
+  if (speech.isSpeechByUid(record.host.uid)) {
+    rw.note({ t: 'take-speech' } satisfies SiblingNote);
+    speech.setSpeechByUid(null);
+  }
+  speech.unregisterView(record.host.uid);
+  if (wasPrimary) {
+    record.host.journal.cancel();
+    record.host.autosave.cancel();
+    void record.host.journal.settled().then(() => clearJournalForRecord(record));
+    const handle = record.host.handle;
+    // Not when another pane HERE took the file work over: the claim is
+    // this window's, and that pane holds it now.
+    if (typeof handle === 'string' && handle) {
+      window.setTimeout(() => {
+        if (!shell?.holdsFileWorkFor(handle)) releaseDocPath(handle);
+      }, 3000);
+    }
+  }
+  void rw.whenSettled().then(() => rw.leaveConfirmed());
 }
 
 /** What a pane calls the record: the file's name, plus `:n` when the
@@ -390,6 +580,8 @@ function leaveViewGroup(rec: DocRecord): void {
  *  No-op when the host doesn't support journaling. */
 function scheduleJournalForRecord(record: DocRecord): void {
   if (!getHost().journalsSupported) return;
+  // Another window of this document keeps its journal.
+  if (fileWorkElsewhere(record)) return;
   record.host.journal.schedule();
 }
 
@@ -463,6 +655,8 @@ async function keepBothForRecord(
  *  inner check short-circuits before scheduling. */
 function scheduleAutosaveForRecord(record: DocRecord): void {
   if (!record.autosaveEnabled) return;
+  // Another window of this document does its saving.
+  if (fileWorkElsewhere(record)) return;
   record.host.autosave.schedule();
 }
 
@@ -495,6 +689,14 @@ interface DocRecord {
    *  ordinary document (the usual case — it then runs exactly as a
    *  single editor). Views of one document share `host` and `anchor`. */
   group: ViewGroup | null;
+  /** Set while this document is also shown in OTHER windows: the pane
+   *  follows the document, which lives in the background document host
+   *  (remote-window.ts). Null otherwise. Never set together with
+   *  `group`: further views of such a document follow the host too. */
+  remote: RemoteWindow | null;
+  /** This pane asked the window doing the file work to save, and has
+   *  not heard back yet (the save pulse then shows here). */
+  delegatedSave: boolean;
   /** Which of the document's records its host works through (journal,
    *  autosave, save). The record itself unless that view was closed
    *  while others remained. */
@@ -1283,7 +1485,7 @@ class Slot {
     // but a DIRTY non-focused doc still gets its normal save prompt below.
     // One of several views of its document: closing it closes a view,
     // not the document. No prompts; the document stays open elsewhere.
-    const extraView = closing.group !== null && closing.group.records.length > 1;
+    const extraView = await hasOtherViewsNow(closing);
     const coedited = !extraView && !opts?.modeSwitch && collabCopresenceFor(closing.host.uid) != null;
     // Focus this pane so the confirm dialogs + save commands (which route via
     // `activeFile()`) target THIS doc, not whichever pane happened to be focused
@@ -1311,7 +1513,10 @@ class Slot {
     } else if (!extraView && closing.host.dirty && !(await runDirtyPrompt())) {
       return false;
     }
-    this.teardownClosingRecord(closing, idx);
+    // The prompts above can wait on the user: the stack may have moved.
+    const at = this.stack.indexOf(closing);
+    if (at < 0) return true;
+    this.teardownClosingRecord(closing, at, extraView);
     return true;
   }
 
@@ -1322,17 +1527,21 @@ class Slot {
    *  which skips straight here because there's nothing left to decide
    *  — the caller has already established the content isn't being
    *  lost (a move-to-window handoff that's already landed). */
-  private teardownClosingRecord(closing: DocRecord, idx: number): void {
+  private teardownClosingRecord(closing: DocRecord, idx: number, extraView = hasOtherViews(closing)): void {
     // One of several views of its document: only the view goes.
-    const extraView = closing.group !== null && closing.group.records.length > 1;
     this.detachVisible();
     if (closing.heavyUpdateTimer !== null) {
       cancelIdle(closing.heavyUpdateTimer);
       closing.heavyUpdateTimer = null;
     }
-    if (extraView) {
+    if (extraView && closing.remote) {
+      leaveRemoteDocument(closing);
+    } else if (extraView) {
       leaveViewGroup(closing);
     } else {
+      // The last view anywhere: it stops following the document host too.
+      closing.remote?.leave();
+      closing.remote = null;
       closing.host.journal.cancel();
       closing.host.autosave.cancel();
       // Explicit close → drop the journal. Recovery is for crashes,
@@ -1890,14 +2099,19 @@ class Slot {
   /** Close a specific record (not necessarily the visible one).
    *  Prompts if the record has unsaved changes. */
   async closeRecord(rec: DocRecord): Promise<void> {
+    if (this.stack.indexOf(rec) < 0) return;
+    if (this.stack.indexOf(rec) === this.visibleIndex) {
+      await this.closeVisible();
+      return;
+    }
+    // One of several views of its document: close the view only.
+    const extraView = await hasOtherViewsNow(rec);
     const idx = this.stack.indexOf(rec);
     if (idx < 0) return;
     if (idx === this.visibleIndex) {
       await this.closeVisible();
       return;
     }
-    // One of several views of its document: close the view only.
-    const extraView = rec.group !== null && rec.group.records.length > 1;
     if (!extraView && rec.host.dirty) {
       // Surface the doc so the user can see what they're being
       // asked about, AND so save commands route to it.
@@ -1920,9 +2134,13 @@ class Slot {
       cancelIdle(rec.heavyUpdateTimer);
       rec.heavyUpdateTimer = null;
     }
-    if (extraView) {
+    if (extraView && rec.remote) {
+      leaveRemoteDocument(rec);
+    } else if (extraView) {
       leaveViewGroup(rec);
     } else {
+      rec.remote?.leave();
+      rec.remote = null;
       rec.host.journal.cancel();
       rec.host.autosave.cancel();
       // And delete the journal it already has. Cancelling the timer covers
@@ -3084,13 +3302,25 @@ class MultiPaneShell {
    *  aborts the quit and the workspace is left untouched. */
   async promptSaveAllForQuit(): Promise<boolean> {
     const pending: { record: DocRecord; slot: Slot }[] = [];
+    // Documents other windows still show live on there: nothing to ask
+    // about here (the last window of a document is the one that asks).
+    const shownElsewhere: DocRecord[] = [];
     for (const id of SLOT_IDS) {
       const slot = this.slots[id];
       for (const rec of slot.stack) {
+        if (rec.remote && (await this.shownInOtherWindows(rec))) {
+          shownElsewhere.push(rec);
+          continue;
+        }
+        // Several panes of one document here: asked about once.
+        if (rec.remote && !representsDocument(rec)) continue;
         if (rec.host.dirty) pending.push({ record: rec, slot });
       }
     }
-    if (pending.length === 0) return true;
+    if (pending.length === 0) {
+      await this.leaveSharedDocuments(shownElsewhere);
+      return true;
+    }
 
     const docs = await Promise.all(
       pending.map(async ({ record }) => ({
@@ -3121,7 +3351,29 @@ class MultiPaneShell {
         void clearJournalForRecord(record);
       }
     }
+    await this.leaveSharedDocuments(shownElsewhere);
     return true;
+  }
+
+  /** This window is closing: hand the documents other windows also show
+   *  over to them (the next one takes the file work, path claim and
+   *  journal), confirmed, so a window closing next sees these gone. */
+  private async leaveSharedDocuments(records: DocRecord[]): Promise<void> {
+    for (const rec of records) {
+      const rw = rec.remote;
+      if (!rw) continue;
+      if (rw.primary) {
+        rec.host.journal.cancel();
+        rec.host.autosave.cancel();
+        await rec.host.journal.settled();
+        await clearJournalForRecord(rec);
+      }
+      const speech = getSpeechDocResolver();
+      if (speech.isSpeechByUid(rec.host.uid)) rw.note({ t: 'take-speech' } satisfies SiblingNote);
+      await rw.whenSettled();
+      await rw.leaveConfirmed();
+      rec.remote = null;
+    }
   }
 
   /** Mark `slot` as focused. The shared ribbon / chrome will route
@@ -3318,13 +3570,146 @@ class MultiPaneShell {
   async openNewView(): Promise<void> {
     const rec = this.focusedSlot?.visible;
     if (!rec) return;
-    await this.openViewOf(rec);
+    await this.openViewAnywhere(rec);
+  }
+
+  /** Where a second view of `rec` goes, asked the way opening a document
+   *  asks: which window (when there are several three-pane windows), then
+   *  which pane, where "New window" is a choice too. A view in another
+   *  window follows the document through the background document host,
+   *  as New Window does in single-pane. `asker` is the window the request
+   *  came from when it was another one (its "already open" question). */
+  async openViewAnywhere(rec: DocRecord, opts: { asker?: number } = {}): Promise<void> {
+    if (collabCopresenceFor(rec.host.uid) != null) {
+      void alertDialog(
+        'New Window is not available for a document in a co-editing session yet. ' +
+          'End or leave the session to open a second view.',
+        { title: 'New Window' },
+      );
+      return;
+    }
+    const electron = getElectronHost();
+    const canLink = !!electron && docHostAvailable() && getHost().canSpawnWindow;
+    let where: ViewWindowChoice = { kind: 'this' };
+    if (canLink) where = await electron.pickViewWindow(rec.host.displayName, opts.asker);
+    // The document may have been closed while the question was up.
+    if (where.kind === 'cancel' || !rec.owner.stack.includes(rec)) return;
+    if (where.kind === 'this') {
+      const target = await this.promptForSlot(`a new view of ${rec.host.displayName}`, { allowNewWindow: canLink });
+      if (!target || !rec.owner.stack.includes(rec)) return;
+      if (target !== 'new-window') {
+        await this.openViewOf(rec, target);
+        return;
+      }
+      where = { kind: 'new-window' };
+    }
+    if (!electron) return;
+    // Views of it in this window share one editor state, which cannot
+    // also follow a document in another window.
+    if (rec.group) {
+      void alertDialog(
+        `“${docDisplayName(rec.host.displayName)}” already has another view in this window. ` +
+          'Close that view first, then open one in another window.',
+        { title: 'New Window' },
+      );
+      return;
+    }
+    const payload = await this.linkPayloadFor(rec);
+    if (!payload) {
+      showToast('Could not open another window for this document.');
+      return;
+    }
+    if (where.kind === 'window') {
+      const { delivered } = await electron.sendLinkedView(where.id, payload);
+      if (!delivered) showToast('That window is no longer open.');
+      return;
+    }
+    try {
+      await getHost().spawnWindow({
+        filename: payload.filename ?? '',
+        bytes: new Uint8Array(0),
+        handle: payload.handle,
+        format: payload.format,
+        uid: null,
+        linkDoc: payload.linkDoc,
+        linkDocId: payload.docId,
+        markDirty: payload.markDirty,
+      });
+    } catch (err) {
+      console.error('Spawn window failed:', err);
+      showToast(`Failed to open a new window: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /** Move `rec`'s document to the background document host (once) so a
+   *  pane in another window can follow it; what that pane needs to join.
+   *  Null when the host could not take it (the pane is unchanged). */
+  private async linkPayloadFor(rec: DocRecord): Promise<LinkedViewPayload | null> {
+    if (!rec.remote) {
+      const rw = await RemoteWindow.handOff(rec.host.uid, remoteDepsFor(() => rec, rec.host.uid));
+      if (!rw) return null;
+      rec.remote = rw;
+    }
+    return {
+      linkDoc: rec.remote.doc,
+      filename: rec.host.filename,
+      handle: typeof rec.host.handle === 'string' ? rec.host.handle : null,
+      format: rec.host.format,
+      docId: rec.host.docId,
+      markDirty: rec.host.dirty,
+    };
+  }
+
+  /** Another window sent this one a view of its document: ask which pane
+   *  (as an opened document does), then show it there. */
+  async openLinkedView(payload: LinkedViewPayload): Promise<void> {
+    const name = payload.filename ?? 'Untitled';
+    const target = await this.promptForSlot(`a new view of ${name}`);
+    if (!target || target === 'new-window') return;
+    await this.joinLinkedInto(target, payload);
+  }
+
+  /** Build a pane in `target` that follows the document the host holds
+   *  under `payload.linkDoc`. */
+  private async joinLinkedInto(target: SlotId, payload: LinkedViewPayload): Promise<void> {
+    const slot = this.slots[target];
+    const uid = newDocUid();
+    let record: DocRecord | null = null;
+    const rw = await RemoteWindow.join(payload.linkDoc, remoteDepsFor(() => record, uid), (state) => {
+      record = buildDocRecord(payload.filename ?? 'Untitled', state.doc, slot, {
+        handle: payload.handle,
+        format: payload.format,
+        uid,
+        docId: payload.docId,
+        markDirty: payload.markDirty,
+        linked: state,
+      });
+    });
+    const rec = record as DocRecord | null;
+    if (!rw || !rec) {
+      void alertDialog('That document is no longer open in another window.');
+      return;
+    }
+    rec.remote = rw;
+    slot.push(rec);
+    refreshViewLabels(rec);
+    rec.owner.refreshChipSaveState();
+    if (!slot.paneEl.hidden) rec.view.focus();
   }
 
   /** Open another view of `rec`'s document in `into`, or in a pane the
    *  user picks when `into` is absent. Shared by New Window and the
    *  "already open" choice. */
   private async openViewOf(rec: DocRecord, into?: SlotId): Promise<void> {
+    // Already shown in other windows: a further view, here too, follows
+    // the document host.
+    if (rec.remote) {
+      const target = into ?? (await this.promptForSlot(`a new view of ${rec.host.displayName}`));
+      if (!target || target === 'new-window' || !rec.owner.stack.includes(rec)) return;
+      const payload = await this.linkPayloadFor(rec);
+      if (payload) await this.joinLinkedInto(target, payload);
+      return;
+    }
     if (collabCopresenceFor(rec.host.uid) != null) {
       void alertDialog(
         'New Window is not available for a document in a co-editing session yet. ' +
@@ -3378,7 +3763,47 @@ class MultiPaneShell {
 
   /** Whether the focused pane's document is open in more than one view. */
   focusedHasLinkedViews(): boolean {
-    return this.focusedSlot?.visible?.group != null;
+    const rec = this.focusedSlot?.visible;
+    return rec != null && (rec.group != null || rec.remote != null);
+  }
+
+  /** Whether a pane in this window does the file work for the file at
+   *  `handle` (so this window's claim on its path must stay). */
+  holdsFileWorkFor(handle: string): boolean {
+    return SLOT_IDS.some((id) =>
+      this.slots[id].stack.some((r) => r.host.handle === handle && !fileWorkElsewhere(r)),
+    );
+  }
+
+  /** Whether a window OTHER than this one shows `rec`'s document (asked of
+   *  the document host, fresh). Panes of it in this window don't count. */
+  private async shownInOtherWindows(rec: DocRecord): Promise<boolean> {
+    const rw = rec.remote;
+    if (!rw) return false;
+    const here = SLOT_IDS.reduce(
+      (n, id) => n + this.slots[id].stack.filter((r) => r.remote?.doc === rw.doc).length,
+      0,
+    );
+    return (await rw.freshCount()) > here;
+  }
+
+  /** The focused pane's link to a document shown in several windows,
+   *  or null (index.ts: Save asks the window doing the file work). */
+  focusedRemote(): RemoteWindow | null {
+    return this.focusedSlot?.visible?.remote ?? null;
+  }
+
+  /** The focused pane asked another window to save its document. */
+  noteFocusedDelegatedSave(): void {
+    const rec = this.focusedSlot?.visible;
+    if (rec) rec.delegatedSave = true;
+  }
+
+  /** A save of the focused pane's document landed here: tell its other
+   *  windows. */
+  announceFocusedSaved(): void {
+    const rec = this.focusedSlot?.visible;
+    if (rec) announceSavedFor(rec);
   }
 
 
@@ -3683,8 +4108,10 @@ class MultiPaneShell {
     rec.host.filename = file.filename;
     // Save-As may have moved this doc to a new on-disk location;
     // re-sync the cross-window path claim so the new path is
-    // owned by us and the old one is released.
-    syncDocPathClaim(rec.host.handle, file.handle);
+    // owned by us and the old one is released. (Not for a pane whose
+    // document another window does the file work for: that window takes
+    // the new path when this one tells it about the save.)
+    if (!fileWorkElsewhere(rec)) syncDocPathClaim(rec.host.handle, file.handle);
     rec.host.handle = file.handle;
     setViewDocPath(rec.view, typeof file.handle === 'string' ? file.handle : null);
     rec.host.format = file.format;
@@ -3711,7 +4138,21 @@ class MultiPaneShell {
     const tasks: Promise<boolean>[] = [];
     const docs: Array<{ uid: string; dirty: boolean }> = [];
     for (const id of SLOT_IDS) {
-      for (const rec of this.slots[id].stack) {
+      for (const rec of [...this.slots[id].stack]) {
+        // Shown in other windows too: they keep the document. A pane that
+        // did its file work hands that to the next window (as closing it
+        // would); journaling it here reopened it after the switch as its
+        // own unlinked copy, so the document was open twice.
+        if (rec.remote && (await this.shownInOtherWindows(rec))) {
+          if (rec.remote.primary) {
+            rec.host.journal.cancel();
+            rec.host.autosave.cancel();
+          }
+          await rec.remote.whenSettled();
+          await rec.remote.leaveConfirmed();
+          rec.remote = null;
+          continue;
+        }
         // One journal and one reopen per document, however many views.
         if (!representsDocument(rec)) continue;
         rec.host.journal.cancel();
@@ -3770,6 +4211,29 @@ class MultiPaneShell {
       reportReloadFailure(
         `Couldn't reload "${docDisplayName(record.host.displayName)}": ${err instanceof Error ? err.message : String(err)}`,
       );
+      return;
+    }
+    if (record.remote) {
+      // Shown in several windows: replace the document's CONTENT (every
+      // window follows) rather than rebuild this pane, which would cut it
+      // off from the others. One undoable step.
+      const v = record.view;
+      v.dispatch(v.state.tr.replaceWith(0, v.state.doc.content.size, parsed.doc.content));
+      if (!v.state.doc.eq(parsed.doc)) {
+        showToast('Couldn\'t reload — part of the document is locked right now. Try again in a moment.');
+        return;
+      }
+      v.dispatch(loadThreads(v.state, parsed.threads));
+      await record.remote?.whenSettled();
+      record.host.docId = parsed.docId;
+      record.host.setDirty(false);
+      record.host.journal.cancel();
+      record.host.autosave.cancel();
+      void record.host.journal.settled().then(() => clearJournalForRecord(record));
+      if (typeof file.handle === 'string' && !fileWorkElsewhere(record)) await registerDocPath(file.handle);
+      noteReloaded(file.handle);
+      announceSavedFor(record);
+      record.owner.refreshChipSaveState();
       return;
     }
     const group = record.group;
@@ -4259,7 +4723,9 @@ class MultiPaneShell {
     // The open copy may have been closed while the question was up.
     if (!choice || !record.owner.stack.includes(record)) return;
     if (choice === 'second-view') {
-      await this.openViewOf(record, into);
+      // The user named a pane for this open: the view goes straight there.
+      if (into) await this.openViewOf(record, into);
+      else await this.openViewAnywhere(record);
       return;
     }
     record.owner.showRecord(record);
@@ -4270,11 +4736,11 @@ class MultiPaneShell {
    *  here because this window has the file and brought the window
    *  forward): 'focus' shows the document in its pane, 'second-view'
    *  asks which pane for a new view. False when it isn't open here. */
-  async actOnOpenPath(path: string, action: 'focus' | 'second-view'): Promise<boolean> {
+  async actOnOpenPath(path: string, action: 'focus' | 'second-view', asker?: number): Promise<boolean> {
     const existing = await this.findOpenRecordByHandle(path);
     if (!existing) return false;
     if (action === 'second-view') {
-      await this.openViewOf(existing.record);
+      await this.openViewAnywhere(existing.record, asker === undefined ? {} : { asker });
     } else {
       existing.slot.showRecord(existing.record);
       this.focusSlot(existing.slot);
@@ -5074,6 +5540,10 @@ function buildDocRecord(
      *  document's host and identity, and its editor follows the
      *  group's shared state. */
     share?: { group: ViewGroup; from: DocRecord };
+    /** A pane joining a document another window has: the editor state
+     *  built from what the document host sent. The pane does no file
+     *  work and claims no path until it takes the work over. */
+    linked?: EditorState;
   },
 ): DocRecord {
   const editorEl = document.createElement('div');
@@ -5088,7 +5558,9 @@ function buildDocRecord(
   // A session's collab binding attaches ONLY to its owning uid, so a pane opened
   // during someone else's session stays independent (no document fusion).
   const uid = opts.share?.from.host.uid ?? opts.uid ?? newDocUid();
-  const state = opts.share
+  const state = opts.linked
+    ? opts.linked
+    : opts.share
     ? opts.share.group.links.viewState(buildEditorPlugins(uid, { history: false }), () => record.port)
     : EditorState.create({
         doc,
@@ -5130,6 +5602,12 @@ function buildDocRecord(
       // One of several views of its document: a change that concerns the
       // document is not applied here. It goes to the shared document,
       // which sends every view (this one included) what resulted.
+      // Shown in several windows: the change goes to the document host,
+      // which sends every window (this one included) what resulted.
+      if (record.remote?.concerns(tx)) {
+        record.remote.dispatch(tx);
+        return;
+      }
       const links = record.group?.links;
       if (links && links.concerns(tx)) {
         links.forward(record.port, tx);
@@ -5310,6 +5788,8 @@ function buildDocRecord(
 
     heavyUpdateTimer: null,
     group: opts.share?.group ?? null,
+    remote: null,
+    delegatedSave: false,
     anchor,
     port: {
       get state() {
@@ -5341,6 +5821,7 @@ function buildDocRecord(
               : keepBothForRecord(anchor.record, original, bytes),
           adoptFile: (uid, filename, handle, format) => commitSaveResultFor(uid, filename, handle, format),
           onAutosaved: () => {
+            announceSavedFor(anchor.record);
             // The same flash a single-pane autosave gives — but the ribbon
             // buttons are shared, so only for the document they speak for.
             // A background pane's save flashing them would read as the
@@ -5438,7 +5919,9 @@ function buildDocRecord(
   // spawn-window handler already claims for the new window's id
   // when a spawn carries a payload.handle, so this re-register is
   // an idempotent no-op for spawn-target initial mounts.
-  syncDocPathClaim(null, record.host.handle);
+  // (A pane joining a document another window has claims nothing: that
+  // window does the file work.)
+  if (!opts.linked) syncDocPathClaim(null, record.host.handle);
 
   return record;
 }
@@ -5467,9 +5950,13 @@ export function mountMultiPaneShell(): void {
     toggleReaderView: () => shell!.toggleFocusedReaderView(),
     toggleAutosave: () => shell!.toggleFocusedAutosave(),
     newView: () => shell!.openNewView(),
-    actOnOpenPath: (path, action) => shell!.actOnOpenPath(path, action),
+    actOnOpenPath: (path, action, asker) => shell!.actOnOpenPath(path, action, asker),
     promptAlreadyOpenAtPath: (path) => shell!.promptAlreadyOpenAtPath(path),
     focusedHasLinkedViews: () => shell!.focusedHasLinkedViews(),
+    focusedRemote: () => shell!.focusedRemote(),
+    noteFocusedDelegatedSave: () => shell!.noteFocusedDelegatedSave(),
+    announceFocusedSaved: () => shell!.announceFocusedSaved(),
+    openLinkedView: (payload) => shell!.openLinkedView(payload),
     speechViewsFor: (uid) => shell!.speechViewsFor(uid),
     zoomFocusedBy: (delta) => shell!.zoomFocusedBy(delta),
     zoomFocusedReset: () => shell!.zoomFocusedReset(),

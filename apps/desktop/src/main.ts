@@ -3527,8 +3527,53 @@ ipcMain.handle('host:act-on-path-owner', async (event, p: string, action: 'focus
   const ownerWin = liveOwnerOf(p, win.id);
   if (!ownerWin) return { delivered: false };
   // Either way the owner comes forward and is told which document: 'focus'
-  // brings it to the top of its pane's stack, 'second-view' opens the view.
-  return { delivered: handOffToWindow(ownerWin, 'host:path-owner-act', { path: p, action }) };
+  // brings it to the top of its pane's stack, 'second-view' asks where the
+  // view goes. `asker` is the window the question came from, so the window
+  // chooser can mark it "This window".
+  return { delivered: handOffToWindow(ownerWin, 'host:path-owner-act', { path: p, action, asker: win.id }) };
+});
+
+// Where a second view of a document goes: the same "which window?" chooser
+// opening a document uses (the window that has the document asks; `asker`
+// is the window the request came from when another window asked). With one
+// three-pane window there is nothing to choose and the answer is 'this'; the
+// pane chooser that follows offers "New window" itself.
+ipcMain.handle(
+  'host:pick-view-window',
+  async (
+    event,
+    name: unknown,
+    asker: unknown,
+  ): Promise<{ kind: 'this' } | { kind: 'window'; id: number } | { kind: 'new-window' } | { kind: 'cancel' }> => {
+    const caller = BrowserWindow.fromWebContents(event.sender);
+    if (!caller) return { kind: 'cancel' };
+    const askerId = typeof asker === 'number' && BrowserWindow.fromId(asker) ? asker : caller.id;
+    const label = typeof name === 'string' && name ? name : 'this document';
+    const choice = await pickMultiPaneTarget(`Open a second view of "${label}" in:`, {
+      withCancel: true,
+      autoRouteOnlyTo: caller.id,
+      asker: askerId,
+    });
+    if (choice.kind === 'cancel') return { kind: 'cancel' };
+    if (choice.kind === 'new-window') return { kind: 'new-window' };
+    if (choice.win.id === caller.id) return { kind: 'this' };
+    return { kind: 'window', id: choice.win.id };
+  },
+);
+
+// Hand a window a second view of a document another window has (its pane
+// chooser, then a pane that follows the shared document). The window that
+// has the document keeps the path claim: it does the file work.
+ipcMain.handle('host:send-linked-view', async (_event, targetId: unknown, payload: unknown) => {
+  if (typeof targetId !== 'number' || !payload || typeof payload !== 'object') return { delivered: false };
+  const p = payload as { linkDoc?: unknown; handle?: unknown };
+  if (typeof p.linkDoc !== 'string' || !p.linkDoc) return { delivered: false };
+  const target = BrowserWindow.fromId(targetId);
+  if (!target || target.isDestroyed() || !multiPaneWindows.has(target.id) || takenOverWindows.has(target.id)) {
+    return { delivered: false };
+  }
+  if (typeof p.handle === 'string' && p.handle) grantReadPath(p.handle);
+  return { delivered: handOffToWindow(target, 'host:linked-view', payload) };
 });
 
 // "Show in context" cross-window focus: if another window owns `p`,

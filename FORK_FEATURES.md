@@ -64,6 +64,10 @@ layout. In the original, all windows had to share one layout.
   open copy, in this window or another) or **Open a second view** (the same
   document shown twice, as **New Window** does: type in either and both change).
   Always on; there is no setting for it.
+- **A second view in any window:** **New Window** and **Open a second view** ask
+  which window (when several three-pane windows are open), then which pane, with
+  **New window** as a choice, just like opening a document. The views stay one
+  document across windows; one window does the saving.
 - **Name a window** (handy for telling windows apart): right-click the ribbon and
   choose to name it. The name replaces the file name in the title bar.
 

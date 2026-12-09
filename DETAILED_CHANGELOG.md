@@ -10,6 +10,67 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### A second view in any window (three-pane)
+
+User report: "when trying to open a second view, the second view only opens in
+the same window where first view is, even if i want the second view in another
+window". The ask: the window chooser and pane chooser that opening a normal
+document uses, for second views too.
+
+**What happens now.** New Window, "Open a second view" on an already-open
+document, and the same answer given in another window all go through
+`openViewAnywhere` (three-pane) or `openSingleDocViewAnywhere` (single-pane):
+
+1. Main's "which window?" chooser (`host:pick-view-window`, built on
+   `pickMultiPaneTarget`). With one three-pane window it answers "this" without
+   asking, exactly as New Document does. The window that asked (another
+   window's "already open" question) carries the **This window** pill.
+2. "This window" → the pane picker, now with **New window** in it.
+3. Another window → the document moves to the background document host
+   (`RemoteWindow.handOff`, the machinery single-pane New Window already used)
+   and main hands that window a `host:linked-view` payload; it asks which pane
+   and builds a pane that follows the document (`RemoteWindow.join`).
+4. New window → `spawnWindow` with `linkDoc`. A three-pane window booting with
+   it builds the pane in its empty workspace (`routeInitialDocIntoWorkspace`);
+   a single-pane one mounts it as before.
+
+**Panes that follow a document (`DocRecord.remote`).** The first window does
+the file work, as in single-pane: journal, autosave, saving, the path claim.
+Other panes skip journal and autosave, never claim the path, and their Save
+sends `please-save` to it; a save sends `saved` back with the document version
+it wrote, and a pane showing exactly that version goes clean. Save As in a
+following pane announces the new file; the pane doing the file work takes the
+path over. When that pane closes (or its window does), it leaves the document
+host with the leave confirmed, and the next window inherits the path claim
+and the journal (`promoteToFileWork`). The note protocol moved to
+`sibling-notes.ts` so a single-pane window and a three-pane pane can be views
+of the same document. Pane labels use the document host's numbering (`:1`,
+`:2`, … across windows). Reload from disk replaces the shared content rather
+than rebuilding the pane, so the windows stay linked.
+
+**Closing.** Closing a pane or a window while another window still shows the
+document asks nothing (the document lives on there, unsaved edits included);
+the last view of it anywhere asks as usual. The window-close check asks the
+document host fresh (`freshCount`), as single-pane's does.
+
+**Rejected / limits.**
+- A document with two views in ONE window (an in-window view group) can't also
+  get a view in another window: its views share one editor state, which can't
+  follow the document host as well. It says so: close the extra view first.
+  Once a document is shown in other windows, further views in any window,
+  this one included, follow the host, so that case does not arise after.
+- Co-editing a document with linked views stays blocked, as before.
+- Not remembered by "Reopen last workspace": only the window doing the file
+  work reports the document.
+
+**Not verified.** In the real desktop app with two three-pane windows: the
+chooser itself, focus moving to the window picked, and the path claim handed
+over when a window closes. Covered in tests with the whole app and an
+in-process document host (`tests/app/second-view-other-window.test.ts`),
+where window B is a bare follower.
+
 ## 1.18.2-bcb.4 — 2026-12-09
 
 ### Shared timer

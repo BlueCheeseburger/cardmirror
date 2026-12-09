@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Changed
+
+- **A second view can go in any window.** **New Window** and **Open a second view** now ask where the view goes the same way opening a document does: which window, when you have several three-pane windows, then which pane, with **New window** as a choice too. Before, in three panes the view could only go in the window that already had the document. Views in different windows stay one document: type in any of them and all change, one window does the saving, and closing a window or a pane while another still shows the document asks nothing.
+
 ## 1.18.2-bcb.4 — 2026-12-09
 
 ### Added

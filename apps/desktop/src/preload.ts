@@ -647,10 +647,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('host:act-on-path-owner', path, action) as Promise<{ delivered: boolean }>,
   /** Another window's "already open" choice for `path`, which this
    *  window has: show the document ('focus') or open a second view. */
-  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void {
-    const listener = (_evt: unknown, payload: { path: string; action: 'focus' | 'second-view' }): void => handler(payload);
+  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view'; asker?: number }) => void): () => void {
+    const listener = (_evt: unknown, payload: { path: string; action: 'focus' | 'second-view'; asker?: number }): void => handler(payload);
     ipcRenderer.on('host:path-owner-act', listener);
     return () => ipcRenderer.removeListener('host:path-owner-act', listener);
+  },
+  /** Which window a second view of `name` goes in (main's window chooser).
+   *  `asker`: the window the request came from, when it was another one. */
+  pickViewWindow: (name: string, asker?: number) =>
+    ipcRenderer.invoke('host:pick-view-window', name, asker) as Promise<
+      { kind: 'this' } | { kind: 'window'; id: number } | { kind: 'new-window' } | { kind: 'cancel' }
+    >,
+  /** Give window `id` a second view of a document this window has. */
+  sendLinkedView: (id: number, payload: unknown) =>
+    ipcRenderer.invoke('host:send-linked-view', id, payload) as Promise<{ delivered: boolean }>,
+  /** Another window sent this one a second view of its document. */
+  onLinkedView(handler: (payload: unknown) => void): () => void {
+    const listener = (_evt: unknown, payload: unknown): void => handler(payload);
+    ipcRenderer.on('host:linked-view', listener);
+    return () => ipcRenderer.removeListener('host:linked-view', listener);
   },
   /** The OS asked to open `path`, which this window already has: ask
    *  "Go to it / Open a second view". */

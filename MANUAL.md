@@ -1654,8 +1654,12 @@ to snap to it.
 ### A second view of the same document (New Window)
 
 **New Window** (command palette; no default shortcut) opens another view
-of the document you are in. In the three-pane workspace it opens in a
-pane you pick; in single-pane on desktop it opens a second window.
+of the document you are in. It asks where, the way opening a document
+does **(Fork)**: which window, when several three-pane windows are open
+(the window you asked from is marked **This window**), then which pane,
+with **New window** as a choice too. With one three-pane window it goes
+straight to the pane picker. From a single-pane window with no
+three-pane windows open, it opens a second window.
 Both views show the same document: type in either and the other
 follows, with each view keeping its own scroll position, cursor, zoom,
 read mode and outline. Use it to read one part of a long file while
@@ -1685,6 +1689,13 @@ writing in another.
   second view yet, and a session cannot be started (by command or by
   invite) on a document that has one. Close the extra views first.
 
+- **Views in different windows (Fork).** The first window to have the
+  document does its saving, autosave and crash recovery; Save in any other
+  window asks it to. Closing a pane, or a whole window, while another
+  window still shows the document asks nothing: the document, unsaved
+  changes included, stays open there, and the next window takes the saving
+  over. A document with two views in one window can't also get one in
+  another window: close the extra view first.
 - **Separate windows (single-pane).** Save works from any of the
   document's windows, and Save As shows its dialog in the window where
   you asked. The cloud badge shows in every window, and a "changed on
@@ -1698,9 +1709,10 @@ want instead of opening a second copy:
 
 - **Go to it** (Enter) takes you to the open copy: its pane gets focus and
   the document comes to the top of its stack, or its window comes forward.
-- **Open a second view** does what New Window does: in three-pane you pick
-  the pane; in single-pane it opens a window of its own. If the copy is in
-  another window, that window comes forward and opens the view there.
+- **Open a second view** does what New Window does: it asks which window
+  and which pane, as above. If the copy is in another window, that window
+  comes forward and asks; the window you asked from is marked **This
+  window**.
 - **Cancel** (Esc) does nothing.
 
 Picking several files at once asks about each one that is already open;

@@ -17,6 +17,7 @@ import { keymap } from 'prosemirror-keymap';
 import { redo, undo } from 'prosemirror-history';
 import { docRedoDepth } from './doc-views.js';
 import { RemoteWindow } from './remote-window.js';
+import type { LinkedViewPayload } from './host/electron-host.js';
 import { docHostAvailable } from './doc-host-client.js';
 import { editorHistory } from './history-plugin.js';
 import { repeatLastActionPlugin, repeatLastAction, noteCommandRun, type RepeatKey } from './repeat-last-action.js';
@@ -110,6 +111,7 @@ import {
   type ModeSwitchDoc,
 } from './mode-switch.js';
 import { installWindowCoordination } from './window-coordination.js';
+import type { SiblingNote } from './sibling-notes.js';
 import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { resolveMobileLayout } from './mobile-layout.js';
 import { mobilePlugin, setMobileShellActive } from './mobile-plugin.js';
@@ -1257,7 +1259,13 @@ function hasSiblingWindows(): boolean {
 /** Whether this window leaves the document's file work (journal,
  *  autosave, saving) to another window of the same document. */
 function fileWorkIsElsewhere(): boolean {
-  return !multiDocActive && remoteWindow !== null && !remoteWindow.primary;
+  const rw = activeRemote();
+  return rw !== null && !rw.primary;
+}
+/** The active document's link to the document host when it is shown in
+ *  several windows: this window's, or the focused pane's in three-pane. */
+function activeRemote(): RemoteWindow | null {
+  return multiDocActive ? (multiDocFocusedRemote?.() ?? null) : remoteWindow;
 }
 let currentDoc: PMNode = makeNewDocBody();
 
@@ -1353,9 +1361,13 @@ let multiDocSendToRecipient: (() => void) | null = null;
 let multiDocGetFocusedFilename: (() => string | null) | null = null;
 let multiDocGetFocusedHost: (() => DocumentHost | null) | null = null;
 let multiDocNewView: (() => Promise<void>) | null = null;
-let multiDocActOnOpenPath: ((path: string, action: 'focus' | 'second-view') => Promise<boolean>) | null = null;
+let multiDocActOnOpenPath: ((path: string, action: 'focus' | 'second-view', asker?: number) => Promise<boolean>) | null = null;
 let multiDocPromptAlreadyOpenAtPath: ((path: string) => Promise<boolean>) | null = null;
 let multiDocFocusedHasLinkedViews: (() => boolean) | null = null;
+let multiDocFocusedRemote: (() => RemoteWindow | null) | null = null;
+let multiDocNoteDelegatedSave: (() => void) | null = null;
+let multiDocAnnounceSaved: (() => void) | null = null;
+let multiDocOpenLinkedView: ((payload: LinkedViewPayload) => Promise<void>) | null = null;
 let multiDocSetFocusedFilename: ((name: string) => void) | null = null;
 /** All-slots filename accessor. Used by `updateWindowTitle` so the
  *  OS window title in multi-pane mode shows EVERY open slot's
@@ -1505,10 +1517,18 @@ export function enableMultiDocMode(opts: {
   /** New Window: open another view of the focused pane's document. */
   newView?: () => Promise<void>;
   /** Another window's "already open" choice for a file open here. */
-  actOnOpenPath?: (path: string, action: 'focus' | 'second-view') => Promise<boolean>;
+  actOnOpenPath?: (path: string, action: 'focus' | 'second-view', asker?: number) => Promise<boolean>;
   /** The OS asked to open a file this window has: ask about it here. */
   promptAlreadyOpenAtPath?: (path: string) => Promise<boolean>;
   focusedHasLinkedViews?: () => boolean;
+  /** The focused pane's link to a document shown in several windows. */
+  focusedRemote?: () => RemoteWindow | null;
+  /** The focused pane asked another window to save its document. */
+  noteFocusedDelegatedSave?: () => void;
+  /** A save of the focused pane's document landed: tell its other windows. */
+  announceFocusedSaved?: () => void;
+  /** Another window sent this one a view of its document. */
+  openLinkedView?: (payload: LinkedViewPayload) => Promise<void>;
   /** Views of the document with `uid`, when it has more than one. */
   speechViewsFor?: (uid: string) => Array<{ label: string; isSpeechView: boolean; select: () => void }> | null;
   /** Zoom the focused pane's body by a percentage delta (per-pane zoom). */
@@ -1612,6 +1632,10 @@ export function enableMultiDocMode(opts: {
   multiDocActOnOpenPath = opts.actOnOpenPath ?? null;
   multiDocPromptAlreadyOpenAtPath = opts.promptAlreadyOpenAtPath ?? null;
   multiDocFocusedHasLinkedViews = opts.focusedHasLinkedViews ?? null;
+  multiDocFocusedRemote = opts.focusedRemote ?? null;
+  multiDocNoteDelegatedSave = opts.noteFocusedDelegatedSave ?? null;
+  multiDocAnnounceSaved = opts.announceFocusedSaved ?? null;
+  multiDocOpenLinkedView = opts.openLinkedView ?? null;
   setSpeechDocViewsResolver(opts.speechViewsFor ?? null);
   multiDocZoomBy = opts.zoomFocusedBy ?? null;
   multiDocZoomResetHook = opts.zoomFocusedReset ?? null;
@@ -2557,7 +2581,7 @@ const ribbonContext: RibbonContext = {
       void multiDocNewView();
       return;
     }
-    void runNewWindowSingleDoc();
+    void openSingleDocViewAnywhere();
   },
   newSpeechDocument: () => {
     if (multiDocNewSpeechDocument) {
@@ -7646,18 +7670,6 @@ function withViewNumber(name: string): string {
   return hasSiblingWindows() && remoteWindow!.number > 0 ? `${name}:${remoteWindow!.number}` : name;
 }
 
-type SiblingNote =
-  | { t: 'please-save' }
-  /** The window closing held the speech-document pin: the lowest-
-   *  numbered window left takes it. */
-  | { t: 'take-speech' }
-  /** The cloud badge's state, from the window doing the file work. */
-  | { t: 'disk'; handle: string; info: DocDiskInfo | null }
-  /** A "changed on disk" decision made in a window that does not do
-   *  the file work. */
-  | { t: 'disk-choice'; choice: 'theirs' | 'mine' | 'both' }
-  | { t: 'saved'; version: number; filename: string | null; handle: unknown | null; format: 'cmir' | 'docx' | null; docId: string | null };
-
 function remoteWindowDeps(): Parameters<typeof RemoteWindow.handOff>[1] {
   let wasPrimary = true;
   return {
@@ -7770,8 +7782,12 @@ function sendDiskInfoToSiblingWindows(): void {
 /** Tell the document's other windows a save landed (they keep the name,
  *  location and clean state in step). */
 function announceSavedToSiblingWindows(): void {
+  if (multiDocActive) {
+    multiDocAnnounceSaved?.();
+    return;
+  }
   const rw = remoteWindow;
-  if (!rw || multiDocActive || singleDocHost.dirty) return;
+  if (!rw || singleDocHost.dirty) return;
   rw.note({
     t: 'saved',
     version: rw.version,
@@ -7811,6 +7827,52 @@ async function leaveSiblingWindows(): Promise<void> {
   }
 }
 
+/** New Window in single-pane, and "Open a second view" of this window's
+ *  document: ask which window, as opening a document does. A three-pane
+ *  window gets a pane that follows the document; "New window" opens a
+ *  window of its own. `asker`: the window the request came from, when it
+ *  was another one. */
+async function openSingleDocViewAnywhere(asker?: number): Promise<void> {
+  const electron = getElectronHost();
+  if (!electron || !docHostAvailable() || !view) {
+    await runNewWindowSingleDoc();
+    return;
+  }
+  if (collabPluginSourceFor(singleDocHost.uid) != null) {
+    showToast('New Window is not available for a document in a co-editing session yet.');
+    return;
+  }
+  const where = await electron.pickViewWindow(singleDocHost.displayName, asker);
+  if (where.kind === 'cancel') return;
+  if (where.kind !== 'window') {
+    await runNewWindowSingleDoc();
+    return;
+  }
+  if (!(await ensureSingleDocRemote())) return;
+  const { delivered } = await electron.sendLinkedView(where.id, {
+    linkDoc: remoteWindow!.doc,
+    filename: singleDocHost.filename,
+    handle: typeof singleDocHost.handle === 'string' ? singleDocHost.handle : null,
+    format: singleDocHost.format,
+    docId: singleDocHost.docId,
+    markDirty: singleDocHost.dirty,
+  });
+  if (!delivered) showToast('That window is no longer open.');
+}
+
+/** Move this window's document to the document host (once), so other
+ *  windows can follow it. False (with a toast) when it could not. */
+async function ensureSingleDocRemote(): Promise<boolean> {
+  if (remoteWindow) return true;
+  const rw = await RemoteWindow.handOff(singleDocHost.uid, remoteWindowDeps());
+  if (!rw) {
+    showToast('Could not open another window for this document.');
+    return false;
+  }
+  remoteWindow = rw;
+  return true;
+}
+
 /** New Window in single-pane: a second OS window showing this document. */
 async function runNewWindowSingleDoc(): Promise<void> {
   const host = getElectronHost();
@@ -7823,21 +7885,14 @@ async function runNewWindowSingleDoc(): Promise<void> {
     showToast('New Window is not available for a document in a co-editing session yet.');
     return;
   }
-  if (!remoteWindow) {
-    const rw = await RemoteWindow.handOff(singleDocHost.uid, remoteWindowDeps());
-    if (!rw) {
-      showToast('Could not open another window for this document.');
-      return;
-    }
-    remoteWindow = rw;
-  }
+  if (!(await ensureSingleDocRemote())) return;
   await host.spawnWindow({
     filename: singleDocHost.filename ?? '',
     bytes: new Uint8Array(0),
     handle: typeof singleDocHost.handle === 'string' ? singleDocHost.handle : null,
     format: singleDocHost.format,
     uid: null,
-    linkDoc: remoteWindow.doc,
+    linkDoc: remoteWindow!.doc,
     linkDocId: singleDocHost.docId,
     markDirty: singleDocHost.dirty,
   });
@@ -8909,7 +8964,7 @@ function singleDocSecondViewBlocker(): string | null {
  *  opens a linked window (New Window). */
 async function resolveSingleDocDuplicate(name: string): Promise<void> {
   const choice = await askAlreadyOpen({ name, secondViewUnavailable: singleDocSecondViewBlocker() });
-  if (choice === 'second-view') await runNewWindowSingleDoc();
+  if (choice === 'second-view') await openSingleDocViewAnywhere();
   else if (choice === 'go') view?.focus();
 }
 
@@ -8922,18 +8977,41 @@ async function singleDocHasPath(path: string): Promise<boolean> {
 // main sends these to the window that owns the file.
 //   - another window's choice: show the document, or open a second view
 //   - the OS opened a file this window has: ask about it here
-getElectronHost()?.onPathOwnerAct(({ path, action }) => {
+getElectronHost()?.onPathOwnerAct(({ path, action, asker }) => {
   void (async () => {
     if (multiDocActive) {
-      await multiDocActOnOpenPath?.(path, action);
+      await multiDocActOnOpenPath?.(path, action, asker);
       return;
     }
     if (!(await singleDocHasPath(path))) return;
     homeScreen.hide();
-    if (action === 'second-view') await runNewWindowSingleDoc();
+    if (action === 'second-view') await openSingleDocViewAnywhere(asker);
     else view?.focus();
   })();
 });
+// Another window sent this (three-pane) window a view of its document.
+getElectronHost()?.onLinkedView((payload) => {
+  const p = readLinkedViewPayload(payload);
+  if (!p || !multiDocActive) return;
+  homeScreen.hide();
+  void multiDocOpenLinkedView?.(p);
+});
+
+/** A linked-view payload from main, checked. */
+function readLinkedViewPayload(raw: unknown): LinkedViewPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r['linkDoc'] !== 'string' || !r['linkDoc']) return null;
+  const format = r['format'] === 'cmir' || r['format'] === 'docx' ? r['format'] : null;
+  return {
+    linkDoc: r['linkDoc'],
+    filename: typeof r['filename'] === 'string' && r['filename'] ? r['filename'] : null,
+    handle: typeof r['handle'] === 'string' && r['handle'] ? r['handle'] : null,
+    format,
+    docId: typeof r['docId'] === 'string' ? r['docId'] : null,
+    markDirty: r['markDirty'] === true,
+  };
+}
 getElectronHost()?.onAlreadyOpenPrompt(({ path }) => {
   void (async () => {
     if (multiDocActive) {
@@ -9049,6 +9127,19 @@ async function routeInitialDocIntoWorkspace(): Promise<boolean> {
   if (payload.joinShareCode) {
     const m = await loadCollabUi();
     await m.joinSessionWithCode(makeMultiPaneSessionDeps(), payload.joinShareCode);
+    return true;
+  }
+  // A window opened to show a second view of a document another window
+  // has: a pane that follows it (the workspace is empty, so no question).
+  if (payload.linkDoc) {
+    await multiDocOpenLinkedView?.({
+      linkDoc: payload.linkDoc,
+      filename: payload.filename || null,
+      handle: typeof payload.handle === 'string' && payload.handle ? payload.handle : null,
+      format: payload.format ?? null,
+      docId: payload.linkDocId ?? null,
+      markDirty: payload.markDirty === true,
+    });
     return true;
   }
   // Same for a spawn-to-resume payload: run the resume through the
@@ -9971,7 +10062,7 @@ export async function runSaveAsFlow(): Promise<boolean> {
   // Save As runs in whichever window asked (its dialog shows there);
   // the window doing the file work then takes the new path over.
   try {
-    await remoteWindow?.whenSettled();
+    await activeRemote()?.whenSettled();
     const ok = await runSaveAsFlowInner();
     if (ok) announceSavedToSiblingWindows();
     return ok;
@@ -10540,15 +10631,17 @@ export async function runSaveFlow(): Promise<boolean> {
   if (fileWorkIsElsewhere()) {
     // Never saved: there is no file to write in place, so this is a
     // Save As, and its dialog belongs in THIS window.
-    if (!singleDocHost.handle || !singleDocHost.format) return runSaveAsFlow();
-    delegatedSavePending = true;
-    remoteWindow!.note({ t: 'please-save' });
+    const docHost = activeDocumentHost();
+    if (!docHost?.handle || !docHost.format) return runSaveAsFlow();
+    if (multiDocActive) multiDocNoteDelegatedSave?.();
+    else delegatedSavePending = true;
+    activeRemote()!.note({ t: 'please-save' } satisfies SiblingNote);
     return true;
   }
   setSaveInProgress(true);
   try {
     // Everything typed here must be in the document before it is written.
-    await remoteWindow?.whenSettled();
+    await activeRemote()?.whenSettled();
     const ok = await runSaveFlowInner();
     if (ok) announceSavedToSiblingWindows();
     return ok;
@@ -10914,16 +11007,16 @@ function ensureDiskBadge(): void {
     // In a window that leaves the file work to another window of the
     // same document, the choice is made here and carried out there.
     reloadFromDisk: async (handle) => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'theirs' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'theirs' } satisfies SiblingNote);
       await reloadActiveFromDisk(handle);
     },
     keepMineAsCopy: async () => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'both' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'both' } satisfies SiblingNote);
       await saveActiveAsConflictedCopy();
       announceSavedToSiblingWindows();
     },
     overwrite: async () => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'mine' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'mine' } satisfies SiblingNote);
       await saveActiveForcingDisk();
       announceSavedToSiblingWindows();
     },
