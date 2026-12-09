@@ -322,7 +322,7 @@ import { linkContextMenuPlugin } from './link-context-menu-plugin.js';
 import { autolinkPlugin, autolinkEnterPlugin, linkModClickPlugin } from './autolink.js';
 import { linkHoverIconPlugin } from './link-hover-icon.js';
 import { isRightClickContextMenu } from './context-menu-gate.js';
-import { textContextMenuPlugin } from './text-context-menu-plugin.js';
+import { textContextMenuPlugin, setTextMenuSearchOpener } from './text-context-menu-plugin.js';
 import { wordSelectionPlugin } from './word-selection-plugin.js';
 import { typeOverBoundaryPlugin, crossContainerDeleteSelection, neverThrow } from './type-over-boundary.js';
 import { cardHighlightPlugin, cardRangesForSelection } from './card-highlight-toggle.js';
@@ -5522,6 +5522,8 @@ async function runMultiPane(
 /** Open Search Everything (centered on the window); browse-only when
  *  there's no active view.
  *  `initialQuery` opens it with a prefix already typed (`w ` = Switch Window). */
+// Right-click a cite → "Search Cards by …" opens the author search.
+setTextMenuSearchOpener((query) => openSearchPalette(query));
 function openSearchPalette(initialQuery?: string): void {
   // Opened over the home screen, or over another screen layered on the
   // editor (Compare, Convert, Learn…): the document behind is not one the

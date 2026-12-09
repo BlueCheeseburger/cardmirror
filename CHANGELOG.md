@@ -10,6 +10,10 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ## Unreleased
 
+### Added
+
+- **Right-click an author's name to find their cards.** Right-click the cite (the bold name and year, like **Magness 25**) and choose **Search Cards by Magness**. Search Everything opens on the author search for them (`e a magness`), with the year left off so every year of theirs shows.
+
 ### Changed
 
 - **A second view can go in any window.** **New Window** and **Open a second view** now ask where the view goes the same way opening a document does: which window, when you have several three-pane windows, then which pane, with **New window** as a choice too. Before, in three panes the view could only go in the window that already had the document. Views in different windows stay one document: type in any of them and all change, one window does the saving, and closing a window or a pane while another still shows the document asks nothing.
