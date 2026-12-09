@@ -33,6 +33,65 @@ import { registerOpenContextMenu, clearOpenContextMenu } from './context-menu-re
 import { formatKeyForDisplay } from './ribbon-commands.js';
 import { positionFloatingMenu } from './context-menu-position.js';
 import { isRightClickContextMenu } from './context-menu-gate.js';
+import { authorsFromCite } from './author-search.js';
+
+/** Opens Search Everything with a query typed in (index.ts installs it;
+ *  a module import would be circular). */
+let openSearchWithQuery: ((query: string) => void) | null = null;
+export function setTextMenuSearchOpener(fn: ((query: string) => void) | null): void {
+  openSearchWithQuery = fn;
+}
+
+/** The cite-styled run of text at document position `pos` (the whole run,
+ *  e.g. "Magness 25", however much of it the click was on), or null when
+ *  the text there is not cite-styled. */
+export function citeRunAt(view: EditorView, pos: number): string | null {
+  const citeType = view.state.schema.marks['cite_mark'];
+  if (!citeType) return null;
+  const $pos = view.state.doc.resolve(pos);
+  const block = $pos.parent;
+  if (!block.isTextblock) return null;
+  const offset = $pos.parentOffset;
+  // The block's inline children as runs: where each starts, and whether
+  // it is cite-styled.
+  const runs: Array<{ from: number; to: number; text: string; cite: boolean }> = [];
+  block.forEach((child, from) => {
+    runs.push({
+      from,
+      to: from + child.nodeSize,
+      text: child.isText ? child.text ?? '' : '',
+      cite: child.isText && citeType.isInSet(child.marks) !== undefined,
+    });
+  });
+  // The run under the click: the one containing `offset`, or the one
+  // ending right there (a click on the last letter's right half).
+  let at = runs.findIndex((r) => offset >= r.from && offset < r.to && r.cite);
+  if (at < 0) at = runs.findIndex((r) => offset === r.to && r.cite);
+  if (at < 0) return null;
+  let first = at;
+  let last = at;
+  while (first > 0 && runs[first - 1]!.cite) first--;
+  while (last < runs.length - 1 && runs[last + 1]!.cite) last++;
+  const text = runs
+    .slice(first, last + 1)
+    .map((r) => r.text)
+    .join('')
+    .trim();
+  return text || null;
+}
+
+/** "e a magness" for a cite reading "Magness 25": an author search for the
+ *  cite's (first) author, the year left off. Null when no name is in it. */
+export function authorSearchQueryForCite(cite: string): string | null {
+  const author = citeAuthor(cite);
+  return author ? `e a ${author}` : null;
+}
+
+/** The first author a cite names: one with a letter in it (a cite that
+ *  is only a year names no one). */
+function citeAuthor(cite: string): string | null {
+  return authorsFromCite(cite).find((a) => /\p{L}/u.test(a)) ?? null;
+}
 
 export const textContextMenuPlugin: Plugin = new Plugin({
   props: {
@@ -45,7 +104,14 @@ export const textContextMenuPlugin: Plugin = new Plugin({
         // browser menu either.
         event.preventDefault();
         if (!isRightClickContextMenu(event)) return true;
-        showTextContextMenu(event.clientX, event.clientY, view);
+        let cite: string | null = null;
+        try {
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          cite = at ? citeRunAt(view, at.pos) : null;
+        } catch {
+          /* no layout to read the click from: the plain menu */
+        }
+        showTextContextMenu(event.clientX, event.clientY, view, cite);
         return true;
       },
     },
@@ -54,6 +120,8 @@ export const textContextMenuPlugin: Plugin = new Plugin({
 
 interface MenuItem {
   label: string;
+  /** Draw a divider above this item. */
+  separatorBefore?: boolean;
   hint?: string;
   disabled?: boolean;
   action: () => void;
@@ -61,7 +129,7 @@ interface MenuItem {
 
 let openMenuEl: HTMLElement | null = null;
 
-function showTextContextMenu(x: number, y: number, view: EditorView): void {
+function showTextContextMenu(x: number, y: number, view: EditorView, cite: string | null = null): void {
   closeTextContextMenu();
 
   const sel = view.state.selection;
@@ -85,10 +153,26 @@ function showTextContextMenu(x: number, y: number, view: EditorView): void {
       action: () => void pasteFromClipboard(view),
     },
   ];
+  // Right-click on a cite (the author and year): find the author's cards.
+  const query = cite ? authorSearchQueryForCite(cite) : null;
+  if (query && openSearchWithQuery) {
+    const open = openSearchWithQuery;
+    const who = citeAuthor(cite!)!;
+    items.push({
+      label: `Search Cards by ${who.replace(/(^|[\s-])(\p{L})/gu, (_m, sep: string, c: string) => sep + c.toUpperCase())}`,
+      separatorBefore: true,
+      action: () => open(query),
+    });
+  }
 
   const menu = document.createElement('div');
   menu.className = 'pmd-nav-context-menu';
   for (const item of items) {
+    if (item.separatorBefore) {
+      const sep = document.createElement('div');
+      sep.className = 'pmd-nav-context-separator';
+      menu.appendChild(sep);
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pmd-nav-context-item';

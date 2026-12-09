@@ -10,6 +10,27 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+## Unreleased
+
+### Right-click a cite: Search Cards by the author
+
+User ask: right-click an author marked as a cite and get Search Everything with
+`e a magness`, the year ("25" or "'25") left off.
+
+The editor's fallback right-click menu (Cut / Copy / Paste) adds **Search Cards
+by <Author>** when the click lands on cite-styled text (`cite_mark`). The whole
+cite run is read (`citeRunAt`), however the text is split into nodes, so a
+click anywhere in "Magness 25" gives "Magness 25". The author comes from the
+existing `authorsFromCite` (the same reading the author search uses on cites):
+everything from the first year-looking number on is dropped, "et al." too, and
+the first author is used. A cite that is only a number names no one, and the
+item is left out. The query is lowercase, like the user's example; the search
+folds case anyway. The menu opens the palette through a hook index.ts installs
+(`setTextMenuSearchOpener`), since the plugin module can't import index.ts.
+
+Not verified in the desktop app; covered by a jsdom test of the menu and the
+cite reading (`tests/editor/cite-author-search.test.ts`).
+
 ## 1.18.2-bcb.4 — 2026-12-09
 
 ### Shared timer

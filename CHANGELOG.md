@@ -8,6 +8,12 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+## Unreleased
+
+### Added
+
+- **Right-click an author's name to find their cards.** Right-click the cite (the bold name and year, like **Magness 25**) and choose **Search Cards by Magness**. Search Everything opens on the author search for them (`e a magness`), with the year left off so every year of theirs shows.
+
 ## 1.18.2-bcb.4 — 2026-12-09
 
 ### Added

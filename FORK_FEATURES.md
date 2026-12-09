@@ -203,7 +203,8 @@ row, **Search Logos for cards by Stein**, looks the author up on Logos and lists
 the cards whose cite names them. A block inserts whole, so `AT: Stein` brings all the
 answers under it. Add a year for a common name (`e a smith 19`). It goes by the
 wording of the headings, so a response that never names the author with one of the
-attack words isn't found.
+attack words isn't found. Shortcut: right-click a cite in a card (the bold **Magness
+25**) and choose **Search Cards by Magness**.
 
 **Logos results** show the tagline, then the **Aff** / **Neg** pill, the school on the
 right, and the cite up to its year (`Burger 26`). Right-click to preview the card: its

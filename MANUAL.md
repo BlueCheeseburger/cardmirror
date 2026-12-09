@@ -1288,7 +1288,9 @@ prefixes still work on their own, so nothing you have typed from habit breaks;
 they are just no longer listed in the bar. The no-prefix search still leaves
 Logos out, since every Logos search is a slow request over the network.
 
-**Author search (`e a`, fork, desktop).** `e a stein` lists **Responses to
+**Author search (`e a`, fork, desktop).** Right-click a cite in a card (the
+author and year, like **Stein 21**) and choose **Search Cards by Stein** to open
+it with the author typed in, the year left off. `e a stein` lists **Responses to
 Stein** first: headings in your files that name the author *and* hold an attack
 word, such as **AT: Stein**, **Stein is a hack**, **Strike Stein** or **Even Stein
 agrees**, each labelled **RESPONSE TO STEIN** with the words that matched shown
