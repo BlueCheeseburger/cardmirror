@@ -34,6 +34,7 @@ import type { ReadAloudCounts } from '../../src/editor/word-count.js';
 afterEach(() => {
   __resetAutoScrollForTests();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('velocityFromWindow (pure pacing math)', () => {
@@ -364,7 +365,11 @@ describe('speed buttons', () => {
       return queue.length;
     });
     vi.stubGlobal('cancelAnimationFrame', () => {});
-    let t = performance.now();
+    // One clock for the frames AND for what auto-scroll reads at its start:
+    // with the real clock, a slow machine's gap between here and
+    // startAutoScroll shortened the first frame (CI saw 2.4 px, not 6).
+    let t = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => t);
     return {
       run: (n = 1) => {
         for (let i = 0; i < n; i++) {
