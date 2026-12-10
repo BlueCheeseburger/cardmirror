@@ -1796,6 +1796,17 @@ deleted stops counting the next time the file opens.
 You can also drop a marker while editing — **Mod-Shift-D** works any time
 (Space and Enter only stand in for it inside read mode).
 
+**(Fork) How a marker looks.** In the editor a marker shows as a small red
+pill with a flag and the time (**⚑ 2:15**) instead of the red "Marked" text,
+and the rest of its card fades, showing what was left unread. Hover the pill to
+see what the time means. The arrow keys step over the pill, Backspace right after
+it (or Delete right before it) removes it in one go, and text typed after it is
+ordinary text. It's display only: the file still holds the red "Marked 2:15"
+text, so `.cmir` and Word files, copies, and partners on Verbatim or upstream
+CardMirror see the mark exactly as before. Turn it off under **Settings →
+Appearance → Document typography → Show marks as a flag pill** to see the red
+text again.
+
 **(Fork)** While the **speech timer is running**, the marker says how far into
 the speech you are ("Marked at 2:15") instead of the clock time, so you can
 say "marked at 2:15" out loud and the other team can find the card. With the

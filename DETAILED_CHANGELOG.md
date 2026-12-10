@@ -71,6 +71,45 @@ over when a window closes. Covered in tests with the whole app and an
 in-process document host (`tests/app/second-view-other-window.test.ts`),
 where window B is a bare follower.
 
+### Marks drawn as a flag pill, the unread rest faded
+
+User ask: replace the red "Marked x:xx" text, which "looks like any other part
+of the card". Of four mocked-up options the user picked a pill plus fading,
+and asked that it stay compatible with upstream CardMirror, .cmir and .docx.
+
+**Storage is unchanged.** A marker is still the red `Marked 2:15` /
+`Marked at 2:15` run with the marker role on its `font_color`. Only the
+editor's drawing changes (`marker-pill-plugin.ts`, setting `markerPill`, on by
+default): the run's text is hidden (drawn at zero size, still in the document)
+and a widget pill with a flag and the time is drawn in its place; the card's
+body after the marker fades (the same stretch the "turn text after a mark red"
+option tints). Because nothing new is stored, .cmir and .docx files, copy and
+paste, co-editing, transclusions and upstream CardMirror all see exactly what
+they saw before. A run with the role whose text no longer reads as a marker is
+not drawn as a pill, so a damaged marker shows as red text.
+
+**The caret.** The hidden text is still there, so the plugin (placed ahead of
+every keymap) makes it act as one piece: the arrow keys step over it,
+Backspace after it or Delete before it removes the whole run, a caret that
+lands inside it moves to its end, and typing right after it inserts text
+without the marker's role (which would otherwise damage the marker).
+
+**Highlights after the mark** fade as a whole. The fade decoration sits
+inside a highlight's element, so the highlight element itself is faded with
+`:has()` and the text inside isn't faded twice.
+
+**Rejected.**
+- Switching to the dormant `reading_marker` atom node: an atom would behave
+  as one piece for free, but .cmir would then carry a node older builds and
+  upstream can't read, and Loro co-editing with upstream peers would see an
+  unknown node.
+- Hiding the text with `display: none`: ProseMirror can lose track of caret
+  positions in undisplayed text.
+
+**Not verified** in the desktop app. Checked in the web build (normal and read
+mode screenshots) and in tests: drawing, fading bounds, the keys, the setting,
+and .cmir / .docx round trips (`tests/editor/marker-pill.test.ts`).
+
 ### Right-click a cite: Search Cards by the author
 
 User ask: right-click an author marked as a cite and get Search Everything with

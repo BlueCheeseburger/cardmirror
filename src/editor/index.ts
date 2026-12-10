@@ -236,6 +236,7 @@ import {
   filterSliceForReadMode,
 } from './read-mode-plugin.js';
 import { markUnreadPlugin, MARK_UNREAD_TOGGLE } from './mark-unread-plugin.js';
+import { markerPillPlugin } from './marker-pill-plugin.js';
 import { makeSelfRefPlugin } from './self-transclusion-plugin.js';
 import {
   enterBelowSelfRef,
@@ -4555,6 +4556,7 @@ let lastReadModeBoldCites = settings.get('readModeBoldCites');
 let lastReadModeShowUndertags = settings.get('readModeShowUndertags');
 let lastReadModeShowBackground = settings.get('readModeShowBackground');
 let lastMarkUnread = settings.get('markUnreadAfterMarker');
+let lastMarkerPill = settings.get('markerPill');
 let lastNumberingDisplay = numberingDisplaySig();
 
 /** Show/hide the chrome's optional clusters per their (default-off) settings:
@@ -4637,8 +4639,9 @@ settings.subscribe((s) => {
   }
   // Nudge the mark-unread plugin to rebuild when its toggle flips (diff-gated
   // because the rebuild is O(doc); the plugin re-reads the setting itself).
-  if (s.markUnreadAfterMarker !== lastMarkUnread) {
+  if (s.markUnreadAfterMarker !== lastMarkUnread || s.markerPill !== lastMarkerPill) {
     lastMarkUnread = s.markUnreadAfterMarker;
+    lastMarkerPill = s.markerPill;
     if (view) view.dispatch(view.state.tr.setMeta(MARK_UNREAD_TOGGLE, true));
   }
   // Card-numbering display changed (on/off, format, or indent): rebuild the
@@ -6591,6 +6594,9 @@ export function buildEditorPlugins(
     // pending clears the mark, not the last edit) and of the paste
     // plugin (our own payload pasted in the same document is a MOVE).
     buildCutInPlacePlugin(),
+    // A marker drawn as a pill: the arrow keys, Backspace and Delete treat
+    // it as one piece, so it goes ahead of every keymap.
+    markerPillPlugin,
     // A live collaboration session owns undo: the CRDT undo manager
     // reverts only this peer's edits, which prosemirror-history cannot
     // guarantee once remote transactions interleave. Outside a session,

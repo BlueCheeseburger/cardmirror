@@ -256,6 +256,12 @@ Mark the card you just read, so you (and the other team) can find it later.
   the card; run it again to unmark. It works in read mode.
 - **During a speech,** the note says how far into the speech you are ("Marked at
   2:15"), so you can say it out loud.
+- **A mark shows as a small red pill** with a flag and the time (like **2:15**)
+  instead of red "Marked" text, and the rest of the card after it fades, so you can
+  see what you didn't read. Arrow keys step over the pill; Backspace removes it.
+  Files and Word exports still carry the red "Marked at 2:15" text, so anyone on
+  Verbatim or upstream CardMirror sees the mark as before. Turn it off in
+  **Settings → Appearance → Document typography → Show marks as a flag pill**.
 - **In the outline,** a red flag sits before every marked card, and each pocket, hat
   or block shows a red "N marked" count.
 - **Marked Doc** (in Save As) saves a copy of just the marked cards.

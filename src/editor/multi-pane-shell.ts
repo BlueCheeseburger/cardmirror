@@ -2228,6 +2228,7 @@ function closeOpenStackDropdown(): void {
 /** Last-applied value of the global `markUnreadAfterMarker` toggle, so the
  *  shell only rebuilds pane decorations when it actually flips. */
 let shellLastMarkUnread = settings.get('markUnreadAfterMarker');
+let shellLastMarkerPill = settings.get('markerPill');
 let shellLastKeepEntireCite = settings.get('readModeKeepEntireCite');
 let shellLastBoldCites = settings.get('readModeBoldCites');
 let shellLastShowUndertags = settings.get('readModeShowUndertags');
@@ -2398,8 +2399,9 @@ class MultiPaneShell {
       // The mark-unread toggle is settings-driven (a global display pref);
       // when it flips, nudge every pane's plugin to rebuild. Diff-gated
       // because the rebuild is O(doc): don't fire on unrelated settings changes.
-      if (s.markUnreadAfterMarker !== shellLastMarkUnread) {
+      if (s.markUnreadAfterMarker !== shellLastMarkUnread || s.markerPill !== shellLastMarkerPill) {
         shellLastMarkUnread = s.markUnreadAfterMarker;
+        shellLastMarkerPill = s.markerPill;
         for (const id of SLOT_IDS) {
           for (const rec of this.slots[id].stack) {
             rec.view.dispatch(rec.view.state.tr.setMeta(MARK_UNREAD_TOGGLE, true));

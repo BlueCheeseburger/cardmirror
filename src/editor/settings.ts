@@ -1209,6 +1209,10 @@ export interface Settings {
    *  in a round. Bounded per-card; display-only (a decoration, never a doc
    *  edit). See `mark-unread-plugin.ts`. */
   markUnreadAfterMarker: boolean;
+  /** Fork: draw a reading-position marker as a small pill (a flag and the
+   *  time) and fade the rest of its card. Display-only: the file keeps the
+   *  red "Marked 2:15" text. See `marker-pill-plugin.ts`. On by default. */
+  markerPill: boolean;
   /** The body-text zoom (50–300%, step 10) any editor OPENS at. The live
    *  per-editor zoom is NOT a setting — it's transient per window / per pane and
    *  resets to this default on reload, so different documents can sit at
@@ -2202,6 +2206,7 @@ const DEFAULTS: Settings = {
   repeatWithModY: false,
   dragSelectsWholeWords: true,
   markUnreadAfterMarker: false,
+  markerPill: true,
   defaultZoomPct: 100,
   chromeScalePct: 100,
   gestureZoom: true,
@@ -3734,6 +3739,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'appearance',
     section: 'Document typography',
     aliases: ['dot grid', 'shading cue', 'background color cue', 'dotted background'],
+  },
+  {
+    key: 'markerPill',
+    label: 'Show marks as a flag pill',
+    description:
+      'When on, a reading-position mark shows as a small red pill with a flag and the time (like 2:15) instead of the red text "Marked at 2:15", and the rest of the card after it fades so you can see what was left unread. Display-only: the file, Word exports and other apps still get the red "Marked" text. On by default.',
+    kind: 'toggle',
+    category: 'appearance',
+    section: 'Document typography',
+    aliases: ['reading marker', 'mark', 'marked', 'pill', 'flag', 'fade', 'unread'],
   },
   {
     key: 'markUnreadAfterMarker',
@@ -5588,6 +5603,7 @@ function sanitize(s: Settings): Settings {
     repeatWithModY: !!s.repeatWithModY,
     dragSelectsWholeWords: s.dragSelectsWholeWords === false ? false : true,
     markUnreadAfterMarker: !!s.markUnreadAfterMarker,
+    markerPill: s.markerPill !== false,
     // A legacy persisted `zoomPct` is deliberately ignored — live body
     // zoom is transient; documents open at this default.
     defaultZoomPct: clamp(Math.round(s.defaultZoomPct / 10) * 10, ZOOM_MIN_PCT, ZOOM_MAX_PCT),

@@ -6294,6 +6294,52 @@ html.pmd-nav-flat .pmd-nav-type-analytic:hover .pmd-nav-label {
 .pmd-unread,
 .pmd-unread * { color: var(--pmd-color-reading-marker) !important; }
 
+/* Fork: a reading-position marker drawn as a pill (settings.markerPill,
+   marker-pill-plugin.ts). The marker's red "Marked 2:15" text stays in the
+   document but is drawn at zero size; the pill is a widget in its place.
+   It takes the reading-marker Style color. */
+.pmd-marker-hidden,
+.pmd-marker-hidden * {
+  font-size: 0 !important;
+  letter-spacing: 0 !important;
+  color: transparent !important;
+  text-decoration: none !important;
+}
+.pmd-marker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.04em 0.5em 0.04em 0.4em;
+  margin: 0 0.25em 0 0.1em;
+  border: 1.5px solid var(--pmd-color-reading-marker);
+  background: color-mix(in srgb, var(--pmd-color-reading-marker) 10%, transparent);
+  color: var(--pmd-color-reading-marker);
+  border-radius: 999px;
+  font: 600 0.66em/1.35 var(--pmd-ui-font, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.18em;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+  /* Not part of the card's text: no underline, highlight or strike reaches it. */
+  text-decoration: none;
+  text-indent: 0;
+}
+.pmd-marker-pill svg {
+  width: 0.95em;
+  height: 0.95em;
+  flex: none;
+}
+/* The rest of the marked card, faded: what was left unread. The fade sits
+   inside a highlight's element, so a highlight around faded text fades as a
+   whole (its color too) and the text inside it is not faded twice. */
+.pmd-marker-faded { opacity: 0.36; }
+[data-highlight]:has(.pmd-marker-faded),
+[data-shading]:has(.pmd-marker-faded) { opacity: 0.36; }
+[data-highlight] .pmd-marker-faded,
+[data-shading] .pmd-marker-faded { opacity: 1; }
+[data-highlight] [data-shading]:has(.pmd-marker-faded) { opacity: 1; }
+
 /* Images are never read-aloud content — hide them in read mode. */
 .pmd-read-mode img[data-pmd-image],
 .pmd-read-mode .pmd-image-wrap,

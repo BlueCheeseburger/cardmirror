@@ -16,6 +16,7 @@ below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
 ### Changed
 
+- **A mark is now a small flag pill, and the unread part of the card fades.** Instead of red text reading "Marked at 2:15" that looked like any other part of the card, a mark shows as a red pill with a flag and the time. Everything after it in the card fades, so you can see at a glance how much you didn't read. The arrow keys step over the pill and Backspace removes it in one go. Your files don't change: saved files and Word documents still carry the red "Marked at 2:15" text, so partners on Verbatim or the original CardMirror see the mark as before. To go back to the red text, turn off **Show marks as a flag pill** in **Settings → Appearance → Document typography**.
 - **A second view can go in any window.** **New Window** and **Open a second view** now ask where the view goes the same way opening a document does: which window, when you have several three-pane windows, then which pane, with **New window** as a choice too. Before, in three panes the view could only go in the window that already had the document. Views in different windows stay one document: type in any of them and all change, one window does the saving, and closing a window or a pane while another still shows the document asks nothing.
 
 ## 1.18.2-bcb.4 — 2026-12-09
