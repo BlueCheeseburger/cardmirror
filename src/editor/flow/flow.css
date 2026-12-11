@@ -1,0 +1,610 @@
+/* The flow dock (flow-dock.ts): a policy flow docked along the bottom of
+   the window, under the documents. Its height is `--pmd-flow-dock-h`
+   (0 when hidden, the handle's height when minimized); the document area
+   above shrinks by that much. */
+
+:root {
+  --pmd-flow-dock-h: 0px;
+}
+
+/* ── The document area makes room ─────────────────────────────────────── */
+
+body.pmd-flow-open:not(.pmd-multi-doc) #app,
+body.pmd-flow-open:not(.pmd-multi-doc) #comments-column,
+body.pmd-flow-open .pmd-recovery-sidebar {
+  bottom: calc(var(--status-bar-height) + var(--pmd-flow-dock-h));
+}
+body.pmd-flow-open.pmd-multi-doc #app {
+  height: calc(100vh - var(--ribbon-height) - var(--status-bar-height) - var(--pmd-flow-dock-h));
+}
+/* Maximized: the documents are fully covered; don't leave a sliver. */
+body.pmd-flow-max #app { visibility: hidden; }
+
+/* ── Dock ──────────────────────────────────────────────────────────────── */
+
+.pmd-flow-dock {
+  position: fixed;
+  left: var(--nav-width);
+  right: 0;
+  bottom: var(--status-bar-height);
+  height: var(--pmd-flow-dock-h);
+  display: none;
+  flex-direction: column;
+  background: var(--pmd-c-bg);
+  border-top: 1px solid var(--pmd-c-border);
+  box-shadow: 0 -2px 8px var(--pmd-c-shadow-fade);
+  font-family: var(--pmd-ui-font);
+  color: var(--pmd-c-text);
+  /* Above the documents and comments column, below the ribbon and the
+     status bar (both z-index 200) and dialogs. */
+  z-index: 120;
+  overflow: hidden;
+}
+body.pmd-flow-open .pmd-flow-dock { display: flex; }
+body.pmd-nav-hidden .pmd-flow-dock { left: 0; }
+
+.pmd-flow-grip {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.45;
+  z-index: 1;
+  cursor: ns-resize;
+}
+/* A bigger target than the 3px line. */
+.pmd-flow-grip::after {
+  content: '';
+  position: absolute;
+  inset: -3px -8px -5px;
+}
+.pmd-flow-dock[data-mode="min"] .pmd-flow-scroll { display: none; }
+.pmd-flow-dock[data-mode="min"] { border-top-color: var(--pmd-c-accent); }
+
+/* The bar: a document pane's blue strip (the pane chip's own classes;
+   `.pmd-pane-focused` on the bar paints it blue while the flow has focus,
+   `.pmd-pane-speech` amber when it is the speech doc). */
+.pmd-flow-bar {
+  flex: 0 0 auto;
+  display: flex;
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+.pmd-flow-bar button { cursor: pointer; }
+/* The whole bar drags, but only the grip shows the resize cursor. */
+.pmd-flow-bar .pmd-pane-chip { cursor: default; }
+.pmd-flow-bar .pmd-pane-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pmd-flow-tabnav {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  margin: 0 6px;
+  opacity: 0.85;
+}
+.pmd-flow-tabname {
+  max-width: 18ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pmd-flow-tabstep {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.pmd-flow-tabstep:hover { background: rgba(127, 127, 127, 0.25); }
+/* Unsaved changes: a dot on the save button. */
+.pmd-pane-chip-save.pmd-flow-unsaved { position: relative; }
+.pmd-pane-chip-save.pmd-flow-unsaved::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pmd-flow-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  position: relative;
+}
+
+/* ── Grid ──────────────────────────────────────────────────────────────── */
+
+.pmd-flow-grid {
+  --pmd-flow-cols: 7;
+  display: grid;
+  /* Equal columns that never grow to fit a long cell (minmax(0, 1fr):
+     an fr track's automatic minimum is its content's width). Narrow
+     docks scroll sideways instead of squeezing a column under ~7em. */
+  grid-template-columns: repeat(var(--pmd-flow-cols), minmax(0, 1fr));
+  grid-auto-rows: minmax(var(--pmd-flow-row-h, 26px), auto);
+  font-size: var(--pmd-flow-font-size, 13px);
+  line-height: 1.3;
+  outline: none;
+  min-width: calc(var(--pmd-flow-cols) * 7.5em);
+  width: 100%;
+}
+.pmd-flow-grid.has-numbers {
+  grid-template-columns: 1.9em repeat(var(--pmd-flow-cols), minmax(0, 1fr));
+}
+.pmd-flow-dock[data-typeface="mono"] .pmd-flow-grid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.pmd-flow-colhead,
+.pmd-flow-corner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--pmd-c-surface);
+  border-bottom: 1px solid var(--pmd-c-border);
+  border-right: 1px solid var(--pmd-c-border-soft);
+  font-weight: 700;
+  font-size: 0.85em;
+  padding: 3px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  text-align: center;
+  min-height: 0;
+}
+/* Each column is tinted aff or neg; its text stays the normal color. The
+   headers are opaque (cells scroll under them). */
+.pmd-flow-colhead.pmd-flow-aff { background: color-mix(in srgb, var(--pmd-flow-aff) 32%, var(--pmd-c-bg)); }
+.pmd-flow-colhead.pmd-flow-neg { background: color-mix(in srgb, var(--pmd-flow-neg) 32%, var(--pmd-c-bg)); }
+/* The 1AC column isn't used on a neg tab. */
+.pmd-flow-colhead.pmd-flow-colhead.is-unused {
+  background: var(--pmd-c-bg-soft);
+  color: var(--pmd-c-text-faint);
+}
+.pmd-flow-colhead.pmd-flow-aff.is-active { box-shadow: inset 0 -3px 0 var(--pmd-flow-aff); }
+.pmd-flow-colhead.pmd-flow-neg.is-active { box-shadow: inset 0 -3px 0 var(--pmd-flow-neg); }
+.pmd-flow-corner { left: 0; z-index: 3; }
+.pmd-flow-rownum {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--pmd-c-surface);
+  color: var(--pmd-c-text-faint);
+  font-size: 0.75em;
+  text-align: center;
+  padding: 4px 0 0;
+  border-right: 1px solid var(--pmd-c-border-soft);
+  border-bottom: 1px solid var(--pmd-c-divider-faint);
+}
+
+.pmd-flow-cell {
+  --pmd-flow-indent: 0;
+  position: relative;
+  padding: 3px 6px 3px calc(6px + var(--pmd-flow-indent) * 0.55em);
+  border-right: 1px solid var(--pmd-c-border-soft);
+  border-bottom: 1px solid var(--pmd-c-divider-faint);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: cell;
+  user-select: none;
+}
+.pmd-flow-cell.pmd-flow-aff { background: color-mix(in srgb, var(--pmd-flow-aff) 14%, var(--pmd-c-bg)); }
+.pmd-flow-cell.pmd-flow-neg { background: color-mix(in srgb, var(--pmd-flow-neg) 14%, var(--pmd-c-bg)); }
+.pmd-flow-cell.pmd-flow-cell.is-unused { background: var(--pmd-c-bg-soft); }
+
+/* The five styles (the flow's styles panel). */
+.pmd-flow-cell.m-b { font-weight: 700; }
+.pmd-flow-cell.m-i { font-style: italic; }
+.pmd-flow-cell { text-underline-offset: 2px; }
+.pmd-flow-cell.m-u { text-decoration-line: underline; }
+.pmd-flow-cell.m-uu { text-decoration-line: underline; text-decoration-style: double; }
+.pmd-flow-cell.m-s { text-decoration-line: line-through; }
+.pmd-flow-cell.m-s.m-u { text-decoration-line: underline line-through; }
+.pmd-flow-cell.m-s.m-uu { text-decoration-line: underline line-through; text-decoration-style: double; }
+
+/* Rows that came from a document: a teal stripe, right-click jumps back. */
+.pmd-flow-cell.has-src { box-shadow: inset 3px 0 0 #14b8a6; }
+
+/* Selection. */
+.pmd-flow-cell.is-sel { background: var(--pmd-c-accent-soft); }
+.pmd-flow-cell.is-head { outline: 2px solid var(--pmd-c-accent); outline-offset: -2px; z-index: 1; }
+.pmd-flow-grid:not(:focus-within) .pmd-flow-cell.is-head { outline-color: var(--pmd-c-text-faint); }
+.pmd-flow-grid:not(:focus-within) .pmd-flow-cell.is-sel { background: var(--pmd-c-hover); }
+
+.pmd-flow-cell.is-editing { padding: 0; cursor: text; }
+.pmd-flow-editor {
+  display: block;
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 0;
+  outline: 2px solid var(--pmd-c-accent);
+  outline-offset: -2px;
+  padding: 3px 6px 3px calc(6px + var(--pmd-flow-indent) * 0.55em);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+/* The speech-doc state gets a ring, like the speech pane. */
+.pmd-flow-dock.is-speech { border-top: 2px solid var(--pmd-c-accent); }
+
+/* ── Tabs, laid over the outline while the flow has focus ──────────────── */
+
+.pmd-flow-tabs {
+  position: fixed;
+  top: var(--ribbon-height);
+  left: 0;
+  bottom: 0;
+  width: var(--nav-width);
+  /* Above the single-doc outline (10) and the three-pane rail (50). */
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--pmd-c-bg);
+  border-right: 1px solid var(--pmd-c-border-soft);
+  font-family: var(--pmd-ui-font);
+  font-size: 0.85rem;
+  color: var(--pmd-c-text);
+  user-select: none;
+}
+body.pmd-multi-doc .pmd-flow-tabs { bottom: var(--status-bar-height); }
+.pmd-flow-tabs[hidden],
+body.pmd-nav-hidden .pmd-flow-tabs { display: none; }
+
+.pmd-flow-tabs-head {
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--pmd-c-border-soft);
+  font-weight: 700;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pmd-c-text-secondary);
+}
+.pmd-flow-tabs-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.pmd-flow-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+}
+.pmd-flow-tab:hover { background: var(--pmd-c-hover); }
+.pmd-flow-tab[aria-selected="true"] {
+  background: var(--pmd-c-accent-soft);
+  border-left-color: var(--pmd-c-accent);
+  font-weight: 600;
+}
+.pmd-flow-tab.is-dragged { opacity: 0.55; }
+.pmd-flow-tab.is-drop-before { box-shadow: inset 0 2px 0 var(--pmd-c-accent); }
+.pmd-flow-tab.is-drop-after { box-shadow: inset 0 -2px 0 var(--pmd-c-accent); }
+.pmd-flow-tab-name .pmd-inline-rename { width: 100%; box-sizing: border-box; }
+.pmd-flow-tab-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.pmd-flow-tab.pmd-flow-aff .pmd-flow-tab-dot { background: var(--pmd-flow-aff); }
+.pmd-flow-tab.pmd-flow-neg .pmd-flow-tab-dot { background: var(--pmd-flow-neg); }
+.pmd-flow-tab.pmd-flow-aff .pmd-flow-tab-dot.is-empty,
+.pmd-flow-tab.pmd-flow-neg .pmd-flow-tab-dot.is-empty { background: transparent; box-sizing: border-box; border: 1.5px solid currentColor; opacity: 0.5; }
+.pmd-flow-tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pmd-flow-tabs-add {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--pmd-c-border-soft);
+}
+.pmd-flow-tabs-addbtn {
+  flex: 1 1 0;
+  padding: 3px 6px;
+  border: 1px solid var(--pmd-c-border-soft);
+  border-radius: 4px;
+  background: var(--pmd-c-bg);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.pmd-flow-tabs-addbtn.pmd-flow-aff { color: var(--pmd-flow-aff); }
+.pmd-flow-tabs-addbtn.pmd-flow-neg { color: var(--pmd-flow-neg); }
+.pmd-flow-tabs-addbtn:hover { background: var(--pmd-c-hover); }
+/* The outline's resize handle, on the tab list too. */
+.pmd-flow-tabs .pmd-nav-resize-handle { z-index: 2; }
+
+/* ── The flow's styles panel ────────────────────────────────────────────
+   While the flow has focus it takes the Verbatim styles' place in the
+   ribbon: the styles and inline-marks panels hide, this shows. */
+.pmd-flow-format-panel { display: none; }
+body.pmd-flow-focused #formatting-panel,
+body.pmd-flow-focused #cite-panel { display: none; }
+body.pmd-flow-focused .pmd-flow-format-panel {
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: row;
+}
+#ribbon .pmd-flow-format-btn.is-bold { font-weight: 800; }
+#ribbon .pmd-flow-format-btn.is-italic { font-style: italic; font-family: Georgia, serif; }
+#ribbon .pmd-flow-format-btn.is-underline { text-decoration: underline; }
+#ribbon .pmd-flow-format-btn.is-dunder { text-decoration: underline double; }
+#ribbon .pmd-flow-format-btn.is-strike { text-decoration: line-through; }
+.pmd-flow-format-btn.pmd-flow-arrow-btn[aria-pressed="true"] {
+  background: var(--pmd-c-accent);
+  color: var(--pmd-c-text-on-accent);
+}
+
+/* ── Arrows ─────────────────────────────────────────────────────────── */
+
+.pmd-flow-content { position: relative; }
+.pmd-flow-arrows {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
+}
+.pmd-flow-arrow {
+  fill: none;
+  stroke: var(--pmd-c-accent);
+  stroke-width: 2;
+  opacity: 0.85;
+}
+.pmd-flow-arrow.is-hover { opacity: 0.35; }
+.pmd-flow-arrow.is-preview { stroke-dasharray: 5 4; opacity: 0.6; }
+.pmd-flow-arrowhead { fill: var(--pmd-c-accent); }
+.pmd-flow-arrow-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+.pmd-flow-arrow-del { pointer-events: all; cursor: pointer; }
+.pmd-flow-arrow-del circle { fill: var(--pmd-c-bg); stroke: var(--pmd-c-accent); stroke-width: 1.2; }
+.pmd-flow-arrow-del text { fill: var(--pmd-c-accent); font-size: 11px; pointer-events: none; }
+.pmd-flow-dock.is-drawing .pmd-flow-cell { cursor: crosshair; }
+.pmd-flow-dock.is-drawing .pmd-flow-arrows { pointer-events: none; }
+.pmd-flow-dock.is-drawing .pmd-flow-arrow-hit,
+.pmd-flow-dock.is-drawing .pmd-flow-arrow-del { pointer-events: none; }
+
+/* ── Presets ──────────────────────────────────────────────────────────── */
+
+.pmd-flow-preset-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-height: 85vh;
+}
+.pmd-flow-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pmd-flow-preset-line { display: flex; gap: 0.5rem; }
+.pmd-flow-preset-dialog .pmd-flow-preset-pick {
+  flex: 1 0 auto;
+  min-width: 0;
+  text-align: left;
+  padding: 0.55rem 2.4rem 0.55rem 0.8rem;
+}
+.pmd-flow-preset-line .pmd-flow-preset-pick { flex: 1 1 0; }
+.pmd-flow-preset-pick span {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+.pmd-flow-preset-pick .pmd-route-kbd { top: 50%; right: 0.6rem; transform: translateY(-50%); }
+.pmd-flow-preset-dialog .pmd-flow-preset-act {
+  flex: 0 0 2.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pmd-flow-preset-act.is-delete { color: var(--pmd-c-danger); }
+.pmd-flow-preset-make:disabled { opacity: 0.5; cursor: default; }
+
+/* Making a preset: a bar that stays until saved or cancelled, in the same
+   dress as the app's dialogs. */
+.pmd-flow-preset-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--status-bar-height) + 64px);
+  transform: translateX(-50%);
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem 0.6rem 1.25rem;
+  border: 1px solid var(--pmd-c-border-soft);
+  border-radius: 8px;
+  background: var(--pmd-c-bg);
+  color: var(--pmd-c-text);
+  box-shadow: 0 8px 32px var(--pmd-c-shadow-deep);
+  font-family: var(--pmd-ui-font);
+  white-space: nowrap;
+}
+.pmd-flow-preset-text { font-weight: 500; font-size: 0.95rem; margin-right: 0.5rem; }
+.pmd-flow-preset-pill button { font-family: inherit; }
+.pmd-flow-preset-pill .pmd-route-cancel { align-self: center; padding: 0.4rem 0.9rem; border-radius: 6px; font-size: 0.85rem; }
+
+/* A preset has no file, speech role or way to hide it. */
+body.pmd-flow-preset .pmd-flow-bar .pmd-pane-chip-autosave,
+body.pmd-flow-preset .pmd-flow-bar .pmd-pane-chip-speech,
+body.pmd-flow-preset .pmd-flow-bar .pmd-pane-chip-close { display: none; }
+
+/* ── Cell hover buttons ───────────────────────────────────────────────── */
+
+.pmd-flow-movebtns {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pmd-flow-movebtns[hidden],
+.pmd-flow-movebtn[hidden],
+.pmd-flow-insertbtn[hidden] { display: none; }
+.pmd-flow-movebtn,
+.pmd-flow-insertbtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 14px;
+  padding: 0;
+  line-height: 1;
+  font-size: 8px;
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 3px;
+  background: var(--pmd-c-surface);
+  color: var(--pmd-c-text-secondary);
+  cursor: pointer;
+}
+.pmd-flow-insertbtn {
+  position: absolute;
+  z-index: 5;
+  width: 15px;
+  height: 15px;
+  font-size: 12px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--pmd-c-accent);
+}
+.pmd-flow-movebtn:hover,
+.pmd-flow-insertbtn:hover { background: var(--pmd-c-hover); color: var(--pmd-c-text); }
+
+/* Expanded, the flow covers the single document's own title bar too. */
+body.pmd-flow-max #doc-header { visibility: hidden; }
+/* One-pane: the read time belongs to the document, not the flow. */
+body.pmd-flow-focused:not(.pmd-multi-doc) #word-count-btn,
+body.pmd-flow-focused:not(.pmd-multi-doc) #word-count-display { display: none; }
+
+/* ── Menu ──────────────────────────────────────────────────────────────── */
+
+.pmd-flow-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--pmd-c-bg);
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px var(--pmd-c-shadow);
+  display: flex;
+  flex-direction: column;
+  font-family: var(--pmd-ui-font);
+  font-size: 0.85rem;
+}
+.pmd-flow-menu-item {
+  text-align: left;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pmd-c-text);
+  font: inherit;
+  cursor: pointer;
+}
+.pmd-flow-menu-item:hover:not(:disabled) { background: var(--pmd-c-hover); }
+.pmd-flow-menu-item:disabled { opacity: 0.45; cursor: default; }
+.pmd-flow-menu-item.is-danger { color: var(--pmd-c-danger); }
+
+/* Settings → Flow: segmented choices sit a little below their text. */
+.pmd-choice-editor { margin-top: 0.45rem; }
+
+/* Home screen → Flows. */
+.pmd-home-flows-section { margin-top: 1.75rem; }
+.pmd-home-flows-actions { display: inline-flex; gap: 1rem; }
+
+/* The tab picker sits right after the flow's name. */
+.pmd-flow-bar .pmd-pane-chip-name { flex: 0 1 auto; }
+.pmd-flow-bar .pmd-flow-tabnav { margin-right: auto; }
+
+/* "Add [100] more rows at the bottom", under the last row. */
+.pmd-flow-addrows {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.75rem;
+  color: var(--pmd-c-text-muted);
+}
+.pmd-flow-addrows-btn {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--pmd-c-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pmd-flow-addrows-btn:disabled { opacity: 0.5; cursor: default; }
+.pmd-flow-addrows-count {
+  width: 52px;
+  padding: 2px 6px;
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 4px;
+  background: var(--pmd-c-bg);
+  color: var(--pmd-c-text);
+  font: inherit;
+  text-align: center;
+}
+.pmd-flow-preset-section {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--pmd-c-text-muted);
+}
+
+/* Find in the flow: the document Find bar's own styles; these are its hits
+   in the cells. */
+::highlight(pmd-flow-find) { background-color: var(--pmd-c-find-match); }
+::highlight(pmd-flow-find-current) { background-color: var(--pmd-c-find-match-current); }
+.pmd-flow-find .pmd-find-result-row { width: 100%; font: inherit; text-align: left; color: var(--pmd-c-text); }
+
+/* A person flowing with you: their cell is outlined in their color. */
+.pmd-flow-cell.pmd-flow-peer { outline: 2px solid var(--pmd-flow-peer); outline-offset: -2px; z-index: 1; }

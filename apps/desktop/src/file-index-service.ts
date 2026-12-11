@@ -70,7 +70,7 @@ const taglines = createTaglineIndex({
 
 interface Request {
   id: number;
-  op: 'configure' | 'refresh' | 'query' | 'browse' | 'locateCurrentFile' | 'entriesForPaths' | 'taglineQuery' | 'authorQuery';
+  op: 'configure' | 'refresh' | 'query' | 'browse' | 'locateCurrentFile' | 'entriesForPaths' | 'taglineQuery' | 'authorQuery' | 'flowQuery';
   args: unknown;
 }
 
@@ -98,6 +98,8 @@ async function handle(req: Request): Promise<unknown> {
       return taglines.authorQuery(req.args as Parameters<typeof taglines.authorQuery>[0]);
     case 'query':
       return core.query(req.args as Parameters<typeof core.query>[0]);
+    case 'flowQuery':
+      return core.queryFlows(req.args as Parameters<typeof core.queryFlows>[0]);
     case 'browse':
       return core.browse(req.args as Parameters<typeof core.browse>[0]);
     case 'locateCurrentFile':

@@ -34,6 +34,7 @@ is in [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md). The complete manual is
 18. [The keyboard map](#18-the-keyboard-map)
 19. [Smaller things](#19-smaller-things)
 20. [Formatted keyboard macros](#20-formatted-keyboard-macros)
+21. [The flow](#21-the-flow)
 
 ---
 
@@ -64,6 +65,10 @@ layout. In the original, all windows had to share one layout.
   open copy, in this window or another) or **Open a second view** (the same
   document shown twice, as **New Window** does: type in either and both change).
   Always on; there is no setting for it.
+- **A second view in any window:** **New Window** and **Open a second view** ask
+  which window (when several three-pane windows are open), then which pane, with
+  **New window** as a choice, just like opening a document. The views stay one
+  document across windows; one window does the saving.
 - **Name a window** (handy for telling windows apart): right-click the ribbon and
   choose to name it. The name replaces the file name in the title bar.
 
@@ -252,6 +257,12 @@ Mark the card you just read, so you (and the other team) can find it later.
   the card; run it again to unmark. It works in read mode.
 - **During a speech,** the note says how far into the speech you are ("Marked at
   2:15"), so you can say it out loud.
+- **A mark shows as a small red pill** with a flag and the time (like **2:15**)
+  instead of red "Marked" text, and the rest of the card after it fades, so you can
+  see what you didn't read. Arrow keys step over the pill; Backspace removes it.
+  Files and Word exports still carry the red "Marked at 2:15" text, so anyone on
+  Verbatim or upstream CardMirror sees the mark as before. Turn it off in
+  **Settings → Appearance → Document typography → Show marks as a flag pill**.
 - **In the outline,** a red flag sits before every marked card, and each pocket, hat
   or block shows a red "N marked" count.
 - **Marked Doc** (in Save As) saves a copy of just the marked cards.
@@ -349,7 +360,7 @@ on, and a relay connection).
 
 Small changes that make CardMirror easier to learn:
 
-- **Extra formatting buttons** (on by default): Undo, Redo, bold, italic, underline,
+- **Extra formatting buttons** (on by default): Paragraph Integrity, Undo, Redo, bold, italic, underline,
   strikethrough, superscript, subscript, Table, Insert image and the card
   numbering buttons. Turn them off at **Settings → Appearance → Theme & chrome →
   Show extra formatting buttons**.
@@ -432,3 +443,51 @@ whole card shell with its tag and cite line, or a few underlined, emphasized wor
   text. Plain-text macros keep working as before.
 
 **Settings:** **Settings → Keyboard → Keyboard macros** (there is no on/off switch).
+
+---
+
+## 21. The flow
+
+A debate flow inside CardMirror, along the bottom of the window.
+
+**How to use it**
+
+- **Open it** with the **New flow** button under the three-pane button, or from the home
+  screen's **Flows** section (**New flow**, **Open flow…**, or a flow it
+  found). Search Everything lists flows too: type part of the name. A spreadsheet counts as a
+  flow when it has two or more tabs and columns headed 1AC, 1NC, 2AC, 1AR,
+  2NR and 2AR.
+- **Size it** by dragging its blue bar. The bar works like a document's: the
+  expand button fills the window with it (Alt-click shrinks it to just the
+  bar) and double-click on the bar renames it.
+- **Cells:** point at one for ▲ ▼ buttons that move it, and a **+** on its
+  bottom edge that inserts a cell below. Columns are tinted aff or neg, rows
+  are numbered, and the zoom buttons apply while you are in the flow.
+- **Co-flowing.** The link button on the flow's bar shares it over the
+  collaboration relay and copies a code; others paste it in **New flow →
+  Join a shared flow**. Edits show for everyone as they happen, and **Mod-Z**
+  only takes back your own. Needs **Settings → Collaboration** set up.
+- **Find** with **Mod-F**: searches every tab, with the same bar as a
+  document's Find.
+- **Presets.** A new flow starts from a pop-up: **1** blank, **2–9** one of
+  your presets. **Make a preset** there; the pencil edits one and the trash
+  deletes it.
+- **Close it** with **×**, as with a document: unsaved changes ask to be saved
+  first, and it closes in every window.
+- **One flow, every window.** Only one flow is open at a time, and every
+  window shows it, with changes appearing in the others as you type. Each
+  window keeps its own tab and size.
+- **Flow** with the keyboard: type into a cell, **Enter** moves down, **Tab**
+  moves right, arrows move around.
+- **While you're in the flow**, the outline lists its tabs, and the styles
+  panel becomes the flow's: Bold, Italic, Underline, Double underline,
+  Strikethrough, **→ Arrow** and Clear. **F5** makes a hat and **F6** a block,
+  and what you write under a hat is indented. Click a document and its outline and styles come back.
+- **Send cards to it:** make the flow the speech doc (the microphone on its
+  bar), then **`** in any document. A tag arrives with its short cite; a hat
+  or block brings every card under it. **Mod-J** (or right-click) jumps back
+  from a sent row to its card.
+- **Save it** as an `.xlsx` file, which opens in Excel or Google Sheets.
+
+**Settings:** **Settings → Flow** (tabs for a new flow, side colors, text size,
+row height, typeface, row numbers, section titles, autosave).

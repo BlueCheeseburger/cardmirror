@@ -28,6 +28,8 @@ import type {
   FileIndexQueryParams,
   FileIndexQueryResult,
   FileIndexRefreshResult,
+  FlowQueryParams,
+  FlowQueryResult,
   LocateCurrentFileResult,
   TaglineQueryParams,
   TaglineQueryResult,
@@ -43,6 +45,8 @@ export type {
   FileIndexQueryResult,
   FileIndexRefreshResult,
   FileIndexRow,
+  FlowIndexRow,
+  FlowQueryResult,
   LocateCurrentFileResult,
   TaglineQueryParams,
   TaglineQueryResult,
@@ -58,6 +62,8 @@ export interface FileIndexClient {
    *  report what it found. Resolves only when the walk is done. */
   refresh(roots: string[]): Promise<FileIndexRefreshResult>;
   query(params: FileIndexQueryParams): Promise<FileIndexQueryResult>;
+  /** Flows (.xlsx) in the search folders, CardMirror's own first (fork). */
+  flowQuery?(params: FlowQueryParams): Promise<FlowQueryResult>;
   /** Immediate indexed children of one configured-root directory. */
   browse(params: FileBrowseParams): Promise<FileBrowseResult>;
   /** Resolve an open file to the deepest configured root containing it. */
@@ -199,6 +205,7 @@ function wrapPort(port: MessagePort): FileIndexClient {
     configure: (roots, tagline) => request('configure', { roots, ...(tagline ?? {}) }),
     refresh: (roots) => request('refresh', { roots }, REFRESH_TIMEOUT_MS),
     query: (params) => request('query', params),
+    flowQuery: (params) => request('flowQuery', params),
     browse: (params) => request('browse', params),
     locateCurrentFile: (args) => request('locateCurrentFile', args),
     entriesForPaths: (args) => request('entriesForPaths', args),

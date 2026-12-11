@@ -136,6 +136,24 @@ export interface PairingInboxItemIpc {
 
 /** Verbatim Flow bridge result shapes (mirrors verbatim-flow.ps1). */
 /** A multi-pane window a document could move to. */
+/** Where a second view of a document goes (main's window chooser). */
+export type ViewWindowChoice =
+  | { kind: 'this' }
+  | { kind: 'window'; id: number }
+  | { kind: 'new-window' }
+  | { kind: 'cancel' };
+
+/** A second view of a document that another window has: the shared
+ *  document's name at the document host, plus what the pane shows. */
+export interface LinkedViewPayload {
+  linkDoc: string;
+  filename: string | null;
+  handle: string | null;
+  format: 'cmir' | 'docx' | null;
+  docId: string | null;
+  markDirty: boolean;
+}
+
 export interface MultiPaneWindowInfo {
   id: number;
   label: string;
@@ -269,6 +287,8 @@ interface ElectronAPI {
   syncLibraryRoots?(roots: string[]): Promise<void>;
   syncWriteFolders?(folders: string[]): Promise<void>;
   grantLegacyRecents?(paths: string[]): Promise<boolean>;
+  /** A flow (.xlsx) by path. Optional: older preloads lack it. */
+  readFlowAtPath?(filePath: string): Promise<{ name: string; bytes: Uint8Array; handle: string } | null>;
   readFileAtPath(filePath: string): Promise<{
     name: string;
     bytes: Uint8Array;
@@ -523,7 +543,13 @@ interface ElectronAPI {
   resolvePastedPath?(text: string): Promise<string | null>;
   /** Another window's "already open" choice for `path`, which this
    *  window has: show the document ('focus') or open a second view. */
-  onPathOwnerAct?(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void;
+  onPathOwnerAct?(handler: (payload: { path: string; action: 'focus' | 'second-view'; asker?: number }) => void): () => void;
+  /** Which window a second view goes in (main's window chooser). */
+  pickViewWindow?(name: string, asker?: number): Promise<ViewWindowChoice>;
+  /** Give window `id` a second view of a document this window has. */
+  sendLinkedView?(id: number, payload: LinkedViewPayload): Promise<{ delivered: boolean }>;
+  /** Another window sent this one a second view of its document. */
+  onLinkedView?(handler: (payload: unknown) => void): () => void;
   /** The OS asked to open `path`, which this window already has. */
   onAlreadyOpenPrompt?(handler: (payload: { path: string }) => void): () => void;
   openPathRegister(
@@ -938,6 +964,19 @@ export class ElectronHost implements Host {
   async grantLegacyRecents(paths: string[]): Promise<boolean> {
     return (await api().grantLegacyRecents?.(paths)) ?? false;
   }
+  /** Read a flow (.xlsx) by path (Search Everything, the home screen). */
+  async readFlowAtPath(filePath: string): Promise<{ name: string; bytes: Uint8Array; handle: string } | null> {
+    const fn = api().readFlowAtPath;
+    if (typeof fn !== 'function') return null;
+    const result = await fn(filePath);
+    if (!result) return null;
+    return {
+      name: result.name,
+      bytes: result.bytes instanceof Uint8Array ? result.bytes : new Uint8Array(result.bytes),
+      handle: result.handle,
+    };
+  }
+
   async readFileAtPath(filePath: string): Promise<{
     name: string;
     bytes: Uint8Array;
@@ -1552,8 +1591,27 @@ export class ElectronHost implements Host {
     return typeof fn === 'function' ? await fn(text) : null;
   }
 
-  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view' }) => void): () => void {
+  onPathOwnerAct(handler: (payload: { path: string; action: 'focus' | 'second-view'; asker?: number }) => void): () => void {
     const fn = api().onPathOwnerAct;
+    return typeof fn === 'function' ? fn(handler) : () => {};
+  }
+
+  /** An older preload has no window chooser for views: the view stays in
+   *  this window, as it used to. */
+  async pickViewWindow(name: string, asker?: number): Promise<ViewWindowChoice> {
+    const fn = api().pickViewWindow;
+    const got = typeof fn === 'function' ? await fn(name, asker) : null;
+    return got && typeof got === 'object' && 'kind' in got ? got : { kind: 'this' };
+  }
+
+  async sendLinkedView(id: number, payload: LinkedViewPayload): Promise<{ delivered: boolean }> {
+    const fn = api().sendLinkedView;
+    const got = typeof fn === 'function' ? await fn(id, payload) : null;
+    return { delivered: got?.delivered === true };
+  }
+
+  onLinkedView(handler: (payload: unknown) => void): () => void {
+    const fn = api().onLinkedView;
     return typeof fn === 'function' ? fn(handler) : () => {};
   }
 

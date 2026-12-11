@@ -17,6 +17,7 @@ import { keymap } from 'prosemirror-keymap';
 import { redo, undo } from 'prosemirror-history';
 import { docRedoDepth } from './doc-views.js';
 import { RemoteWindow } from './remote-window.js';
+import type { LinkedViewPayload } from './host/electron-host.js';
 import { docHostAvailable } from './doc-host-client.js';
 import { editorHistory } from './history-plugin.js';
 import { repeatLastActionPlugin, repeatLastAction, noteCommandRun, type RepeatKey } from './repeat-last-action.js';
@@ -86,6 +87,7 @@ import { openSelectSpeechDocModal, setSpeechDocViewsResolver } from './select-sp
 import { dropzoneStore, deriveDropzoneLabel } from './dropzone-store.js';
 import { DropzoneController } from './dropzone-ui.js';
 import { mountPairingPills, initPairingWiring } from './pairing/pairing-wiring.js';
+import { setSendDocNameProvider } from './pairing/send-pill-ui.js';
 import {
   setReceivedInsertNavHook, insertMostRecentReceived, RECEIVE_NEEDS_DOC_MESSAGE } from './pairing/inbox-insert.js';
 import { openReceivedInbox, previewMostRecentReceived } from './pairing/receive-pill-ui.js';
@@ -98,7 +100,7 @@ import { installExternalReplaceHost } from './external-replace-host.js';
 import { installExternalInsertAfterHost } from './external-insert-after-host.js';
 import { installPluginRegistry, onUserCommandsChanged, setUserCommands } from './plugin-registry.js';
 import { applyCustomStyle, customStyleCommandId, type CustomStyle } from './custom-styles.js';
-import { createPluginApi } from './plugin-api.js';
+import { createPluginApi, type PluginApiDeps } from './plugin-api.js';
 import { installPluginJumpHost } from './plugin-jump-host.js';
 import { isPluginEnabled, reconcilePluginState } from './plugins-store.js';
 import { appVersion } from './install-info.js';
@@ -110,6 +112,7 @@ import {
   type ModeSwitchDoc,
 } from './mode-switch.js';
 import { installWindowCoordination } from './window-coordination.js';
+import type { SiblingNote } from './sibling-notes.js';
 import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { resolveMobileLayout } from './mobile-layout.js';
 import { mobilePlugin, setMobileShellActive } from './mobile-plugin.js';
@@ -234,6 +237,7 @@ import {
   filterSliceForReadMode,
 } from './read-mode-plugin.js';
 import { markUnreadPlugin, MARK_UNREAD_TOGGLE } from './mark-unread-plugin.js';
+import { markerPillPlugin } from './marker-pill-plugin.js';
 import { makeSelfRefPlugin } from './self-transclusion-plugin.js';
 import {
   enterBelowSelfRef,
@@ -451,6 +455,14 @@ import { wireWebEditionHeaderButtons } from './web-download.js';
 import { computeSelectionChrome, type SelectionChrome } from './selection-chrome.js';
 import { formatSpeechFilename } from './speech-filename.js';
 import { isBackdropClick } from './backdrop-click.js';
+import {
+  flowHandlesMarkSpeech,
+  flowHandlesSpeechSend,
+  flowZoomBy,
+  flowZoomPct,
+  flowZoomReset,
+  installFlowDock,
+} from './flow/flow-dock.js';
 
 // Install the last-resort error hooks before ANY app wiring — an exception
 // during boot or in a fire-and-forget flow must never be invisible again.
@@ -1257,7 +1269,13 @@ function hasSiblingWindows(): boolean {
 /** Whether this window leaves the document's file work (journal,
  *  autosave, saving) to another window of the same document. */
 function fileWorkIsElsewhere(): boolean {
-  return !multiDocActive && remoteWindow !== null && !remoteWindow.primary;
+  const rw = activeRemote();
+  return rw !== null && !rw.primary;
+}
+/** The active document's link to the document host when it is shown in
+ *  several windows: this window's, or the focused pane's in three-pane. */
+function activeRemote(): RemoteWindow | null {
+  return multiDocActive ? (multiDocFocusedRemote?.() ?? null) : remoteWindow;
 }
 let currentDoc: PMNode = makeNewDocBody();
 
@@ -1353,9 +1371,13 @@ let multiDocSendToRecipient: (() => void) | null = null;
 let multiDocGetFocusedFilename: (() => string | null) | null = null;
 let multiDocGetFocusedHost: (() => DocumentHost | null) | null = null;
 let multiDocNewView: (() => Promise<void>) | null = null;
-let multiDocActOnOpenPath: ((path: string, action: 'focus' | 'second-view') => Promise<boolean>) | null = null;
+let multiDocActOnOpenPath: ((path: string, action: 'focus' | 'second-view', asker?: number) => Promise<boolean>) | null = null;
 let multiDocPromptAlreadyOpenAtPath: ((path: string) => Promise<boolean>) | null = null;
 let multiDocFocusedHasLinkedViews: (() => boolean) | null = null;
+let multiDocFocusedRemote: (() => RemoteWindow | null) | null = null;
+let multiDocNoteDelegatedSave: (() => void) | null = null;
+let multiDocAnnounceSaved: (() => void) | null = null;
+let multiDocOpenLinkedView: ((payload: LinkedViewPayload) => Promise<void>) | null = null;
 let multiDocSetFocusedFilename: ((name: string) => void) | null = null;
 /** All-slots filename accessor. Used by `updateWindowTitle` so the
  *  OS window title in multi-pane mode shows EVERY open slot's
@@ -1505,10 +1527,18 @@ export function enableMultiDocMode(opts: {
   /** New Window: open another view of the focused pane's document. */
   newView?: () => Promise<void>;
   /** Another window's "already open" choice for a file open here. */
-  actOnOpenPath?: (path: string, action: 'focus' | 'second-view') => Promise<boolean>;
+  actOnOpenPath?: (path: string, action: 'focus' | 'second-view', asker?: number) => Promise<boolean>;
   /** The OS asked to open a file this window has: ask about it here. */
   promptAlreadyOpenAtPath?: (path: string) => Promise<boolean>;
   focusedHasLinkedViews?: () => boolean;
+  /** The focused pane's link to a document shown in several windows. */
+  focusedRemote?: () => RemoteWindow | null;
+  /** The focused pane asked another window to save its document. */
+  noteFocusedDelegatedSave?: () => void;
+  /** A save of the focused pane's document landed: tell its other windows. */
+  announceFocusedSaved?: () => void;
+  /** Another window sent this one a view of its document. */
+  openLinkedView?: (payload: LinkedViewPayload) => Promise<void>;
   /** Views of the document with `uid`, when it has more than one. */
   speechViewsFor?: (uid: string) => Array<{ label: string; isSpeechView: boolean; select: () => void }> | null;
   /** Zoom the focused pane's body by a percentage delta (per-pane zoom). */
@@ -1612,6 +1642,10 @@ export function enableMultiDocMode(opts: {
   multiDocActOnOpenPath = opts.actOnOpenPath ?? null;
   multiDocPromptAlreadyOpenAtPath = opts.promptAlreadyOpenAtPath ?? null;
   multiDocFocusedHasLinkedViews = opts.focusedHasLinkedViews ?? null;
+  multiDocFocusedRemote = opts.focusedRemote ?? null;
+  multiDocNoteDelegatedSave = opts.noteFocusedDelegatedSave ?? null;
+  multiDocAnnounceSaved = opts.announceFocusedSaved ?? null;
+  multiDocOpenLinkedView = opts.openLinkedView ?? null;
   setSpeechDocViewsResolver(opts.speechViewsFor ?? null);
   multiDocZoomBy = opts.zoomFocusedBy ?? null;
   multiDocZoomResetHook = opts.zoomFocusedReset ?? null;
@@ -1842,6 +1876,10 @@ setCollabInviteJoiner((code) =>
     m.joinSessionWithCode(multiDocActive ? makeMultiPaneSessionDeps() : collabDeps, code),
   ),
 );
+setSendDocNameProvider(() => {
+  const name = activeFile().filename;
+  return name ? docDisplayName(name) : null;
+});
 setCollabInviter((target) => {
   void loadCollabUi().then((m) => m.inviteTargetFlow(collabDeps, target));
 });
@@ -2557,7 +2595,7 @@ const ribbonContext: RibbonContext = {
       void multiDocNewView();
       return;
     }
-    void runNewWindowSingleDoc();
+    void openSingleDocViewAnywhere();
   },
   newSpeechDocument: () => {
     if (multiDocNewSpeechDocument) {
@@ -2567,6 +2605,8 @@ const ribbonContext: RibbonContext = {
     void runNewSpeechDocumentSingleDoc();
   },
   markActiveAsSpeech: () => {
+    // While the flow has focus, this marks the flow as the speech doc.
+    if (flowHandlesMarkSpeech()) return;
     if (multiDocMarkActiveAsSpeech) {
       multiDocMarkActiveAsSpeech();
       return;
@@ -2574,6 +2614,8 @@ const ribbonContext: RibbonContext = {
     toggleMarkSingleDocAsSpeech();
   },
   sendToSpeechAtCursor: () => {
+    // The flow, when it is the speech doc, takes ` from any document.
+    if (flowHandlesSpeechSend(false)) return;
     if (multiDocSendToSpeechAtCursor) {
       multiDocSendToSpeechAtCursor();
       return;
@@ -2581,6 +2623,7 @@ const ribbonContext: RibbonContext = {
     if (view) runSingleDocSendToSpeech(view, false);
   },
   sendToSpeechAtEnd: () => {
+    if (flowHandlesSpeechSend(true)) return;
     if (multiDocSendToSpeechAtEnd) {
       multiDocSendToSpeechAtEnd();
       return;
@@ -3941,7 +3984,7 @@ function applyZoom(pct: number): void {
  *  the status bar keeps just − / % / +; the Reset Zoom command is still
  *  there for a keybinding, the command bar and the View menu.) */
 function updateZoomStatus(pct: number): void {
-  zoomPct.textContent = `${pct}%`;
+  zoomPct.textContent = `${flowZoomPct() ?? pct}%`;
 }
 
 /** Apply body zoom to a SPECIFIC editor surface — multi-pane uses this per pane
@@ -4071,10 +4114,12 @@ function zoomPreviewTo(pct: number): void {
 /** Zoom the ACTIVE editor by a delta (single-pane the window, multi-pane
  *  the focused pane) — accumulates onto any pending gesture target. */
 function zoomActiveBy(deltaPct: number): void {
+  if (flowZoomBy(deltaPct)) return;
   zoomPreviewTo((zoomTarget ?? zoomStateForActive()) + deltaPct);
 }
 
 function zoomActiveReset(): void {
+  if (flowZoomReset()) return;
   // Reset is a single deliberate action — apply immediately (still badged
   // and anchored), cancelling any pending gesture.
   if (zoomCommitTimer !== null) {
@@ -4531,6 +4576,7 @@ let lastReadModeBoldCites = settings.get('readModeBoldCites');
 let lastReadModeShowUndertags = settings.get('readModeShowUndertags');
 let lastReadModeShowBackground = settings.get('readModeShowBackground');
 let lastMarkUnread = settings.get('markUnreadAfterMarker');
+let lastMarkerPill = settings.get('markerPill');
 let lastNumberingDisplay = numberingDisplaySig();
 
 /** Show/hide the chrome's optional clusters per their (default-off) settings:
@@ -4613,8 +4659,9 @@ settings.subscribe((s) => {
   }
   // Nudge the mark-unread plugin to rebuild when its toggle flips (diff-gated
   // because the rebuild is O(doc); the plugin re-reads the setting itself).
-  if (s.markUnreadAfterMarker !== lastMarkUnread) {
+  if (s.markUnreadAfterMarker !== lastMarkUnread || s.markerPill !== lastMarkerPill) {
     lastMarkUnread = s.markUnreadAfterMarker;
+    lastMarkerPill = s.markerPill;
     if (view) view.dispatch(view.state.tr.setMeta(MARK_UNREAD_TOGGLE, true));
   }
   // Card-numbering display changed (on/off, format, or indent): rebuild the
@@ -6567,6 +6614,9 @@ export function buildEditorPlugins(
     // pending clears the mark, not the last edit) and of the paste
     // plugin (our own payload pasted in the same document is a MOVE).
     buildCutInPlacePlugin(),
+    // A marker drawn as a pill: the arrow keys, Backspace and Delete treat
+    // it as one piece, so it goes ahead of every keymap.
+    markerPillPlugin,
     // A live collaboration session owns undo: the CRDT undo manager
     // reverts only this peer's edits, which prosemirror-history cannot
     // guarantee once remote transactions interleave. Outside a session,
@@ -7648,18 +7698,6 @@ function withViewNumber(name: string): string {
   return hasSiblingWindows() && remoteWindow!.number > 0 ? `${name}:${remoteWindow!.number}` : name;
 }
 
-type SiblingNote =
-  | { t: 'please-save' }
-  /** The window closing held the speech-document pin: the lowest-
-   *  numbered window left takes it. */
-  | { t: 'take-speech' }
-  /** The cloud badge's state, from the window doing the file work. */
-  | { t: 'disk'; handle: string; info: DocDiskInfo | null }
-  /** A "changed on disk" decision made in a window that does not do
-   *  the file work. */
-  | { t: 'disk-choice'; choice: 'theirs' | 'mine' | 'both' }
-  | { t: 'saved'; version: number; filename: string | null; handle: unknown | null; format: 'cmir' | 'docx' | null; docId: string | null };
-
 function remoteWindowDeps(): Parameters<typeof RemoteWindow.handOff>[1] {
   let wasPrimary = true;
   return {
@@ -7772,8 +7810,12 @@ function sendDiskInfoToSiblingWindows(): void {
 /** Tell the document's other windows a save landed (they keep the name,
  *  location and clean state in step). */
 function announceSavedToSiblingWindows(): void {
+  if (multiDocActive) {
+    multiDocAnnounceSaved?.();
+    return;
+  }
   const rw = remoteWindow;
-  if (!rw || multiDocActive || singleDocHost.dirty) return;
+  if (!rw || singleDocHost.dirty) return;
   rw.note({
     t: 'saved',
     version: rw.version,
@@ -7813,6 +7855,52 @@ async function leaveSiblingWindows(): Promise<void> {
   }
 }
 
+/** New Window in single-pane, and "Open a second view" of this window's
+ *  document: ask which window, as opening a document does. A three-pane
+ *  window gets a pane that follows the document; "New window" opens a
+ *  window of its own. `asker`: the window the request came from, when it
+ *  was another one. */
+async function openSingleDocViewAnywhere(asker?: number): Promise<void> {
+  const electron = getElectronHost();
+  if (!electron || !docHostAvailable() || !view) {
+    await runNewWindowSingleDoc();
+    return;
+  }
+  if (collabPluginSourceFor(singleDocHost.uid) != null) {
+    showToast('New Window is not available for a document in a co-editing session yet.');
+    return;
+  }
+  const where = await electron.pickViewWindow(singleDocHost.displayName, asker);
+  if (where.kind === 'cancel') return;
+  if (where.kind !== 'window') {
+    await runNewWindowSingleDoc();
+    return;
+  }
+  if (!(await ensureSingleDocRemote())) return;
+  const { delivered } = await electron.sendLinkedView(where.id, {
+    linkDoc: remoteWindow!.doc,
+    filename: singleDocHost.filename,
+    handle: typeof singleDocHost.handle === 'string' ? singleDocHost.handle : null,
+    format: singleDocHost.format,
+    docId: singleDocHost.docId,
+    markDirty: singleDocHost.dirty,
+  });
+  if (!delivered) showToast('That window is no longer open.');
+}
+
+/** Move this window's document to the document host (once), so other
+ *  windows can follow it. False (with a toast) when it could not. */
+async function ensureSingleDocRemote(): Promise<boolean> {
+  if (remoteWindow) return true;
+  const rw = await RemoteWindow.handOff(singleDocHost.uid, remoteWindowDeps());
+  if (!rw) {
+    showToast('Could not open another window for this document.');
+    return false;
+  }
+  remoteWindow = rw;
+  return true;
+}
+
 /** New Window in single-pane: a second OS window showing this document. */
 async function runNewWindowSingleDoc(): Promise<void> {
   const host = getElectronHost();
@@ -7825,21 +7913,14 @@ async function runNewWindowSingleDoc(): Promise<void> {
     showToast('New Window is not available for a document in a co-editing session yet.');
     return;
   }
-  if (!remoteWindow) {
-    const rw = await RemoteWindow.handOff(singleDocHost.uid, remoteWindowDeps());
-    if (!rw) {
-      showToast('Could not open another window for this document.');
-      return;
-    }
-    remoteWindow = rw;
-  }
+  if (!(await ensureSingleDocRemote())) return;
   await host.spawnWindow({
     filename: singleDocHost.filename ?? '',
     bytes: new Uint8Array(0),
     handle: typeof singleDocHost.handle === 'string' ? singleDocHost.handle : null,
     format: singleDocHost.format,
     uid: null,
-    linkDoc: remoteWindow.doc,
+    linkDoc: remoteWindow!.doc,
     linkDocId: singleDocHost.docId,
     markDirty: singleDocHost.dirty,
   });
@@ -8911,7 +8992,7 @@ function singleDocSecondViewBlocker(): string | null {
  *  opens a linked window (New Window). */
 async function resolveSingleDocDuplicate(name: string): Promise<void> {
   const choice = await askAlreadyOpen({ name, secondViewUnavailable: singleDocSecondViewBlocker() });
-  if (choice === 'second-view') await runNewWindowSingleDoc();
+  if (choice === 'second-view') await openSingleDocViewAnywhere();
   else if (choice === 'go') view?.focus();
 }
 
@@ -8924,18 +9005,41 @@ async function singleDocHasPath(path: string): Promise<boolean> {
 // main sends these to the window that owns the file.
 //   - another window's choice: show the document, or open a second view
 //   - the OS opened a file this window has: ask about it here
-getElectronHost()?.onPathOwnerAct(({ path, action }) => {
+getElectronHost()?.onPathOwnerAct(({ path, action, asker }) => {
   void (async () => {
     if (multiDocActive) {
-      await multiDocActOnOpenPath?.(path, action);
+      await multiDocActOnOpenPath?.(path, action, asker);
       return;
     }
     if (!(await singleDocHasPath(path))) return;
     homeScreen.hide();
-    if (action === 'second-view') await runNewWindowSingleDoc();
+    if (action === 'second-view') await openSingleDocViewAnywhere(asker);
     else view?.focus();
   })();
 });
+// Another window sent this (three-pane) window a view of its document.
+getElectronHost()?.onLinkedView((payload) => {
+  const p = readLinkedViewPayload(payload);
+  if (!p || !multiDocActive) return;
+  homeScreen.hide();
+  void multiDocOpenLinkedView?.(p);
+});
+
+/** A linked-view payload from main, checked. */
+function readLinkedViewPayload(raw: unknown): LinkedViewPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r['linkDoc'] !== 'string' || !r['linkDoc']) return null;
+  const format = r['format'] === 'cmir' || r['format'] === 'docx' ? r['format'] : null;
+  return {
+    linkDoc: r['linkDoc'],
+    filename: typeof r['filename'] === 'string' && r['filename'] ? r['filename'] : null,
+    handle: typeof r['handle'] === 'string' && r['handle'] ? r['handle'] : null,
+    format,
+    docId: typeof r['docId'] === 'string' ? r['docId'] : null,
+    markDirty: r['markDirty'] === true,
+  };
+}
 getElectronHost()?.onAlreadyOpenPrompt(({ path }) => {
   void (async () => {
     if (multiDocActive) {
@@ -9051,6 +9155,19 @@ async function routeInitialDocIntoWorkspace(): Promise<boolean> {
   if (payload.joinShareCode) {
     const m = await loadCollabUi();
     await m.joinSessionWithCode(makeMultiPaneSessionDeps(), payload.joinShareCode);
+    return true;
+  }
+  // A window opened to show a second view of a document another window
+  // has: a pane that follows it (the workspace is empty, so no question).
+  if (payload.linkDoc) {
+    await multiDocOpenLinkedView?.({
+      linkDoc: payload.linkDoc,
+      filename: payload.filename || null,
+      handle: typeof payload.handle === 'string' && payload.handle ? payload.handle : null,
+      format: payload.format ?? null,
+      docId: payload.linkDocId ?? null,
+      markDirty: payload.markDirty === true,
+    });
     return true;
   }
   // Same for a spawn-to-resume payload: run the resume through the
@@ -9973,7 +10090,7 @@ export async function runSaveAsFlow(): Promise<boolean> {
   // Save As runs in whichever window asked (its dialog shows there);
   // the window doing the file work then takes the new path over.
   try {
-    await remoteWindow?.whenSettled();
+    await activeRemote()?.whenSettled();
     const ok = await runSaveAsFlowInner();
     if (ok) announceSavedToSiblingWindows();
     return ok;
@@ -10542,15 +10659,17 @@ export async function runSaveFlow(): Promise<boolean> {
   if (fileWorkIsElsewhere()) {
     // Never saved: there is no file to write in place, so this is a
     // Save As, and its dialog belongs in THIS window.
-    if (!singleDocHost.handle || !singleDocHost.format) return runSaveAsFlow();
-    delegatedSavePending = true;
-    remoteWindow!.note({ t: 'please-save' });
+    const docHost = activeDocumentHost();
+    if (!docHost?.handle || !docHost.format) return runSaveAsFlow();
+    if (multiDocActive) multiDocNoteDelegatedSave?.();
+    else delegatedSavePending = true;
+    activeRemote()!.note({ t: 'please-save' } satisfies SiblingNote);
     return true;
   }
   setSaveInProgress(true);
   try {
     // Everything typed here must be in the document before it is written.
-    await remoteWindow?.whenSettled();
+    await activeRemote()?.whenSettled();
     const ok = await runSaveFlowInner();
     if (ok) announceSavedToSiblingWindows();
     return ok;
@@ -10916,16 +11035,16 @@ function ensureDiskBadge(): void {
     // In a window that leaves the file work to another window of the
     // same document, the choice is made here and carried out there.
     reloadFromDisk: async (handle) => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'theirs' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'theirs' } satisfies SiblingNote);
       await reloadActiveFromDisk(handle);
     },
     keepMineAsCopy: async () => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'both' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'both' } satisfies SiblingNote);
       await saveActiveAsConflictedCopy();
       announceSavedToSiblingWindows();
     },
     overwrite: async () => {
-      if (fileWorkIsElsewhere()) return void remoteWindow!.note({ t: 'disk-choice', choice: 'mine' } satisfies SiblingNote);
+      if (fileWorkIsElsewhere()) return void activeRemote()!.note({ t: 'disk-choice', choice: 'mine' } satisfies SiblingNote);
       await saveActiveForcingDisk();
       announceSavedToSiblingWindows();
     },
@@ -12231,6 +12350,44 @@ installExternalConsent();
 // Plugin system boot: install the window registry, then load the
 // user-enabled plugins. Gated on the `pluginsEnabled` setting and on
 // a plugin-capable desktop host (no-op on web / old shells).
+/** What the plugin API needs from the editor. Shared by installed plugins
+ *  and the built-in flow (flow/flow-dock.ts), which extracts and jumps
+ *  back to cards the same way the Policy Flow plugin did. */
+function pluginApiDeps(): PluginApiDeps {
+  return {
+    appVersion,
+    getView: () => getActiveView(),
+    // Passed by reference for the same reason as the jump host above: the
+    // only consumer is `jumpToSource`, which raises a background pane, and
+    // a wrapper that dropped `opts` would un-raise it with no error
+    // anywhere.
+    findViewForDocId,
+    getDocIdentity: () => {
+      const a = activeDocIdentity();
+      return { docId: a.docId, docTitle: activeFile().filename || 'Untitled' };
+    },
+    ensureDocId: () => {
+      try {
+        // Same three-step path the Learn flows use: mint the id, register
+        // the doc (even unsaved) with the store, and stamp it into the file
+        // so a plugin's extracted tokens re-associate on reload.
+        const docId = ensureActiveDocId();
+        const f = activeFile();
+        learnStore.registerDoc({
+          docId,
+          path: typeof f.handle === 'string' ? f.handle : null,
+          name: f.filename ?? 'Untitled',
+          format: f.format,
+        });
+        void stampActiveFileDocId(docId);
+        return docId;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 async function initPlugins(): Promise<void> {
   if (!settings.get('pluginsEnabled')) return;
   const host = getElectronHost();
@@ -12257,38 +12414,7 @@ async function initPlugins(): Promise<void> {
   // Readable before registration, unlike api.appVersion.
   window.__cardmirrorAppVersion = appVersion;
   installPluginRegistry((pluginId) =>
-    createPluginApi(pluginId, {
-      appVersion,
-      getView: () => getActiveView(),
-      // Passed by reference for the same reason as the jump host above: the
-      // only consumer is `jumpToSource`, which raises a background pane, and
-      // a wrapper that dropped `opts` would un-raise it with no error
-      // anywhere.
-      findViewForDocId,
-      getDocIdentity: () => {
-        const a = activeDocIdentity();
-        return { docId: a.docId, docTitle: activeFile().filename || 'Untitled' };
-      },
-      ensureDocId: () => {
-        try {
-          // Same three-step path the Learn flows use: mint the id, register
-          // the doc (even unsaved) with the store, and stamp it into the file
-          // so a plugin's extracted tokens re-associate on reload.
-          const docId = ensureActiveDocId();
-          const f = activeFile();
-          learnStore.registerDoc({
-            docId,
-            path: typeof f.handle === 'string' ? f.handle : null,
-            name: f.filename ?? 'Untitled',
-            format: f.format,
-          });
-          void stampActiveFileDocId(docId);
-          return docId;
-        } catch {
-          return null;
-        }
-      },
-    }),
+    createPluginApi(pluginId, pluginApiDeps()),
     { onCommandsChanged: rebuildKeymapsForPluginCommands },
   );
   let installed: { id: string; name: string; incompatible?: string }[];
@@ -12321,6 +12447,25 @@ async function initPlugins(): Promise<void> {
   }
 }
 void initPlugins();
+
+// The flow dock along the bottom of the window (flow/flow-dock.ts).
+// Desktop-sized layouts only: the phone layout has no room for it.
+if (!BOOT_MOBILE) {
+  const flowApi = createPluginApi('cardmirror-flow', pluginApiDeps());
+  installFlowDock({
+      refreshZoom: () => refreshZoomStatus(),
+      confirmClose: (name) => confirmCloseUnsaved(name),
+    extract: () => flowApi.extractSelection(),
+    jump: (token) => flowApi.jumpToSource(token),
+    getSpeechUid: () => getSpeechDocResolver().getSpeechUid(),
+    clearDocSpeech: () => getSpeechDocResolver().setSpeechByUid(null),
+    onSpeechChange: (cb) => {
+      getSpeechDocResolver().subscribe(cb);
+    },
+  });
+  // A flow opened from the home screen or Search Everything shows at once.
+  window.addEventListener('pmd-flow-shown', () => homeScreen.hide());
+}
 // Console gate for community (non-allowlisted) plugin installs. Installs
 // `__plugins('community-on')` and re-arms main's unlock flag from the
 // stored setting each boot; enforcement lives in main's installer.
@@ -12427,7 +12572,7 @@ function positionDropzone(): void {
     return;
   }
   root.style.left = `${Math.max(4, Math.round(r.left + 8))}px`;
-  root.style.bottom = `${Math.max(4, Math.round(window.innerHeight - r.bottom + 8))}px`;
+  root.style.bottom = `${Math.max(4, Math.round(window.innerHeight - trayBottomEdge(r.bottom) + 8))}px`;
   // Cap every pill popup (they are left-anchored on the tray) so its right
   // edge keeps the same 8px margin as the left instead of growing toward
   // the window edge — read by `.pmd-pill-popup` (style.css).
@@ -12483,7 +12628,18 @@ function positionRightTray(): void {
   const scrollbar = Math.max(0, Math.round(r.width - scroller.clientWidth));
   const inset = scrollbar > 0 ? scrollbar + 8 : 16;
   tray.style.right = `${Math.max(4, Math.round(window.innerWidth - r.right + inset))}px`;
-  tray.style.bottom = `${Math.max(4, Math.round(window.innerHeight - r.bottom + 8))}px`;
+  tray.style.bottom = `${Math.max(4, Math.round(window.innerHeight - trayBottomEdge(r.bottom) + 8))}px`;
+}
+
+/** The edge the pill trays sit on: the document area's bottom, or, while the
+ *  flow dock is open under the documents, the bottom of the whole window
+ *  (just above the status bar), so the pills stay in one place. */
+function trayBottomEdge(docBottom: number): number {
+  if (!document.body.classList.contains('pmd-flow-open')) return docBottom;
+  // Minimized, the flow's bar is down there: sit on it rather than over it.
+  const dock = document.getElementById('pmd-flow-dock');
+  if (document.body.classList.contains('pmd-flow-min') && dock) return dock.getBoundingClientRect().top;
+  return document.getElementById('status-bar')?.getBoundingClientRect().top ?? window.innerHeight;
 }
 
 // Load the per-user Learn annotation store (flashcards / schedules /

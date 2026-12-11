@@ -12,6 +12,344 @@ Upstream release details are in the sections below under
 
 ## Unreleased
 
+### A flow built into the editor (flow dock)
+
+User ask: the flow inside CardMirror, as a rewrite of the Policy Flow web app,
+docked at the bottom with a drag handle, collapsible to only the handle or up
+to the top; the toolbar styles and the outline repurposed while the flow has
+focus; the flow able to be the speech doc so ` needs no new key; saved as
+`.xlsx`; its settings in a Flow tab.
+
+- **A dock, not a fourth pane.** A flow is seven columns wide and the panes are
+  built for tall documents, so it takes the window's full width underneath
+  them. Rejected: a pane slot, a separate window.
+- **Rewritten natively** (`src/editor/flow/`), no React. Policy Flow's data
+  shapes and short-cite parser carry over; its Supabase sync does not.
+- **`.xlsx` is hand-written OOXML** over fflate, because the SheetJS build
+  Policy Flow used cannot write cell formatting. Styles, tab sides and card
+  links also ride in a hidden `_cardmirror` sheet, applied on open only to cells
+  whose text is unchanged. Agreed with the user: a round trip through Excel or
+  Sheets keeps the words but may lose styles and jump-backs.
+- **Sends reuse the plugin extractor** (`extractSelection`), so rows and
+  jump-back behave like the Policy Flow plugin's.
+- ~~One window owns the remembered flow (a Web Lock).~~ Replaced in the
+  third round: one flow shared by every window (below).
+
+Second round (same day, from the user's review):
+
+- **The bar is a document bar.** Built from the pane chip's classes
+  (`.pmd-pane-chip`, focus blue, speech amber): speech button, double-click
+  rename (renames the file on disk once saved), save, a per-flow autosave,
+  expand (Alt-click minimizes to the handle), outline toggle (whether the
+  outline turns into the flow's tabs), close. The minimize/maximize and
+  New/Open buttons are gone; new and open live on the home screen.
+- **Drag the bar to another window** to move the flow there. (Third round:
+  it now only shows the flow there and shrinks it in the source, since every
+  window has the same flow.)
+- **Policy Flow's styles replace the Verbatim ones** while the flow has
+  focus: the ribbon's styles and inline-marks panels hide and a flow panel
+  takes their place. Cells carry five flags (bold, italic, underline, double
+  underline, strike), whole-cell, not per word. Older drafts' `style`
+  field is converted on load. F5/F6/F7/F9/F10/F12 map onto them.
+- **Policy Flow's cell tools:** insert a cell in one column (⌘Enter),
+  move cells up or down (⌘↑/⌘↓, swapping with the neighbour), delete a
+  cell pulling the column up (⌘⌫), and free-drawn arrows (⌘L or the Arrow
+  button; ends stored as fractions of the grid, hover to remove), saved in
+  the hidden sheet.
+- **Pills at the bottom of the window** while the flow is open, not the
+  bottom of the documents.
+
+Third round (the user: "one flow open at a time, and the flow is viewable
+through any window"):
+
+- **One shared flow.** The flow, its file, unsaved state, autosave and the
+  "made by another app" flag live in localStorage (`pmd-flow-shared`); each
+  change goes to the other windows at once over a BroadcastChannel
+  (`pmd-flow-sync`), carrying the whole flow. Last write wins; two people
+  typing in two windows at the same moment isn't a case this handles
+  cleverly, but it is one user.
+- **Undo history is mirrored, not shared memory:** each message says how the
+  stack moved (push with the snapshot, undo, redo, reset), so every window's
+  stack stays the same and Mod-Z works from any window.
+- **Per window** (sessionStorage): shown/handle/open/expanded, height, the tab
+  it is on, whether it is that window's speech doc, outline-as-tabs. A remote
+  change or an undo keeps this window's tab when it still exists. A window
+  that opens later shows the flow as its handle, not open, so a new document
+  window isn't half covered.
+- **The file claim follows whoever saves.** The desktop app's changed-on-disk
+  guard wants the saving window to hold the path; a window that didn't claim
+  it last claims it with `inherit` (keeping the baseline) before saving in
+  place. Autosave runs in the window that made the change. A window that held
+  a file the flow stops using releases it.
+- **Dragging the bar** now shows the flow in the window it's dropped on and
+  shrinks it to the handle in the source; it carries only a window token.
+- **Migration:** with no shared flow yet, the window's own copy (or the old
+  remembered one) becomes the shared flow.
+- Verified in two dev windows: an edit in one showed in the other, Mod-Z in
+  the other undid it in both, and each kept its own tab. **Not verified:**
+  saving and autosave from the second window on a real file, the drag between
+  windows, closing the window that last saved, Windows.
+
+Fourth round (from the user's screenshots and list):
+
+- **The bar is the resize handle.** The separate handle strip is gone; the grip
+  sits at the top of the blue bar and minimized shows just the bar. Dragging
+  the bar to another window was removed (every window already has the flow).
+- **Cell buttons as in Policy Flow:** ▲ ▼ top right of the hovered cell and a
+  + on its bottom border. "+ Cell" and "Move" left the styles panel.
+- **Columns are tinted, text is not colored,** headers centred. Saved .xlsx
+  files match: column fills and black text. Row numbers are on by default
+  (new key `flowRowNumbers`, so an earlier stored "off" doesn't stick); column
+  letters are gone.
+- **Expanded flow covered by the document's title bar:** `#doc-header` is
+  hidden while expanded. Also fixed: expanding with the home screen up
+  measured the ribbon as 0 and pushed the flow's bar off screen.
+- **Zoom:** the status bar's buttons and the reset command act on the flow
+  while it has focus; kept per window. One-pane hides the read time then.
+- **Tooltips removed:** the handle, the name, the tab name and the flow's mic,
+  plus the speech-doc toast.
+- **Flow detection tightened:** besides several tabs, a tab needs three or
+  more speech names (1AC, 1NC …) in its top rows with writing below. A FOIA
+  log no longer lists. A template with headers and no writing doesn't list.
+- **Ribbon:** the Flow button sits under the three-pane button; Paragraph
+  Integrity moved into the extra formatting group (hidden with it). The Paste
+  Text panel, empty on desktop, is hidden there.
+- **Send pill heading** names the focused document.
+- The dock is only added to the page once first shown; its bar reuses the
+  document pane bar's classes, which showed up as an extra "Untitled flow"
+  pane to the whole-app tests.
+- Tests: with Node's built-in web storage turned off
+  (`NODE_OPTIONS=--no-experimental-webstorage`) the app tests run on this
+  machine and pass; the 74 collab failures also happen on a clean copy of the
+  last commit. **Not verified:** dragging the bar by hand, hover buttons by
+  hand, Windows, opening a newly saved .xlsx in Excel.
+
+Fifth round:
+
+- **Where the flow sits is per window.** A flow made or opened elsewhere shows
+  as the bar in windows that didn't have it open; a window with it open stays
+  as it is. Mode and height were already per window. **Send** and **Receive**
+  now sit above the minimized bar instead of over it.
+- **New Flow pop-up and presets** (`flow-presets.ts`), styled as the Select
+  Speech Document pop-up: 0 blank, 1–9 presets (nine at most), edit and delete
+  per row, Make a preset. Presets are whole flows in localStorage
+  (`pmd-flow-presets`), so they are per computer and not in settings export.
+- **Making a preset** shows it in the dock with an always-there Save / Cancel
+  pill. It is this window's own draft: nothing is broadcast, stored or
+  autosaved, and the open flow (with its file, undo and size) comes back after.
+  A reload during it loses the draft.
+- Verified in the dev window: made, named, listed and deleted a preset; the
+  open flow was unchanged. **Not verified:** editing an existing preset by
+  hand, presets across two windows.
+
+Sixth round:
+
+- **The ribbon button is New flow**, not show/hide: it opens the New Flow
+  pop-up. There is no hidden-but-open state any more (a window shows the bar
+  at least).
+- **× closes the flow** like a document, through the same unsaved-changes
+  pop-up (`confirmCloseUnsaved`); autosave finishes quietly first. Because
+  there is one flow, closing closes it in every window. Replacing the flow
+  (new, preset, open) asks the same way.
+- Closing or quitting the app doesn't ask: the open flow is kept and comes
+  back next launch.
+
+Seventh round, flow search (the user's rule, replacing the earlier ones):
+
+- A spreadsheet is a flow only with two or more tabs (the hidden sheet not
+  counted) and a tab with separate columns headed 1AC, 1NC, 2AC, 1AR, 2NR and
+  2AR in its top three rows. The neg block column isn't checked, and writing
+  under the headers isn't needed. The `_cardmirror` sheet no longer qualifies a
+  file by itself; it only sorts a flow first.
+
+Eighth round (screenshots and list):
+
+- **New Flow pop-up order:** Blank flow (1), a Presets heading, Make a preset,
+  then presets 2–9 (eight at most).
+- **Tabs:** drag to reorder, only after a 12px pull; Move up / down left the
+  menu. Rename in place (the document bar's inline field). The cell count is
+  gone: the side dot is filled when the tab has writing, hollow when empty. The
+  list has the outline's background.
+- **Right-click on a cell** offers only the jump to its card (nothing for a
+  typed cell); **Mod-J** jumps too. The removed row and cell actions stay on
+  their keys and the hover buttons.
+- **Hats:** a double-underlined cell indents what is written under it, in its
+  column, until the next hat. The indent is stored when applied, so removing it
+  sticks. F5 / F6 are bold plus the underline; sent hats and blocks are bold.
+  A plain double underline also counts as a hat. Indent step halved.
+- **Rows:** 100 to start, 999 at most, an Add row under the grid. Rows past 999
+  in an imported sheet are not read.
+- **Bar:** the resize pointer shows only on the grip; double-click anywhere
+  renames, replacing double-click to minimize. An unnamed flow couldn't be
+  renamed at all (the rename needs a name to start from); now it can.
+- **Neg tabs:** the unused 1AC heading is grey. Row numbers are three digits
+  wide.
+- Verified in the dev window with real mouse and key input inside a preset
+  draft: hat, indent, Backspace/Tab, both renames, tab drag and wobble, adding
+  rows to the limit. **Not verified:** F6, Mod-J on a sent cell, Windows.
+- **Find in the flow** (`flow-find.ts`): Mod-F while the flow has focus.
+  Reuses the document Find bar's classes and position; a match is a cell,
+  across all tabs. Hits are marked with the CSS highlight API so the cell text
+  isn't re-split. No replace.
+
+Co-flowing (the user: "yes build it, test on the self-hosted relay first"):
+
+- **Transport = the document sessions' rooms** (`RoomsClient` / `RoomStream`,
+  AES-GCM with a per-room key), so no server change. The relay only sees
+  ciphertext, so it can't tell a flow from a document. Code is `cmflow1.<room>.<key>`
+  (not a document share code, so the document join never takes one).
+- **Merging** (`flow-sync-ops.ts`): not a text CRDT. Each operation sets one
+  thing (a cell, a tab's name and side, the tab order, a row count, an arrow)
+  with a Lamport stamp; the higher stamp wins everywhere regardless of delivery
+  order. Rejected: Loro (the documents' engine) for the flow, since a cell is
+  the smallest unit people write at once and per-character merge of a
+  one-line cell buys little. A deleted tab stays deleted.
+- **Undo is cell-level** (`revertChange`): each change keeps the flow before and
+  after, and undo puts back only what that change touched, so it can't erase a
+  partner's work. On your own it returns exactly the earlier flow. This changed
+  undo for the flow in general (stack entries are before + after).
+- **One window talks to the relay** (a Web Lock; the others get changes as they
+  get any other window's). If it closes, a waiting window takes over and
+  rejoins by replaying the room. A relaunch rejoins the same way. The room's
+  copy wins on a rejoin: edits made while the app was closed and offline are
+  not merged back. Within a run, offline edits wait and are sent.
+- **Presence:** each person's cell is outlined in their color (from their
+  session id). No names.
+- **Joining** replays the whole log; there's no compaction yet, so a long
+  session makes a slower join. Rooms are the relay's usual limits (10 people,
+  200 MB, 7 days idle).
+- **Fixed on the way:** a partner's edit landing while you were typing pulled
+  the editor out from under you; it now keeps its text, focus and caret.
+- Tested: merge and undo in `flow-sync-ops.test.ts`; two sessions against a
+  real relay in `flow-session.test.ts` (set `FLOW_RELAY_URL` and
+  `FLOW_RELAY_TOKEN`, see `relay/README.md`; skipped otherwise). Also in the
+  app: two instances on separate profiles pointed at a local relay (host, join,
+  typing both ways, simultaneous edits, undo, a second window taking over when
+  the first closed, rejoin after a reload).
+  **Not verified:** the official relay, the invite flow through partners
+  (only a pasted code), more than two people, Windows.
+- **The outline's resize handle** is on the flow's tab list too; the hint
+  under it is gone.
+- **Search Everything and the home screen find flows.** The index process
+  now lists `.xlsx` too, reads each just enough to classify it (2 = has
+  `_cardmirror`, 1 = two or more tabs and a tab with writing across two or
+  more columns and rows, 0 = not listed), memoized by path, mtime and size,
+  and keeps them out of the document listing. A new `flowQuery` ranks them
+  like file search with CardMirror flows first.
+- **Fixed: saving to the flow's own file.** The desktop app refuses an
+  in-place save to a path no window has claimed; the flow now claims its
+  file on open and save, like a document.
+- **Spreadsheets another app made** open with autosave off, and the first
+  save over one asks (Save over it / Save a copy), because CardMirror
+  rewrites the file in its own shape.
+
+NOT verified: the Save/Open dialogs, autosave and rename against real files
+(native dialogs could not be driven; the file claim was not exercised end to
+end), dragging the flow between two windows, mouse-dragging the dock handle,
+Windows and Linux. A spreadsheet with several multi-column tabs that is not a
+flow (a log, a budget) shows up as a flow; the shape test can't tell them
+apart. Not reproduced: the user's report that resizing the outline hid a
+pane's bottom bar. Not built: live co-flowing, Policy Flow's cross-ex/RFD
+notes, styles on part of a cell, a customizable column count (pinned).
+
+### A second view in any window (three-pane)
+
+User report: "when trying to open a second view, the second view only opens in
+the same window where first view is, even if i want the second view in another
+window". The ask: the window chooser and pane chooser that opening a normal
+document uses, for second views too.
+
+**What happens now.** New Window, "Open a second view" on an already-open
+document, and the same answer given in another window all go through
+`openViewAnywhere` (three-pane) or `openSingleDocViewAnywhere` (single-pane):
+
+1. Main's "which window?" chooser (`host:pick-view-window`, built on
+   `pickMultiPaneTarget`). With one three-pane window it answers "this" without
+   asking, exactly as New Document does. The window that asked (another
+   window's "already open" question) carries the **This window** pill.
+2. "This window" → the pane picker, now with **New window** in it.
+3. Another window → the document moves to the background document host
+   (`RemoteWindow.handOff`, the machinery single-pane New Window already used)
+   and main hands that window a `host:linked-view` payload; it asks which pane
+   and builds a pane that follows the document (`RemoteWindow.join`).
+4. New window → `spawnWindow` with `linkDoc`. A three-pane window booting with
+   it builds the pane in its empty workspace (`routeInitialDocIntoWorkspace`);
+   a single-pane one mounts it as before.
+
+**Panes that follow a document (`DocRecord.remote`).** The first window does
+the file work, as in single-pane: journal, autosave, saving, the path claim.
+Other panes skip journal and autosave, never claim the path, and their Save
+sends `please-save` to it; a save sends `saved` back with the document version
+it wrote, and a pane showing exactly that version goes clean. Save As in a
+following pane announces the new file; the pane doing the file work takes the
+path over. When that pane closes (or its window does), it leaves the document
+host with the leave confirmed, and the next window inherits the path claim
+and the journal (`promoteToFileWork`). The note protocol moved to
+`sibling-notes.ts` so a single-pane window and a three-pane pane can be views
+of the same document. Pane labels use the document host's numbering (`:1`,
+`:2`, … across windows). Reload from disk replaces the shared content rather
+than rebuilding the pane, so the windows stay linked.
+
+**Closing.** Closing a pane or a window while another window still shows the
+document asks nothing (the document lives on there, unsaved edits included);
+the last view of it anywhere asks as usual. The window-close check asks the
+document host fresh (`freshCount`), as single-pane's does.
+
+**Rejected / limits.**
+- A document with two views in ONE window (an in-window view group) can't also
+  get a view in another window: its views share one editor state, which can't
+  follow the document host as well. It says so: close the extra view first.
+  Once a document is shown in other windows, further views in any window,
+  this one included, follow the host, so that case does not arise after.
+- Co-editing a document with linked views stays blocked, as before.
+- Not remembered by "Reopen last workspace": only the window doing the file
+  work reports the document.
+
+**Not verified.** In the real desktop app with two three-pane windows: the
+chooser itself, focus moving to the window picked, and the path claim handed
+over when a window closes. Covered in tests with the whole app and an
+in-process document host (`tests/app/second-view-other-window.test.ts`),
+where window B is a bare follower.
+
+### Marks drawn as a flag pill, the unread rest faded
+
+User ask: replace the red "Marked x:xx" text, which "looks like any other part
+of the card". Of four mocked-up options the user picked a pill plus fading,
+and asked that it stay compatible with upstream CardMirror, .cmir and .docx.
+
+**Storage is unchanged.** A marker is still the red `Marked 2:15` /
+`Marked at 2:15` run with the marker role on its `font_color`. Only the
+editor's drawing changes (`marker-pill-plugin.ts`, setting `markerPill`, on by
+default): the run's text is hidden (drawn at zero size, still in the document)
+and a widget pill with a flag and the time is drawn in its place; the card's
+body after the marker fades (the same stretch the "turn text after a mark red"
+option tints). Because nothing new is stored, .cmir and .docx files, copy and
+paste, co-editing, transclusions and upstream CardMirror all see exactly what
+they saw before. A run with the role whose text no longer reads as a marker is
+not drawn as a pill, so a damaged marker shows as red text.
+
+**The caret.** The hidden text is still there, so the plugin (placed ahead of
+every keymap) makes it act as one piece: the arrow keys step over it,
+Backspace after it or Delete before it removes the whole run, a caret that
+lands inside it moves to its end, and typing right after it inserts text
+without the marker's role (which would otherwise damage the marker).
+
+**Highlights after the mark** fade as a whole. The fade decoration sits
+inside a highlight's element, so the highlight element itself is faded with
+`:has()` and the text inside isn't faded twice.
+
+**Rejected.**
+- Switching to the dormant `reading_marker` atom node: an atom would behave
+  as one piece for free, but .cmir would then carry a node older builds and
+  upstream can't read, and Loro co-editing with upstream peers would see an
+  unknown node.
+- Hiding the text with `display: none`: ProseMirror can lose track of caret
+  positions in undisplayed text.
+
+**Not verified** in the desktop app. Checked in the web build (normal and read
+mode screenshots) and in tests: drawing, fading bounds, the keys, the setting,
+and .cmir / .docx round trips (`tests/editor/marker-pill.test.ts`).
+
 ### Right-click a cite: Search Cards by the author
 
 User ask: right-click an author marked as a cite and get Search Everything with

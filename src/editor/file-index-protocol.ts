@@ -32,6 +32,28 @@ export interface FileIndexQueryResult {
   total: number;
 }
 
+/** Flows in the search folders (fork, 2026-12-10). */
+export interface FlowQueryParams {
+  query: string;
+  roots: string[];
+  exclusions: string[];
+  limit: number;
+}
+
+export interface FlowIndexRow {
+  path: string;
+  relPath: string;
+  name: string;
+  mtimeMs: number;
+  /** Saved by CardMirror (has the hidden `_cardmirror` sheet). */
+  cardmirror: boolean;
+}
+
+export interface FlowQueryResult {
+  rows: FlowIndexRow[];
+  total: number;
+}
+
 /** A directory within one configured root. Empty relativeDirectory is the
  *  root. Segments use the index service's native separator. */
 export interface FileBrowseLocation {
