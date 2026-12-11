@@ -87,6 +87,7 @@ import { openSelectSpeechDocModal, setSpeechDocViewsResolver } from './select-sp
 import { dropzoneStore, deriveDropzoneLabel } from './dropzone-store.js';
 import { DropzoneController } from './dropzone-ui.js';
 import { mountPairingPills, initPairingWiring } from './pairing/pairing-wiring.js';
+import { setSendDocNameProvider } from './pairing/send-pill-ui.js';
 import {
   setReceivedInsertNavHook, insertMostRecentReceived, RECEIVE_NEEDS_DOC_MESSAGE } from './pairing/inbox-insert.js';
 import { openReceivedInbox, previewMostRecentReceived } from './pairing/receive-pill-ui.js';
@@ -99,7 +100,7 @@ import { installExternalReplaceHost } from './external-replace-host.js';
 import { installExternalInsertAfterHost } from './external-insert-after-host.js';
 import { installPluginRegistry, onUserCommandsChanged, setUserCommands } from './plugin-registry.js';
 import { applyCustomStyle, customStyleCommandId, type CustomStyle } from './custom-styles.js';
-import { createPluginApi } from './plugin-api.js';
+import { createPluginApi, type PluginApiDeps } from './plugin-api.js';
 import { installPluginJumpHost } from './plugin-jump-host.js';
 import { isPluginEnabled, reconcilePluginState } from './plugins-store.js';
 import { appVersion } from './install-info.js';
@@ -454,6 +455,14 @@ import { wireWebEditionHeaderButtons } from './web-download.js';
 import { computeSelectionChrome, type SelectionChrome } from './selection-chrome.js';
 import { formatSpeechFilename } from './speech-filename.js';
 import { isBackdropClick } from './backdrop-click.js';
+import {
+  flowHandlesMarkSpeech,
+  flowHandlesSpeechSend,
+  flowZoomBy,
+  flowZoomPct,
+  flowZoomReset,
+  installFlowDock,
+} from './flow/flow-dock.js';
 
 // Install the last-resort error hooks before ANY app wiring — an exception
 // during boot or in a fire-and-forget flow must never be invisible again.
@@ -1867,6 +1876,10 @@ setCollabInviteJoiner((code) =>
     m.joinSessionWithCode(multiDocActive ? makeMultiPaneSessionDeps() : collabDeps, code),
   ),
 );
+setSendDocNameProvider(() => {
+  const name = activeFile().filename;
+  return name ? docDisplayName(name) : null;
+});
 setCollabInviter((target) => {
   void loadCollabUi().then((m) => m.inviteTargetFlow(collabDeps, target));
 });
@@ -2592,6 +2605,8 @@ const ribbonContext: RibbonContext = {
     void runNewSpeechDocumentSingleDoc();
   },
   markActiveAsSpeech: () => {
+    // While the flow has focus, this marks the flow as the speech doc.
+    if (flowHandlesMarkSpeech()) return;
     if (multiDocMarkActiveAsSpeech) {
       multiDocMarkActiveAsSpeech();
       return;
@@ -2599,6 +2614,8 @@ const ribbonContext: RibbonContext = {
     toggleMarkSingleDocAsSpeech();
   },
   sendToSpeechAtCursor: () => {
+    // The flow, when it is the speech doc, takes ` from any document.
+    if (flowHandlesSpeechSend(false)) return;
     if (multiDocSendToSpeechAtCursor) {
       multiDocSendToSpeechAtCursor();
       return;
@@ -2606,6 +2623,7 @@ const ribbonContext: RibbonContext = {
     if (view) runSingleDocSendToSpeech(view, false);
   },
   sendToSpeechAtEnd: () => {
+    if (flowHandlesSpeechSend(true)) return;
     if (multiDocSendToSpeechAtEnd) {
       multiDocSendToSpeechAtEnd();
       return;
@@ -3966,7 +3984,7 @@ function applyZoom(pct: number): void {
  *  the status bar keeps just − / % / +; the Reset Zoom command is still
  *  there for a keybinding, the command bar and the View menu.) */
 function updateZoomStatus(pct: number): void {
-  zoomPct.textContent = `${pct}%`;
+  zoomPct.textContent = `${flowZoomPct() ?? pct}%`;
 }
 
 /** Apply body zoom to a SPECIFIC editor surface — multi-pane uses this per pane
@@ -4096,10 +4114,12 @@ function zoomPreviewTo(pct: number): void {
 /** Zoom the ACTIVE editor by a delta (single-pane the window, multi-pane
  *  the focused pane) — accumulates onto any pending gesture target. */
 function zoomActiveBy(deltaPct: number): void {
+  if (flowZoomBy(deltaPct)) return;
   zoomPreviewTo((zoomTarget ?? zoomStateForActive()) + deltaPct);
 }
 
 function zoomActiveReset(): void {
+  if (flowZoomReset()) return;
   // Reset is a single deliberate action — apply immediately (still badged
   // and anchored), cancelling any pending gesture.
   if (zoomCommitTimer !== null) {
@@ -12330,6 +12350,44 @@ installExternalConsent();
 // Plugin system boot: install the window registry, then load the
 // user-enabled plugins. Gated on the `pluginsEnabled` setting and on
 // a plugin-capable desktop host (no-op on web / old shells).
+/** What the plugin API needs from the editor. Shared by installed plugins
+ *  and the built-in flow (flow/flow-dock.ts), which extracts and jumps
+ *  back to cards the same way the Policy Flow plugin did. */
+function pluginApiDeps(): PluginApiDeps {
+  return {
+    appVersion,
+    getView: () => getActiveView(),
+    // Passed by reference for the same reason as the jump host above: the
+    // only consumer is `jumpToSource`, which raises a background pane, and
+    // a wrapper that dropped `opts` would un-raise it with no error
+    // anywhere.
+    findViewForDocId,
+    getDocIdentity: () => {
+      const a = activeDocIdentity();
+      return { docId: a.docId, docTitle: activeFile().filename || 'Untitled' };
+    },
+    ensureDocId: () => {
+      try {
+        // Same three-step path the Learn flows use: mint the id, register
+        // the doc (even unsaved) with the store, and stamp it into the file
+        // so a plugin's extracted tokens re-associate on reload.
+        const docId = ensureActiveDocId();
+        const f = activeFile();
+        learnStore.registerDoc({
+          docId,
+          path: typeof f.handle === 'string' ? f.handle : null,
+          name: f.filename ?? 'Untitled',
+          format: f.format,
+        });
+        void stampActiveFileDocId(docId);
+        return docId;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 async function initPlugins(): Promise<void> {
   if (!settings.get('pluginsEnabled')) return;
   const host = getElectronHost();
@@ -12356,38 +12414,7 @@ async function initPlugins(): Promise<void> {
   // Readable before registration, unlike api.appVersion.
   window.__cardmirrorAppVersion = appVersion;
   installPluginRegistry((pluginId) =>
-    createPluginApi(pluginId, {
-      appVersion,
-      getView: () => getActiveView(),
-      // Passed by reference for the same reason as the jump host above: the
-      // only consumer is `jumpToSource`, which raises a background pane, and
-      // a wrapper that dropped `opts` would un-raise it with no error
-      // anywhere.
-      findViewForDocId,
-      getDocIdentity: () => {
-        const a = activeDocIdentity();
-        return { docId: a.docId, docTitle: activeFile().filename || 'Untitled' };
-      },
-      ensureDocId: () => {
-        try {
-          // Same three-step path the Learn flows use: mint the id, register
-          // the doc (even unsaved) with the store, and stamp it into the file
-          // so a plugin's extracted tokens re-associate on reload.
-          const docId = ensureActiveDocId();
-          const f = activeFile();
-          learnStore.registerDoc({
-            docId,
-            path: typeof f.handle === 'string' ? f.handle : null,
-            name: f.filename ?? 'Untitled',
-            format: f.format,
-          });
-          void stampActiveFileDocId(docId);
-          return docId;
-        } catch {
-          return null;
-        }
-      },
-    }),
+    createPluginApi(pluginId, pluginApiDeps()),
     { onCommandsChanged: rebuildKeymapsForPluginCommands },
   );
   let installed: { id: string; name: string; incompatible?: string }[];
@@ -12420,6 +12447,25 @@ async function initPlugins(): Promise<void> {
   }
 }
 void initPlugins();
+
+// The flow dock along the bottom of the window (flow/flow-dock.ts).
+// Desktop-sized layouts only: the phone layout has no room for it.
+if (!BOOT_MOBILE) {
+  const flowApi = createPluginApi('cardmirror-flow', pluginApiDeps());
+  installFlowDock({
+      refreshZoom: () => refreshZoomStatus(),
+      confirmClose: (name) => confirmCloseUnsaved(name),
+    extract: () => flowApi.extractSelection(),
+    jump: (token) => flowApi.jumpToSource(token),
+    getSpeechUid: () => getSpeechDocResolver().getSpeechUid(),
+    clearDocSpeech: () => getSpeechDocResolver().setSpeechByUid(null),
+    onSpeechChange: (cb) => {
+      getSpeechDocResolver().subscribe(cb);
+    },
+  });
+  // A flow opened from the home screen or Search Everything shows at once.
+  window.addEventListener('pmd-flow-shown', () => homeScreen.hide());
+}
 // Console gate for community (non-allowlisted) plugin installs. Installs
 // `__plugins('community-on')` and re-arms main's unlock flag from the
 // stored setting each boot; enforcement lives in main's installer.
@@ -12526,7 +12572,7 @@ function positionDropzone(): void {
     return;
   }
   root.style.left = `${Math.max(4, Math.round(r.left + 8))}px`;
-  root.style.bottom = `${Math.max(4, Math.round(window.innerHeight - r.bottom + 8))}px`;
+  root.style.bottom = `${Math.max(4, Math.round(window.innerHeight - trayBottomEdge(r.bottom) + 8))}px`;
   // Cap every pill popup (they are left-anchored on the tray) so its right
   // edge keeps the same 8px margin as the left instead of growing toward
   // the window edge — read by `.pmd-pill-popup` (style.css).
@@ -12582,7 +12628,18 @@ function positionRightTray(): void {
   const scrollbar = Math.max(0, Math.round(r.width - scroller.clientWidth));
   const inset = scrollbar > 0 ? scrollbar + 8 : 16;
   tray.style.right = `${Math.max(4, Math.round(window.innerWidth - r.right + inset))}px`;
-  tray.style.bottom = `${Math.max(4, Math.round(window.innerHeight - r.bottom + 8))}px`;
+  tray.style.bottom = `${Math.max(4, Math.round(window.innerHeight - trayBottomEdge(r.bottom) + 8))}px`;
+}
+
+/** The edge the pill trays sit on: the document area's bottom, or, while the
+ *  flow dock is open under the documents, the bottom of the whole window
+ *  (just above the status bar), so the pills stay in one place. */
+function trayBottomEdge(docBottom: number): number {
+  if (!document.body.classList.contains('pmd-flow-open')) return docBottom;
+  // Minimized, the flow's bar is down there: sit on it rather than over it.
+  const dock = document.getElementById('pmd-flow-dock');
+  if (document.body.classList.contains('pmd-flow-min') && dock) return dock.getBoundingClientRect().top;
+  return document.getElementById('status-bar')?.getBoundingClientRect().top ?? window.innerHeight;
 }
 
 // Load the per-user Learn annotation store (flashcards / schedules /

@@ -34,6 +34,7 @@ is in [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md). The complete manual is
 18. [The keyboard map](#18-the-keyboard-map)
 19. [Smaller things](#19-smaller-things)
 20. [Formatted keyboard macros](#20-formatted-keyboard-macros)
+21. [The flow](#21-the-flow)
 
 ---
 
@@ -359,7 +360,7 @@ on, and a relay connection).
 
 Small changes that make CardMirror easier to learn:
 
-- **Extra formatting buttons** (on by default): Undo, Redo, bold, italic, underline,
+- **Extra formatting buttons** (on by default): Paragraph Integrity, Undo, Redo, bold, italic, underline,
   strikethrough, superscript, subscript, Table, Insert image and the card
   numbering buttons. Turn them off at **Settings → Appearance → Theme & chrome →
   Show extra formatting buttons**.
@@ -442,3 +443,51 @@ whole card shell with its tag and cite line, or a few underlined, emphasized wor
   text. Plain-text macros keep working as before.
 
 **Settings:** **Settings → Keyboard → Keyboard macros** (there is no on/off switch).
+
+---
+
+## 21. The flow
+
+A debate flow inside CardMirror, along the bottom of the window.
+
+**How to use it**
+
+- **Open it** with the **New flow** button under the three-pane button, or from the home
+  screen's **Flows** section (**New flow**, **Open flow…**, or a flow it
+  found). Search Everything lists flows too: type part of the name. A spreadsheet counts as a
+  flow when it has two or more tabs and columns headed 1AC, 1NC, 2AC, 1AR,
+  2NR and 2AR.
+- **Size it** by dragging its blue bar. The bar works like a document's: the
+  expand button fills the window with it (Alt-click shrinks it to just the
+  bar) and double-click on the bar renames it.
+- **Cells:** point at one for ▲ ▼ buttons that move it, and a **+** on its
+  bottom edge that inserts a cell below. Columns are tinted aff or neg, rows
+  are numbered, and the zoom buttons apply while you are in the flow.
+- **Co-flowing.** The link button on the flow's bar shares it over the
+  collaboration relay and copies a code; others paste it in **New flow →
+  Join a shared flow**. Edits show for everyone as they happen, and **Mod-Z**
+  only takes back your own. Needs **Settings → Collaboration** set up.
+- **Find** with **Mod-F**: searches every tab, with the same bar as a
+  document's Find.
+- **Presets.** A new flow starts from a pop-up: **1** blank, **2–9** one of
+  your presets. **Make a preset** there; the pencil edits one and the trash
+  deletes it.
+- **Close it** with **×**, as with a document: unsaved changes ask to be saved
+  first, and it closes in every window.
+- **One flow, every window.** Only one flow is open at a time, and every
+  window shows it, with changes appearing in the others as you type. Each
+  window keeps its own tab and size.
+- **Flow** with the keyboard: type into a cell, **Enter** moves down, **Tab**
+  moves right, arrows move around.
+- **While you're in the flow**, the outline lists its tabs, and the styles
+  panel becomes the flow's: Bold, Italic, Underline, Double underline,
+  Strikethrough, **→ Arrow** and Clear. **F5** makes a hat and **F6** a block,
+  and what you write under a hat is indented. Click a document and its outline and styles come back.
+- **Send cards to it:** make the flow the speech doc (the microphone on its
+  bar), then **`** in any document. A tag arrives with its short cite; a hat
+  or block brings every card under it. **Mod-J** (or right-click) jumps back
+  from a sent row to its card.
+- **Save it** as an `.xlsx` file, which opens in Excel or Google Sheets.
+
+**Settings:** **Settings → Flow** (tabs for a new flow, side colors, text size,
+row height, typeface, row numbers, section titles, autosave).

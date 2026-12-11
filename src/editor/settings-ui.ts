@@ -1190,6 +1190,10 @@ class SettingsModal {
       row.appendChild(text);
       row.appendChild(buildColorSlotsEditor(meta.key as keyof Settings));
       return row;
+    } else if (meta.kind === 'choice') {
+      row.appendChild(text);
+      row.appendChild(buildChoiceEditor(meta.key, meta.choices ?? []));
+      return row;
     } else if (meta.kind === 'theme') {
       row.appendChild(text);
       row.appendChild(buildThemeEditor());
@@ -5688,6 +5692,32 @@ function buildEnterAfterStyleEditor(): HTMLElement {
 /** Two-button segmented control: which side of the screen Arrange
  *  Windows gives the speech doc. Same visual language as the timer
  *  position control. */
+/** Segmented buttons for a `kind: 'choice'` setting (one of a few
+ *  string values; the options ride on the setting's metadata). */
+function buildChoiceEditor(key: keyof Settings, choices: readonly { value: string; label: string }[]): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-theme-editor pmd-choice-editor';
+  for (const o of choices) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pmd-theme-editor-btn';
+    btn.textContent = o.label;
+    btn.dataset['value'] = o.value;
+    btn.addEventListener('click', () => settings.set(key, o.value as never));
+    wrap.appendChild(btn);
+  }
+  function refresh(): void {
+    const cur = String(settings.get(key));
+    for (const btn of wrap.querySelectorAll<HTMLButtonElement>('.pmd-theme-editor-btn')) {
+      btn.setAttribute('aria-pressed', btn.dataset['value'] === cur ? 'true' : 'false');
+    }
+  }
+  refresh();
+  const unsub = settings.subscribe(refresh);
+  registerRowCleanup(wrap, () => unsub());
+  return wrap;
+}
+
 function buildArrangeSpeechSideEditor(): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'pmd-theme-editor';

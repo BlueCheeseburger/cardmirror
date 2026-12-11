@@ -287,6 +287,8 @@ interface ElectronAPI {
   syncLibraryRoots?(roots: string[]): Promise<void>;
   syncWriteFolders?(folders: string[]): Promise<void>;
   grantLegacyRecents?(paths: string[]): Promise<boolean>;
+  /** A flow (.xlsx) by path. Optional: older preloads lack it. */
+  readFlowAtPath?(filePath: string): Promise<{ name: string; bytes: Uint8Array; handle: string } | null>;
   readFileAtPath(filePath: string): Promise<{
     name: string;
     bytes: Uint8Array;
@@ -962,6 +964,19 @@ export class ElectronHost implements Host {
   async grantLegacyRecents(paths: string[]): Promise<boolean> {
     return (await api().grantLegacyRecents?.(paths)) ?? false;
   }
+  /** Read a flow (.xlsx) by path (Search Everything, the home screen). */
+  async readFlowAtPath(filePath: string): Promise<{ name: string; bytes: Uint8Array; handle: string } | null> {
+    const fn = api().readFlowAtPath;
+    if (typeof fn !== 'function') return null;
+    const result = await fn(filePath);
+    if (!result) return null;
+    return {
+      name: result.name,
+      bytes: result.bytes instanceof Uint8Array ? result.bytes : new Uint8Array(result.bytes),
+      handle: result.handle,
+    };
+  }
+
   async readFileAtPath(filePath: string): Promise<{
     name: string;
     bytes: Uint8Array;

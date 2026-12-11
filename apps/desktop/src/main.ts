@@ -1631,6 +1631,20 @@ ipcMain.handle('host:read-file-at-path', async (_event, filePath: string) => {
   }
 });
 
+// A flow (.xlsx) by path: the flow dock opening one from Search Everything or
+// the home screen. Same read scope as a document; only .xlsx.
+ipcMain.handle('host:read-flow-at-path', async (_event, filePath: string) => {
+  if (typeof filePath !== 'string' || !filePath) return null;
+  if (path.extname(filePath).toLowerCase() !== '.xlsx') return null;
+  if (!(await isReadAllowed(filePath))) return null;
+  try {
+    const bytes = await readDocumentBytes(filePath);
+    return { name: path.basename(filePath), bytes: new Uint8Array(bytes), handle: filePath };
+  } catch {
+    return null;
+  }
+});
+
 // A file path pasted into Search Everything: the file it names, or null.
 // Read scope still holds (see `resolvePastedPath`): a path not already
 // readable is served only when it is what the clipboard holds right now.

@@ -254,6 +254,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('host:sync-write-folders', folders),
   grantLegacyRecents: (paths: string[]): Promise<boolean> =>
     ipcRenderer.invoke('host:grant-legacy-recents', paths),
+  /** A flow (.xlsx) by path, read-scoped like readFileAtPath. */
+  readFlowAtPath: (filePath: string) =>
+    ipcRenderer.invoke('host:read-flow-at-path', filePath) as Promise<{
+      name: string;
+      bytes: Uint8Array;
+      handle: string;
+    } | null>,
   readFileAtPath: (filePath: string) =>
     ipcRenderer.invoke('host:read-file-at-path', filePath) as Promise<{
       name: string;

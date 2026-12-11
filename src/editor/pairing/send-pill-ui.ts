@@ -126,6 +126,18 @@ export function edgeAutoscrollStep(
 const AUTOSCROLL_BAND_PX = 28;
 const AUTOSCROLL_MAX_STEP_PX = 14;
 
+
+let sendDocName: () => string | null = () => null;
+
+/** How the pill learns the focused document's name. */
+export function setSendDocNameProvider(provider: () => string | null): void {
+  sendDocName = provider;
+}
+
+function sendToText(): string {
+  const name = sendDocName();
+  return name ? `Send ${name} to:` : 'Send to:';
+}
 export class SendPillController {
   private root!: HTMLDivElement;
   /** Drag autoscroll: the list under the pointer and the last pointer
@@ -388,6 +400,9 @@ export class SendPillController {
     this.root.hidden = !settings.get('pairingEnabled');
   }
 
+  /** The heading over the recipients; it names the focused document. */
+  private toLabel: HTMLElement | null = null;
+
   /** Rebuild the partner + group drop rows from settings. */
   private renderTargets(): void {
     this.panel.innerHTML = '';
@@ -421,7 +436,9 @@ export class SendPillController {
       }
     }
     if (partners.length > 0) {
-      this.panel.appendChild(this.sectionLabel('To'));
+      this.toLabel = this.sectionLabel(sendToText());
+      this.toLabel.classList.add('pmd-send-section-doc');
+      this.panel.appendChild(this.toLabel);
       for (const p of partners) {
         const row = this.targetRow(p.name || p.code, [p.code], p.name || p.code);
         this.addInviteButton(row);
@@ -930,6 +947,7 @@ export class SendPillController {
   private expand(): void {
     if (this.expanded) return;
     this.expanded = true;
+    if (this.toLabel) this.toLabel.textContent = sendToText();
     this.root.dataset['open'] = 'true';
     // Expanded by a drag (not a click): the actions row is in zone mode.
     if (!this.inviteMode) this.applyDragZoneLabels(true);
