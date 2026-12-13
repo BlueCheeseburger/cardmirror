@@ -1069,8 +1069,7 @@ pub fn land(e: &mut crate::editor::Editor, text: &str, dash_style: &str, pen: Op
 /// Settings → Accessibility → Voice control (experimental).
 pub fn settings_ui(ui: &mut egui::Ui, s: &mut VoiceSettings, voice: &mut Voice, ctx: &egui::Context) -> Option<String> {
     let mut say = None;
-    ui.horizontal(|ui| {
-        ui.label("Voice control microphone");
+    crate::chrome::setting_below(ui, "Voice control microphone", Some("Which microphone the voice session (Alt-Shift-V) listens to. \"System default\" follows the OS setting. Device names appear after the first voice session grants microphone access. Desktop only."), |ui| {
         egui::ComboBox::from_id_salt("voice-mic").selected_text(if s.input_device.is_empty() { "System default" } else { s.input_device.as_str() }).show_ui(ui, |ui| {
             ui.selectable_value(&mut s.input_device, String::new(), "System default");
             for d in input_devices() {
@@ -1078,26 +1077,17 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut VoiceSettings, voice: &mut Voice, 
             }
         });
     });
-    ui.horizontal(|ui| {
-        ui.label("Voice auto-sleep (seconds)");
+    crate::chrome::setting_row(ui, "Voice auto-sleep (seconds)", Some("How long the voice session can sit idle before it parks itself asleep, so a forgotten mic doesn't eat a conversation. The status pill dims during the last ten seconds. Say \"wake\" to resume. 0 disables auto-sleep."), |ui| {
         ui.add(egui::DragValue::new(&mut s.auto_sleep_s).range(0.0..=3600.0));
-    })
-    .response
-    .on_hover_text("How long the voice session can sit idle before it parks itself asleep, so a forgotten mic doesn't eat a conversation. The status card dims during the last ten seconds. Say \"wake\" to resume. 0 disables auto-sleep.");
-    ui.horizontal(|ui| {
-        ui.label("Spoken \"dash\" inserts");
+    });
+    crate::chrome::setting_below(ui, "Spoken \"dash\" inserts", Some("The glyph dictated by the bare word \"dash\". Explicit names always work regardless of this setting: \"hyphen\", \"n dash\", \"m dash\", \"double dash\", \"triple dash\", each optionally followed by \"spaced\"."), |ui| {
         egui::ComboBox::from_id_salt("voice-dash").selected_text(DASH_STYLES.iter().find(|d| d.0 == s.dash_style).map_or("— em dash (default)", |d| d.1)).show_ui(ui, |ui| {
             for (k, l) in DASH_STYLES {
                 ui.selectable_value(&mut s.dash_style, k.to_string(), l);
             }
         });
-    })
-    .response
-    .on_hover_text("The glyph dictated by the bare word \"dash\". Explicit names always work regardless of this setting: \"hyphen\", \"n dash\", \"m dash\", \"double dash\", \"triple dash\", each optionally followed by \"spaced\".");
-    ui.checkbox(&mut s.cleanup, "Clean up dictation with AI")
-        .on_hover_text("Fillers, self-corrections and punctuation are fixed by your AI provider before the text lands. Needs AI features on and a key; if the model takes longer than 2.5 s or fails, what you said lands as heard.");
-    ui.horizontal(|ui| {
-        ui.label("Voice recognition model");
+    });
+    crate::chrome::setting_below(ui, "Voice recognition model", Some("Voice control runs entirely on this computer. Its recognition model is a one-time download (about 640 MB) — the first voice start fetches it, or download it here ahead of a trip with no connection. Delete it to reclaim the space."), |ui| {
         if let Some(st) = voice.download_status() {
             ui.label(st);
         } else if model_present() {
@@ -1112,24 +1102,23 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut VoiceSettings, voice: &mut Voice, 
         } else if ui.button(format!("Download (about {MODEL_DOWNLOAD_MB} MB)")).clicked() {
             voice.start_download();
         }
-    })
-    .response
-    .on_hover_text("Voice control runs entirely on this computer. Its recognition model is a one-time download (about 640 MB), shared with the desktop app: the first voice start fetches it, or download it here ahead of a trip with no connection. Delete it to reclaim the space.");
-    ui.horizontal(|ui| {
-        ui.label("Dictation key");
+    });
+    crate::chrome::setting_below(ui, "Dictation key", Some("Hold it, speak, release: the words land at the cursor — or, with the next setting on, press it once to start and again to stop. Commands need no key — they listen whenever voice is on. A foot pedal that acts as a keyboard key works here too. Default Alt-Shift-Space (Option-Shift-Space on a Mac). While voice is off the key does nothing, so a chord shared with another command still reaches that command."), |ui| {
         let ok = crate::keymap::parse(&s.dictate_key).is_some();
         ui.add(egui::TextEdit::singleline(&mut s.dictate_key).desired_width(140.0).text_color_opt((!ok).then_some(Color32::from_rgb(200, 60, 60))));
-    })
-    .response
-    .on_hover_text("Hold it, speak, release: the words land at the cursor; or, with the next setting on, press it once to start and again to stop. Commands need no key: they listen whenever voice is on. A foot pedal that acts as a keyboard key works here too. Default Alt-Shift-Space (Option-Shift-Space on a Mac). While voice is off the key does nothing, so a chord shared with another command still reaches that command.");
-    ui.checkbox(&mut s.dictate_toggle, "Press to start and stop dictation").on_hover_text("Instead of holding the dictation key, press it once to start and again to stop. A run of silence (next setting) also stops it, so a forgotten session never transcribes the room. Dictated text lands at each pause either way.");
-    ui.horizontal(|ui| {
-        ui.label("Stop dictation after silence (seconds)");
+    });
+    crate::chrome::setting_check(ui, &mut s.dictate_toggle, "Press to start and stop dictation", Some("Instead of holding the dictation key, press it once to start and again to stop — for a mouse macro that can only send a keystroke, or when holding a key is not an option. A run of silence (next setting) also stops it, so a forgotten session never transcribes the room. Dictated text lands at each pause either way."));
+    crate::chrome::setting_row(ui, "Stop dictation after silence (seconds)", Some("With press-to-start-and-stop on, this many seconds without speech ends dictation and the mic goes back to listening for commands. Long enough to think; short enough that a forgotten session does not sit open. Default 6."), |ui| {
         ui.add(egui::DragValue::new(&mut s.dictate_silence_s).range(2.0..=600.0));
     });
-    if ui.button("Calibrate to your voice and microphone…").on_hover_text("One minute: say each command word a couple of times through the microphone you use (and whispered, if you whisper). What the recognizer hears becomes your own spelling of each word, so commands fire for your voice specifically. Saved per microphone.").clicked() {
-        say = voice.calibrate(s, ctx);
-    }
+    crate::chrome::setting_check(ui, &mut s.cleanup, "Clean up dictation with AI", Some("Before dictated words land, a short AI pass fixes mid-sentence self-corrections, drops fillers, adds punctuation, and spells names to match the document — on your own AI key (Settings → Comments & AI). Only the transcript and nearby text are sent, never audio. Turned off, the raw transcript lands; spoken punctuation (\"period\", \"comma\") still works either way."))
+        .on_hover_text("Fillers, self-corrections and punctuation are fixed by your AI provider before the text lands. Needs AI features on and a key; if the model takes longer than 2.5 s or fails, what you said lands as heard.");
+    let (t, d) = crate::settings_meta::meta("voiceProfiles");
+    crate::chrome::setting_below(ui, t, (!d.is_empty()).then_some(d), |ui| {
+        if ui.button("Calibrate\u{2026}").clicked() {
+            say = voice.calibrate(s, ctx);
+        }
+    });
     say
 }
 

@@ -79,22 +79,21 @@ impl App {
     }
 
     /// Settings → AI: Clod mode, and the dialog's button.
-    pub fn clod_settings_ui(&mut self, ui: &mut egui::Ui) {
-        ui.separator();
-        ui.checkbox(&mut self.settings.ai.clod_enabled, "Enable Clod mode")
-            .on_hover_text("When the AI is composing a reply, the in-flight text cycles through time-of-day Clod activities (\"Clod is making toast\u{2026}\") instead of plain \"Thinking\u{2026}\".");
-        if self.settings.ai.clod_enabled && ui.button("Customize Clod\u{2026}").clicked() && self.ai.clod.draft.is_none() {
-            let s = &self.settings.ai;
-            let name = if s.persona_name.trim().is_empty() { "Clod".to_string() } else { s.persona_name.clone() };
-            self.ai.clod.draft = Some(Draft {
-                name,
-                pronouns: if s.pronouns.is_empty() { "he".into() } else { s.pronouns.clone() },
-                custom: s.custom_pronouns.clone(),
-                text: [0, 1, 2, 3].map(|i| s.activities[i].join("\n")),
-                ranges: self.ranges(),
-                tab: 0,
-            });
+    /// Open the Customize Clod window (Settings → Comments & AI).
+    pub fn open_clod_customize(&mut self) {
+        if self.ai.clod.draft.is_some() {
+            return;
         }
+        let s = &self.settings.ai;
+        let name = if s.persona_name.trim().is_empty() { "Clod".to_string() } else { s.persona_name.clone() };
+        self.ai.clod.draft = Some(Draft {
+            name,
+            pronouns: if s.pronouns.is_empty() { "he".into() } else { s.pronouns.clone() },
+            custom: s.custom_pronouns.clone(),
+            text: [0, 1, 2, 3].map(|i| s.activities[i].join("\n")),
+            ranges: self.ranges(),
+            tab: 0,
+        });
     }
 
     /// The Customize Clod window.

@@ -107,7 +107,7 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::Find, "Find and Replace", "openFindReplace", "search"),
     (Cmd::Outline, "Show / Hide Outline", "toggleNavPane", "navigation"),
     (Cmd::Panes, "Three-Pane Workspace", "", "slots"),
-    (Cmd::DarkMode, "Dark Mode", "", "theme light"),
+    (Cmd::DarkMode, "Cycle Theme", "", "theme light dark system mode"),
     (Cmd::CardNumbering, "Show Card Numbering", "", "numbers"),
     (Cmd::Comments, "Show Comments", "toggleCommentsVisible", "sidebar"),
     (Cmd::Dropzone, "Dropzone Shelf", "", "parked"),

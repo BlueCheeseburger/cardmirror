@@ -59,7 +59,7 @@ fn main() {
     run("s2h", &|d| {
         d.shading_to_highlight(Pos::new(4, 0), Pos::new(4, 20));
     });
-    let r = cites::reference_paras(&doc, Pos::new(4, 1), Pos::new(4, 3), 11.0, &RefOptions::default()).unwrap();
+    let r = cites::reference_paras(&doc, Pos::new(4, 1), Pos::new(4, 3), &|_, _| 11.0, &RefOptions::default()).unwrap();
     write("reference", &Doc::new(r));
     let q = cites::cite_query(&doc, Pos::new(3, 2), Pos::new(3, 2)).unwrap();
     write("match_whole", &Doc::new(cites::cards_with_matching_cite(&doc, &q)));

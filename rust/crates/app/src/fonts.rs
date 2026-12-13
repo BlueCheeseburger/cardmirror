@@ -28,7 +28,13 @@ const UI_CANDIDATES: &[&str] = &[
     "DejaVu Sans",
 ];
 
+/// The document font: the desktop's default body font is Times New Roman
+/// (`bodyFont`); Liberation Serif and Tinos are its metric-compatible
+/// stand-ins on Linux. Calibri (Verbatim's) and sans faces are fallbacks.
 const CANDIDATES: &[&str] = &[
+    "Times New Roman",
+    "Liberation Serif",
+    "Tinos",
     "Calibri",
     "Carlito",
     "Segoe UI",

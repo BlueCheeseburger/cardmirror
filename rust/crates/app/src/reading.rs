@@ -332,46 +332,42 @@ pub fn timer_panel(ui: &mut egui::Ui, rs: &mut ReadingSettings, pace: Option<(St
 /// The Word Count dialog (Σ): every reader's flow and lay time for the
 /// document or the selection.
 pub fn word_count_window(ctx: &egui::Context, open: &mut bool, e: &Editor, rs: &ReadingSettings) {
-    egui::Window::new("Word Count Selection").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
+    crate::chrome::big_dialog(ctx, "word-count", "Word Count Selection", open, |ui| {
         let sel = e.selection_counts();
         let c = sel.unwrap_or_else(|| e.read_table().whole());
         let cards = cardmirror_core::readtime::count_cards(&e.doc, sel.map(|_| (e.sel.from(), e.sel.to())));
         let card_label = format!("{} {}", format_number(cards), if cards == 1 { "card" } else { "cards" });
-        ui.label(format!("{}: {} read-aloud words · {card_label}", if sel.is_some() { "Selection" } else { "Full document" }, format_number(c.total())));
+        ui.label(RichText::new(format!("{}: {} read-aloud words \u{b7} {card_label}", if sel.is_some() { "Selection" } else { "Full document" }, format_number(c.total()))).size(15.2));
+        ui.add_space(10.0);
         if rs.readers.is_empty() {
             ui.label("No readers configured. Add some in Settings.");
             return;
         }
-        let any_lay = rs.readers.iter().any(Reader::has_lay);
-        egui::Grid::new("wc-grid").striped(true).show(ui, |ui| {
-            let heads: &[&str] = if any_lay { &["Reader", "Flow WPM", "Flow time", "Lay WPM", "Lay time"] } else { &["Reader", "WPM", "Time"] };
-            for h in heads {
-                ui.label(RichText::new(*h).strong());
-            }
-            ui.end_row();
-            let rate = |w: f64, t: Option<f64>| match t {
-                Some(t) => format!("{w} / {t}"),
-                None => format!("{w}"),
-            };
-            for r in &rs.readers {
-                ui.label(&r.name);
-                ui.label(rate(r.wpm, r.tag_wpm));
-                ui.label(format_time_for(c, r, false));
-                if any_lay {
-                    ui.label(if r.has_lay() { rate(r.lay_wpm.unwrap(), r.lay_tag_wpm) } else { "—".into() });
-                    ui.label(format_time_for(c, r, true));
-                }
-                ui.end_row();
-            }
-        });
+        let rate = |w: f64, t: Option<f64>| match t {
+            Some(t) => format!("{w} / {t}"),
+            None => format!("{w}"),
+        };
+        let rows: Vec<Vec<String>> = rs
+            .readers
+            .iter()
+            .map(|r| {
+                vec![
+                    r.name.clone(),
+                    rate(r.wpm, r.tag_wpm),
+                    format_time_for(c, r, false),
+                    if r.has_lay() { rate(r.lay_wpm.unwrap(), r.lay_tag_wpm) } else { "\u{2014}".into() },
+                    if r.has_lay() { format_time_for(c, r, true) } else { "\u{2014}".into() },
+                ]
+            })
+            .collect();
+        crate::chrome::table(ui, &["Reader", "Flow WPM", "Flow time", "Lay WPM", "Lay time"], &rows);
         let _ = format_secs;
     });
 }
 
 /// Settings: readers, the live readouts, and the timer.
-pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
-    ui.heading("Read times");
-    ui.label(RichText::new("Readers for read-time estimates (the first two show in the bottom bar). Blank tag / lay rates mean \"same\" / \"none\".").small());
+/// The readers table (Settings → General → Word counts).
+pub fn readers_editor(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
     let opt = |ui: &mut egui::Ui, v: &mut Option<f64>, hint: &str| {
         let mut s = v.map(|x| format!("{x}")).unwrap_or_default();
         if ui.add(egui::TextEdit::singleline(&mut s).hint_text(hint).desired_width(44.0)).changed() {
@@ -408,44 +404,17 @@ pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
     if let Some(k) = up {
         rs.readers.swap(k, k - 1);
     }
-    if ui.small_button("Add reader").clicked() {
+    if ui.button("+ Add reader").clicked() {
         rs.readers.push(Reader::new(&format!("Reader {}", rs.readers.len() + 1), 250.0));
     }
-    ui.horizontal(|ui| {
-        ui.label("Default read-time speed:");
-        ui.selectable_value(&mut rs.default_lay, false, "Flow");
-        ui.selectable_value(&mut rs.default_lay, true, "Lay");
-    });
-    ui.checkbox(&mut rs.live_doc, "Live word count for the whole document");
-    ui.checkbox(&mut rs.live_container, "Live read time for the enclosing card / block");
-    ui.checkbox(&mut rs.live_remaining, "Live read time for what is left to read");
-    ui.checkbox(&mut rs.live_selection, "Live selection word count");
-    for (label, v, id) in [("Order of the live word counts while editing", &mut rs.order_edit, "ord-e"), ("… in read mode", &mut rs.order_read, "ord-r")] {
-        ui.horizontal(|ui| {
-            ui.label(label);
-            let cur = ORDERS.iter().find(|o| o.0 == v.as_str()).map_or(ORDERS[0].1, |o| o.1);
-            egui::ComboBox::from_id_salt(id).selected_text(cur).show_ui(ui, |ui| {
-                for (k, l) in ORDERS {
-                    ui.selectable_value(v, k.to_string(), l);
-                }
-            });
-        });
-    }
-    ui.separator();
-    ui.heading("Timer");
-    ui.horizontal(|ui| {
-        ui.label("Profile:");
-        for (id, label) in timer::PROFILES {
-            if ui.selectable_label(rs.timer_profile == id, label).clicked() {
-                rs.apply_profile(id);
-            }
-        }
-    });
+}
+
+/// The active timer profile's durations (Settings → General → Timer).
+pub fn timer_durations(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
     let id = rs.timer_profile.clone();
     let mut changed = false;
     if let Some(p) = rs.profiles.get_mut(&id) {
-        ui.horizontal(|ui| {
-            ui.label("Speech presets (min):");
+        ui.horizontal_wrapped(|ui| {
             for m in p.speech_presets.iter_mut() {
                 changed |= ui.add(egui::DragValue::new(m).range(0.0..=120.0).speed(0.25)).changed();
             }
@@ -459,52 +428,92 @@ pub fn settings_ui(ui: &mut egui::Ui, rs: &mut ReadingSettings) {
         rs.prep_minutes = p.prep_minutes;
         rs.timer.prep_total_ms = (p.prep_minutes * 60_000.0) as i64;
     }
-    ui.checkbox(&mut rs.show_fourth_preset, "Show a fourth speech preset");
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut rs.flash, "Flash red at alert points (seconds left):");
-        let mut s = rs.flash_secs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
-        if ui.add_enabled(rs.flash, egui::TextEdit::singleline(&mut s).desired_width(120.0)).changed() {
-            rs.flash_secs = s.split([',', ' ']).filter_map(|x| x.trim().parse().ok()).collect();
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut rs.sound, "Audible timer alerts").on_hover_text("Play a short beep when the running clock crosses each alert point above (the same points the flash uses), and a double beep when time runs out.");
-        ui.add_enabled(rs.sound, egui::Slider::new(&mut rs.sound_volume, 0.0..=100.0).text("volume"));
-        if ui.add_enabled(rs.sound, egui::Button::new("Test")).clicked() {
-            crate::beep::play(crate::beep::Kind::End, rs.sound_volume);
-        }
-    });
-    ui.checkbox(&mut rs.pace_guides, "Show pace guides (the blue reading-position bar and the time left under the timer)");
-    ui.checkbox(&mut rs.auto_scroll_with_timer, "Start and pause Auto-Scroll with the timer");
-    ui.horizontal(|ui| {
-        ui.label("Prep button label style:");
-        for (k, l) in [("both", "A: / N: and color"), ("text", "A: / N:"), ("color", "Color")] {
-            ui.selectable_value(&mut rs.prep_label, k.to_string(), l);
-        }
-    });
 }
 
-/// The Auto-Scroll speed card: the pace, ◀ / ▶ (Shift for 50), Stop.
+/// The Auto-Scroll speed popup (`auto-scroll-speed-popup.ts`): a 232 px
+/// card at the bottom right with the pace in words per minute between
+/// slower / faster buttons (Shift: steps of 50), and Stop. Drag it to move
+/// it; it stays where you leave it.
 pub fn speed_card(ctx: &egui::Context, e: &mut Editor) {
     let Some(a) = e.auto_scroll.as_ref() else { return };
     let (wpm, following) = (a.wpm(), a.following());
+    let t = crate::chrome::tokens(ctx);
     let mut stop = false;
     let mut delta = 0;
-    egui::Window::new("Auto-Scroll").collapsible(false).resizable(false).title_bar(true).default_pos([ctx.screen_rect().right() - 220.0, ctx.screen_rect().bottom() - 120.0]).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            let step = if ui.input(|i| i.modifiers.shift) { 50 } else { 10 };
-            if ui.button("◀").on_hover_text("Slower (Shift: 50 wpm)").clicked() {
-                delta = -step;
-            }
-            ui.label(RichText::new(format!("{wpm} wpm")).strong()).on_hover_text(if following { "Following the blue reading-position bar" } else { "Pacing by the reader's speed" });
-            if ui.button("▶").on_hover_text("Faster (Shift: 50 wpm)").clicked() {
-                delta = step;
-            }
-            if ui.button("Stop").clicked() {
-                stop = true;
-            }
+    let scr = ctx.screen_rect();
+    let (w, h) = (232.0, 107.0);
+    let shift = ctx.input(|i| i.modifiers.shift);
+    let step = if shift { 50 } else { 10 };
+    // Where it sits, as an offset from the bottom-right corner (the
+    // desktop's right: 20px; bottom: 44px), kept between runs.
+    let off_id = egui::Id::new("auto-scroll-popup-offset");
+    let mut off: egui::Vec2 = ctx.data_mut(|d| d.get_persisted(off_id)).unwrap_or(egui::vec2(-20.0, -44.0));
+    off.x = off.x.clamp(-(scr.width() - w - 8.0).max(0.0), -8.0);
+    off.y = off.y.clamp(-(scr.height() - h - 8.0).max(0.0), -8.0);
+    let mut moved = false;
+    egui::Area::new(egui::Id::new("auto-scroll-popup"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::RIGHT_BOTTOM, off)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(t.bg)
+                .stroke(egui::Stroke::new(1.0_f32, t.border))
+                .corner_radius(10)
+                .inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 10 })
+                .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 22, spread: 0, color: Color32::from_black_alpha(56) })
+                .show(ui, |ui| {
+                    let grab = ui.interact(egui::Rect::from_min_size(ui.cursor().min - egui::vec2(10.0, 8.0), egui::vec2(w, h)), egui::Id::new("auto-scroll-popup-drag"), egui::Sense::drag());
+                    if grab.dragged() {
+                        off += grab.drag_delta();
+                        moved = true;
+                    }
+                    ui.set_width(w - 20.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+                    // Head: AUTO-SCROLL · Following the timer / Your pace.
+                    ui.horizontal(|ui| {
+                        let spaced: String = "AUTO-SCROLL".chars().flat_map(|c| [c, '\u{200A}']).collect();
+                        ui.label(crate::chrome::bold(spaced.trim_end()).size(10.9).color(t.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(if following { "Following the timer" } else { "Your pace" }).size(11.2).color(t.text_muted));
+                        });
+                    });
+                    ui.add_space(6.0);
+                    let arrow = |ui: &mut egui::Ui, glyph: &str, tip: &str| -> bool {
+                        let (rect, r) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::click());
+                        let fill = if r.hovered() { t.surface_alt } else { t.surface };
+                        ui.painter().rect(rect, 7.0, fill, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(13.0), t.text);
+                        r.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                    };
+                    ui.horizontal(|ui| {
+                        if arrow(ui, "\u{25C0}", "Slower (Shift: more)") {
+                            delta = -step;
+                        }
+                        let mid = ui.available_width() - 34.0 - 8.0;
+                        ui.allocate_ui_with_layout(egui::vec2(mid, 34.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(crate::chrome::bold(wpm.to_string()).size(20.0).color(t.text));
+                            ui.label(RichText::new("words per minute").size(10.9).color(t.text_muted));
+                        });
+                        if arrow(ui, "\u{25B6}", "Faster (Shift: more)") {
+                            delta = step;
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Shift: bigger steps").size(10.9).color(t.text_muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let b = egui::Button::new(RichText::new("Stop").size(12.0).color(t.text)).fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(6).min_size(egui::vec2(0.0, 22.0));
+                            if ui.add(b).on_hover_text("Stop Auto-Scroll").clicked() {
+                                stop = true;
+                            }
+                        });
+                    });
+                });
         });
-    });
+    if moved {
+        ctx.data_mut(|d| d.insert_persisted(off_id, off));
+    }
     if delta != 0 {
         e.adjust_auto_scroll(delta);
     }

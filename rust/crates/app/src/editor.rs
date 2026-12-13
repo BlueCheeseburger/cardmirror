@@ -1887,8 +1887,8 @@ impl Editor {
     }
 
     /// Create Reference: the excerpt for the clipboard.
-    pub fn create_reference(&self, o: &cardmirror_core::cites::RefOptions, normal_pt: f32) -> Option<RichClipboard> {
-        let paras = cardmirror_core::cites::reference_paras(&self.doc, self.sel.from(), self.sel.to(), normal_pt, o)?;
+    pub fn create_reference(&self, o: &cardmirror_core::cites::RefOptions, display: &crate::display::Display) -> Option<RichClipboard> {
+        let paras = cardmirror_core::cites::reference_paras(&self.doc, self.sel.from(), self.sel.to(), &|k, m| display.run_pt(k, m), o)?;
         Some(RichClipboard { text: cardmirror_core::cites::reference_plain(&paras), paras, html: None, threads: Vec::new() })
     }
 
@@ -2868,10 +2868,12 @@ impl Editor {
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
-                let above = if i == 0 { 0.0 } else { display.space_above(p.kind) }
+                // The desktop's 12 px editor padding, then CSS-style collapsed margins.
+                let above = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
                     + if zone_start { ZONE_HEADER * display.zoom + 6.0 } else { 0.0 };
                 let pad = match p.kind {
-                    Kind::Pocket => 12.0 * display.zoom,
+                    // `.pmd-pocket`: 8 px padding inside a 3 px border.
+                    Kind::Pocket => 11.0 * display.zoom,
                     Kind::Raw => 12.0 * display.zoom,
                     Kind::Hat => 4.0 * display.zoom,
                     _ => 0.0,
@@ -3096,7 +3098,11 @@ impl Editor {
         }
         let pal = display.palette();
         let avail = ui.available_width();
-        let page_w = (display.page_width * display.zoom).min(avail - 32.0).max(200.0);
+        // The desktop's text column fills the pane with 20 px either side; a
+        // narrower width is only used when the user asked for one (780 was the
+        // old default, so it counts as "not asked").
+        let want = if (display.page_width - 780.0).abs() < 0.5 { f32::MAX } else { display.page_width * display.zoom };
+        let page_w = want.min(avail - 40.0).max(200.0);
         let wrap = page_w;
         self.wrap = wrap;
         self.ensure_layouts(ui, display, wrap);
@@ -3133,7 +3139,7 @@ impl Editor {
             // One widget id for clicks and keyboard focus, so a click focuses it.
             let resp = ui.interact(rect, self.id, Sense::click_and_drag());
             let origin = rect.min;
-            self.text_left = ((avail - page_w) / 2.0).max(16.0);
+            self.text_left = ((avail - page_w) / 2.0).max(20.0);
             let painter = ui.painter_at(ui.clip_rect());
 
             let has_focus = ui.memory(|m| m.has_focus(self.id));
@@ -3551,22 +3557,6 @@ impl Editor {
                         }
                     }
                 }
-                if li == i {
-                    match (p.kind == Kind::Raw).then(|| self.tbl_layouts.get(&p.rev)).flatten() {
-                        Some(tl) => {
-                            let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
-                            let pad = 5.0 * display.zoom;
-                            for c in &tl.cells {
-                                let r = c.rect.translate(o.to_vec2());
-                                painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
-                                if editing != Some((c.r, c.c)) {
-                                    painter.galley(r.min + Vec2::splat(pad), c.galley.clone(), pal.text);
-                                }
-                            }
-                        }
-                        None => painter.galley(o, g.clone(), pal.text),
-                    }
-                }
                 // Background color's dot grid (`data-shading-cue="dots"`): 4 px
                 // apart, in the fill mixed toward the text color over it.
                 // Not where a highlight covers it.
@@ -3583,6 +3573,7 @@ impl Editor {
                             let step = 4.0 * display.zoom.max(0.5);
                             for rr in range_rects(&g, at + pre, at + n + pre) {
                                 let rr = rr.translate(o.to_vec2());
+                                painter.rect_filled(rr, 0.0, fill);
                                 let mut y = (rr.top() / step).floor() * step + step / 2.0;
                                 while y < rr.bottom() {
                                     let mut x = (rr.left() / step).floor() * step + step / 2.0;
@@ -3597,6 +3588,50 @@ impl Editor {
                             }
                         }
                         at += n;
+                    }
+                }
+                if li == i {
+                    match (p.kind == Kind::Raw).then(|| self.tbl_layouts.get(&p.rev)).flatten() {
+                        Some(tl) => {
+                            let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
+                            let pad = 5.0 * display.zoom;
+                            for c in &tl.cells {
+                                let r = c.rect.translate(o.to_vec2());
+                                painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+                                if editing != Some((c.r, c.c)) {
+                                    painter.galley(r.min + Vec2::splat(pad), c.galley.clone(), pal.text);
+                                }
+                            }
+                        }
+                        None => painter.galley(o, g.clone(), pal.text),
+                    }
+                }
+                // Emphasis is boxed (the desktop's default `emphasisBox`: a 1 pt
+                // border hugging the text, #333 on the paper-white page).
+                {
+                    let mut at = 0usize;
+                    let mut span: Option<(usize, usize)> = None;
+                    let mut boxes: Vec<(usize, usize)> = Vec::new();
+                    for r in &p.runs {
+                        let n = r.text.chars().count();
+                        if r.marks.evidence == Some(cardmirror_core::Evidence::Emphasis) && n > 0 {
+                            span = Some(match span {
+                                Some((a, b)) if b == at => (a, at + n),
+                                Some(s) => {
+                                    boxes.push(s);
+                                    (at, at + n)
+                                }
+                                None => (at, at + n),
+                            });
+                        }
+                        at += n;
+                    }
+                    boxes.extend(span);
+                    let stroke = Stroke::new(1.333 * display.zoom, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+                    for (a, b) in boxes {
+                        for rr in range_rects(&g, a + pre, b + pre) {
+                            painter.rect_stroke(rr.translate(o.to_vec2()).shrink2(Vec2::new(0.0, 1.0)), 0.0, stroke, egui::StrokeKind::Inside);
+                        }
                     }
                 }
                 // Flashcard anchors: a soft blue wash over the text (`learn-highlight-plugin`;

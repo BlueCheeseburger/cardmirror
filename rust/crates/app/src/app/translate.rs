@@ -195,16 +195,15 @@ impl App {
 
     pub fn translate_settings_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings.ai;
-        ui.label("Translation (the Translate command copies the result; your selection stays)");
-        ui.horizontal(|ui| {
-            ui.label("Backend");
-            for (k, l) in [("auto", "Auto"), ("mymemory", "MyMemory"), ("anthropic", "AI provider"), ("google", "Google")] {
-                let on = if s.tr_provider.is_empty() { k == "auto" } else { s.tr_provider == k };
-                if ui.radio(on, l).clicked() {
-                    s.tr_provider = k.to_string();
-                }
-            }
-        });
+        if s.tr_provider.is_empty() {
+            s.tr_provider = "auto".into();
+        }
+        crate::chrome::radio_list(ui, &mut s.tr_provider, &[
+            ("auto".to_string(), "Automatic \u{2014} your AI provider when AI features are on, otherwise MyMemory"),
+            ("mymemory".to_string(), "MyMemory \u{2014} free, no key, works with AI features off"),
+            ("anthropic".to_string(), "AI provider \u{2014} highest quality (requires AI features)"),
+            ("google".to_string(), "Google Cloud Translation \u{2014} needs an API key below"),
+        ]);
         let pick = |ui: &mut egui::Ui, label: &str, cur: &mut String, auto: bool| {
             ui.horizontal(|ui| {
                 ui.label(label);
@@ -231,9 +230,5 @@ impl App {
             ui.label("Google Cloud Translation key");
             ui.add(egui::TextEdit::singleline(&mut s.google_key).password(true).desired_width(220.0));
         });
-        let mut m = !s.tr_no_marker;
-        if ui.checkbox(&mut m, "Prepend a \u{201c}translation by\u{201d} marker").changed() {
-            s.tr_no_marker = !m;
-        }
     }
 }

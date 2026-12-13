@@ -330,36 +330,50 @@ impl LearnUi {
         type Act = Box<dyn FnOnce(&mut LearnUi, &mut Vec<LearnAction>)>;
         let action: std::cell::RefCell<Option<Act>> = std::cell::RefCell::new(None);
         let set = |a: Act| *action.borrow_mut() = Some(a);
-        egui::Window::new("Flashcards").default_size([640.0, 520.0]).open(&mut open).show(ctx, |ui| {
+        // The desktop's Flashcards dialog: centered, a header row (title, card
+        // count, New card, Import ... Export, Review all due, close), the
+        // filter row, then the list.
+        let mut close_now = false;
+        egui::Window::new("Flashcards").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).fixed_size([756.0, 0.0]).open(&mut open).show(ctx, |ui| {
             let st = &self.store;
             let n = st.cards.len();
+            let total_all = st.total_count(&Scope::All);
+            let due_all = st.due_count(&Scope::All, &today);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(if n == 1 { "1 card".to_string() } else { format!("{n} cards") }).weak());
+                ui.label(crate::chrome::bold("Flashcards").size(15.2));
+                ui.label(RichText::new(if n == 1 { "1 card".to_string() } else { format!("{n} cards") }).size(12.5).weak());
+                ui.add_space(24.0);
                 if ui.button("New card").on_hover_text("Create a flashcard not tied to any document").clicked() {
                     set(Box::new(|l, _| l.open_new()));
                 }
                 if ui.button("Import").on_hover_text("Add flashcards from a file (never overwrites existing cards)").clicked() {
                     set(Box::new(|l, out| l.import(out)));
                 }
-                if ui.button("Export").on_hover_text("Save all flashcards to a file").clicked() {
-                    set(Box::new(|l, out| l.export(out)));
-                }
-            });
-            // The review breakdown (the desktop's Home screen card): review everything
-            // due, then every file and custom deck with cards due, most due first.
-            let total_all = st.total_count(&Scope::All);
-            if total_all == 0 {
-                ui.add_enabled(false, egui::Button::new("Review all"));
-                ui.label(RichText::new("No flashcards yet — select text in a document and choose Create Flashcard.").weak());
-            } else {
-                let due_all = st.due_count(&Scope::All, &today);
-                ui.horizontal(|ui| {
-                    let label = if due_all > 0 { format!("Review all due ({due_all})") } else { "Review all".to_string() };
-                    if ui.button(label).clicked() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(20.0)).frame(false)).on_hover_text("Close").clicked() {
+                        close_now = true;
+                    }
+                    let label = if due_all > 0 { format!("Review all due ({due_all})") } else { "Review all due".to_string() };
+                    if crate::chrome::primary_button(ui, &label, due_all > 0).clicked() {
                         set(Box::new(|l, _| l.start_session(Scope::All, "Review — all")));
                     }
-                    ui.label(RichText::new(if due_all > 0 { format!("{due_all} due · {total_all} total") } else { format!("All caught up · {total_all} total") }).weak());
+                    if ui.button("Export").on_hover_text("Save all flashcards to a file").clicked() {
+                        set(Box::new(|l, out| l.export(out)));
+                    }
                 });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                let mut show = !self.hide_suspended;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.checkbox(&mut show, "Show suspended").changed() {
+                        self.hide_suspended = !show;
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter cards\u{2026}").desired_width(f32::INFINITY));
+                });
+            });
+            if total_all > 0 {
+                // The review breakdown: every file and custom deck with cards due.
                 let rows = st.review_breakdown(&today);
                 if !rows.is_empty() {
                     ui.horizontal_wrapped(|ui| {
@@ -373,16 +387,12 @@ impl LearnUi {
                     });
                 }
             }
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter cards…").desired_width(260.0));
-                let mut show = !self.hide_suspended;
-                if ui.checkbox(&mut show, "Show suspended").changed() {
-                    self.hide_suspended = !show;
-                }
-            });
             ui.separator();
             let st = &self.store;
             if st.cards.is_empty() {
+                ui.add_space(14.0);
+                ui.vertical_centered(|ui| ui.label(RichText::new("No flashcards yet. Select text in a document and choose Create Flashcard.").weak()));
+                ui.add_space(14.0);
                 return;
             }
             let tokens: Vec<String> = self.filter.to_lowercase().split_whitespace().map(str::to_string).collect();
@@ -486,6 +496,9 @@ impl LearnUi {
                 }
             });
         });
+        if close_now {
+            open = false;
+        }
         if !open {
             self.manage_open = false;
         }

@@ -137,7 +137,7 @@ impl CleanUi {
                 });
                 ui.label(RichText::new("DESTINATION").small().strong());
                 ui.horizontal(|ui| {
-                    if ui.button("Choose folder…").clicked() {
+                    if ui.button("Choose destination…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().set_title("Choose a destination folder").pick_folder() {
                             self.output_dir = Some(p);
                         }
@@ -158,20 +158,25 @@ impl CleanUi {
                 if ui.checkbox(&mut prepend, "Prepend “cleaned_” to output filenames").changed() {
                     self.no_prefix = !prepend;
                 }
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.input.is_some(), egui::Button::new("Clean")).clicked() {
-                        if self.would_overwrite() {
-                            self.confirm = Some(String::new());
-                        } else {
-                            self.start(ctx, protected.clone());
-                        }
+                // Protected styles (the desktop's gear by the title), then the
+                // full-width Clean button.
+                let n = protected.len();
+                let label = if n == 0 { "\u{2699} Protected styles".to_string() } else { format!("\u{2699} Protected styles ({n})") };
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    self.show_protected = true;
+                }
+                ui.add_space(6.0);
+                let enabled = self.input.is_some();
+                let w = ui.available_width();
+                let t = crate::chrome::tokens_ui(ui);
+                let b = egui::Button::new(RichText::new("Clean").color(egui::Color32::WHITE)).fill(t.accent).corner_radius(4).min_size(egui::vec2(w, 28.0)).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                if ui.add(b).clicked() {
+                    if self.would_overwrite() {
+                        self.confirm = Some(String::new());
+                    } else {
+                        self.start(ctx, protected.clone());
                     }
-                    let n = protected.len();
-                    let label = if n == 0 { "⚙ Protected styles".to_string() } else { format!("⚙ Protected styles ({n})") };
-                    if ui.button(label).clicked() {
-                        self.show_protected = true;
-                    }
-                });
+                }
             });
             if self.busy() || self.progress > 0.0 {
                 ui.add(egui::ProgressBar::new(self.progress));

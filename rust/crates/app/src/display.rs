@@ -13,7 +13,11 @@ use crate::fonts;
 #[serde(default)]
 pub struct Display {
     pub zoom: f32,
+    /// The theme actually showing (follows `theme`; not a setting of its own).
     pub dark: bool,
+    /// "system" (default: follow the operating system, live), "light" or "dark",
+    /// as the desktop's Theme setting.
+    pub theme: String,
     /// Point sizes per kind.
     pub pocket_pt: f32,
     pub hat_pt: f32,
@@ -54,6 +58,7 @@ impl Default for Display {
         Display {
             zoom: 1.0,
             dark: false,
+            theme: "system".into(),
             pocket_pt: 26.0,
             hat_pt: 22.0,
             block_pt: 16.0,
@@ -142,16 +147,30 @@ impl Display {
         }
     }
 
+    /// Margin above a paragraph, as the desktop's stylesheet (`.pmd-pocket`
+    /// 24 px, hat 20, block 16, tag / analytic 12, plain paragraphs 0).
     pub fn space_above(&self, kind: Kind) -> f32 {
         self.zoom
             * match kind {
-                Kind::Pocket => 28.0,
-                Kind::Hat => 22.0,
+                Kind::Pocket => 24.0,
+                Kind::Hat => 20.0,
                 Kind::Block => 16.0,
-                Kind::Tag => 14.0,
-                Kind::Analytic => 10.0,
+                Kind::Tag | Kind::Analytic => 12.0,
                 Kind::Raw => 8.0,
-                _ => 4.0,
+                _ => 0.0,
+            }
+    }
+
+    /// Margin below a paragraph (pocket 12, hat / block 8, tag / analytic 4).
+    /// Vertical margins collapse, as in CSS: the gap is the larger of this
+    /// and the next paragraph's `space_above`.
+    pub fn space_below(&self, kind: Kind) -> f32 {
+        self.zoom
+            * match kind {
+                Kind::Pocket => 12.0,
+                Kind::Hat | Kind::Block => 8.0,
+                Kind::Tag | Kind::Analytic => 4.0,
+                _ => 0.0,
             }
     }
 
@@ -206,7 +225,8 @@ impl Display {
         let mut job = LayoutJob::default();
         job.wrap.max_width = wrap;
         job.halign = match p.kind {
-            Kind::Pocket | Kind::Hat => Align::Center,
+            // Pocket, Hat and Block headings are centered (the desktop's `.pmd-block { text-align: center }`).
+            Kind::Pocket | Kind::Hat | Kind::Block => Align::Center,
             _ => match p.align.as_deref() {
                 Some("center") => Align::Center,
                 Some("right") | Some("end") => Align::RIGHT,
@@ -343,13 +363,27 @@ impl Display {
             // Text on a highlight follows the highlight's brightness, not the theme.
             color = if luma(background) < 0.4 { Color32::WHITE } else { Color32::BLACK };
         }
+        // With the dot cue on, the editor paints a background color itself,
+        // fill then dots, under the text (the desktop's CSS background-image
+        // sits under glyphs and emphasis borders alike).
+        let highlighted = m.highlight.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none"));
+        if self.distinguish_shading && !highlighted && m.shading.is_some() {
+            background = Color32::TRANSPARENT;
+        }
         let underlined = m.evidence == Some(Evidence::Underline)
             || m.evidence == Some(Evidence::Emphasis)
             || m.underline_direct
             || m.link.is_some();
-        let stroke_w = if m.evidence == Some(Evidence::Emphasis) { 2.0 } else { 1.0 } * self.zoom;
+        // Emphasis has a normal underline; its box is drawn by the editor.
+        let stroke_w = self.zoom;
+        // The desktop's line heights: 1.2 for headings (`--pmd-line-height-heading`),
+        // 1.3 for everything else, on the paragraph's own size (a smaller run
+        // doesn't shrink the line; a larger one grows it).
+        let factor = if structural || kind == Kind::Analytic { 1.2 } else { 1.3 };
+        let line_height = Some(self.px(base_pt).max(size) * factor);
         TextFormat {
             font_id: FontId::new(size, fonts::family(bold, italic)),
+            line_height,
             color,
             background,
             italics: false,

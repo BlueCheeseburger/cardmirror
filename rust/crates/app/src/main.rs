@@ -25,6 +25,8 @@ mod keymap;
 mod keymap_table;
 mod learn;
 mod logos;
+#[cfg(target_os = "macos")]
+mod menu;
 mod pairing;
 mod palette;
 mod placement;
@@ -36,26 +38,39 @@ mod cutter;
 mod quick_cards;
 mod reading;
 mod save_as;
+mod settings_meta;
+mod settings_rows;
 mod sessions;
 mod update;
 mod voice;
 
 fn main() -> eframe::Result<()> {
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("CardMirror")
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([640.0, 400.0])
-            .with_drag_and_drop(true)
-            .with_icon(window_icon()),
-        ..Default::default()
+    let viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("CardMirror")
+        .with_inner_size([1280.0, 860.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_drag_and_drop(true);
+    // The Dock / taskbar icon. A packaged Mac app takes it from the bundle's
+    // icon.icns, and macOS draws its rounded tile around it (as for the
+    // desktop app); an empty icon tells eframe to leave that alone. Run
+    // without a bundle (`cargo run`), macOS adds no tile, so the icon as macOS
+    // would draw it (tile included) is set instead. Elsewhere it is the folder
+    // itself, as the desktop app's is.
+    let bundled = cfg!(target_os = "macos") && std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS"));
+    let icon = if bundled {
+        eframe::egui::IconData::default()
+    } else if cfg!(target_os = "macos") {
+        icon_from_png(include_bytes!("../../../packaging/icons/macos-dock.png"))
+    } else {
+        icon_from_png(include_bytes!("../../../packaging/icons/256x256.png"))
     };
+    let viewport = viewport.with_icon(icon);
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))))
 }
 
-fn window_icon() -> eframe::egui::IconData {
-    let png = include_bytes!("../../../packaging/icons/256x256.png");
+fn icon_from_png(png: &[u8]) -> eframe::egui::IconData {
     match image::load_from_memory(png) {
         Ok(img) => {
             let rgba = img.to_rgba8();

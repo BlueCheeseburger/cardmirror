@@ -384,41 +384,43 @@ impl Updater {
 
     /// Settings → Updates.
     pub fn settings_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, no_auto: &mut bool, paused_until_ms: &mut u64) {
-        ui.label(format!("CardMirror Native {}", crate::app::APP_VERSION));
+        // The desktop's "About this install" update controls.
+        let mut on = !*no_auto;
+        if ui.checkbox(&mut on, "Check for updates automatically").on_hover_text("A silent check at launch and about every 15 minutes while the app has focus; an update found shows as a chip in the status bar.").changed() {
+            *no_auto = !on;
+        }
         ui.horizontal(|ui| {
             let busy = self.busy();
             if ui.add_enabled(!busy, egui::Button::new("Check for updates")).on_hover_text("Always works, even with automatic checks off or paused").clicked() {
                 self.check(true, ctx);
             }
-            if ui.link("Releases page").clicked() {
+            if ui.button("What\u{2019}s new").clicked() {
                 ctx.open_url(egui::OpenUrl::new_tab(update::RELEASES_URL));
             }
         });
         let said = match self.phase() {
-            Phase::Checking => Some("Checking…".to_string()),
+            Phase::Checking => Some("Checking\u{2026}".to_string()),
             Phase::Latest if self.manual_said.is_none() => Some(format!("You're on the latest version ({}).", crate::app::APP_VERSION)),
-            Phase::Available(u) => Some(format!("{} is available — click the Update chip in the status bar.", u.version)),
+            Phase::Available(u) => Some(format!("{} is available \u{2014} click the Update chip in the status bar.", u.version)),
             Phase::Error(e) => Some(format!("Couldn't check for updates: {e}. You can get the latest build from {}", update::RELEASES_URL)),
             _ => self.manual_said.clone(),
         };
         if let Some(s) = said {
-            ui.label(RichText::new(s).small());
-        }
-        let mut on = !*no_auto;
-        if ui.checkbox(&mut on, "Check for updates automatically").on_hover_text("A silent check at launch and about every 15 minutes while the app has focus; an update found shows as a chip in the status bar.").changed() {
-            *no_auto = !on;
+            ui.label(RichText::new(s).size(13.6));
         }
         let now = now_ms();
-        ui.horizontal(|ui| {
-            if now < *paused_until_ms {
-                ui.label(RichText::new("Automatic checks are paused for a week (tournament mode).").small());
-                if ui.small_button("Resume").clicked() {
-                    *paused_until_ms = 0;
-                }
-            } else if ui.button("Pause automatic checks for 1 week").clicked() {
+        ui.add_space(4.0);
+        if now < *paused_until_ms {
+            ui.label(RichText::new("Automatic checks are paused for a week (tournament mode).").size(13.6));
+            if ui.button("Resume update checks").clicked() {
+                *paused_until_ms = 0;
+            }
+        } else {
+            ui.label(RichText::new("Going to a tournament? Pausing stops automatic update checks and downloads; manual checks still work.").size(13.6));
+            if ui.button("Pause update checks for 1 week").clicked() {
                 *paused_until_ms = now + update::PAUSE_MS;
             }
-        });
+        }
     }
 }
 

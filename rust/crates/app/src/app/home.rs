@@ -63,6 +63,7 @@ enum Act {
     Open,
     Compare,
     Clean,
+    Convert,
     QuickCards,
     ReviewAll,
     ManageFlashcards,
@@ -393,8 +394,9 @@ impl App {
                             }
                         }
 
-                        // Recent files and workspaces, newest first.
-                        ui.add_space(36.0);
+                        // Recent files and workspaces, newest first (the workspace
+                        // section above ends with the desktop's 1.1rem margin).
+                        ui.add_space(if last.is_some() || layout.is_some() { 18.0 } else { 36.0 });
                         section_head(ui, "Recent", Some("Clear"), || acts.push(Act::ClearRecents));
                         if recents.is_empty() && workspaces.is_empty() {
                             ui.label(RichText::new("Nothing recent yet.").size(13.5).color(tk.text_secondary));
@@ -405,6 +407,8 @@ impl App {
                         }
                         let mut rows: Vec<(u64, Row)> = recents.iter().map(|r| (r.last_opened_at, Row::File(r))).chain(workspaces.iter().map(|w| (w.closed_at, Row::Space(w)))).collect();
                         rows.sort_by(|a, b| b.0.cmp(&a.0));
+                        let spacing = ui.spacing().item_spacing.y;
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         for (_, row) in rows {
                             match row {
                                 Row::File(r) => {
@@ -428,6 +432,7 @@ impl App {
                             }
                         }
 
+                        ui.spacing_mut().item_spacing.y = spacing;
                         // Saved collaboration sessions.
                         if !sessions.is_empty() {
                             ui.add_space(28.0);
@@ -466,6 +471,14 @@ impl App {
                                 ui.add_space(6.0);
                                 if crate::chrome::tile(ui, 4, tile, "Clean styles", "Clean a .docx file\u{2019}s styles to the Verbatim standard.", true).on_hover_text("4").clicked() {
                                     acts.push(Act::Clean);
+                                }
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(tw);
+                                crate::chrome::section_label(ui, "Convert");
+                                ui.add_space(6.0);
+                                if crate::chrome::tile(ui, 9, tile, "Bulk convert", "Batch-convert files between .docx and .cmir.", true).clicked() {
+                                    acts.push(Act::Convert);
                                 }
                             });
                             ui.vertical(|ui| {
@@ -590,6 +603,37 @@ impl App {
             Act::Open => self.open_dialog(),
             Act::Compare => self.compare.open = true,
             Act::Clean => self.clean.open = true,
+            Act::Convert => {
+                // .docx becomes .cmir and .cmir becomes .docx, saved beside the original.
+                let Some(files) = rfd::FileDialog::new().set_title("Choose files to convert").add_filter("Word or CardMirror", &["docx", "cmir"]).pick_files() else { return };
+                let (mut done, mut failed) = (0, Vec::new());
+                for p in files {
+                    let from = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmir")) { Format::Cmir } else { Format::Docx };
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    match Self::read_doc_file(&p, from) {
+                        Ok((doc, _)) => {
+                            let (ext, bytes) = match from {
+                                Format::Docx => ("cmir", cardmirror_core::serialize_native(&doc, env!("CARGO_PKG_VERSION"))),
+                                Format::Cmir => ("docx", cardmirror_core::export_docx(&doc, &cardmirror_core::ExportOptions { default_font: self.settings.export_font.clone() })),
+                            };
+                            let mut out = p.with_extension(ext);
+                            let mut n = 1;
+                            while out.exists() {
+                                let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                out = p.with_file_name(format!("{stem} (converted{}).{ext}", if n > 1 { format!(" {n}") } else { String::new() }));
+                                n += 1;
+                            }
+                            match std::fs::write(&out, bytes) {
+                                Ok(()) => done += 1,
+                                Err(e) => failed.push(format!("{name}: {e}")),
+                            }
+                        }
+                        Err(e) => failed.push(format!("{name}: {e}")),
+                    }
+                }
+                let msg = if failed.is_empty() { format!("Converted {done} file{}, saved beside the originals.", if done == 1 { "" } else { "s" }) } else { format!("Converted {done}; couldn't convert {}", failed.join("; ")) };
+                self.say(msg, ctx);
+            }
             Act::QuickCards => self.qc_manage = true,
             Act::ReviewAll => self.learn.start_session(cardmirror_core::learn::Scope::All, "Review — all"),
             Act::Review(scope, title) => self.learn.start_session(scope, &title),
@@ -650,37 +694,70 @@ fn section_head(ui: &mut egui::Ui, label: &str, action: Option<&str>, mut on: im
     ui.add_space(6.0);
 }
 
-/// One recent entry: a format badge, the name, and a faint path or time,
-/// the whole row clickable. `forget` adds a remove button on the right.
-fn recent_row(ui: &mut egui::Ui, badge: &str, name: &str, detail: &str, forget: Option<&mut bool>) -> egui::Response {
+/// A format / count chip (`.pmd-home-recent-format`): CMIR in the heading
+/// colours, DOCX in the cite colours, anything else (2 DOCS) muted.
+fn badge(ui: &egui::Ui, painter: &egui::Painter, x: f32, cy: f32, text: &str) -> f32 {
+    let t = crate::chrome::tokens_ui(ui);
+    let dark = ui.visuals().dark_mode;
+    let (bg, fg) = match text {
+        "CMIR" => if dark { (egui::Color32::from_rgba_unmultiplied(107, 143, 238, 56), egui::Color32::from_rgb(0xa3, 0xc0, 0xff)) } else { (egui::Color32::from_rgba_unmultiplied(40, 103, 216, 31), egui::Color32::from_rgb(0x1d, 0x4e, 0xd8)) },
+        "DOCX" => if dark { (egui::Color32::from_rgba_unmultiplied(160, 110, 60, 56), egui::Color32::from_rgb(0xd9, 0xb3, 0x89)) } else { (egui::Color32::from_rgba_unmultiplied(120, 80, 40, 38), egui::Color32::from_rgb(0x6e, 0x4a, 0x18)) },
+        _ => (t.bg_soft, t.text_muted),
+    };
+    let spaced: String = text.chars().flat_map(|c| [c, '\u{200A}']).collect();
+    let g = painter.layout_no_wrap(spaced.trim_end().to_string(), egui::FontId::new(10.24, crate::chrome::bold_family()), fg);
+    let w = (g.size().x + 11.0).max(36.0);
+    let r = egui::Rect::from_min_size(egui::pos2(x, cy - 9.0), egui::vec2(w, 18.0));
+    painter.rect_filled(r, 6.0, bg);
+    painter.galley(r.center() - g.size() / 2.0, g, fg);
+    w
+}
+
+/// One recent entry (`.pmd-home-recent`): a chip, the name, and the muted
+/// path or time at the right, the whole row clickable. `forget` (a closed
+/// workspace) gives the row its border and a remove button beside it.
+fn recent_row(ui: &mut egui::Ui, badge_text: &str, name: &str, detail: &str, forget: Option<&mut bool>) -> egui::Response {
+    recent_row_h(ui, badge_text, name, detail, forget, 37.0)
+}
+
+fn recent_row_h(ui: &mut egui::Ui, badge_text: &str, name: &str, detail: &str, forget: Option<&mut bool>, height: f32) -> egui::Response {
     let t = crate::chrome::tokens_ui(ui);
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    let boxed = forget.is_some();
+    let row_w = if boxed { w - 34.0 } else { w };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, height), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.hover);
+        ui.painter().rect_filled(rect, 6.0, t.hover);
+    }
+    if boxed {
+        ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
     }
     let p = ui.painter().with_clip_rect(rect);
-    let mut x = rect.min.x + 8.0;
     let cy = rect.center().y;
-    let bg = p.layout_no_wrap(badge.to_string(), egui::FontId::monospace(10.0), t.text_muted);
-    let bw = bg.size().x;
-    p.galley(egui::pos2(x, cy - bg.size().y / 2.0), bg, t.text_muted);
-    x += bw.max(34.0) + 10.0;
-    let ng = p.layout_no_wrap(name.to_string(), egui::FontId::new(13.5, crate::chrome::bold_family()), t.text);
-    let nw = ng.size().x;
-    p.galley(egui::pos2(x, cy - ng.size().y / 2.0), ng, t.text);
+    let mut x = rect.min.x + 9.6;
+    x += badge(ui, &p, x, cy, badge_text) + 9.6;
+    let ng = p.layout_no_wrap(name.to_string(), egui::FontId::new(16.0, egui::FontFamily::Proportional), t.text);
+    let max_name = (row_w * 0.4).max(80.0);
+    let nw = ng.size().x.min(max_name);
+    p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(x, rect.min.y), egui::pos2(x + max_name, rect.max.y))).galley(egui::pos2(x, cy - ng.size().y / 2.0), ng, t.text);
     x += nw + 12.0;
-    let right = if forget.is_some() { rect.max.x - 30.0 } else { rect.max.x - 8.0 };
+    let right = rect.max.x - 9.6;
     if x < right {
-        let dg = p.layout(detail.to_string(), egui::FontId::proportional(11.5), t.text_faint, f32::INFINITY);
-        p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(x, rect.min.y), egui::pos2(right, rect.max.y))).galley(egui::pos2(x, cy - dg.size().y / 2.0), dg, t.text_faint);
+        // Right-aligned; a long path keeps its tail (the desktop truncates on the left).
+        let dg = p.layout_no_wrap(detail.to_string(), egui::FontId::proportional(12.5), t.text_muted);
+        let dx = (right - dg.size().x).max(x);
+        let clip = egui::Rect::from_min_max(egui::pos2(x, rect.min.y), egui::pos2(right, rect.max.y));
+        let start = if dg.size().x > right - x { right - dg.size().x } else { dx };
+        p.with_clip_rect(clip).galley(egui::pos2(start, cy - dg.size().y / 2.0), dg, t.text_muted);
     }
     if let Some(f) = forget {
-        let xr = egui::Rect::from_center_size(egui::pos2(rect.max.x - 15.0, cy), egui::vec2(20.0, 20.0));
+        let xr = egui::Rect::from_center_size(egui::pos2(rect.max.x + 19.0, cy), egui::vec2(28.0, 28.0));
         let xresp = ui.interact(xr, resp.id.with("forget"), egui::Sense::click()).on_hover_text("Remove this workspace suggestion");
-        let col = if xresp.hovered() { t.text } else { t.text_faint };
-        ui.painter().text(xr.center(), egui::Align2::CENTER_CENTER, "\u{d7}", egui::FontId::proportional(15.0), col);
+        if xresp.hovered() {
+            ui.painter().rect_filled(xr, 6.0, t.hover);
+        }
+        crate::chrome::paint_icon(ui, xr.center(), 14.0, "close", if xresp.hovered() { t.text } else { t.text_muted });
         if xresp.clicked() {
             *f = true;
             return resp.with_new_rect(rect);
@@ -689,35 +766,73 @@ fn recent_row(ui: &mut egui::Ui, badge: &str, name: &str, detail: &str, forget: 
     resp
 }
 
+/// A full-width bordered row button (`.pmd-home-workspace-open`).
+fn ws_button(ui: &mut egui::Ui, enabled: bool, add: impl FnOnce(&egui::Ui, &egui::Painter, egui::Rect)) -> egui::Response {
+    let t = crate::chrome::tokens_ui(ui);
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, 6.0, t.hover);
+    }
+    ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+    let p = ui.painter().with_clip_rect(rect);
+    add(ui, &p, rect);
+    resp
+}
+
 /// One saved snapshot: an Open button for the ticked windows, then a row per
-/// window (a tick box, its name or document count, its documents).
+/// window (a tick box, its name or document count) with its documents under it.
 fn snapshot_block(ui: &mut egui::Ui, id: &str, s: &Snapshot, ticked: &mut BTreeSet<usize>, acts: &mut Vec<Act>) {
+    let t = crate::chrome::tokens_ui(ui);
     let n = ticked.len();
     let label = if n == 0 { "Open (no windows ticked)".to_string() } else { format!("Open {n} {}", if n == 1 { "window" } else { "windows" }) };
-    if ui.add_enabled(n > 0, egui::Button::new(label)).clicked() {
+    let open = ws_button(ui, n > 0, |ui, p, r| {
+        let col = if n > 0 { t.text } else { t.text_muted };
+        let _ = ui;
+        p.text(egui::pos2(r.min.x + 9.6, r.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(15.5), col);
+    });
+    ui.add_space(5.6);
+    if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         acts.push(Act::ReopenWindows(s.windows.iter().enumerate().filter(|(i, _)| ticked.contains(i)).map(|(_, w)| w.clone()).collect()));
     }
     for (i, w) in s.windows.iter().enumerate() {
         let count = format!("{} {}", w.docs.len(), if w.docs.len() == 1 { "doc" } else { "docs" });
-        let mut on = ticked.contains(&i);
-        ui.horizontal(|ui| {
-            if ui.checkbox(&mut on, w.name.clone().unwrap_or_else(|| count.clone())).changed() {
-                if on {
-                    ticked.insert(i);
-                } else {
-                    ticked.remove(&i);
-                }
+        let on = ticked.contains(&i);
+        let title = w.name.clone().unwrap_or_else(|| count.clone());
+        let r = ws_button(ui, true, |ui, p, r| {
+            // The tick box, as the desktop's checkbox.
+            let b = egui::Rect::from_center_size(egui::pos2(r.min.x + 9.6 + 8.0, r.center().y), egui::vec2(15.0, 15.0));
+            if on {
+                p.rect_filled(b, 3.0, t.accent);
+                let q = |x: f32, y: f32| egui::pos2(b.min.x + x * b.width(), b.min.y + y * b.height());
+                p.line(vec![q(0.24, 0.52), q(0.42, 0.70), q(0.77, 0.32)], egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
+            } else {
+                p.rect_stroke(b, 3.0, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
             }
+            let _ = ui;
+            let g = p.layout_no_wrap(title.clone(), egui::FontId::proportional(15.5), t.text);
+            let gx = b.max.x + 9.6;
+            let gw = g.size().x;
+            p.galley(egui::pos2(gx, r.center().y - g.size().y / 2.0), g, t.text);
             if w.name.is_some() {
-                ui.label(RichText::new(&count).small().weak());
+                p.text(egui::pos2(gx + gw + 10.0, r.center().y), egui::Align2::LEFT_CENTER, &count, egui::FontId::proportional(12.5), t.text_muted);
             }
         });
+        ui.add_space(-2.0);
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if on {
+                ticked.remove(&i);
+            } else {
+                ticked.insert(i);
+            }
+        }
         for d in &w.docs {
             ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                ui.label(RichText::new(d.format.clone().unwrap_or_else(|| "?".into()).to_uppercase()).small().monospace().weak());
-                ui.label(cardmirror_core::learn::strip_known_ext(&d.filename)).on_hover_text(&d.path);
-                ui.add(egui::Label::new(RichText::new(&d.path).small().weak()).truncate());
+                ui.add_space(22.4);
+                let fmt = d.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
+                let name = cardmirror_core::learn::strip_known_ext(&d.filename);
+                let resp = recent_row_h(ui, &fmt, &name, &d.path, None, 30.0);
+                resp.on_hover_text(&d.path);
             });
         }
     }

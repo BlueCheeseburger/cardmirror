@@ -8,7 +8,7 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use serde_json::{json, Value};
 
 use cardmirror_core::account::*;
@@ -235,7 +235,6 @@ impl App {
     /// Settings → Collaboration: link this machine to a blog membership.
     pub(super) fn account_settings_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.account.load();
-        ui.label(RichText::new("Account").strong());
         match self.account.state.clone() {
             Some(s) => {
                 let days = (s.expires_at.saturating_sub(now_ms()) / 86_400_000) as u64;
@@ -251,8 +250,7 @@ impl App {
                 if self.account.evicted {
                     ui.colored_label(egui::Color32::from_rgb(0xD9, 0x9A, 0x1E), "This machine was unlinked from the account (its seat was taken). Link it again with a new code.");
                 }
-                ui.horizontal(|ui| {
-                    ui.label("Connect code");
+                crate::chrome::setting_row(ui, "Connect code", None, |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.account.code).hint_text("from the blog page").desired_width(220.0));
                     let go = !self.account.busy && !self.account.code.trim().is_empty();
                     if ui.add_enabled(go, egui::Button::new(if self.account.busy { "Connecting\u{2026}" } else { "Connect" })).clicked() {

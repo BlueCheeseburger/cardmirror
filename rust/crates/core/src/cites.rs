@@ -384,8 +384,9 @@ pub fn reference_heading(cite: &str, o: &RefOptions) -> String {
 /// `buildReferenceNodes`: the heading line and the selected body
 /// paragraphs (whole paragraphs, as in the TS), restyled. None unless every
 /// paragraph the selection touches is body text of one card (Tag cards
-/// only, as in the TS).
-pub fn reference_paras(doc: &Doc, from: Pos, to: Pos, normal_pt: f32, o: &RefOptions) -> Option<Vec<Para>> {
+/// only, as in the TS). `pt_of` is a run's size as displayed
+/// (`effectivePtForNode`), so Shrink takes each run down from its own size.
+pub fn reference_paras(doc: &Doc, from: Pos, to: Pos, pt_of: &dyn Fn(Kind, &Marks) -> f32, o: &RefOptions) -> Option<Vec<Para>> {
     let (from, to) = (doc.clamp(from.min(to)), doc.clamp(from.max(to)));
     if from == to {
         return None;
@@ -421,7 +422,8 @@ pub fn reference_paras(doc: &Doc, from: Pos, to: Pos, normal_pt: f32, o: &RefOpt
             if o.highlight == RefHighlight::Keep {
                 m.highlight = had.clone();
             }
-            if let Some(name) = had {
+            // An existing background color is left as it is.
+            if let Some(name) = had.filter(|_| m.shading.is_none()) {
                 match o.highlight {
                     RefHighlight::Shading => m.shading = Some("C0C0C0".into()),
                     RefHighlight::Convert => m.shading = Some(crate::docx_import::highlight_hex(&name).unwrap_or("FFFF00").to_string()),
@@ -429,7 +431,7 @@ pub fn reference_paras(doc: &Doc, from: Pos, to: Pos, normal_pt: f32, o: &RefOpt
                 }
             }
             if o.shrink {
-                let pt = m.size.map(|hp| hp as f32 / 2.0).unwrap_or(normal_pt);
+                let pt = m.size.map(|hp| hp as f32 / 2.0).unwrap_or_else(|| pt_of(p.kind, m));
                 let new = (pt - o.shrink_pt).max(1.0);
                 m.size = Some((new * 2.0).round() as u32);
             }
@@ -568,17 +570,17 @@ mod tests {
             Run::plain(" rest"),
         ];
         let o = RefOptions::default();
-        let out = reference_paras(&d, Pos::new(3, 1), Pos::new(3, 2), 11.0, &o).unwrap();
+        let out = reference_paras(&d, Pos::new(3, 1), Pos::new(3, 2), &|_, _| 11.0, &o).unwrap();
         assert_eq!(out[0].text(), "<<SMITH 24 FOR REFERENCE>>");
         let r = &out[1].runs[0].marks;
         assert_eq!((r.highlight.clone(), r.shading.as_deref(), r.size, r.color.as_deref()), (None, Some("C0C0C0"), Some(16), Some("000000")));
         assert_eq!(out[1].text(), "read rest", "whole paragraphs");
         let conv = RefOptions { highlight: RefHighlight::Convert, shrink: false, include_heading: false, ..Default::default() };
-        let out = reference_paras(&d, Pos::new(3, 1), Pos::new(3, 2), 11.0, &conv).unwrap();
+        let out = reference_paras(&d, Pos::new(3, 1), Pos::new(3, 2), &|_, _| 11.0, &conv).unwrap();
         assert_eq!(out[0].runs[0].marks.shading.as_deref(), Some("00FFFF"));
         assert_eq!(out[0].runs[0].marks.size, None);
         // Touching a cite refuses.
-        assert!(reference_paras(&d, Pos::new(2, 0), Pos::new(3, 2), 11.0, &o).is_none());
+        assert!(reference_paras(&d, Pos::new(2, 0), Pos::new(3, 2), &|_, _| 11.0, &o).is_none());
         let custom = RefOptions { custom_heading: "see %cite% too".into(), delimiter: "[".into(), ..Default::default() };
         assert_eq!(reference_heading("Smith 24", &custom), "[see SMITH 24 too]");
         let nocite = RefOptions { include_cite: false, custom_heading: "%cite% ref".into(), ..Default::default() };

@@ -72,7 +72,7 @@ pub const DARK: Tokens = Tokens {
     accent: hex(0x5a8fff),
     accent_hover: hex(0x7aa5ff),
     accent_soft: hex(0x26324a),
-    link: hex(0x7aa5ff),
+    link: hex(0x7ab0ff),
 };
 
 /// The tokens for the theme the context is showing.
@@ -109,6 +109,7 @@ fn visuals(t: &Tokens, dark: bool) -> egui::Visuals {
     v.window_fill = t.bg;
     v.window_stroke = Stroke::new(1.0_f32, t.border_soft);
     v.window_corner_radius = CornerRadius::same(8);
+    v.window_highlight_topmost = false;
     v.window_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
     v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(if dark { 100 } else { 30 }) };
     v.menu_corner_radius = CornerRadius::same(6);
@@ -170,7 +171,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
             (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
             (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(20.0, bold_family())),
+            (TextStyle::Heading, FontId::new(17.0, bold_family())),
             (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
         ]
         .into();
@@ -187,7 +188,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 pub fn section_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let t = tokens_ui(ui);
     let spaced: String = text.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
-    ui.label(bold(spaced.trim_end()).size(11.5).color(t.text_secondary))
+    // `.pmd-home-section-title`: 12.8 px, semibold, muted, uppercase, spaced.
+    ui.label(bold(spaced.trim_end()).size(12.8).color(t.text_muted))
 }
 
 /// A link-like text button with no frame (the home screen's "Settings", "Clear").
@@ -209,18 +211,21 @@ pub fn tile(ui: &mut egui::Ui, id: impl std::hash::Hash, size: egui::Vec2, title
     let resp = resp.on_hover_cursor(if enabled { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default });
     let _ = egui::Id::new(id);
     if ui.is_rect_visible(rect) {
+        // `.pmd-home-action`: 10 px corners, a soft fill and border, 20 x 17.6 px
+        // padding, a 16 px semibold title over a 13 px muted line.
         let hot = enabled && resp.hovered();
-        let fill = if hot { t.bg_soft } else { t.bg };
-        let stroke = if hot { t.text_faint } else { t.border_soft };
+        let dark = ui.visuals().dark_mode;
+        let fill = if hot { t.hover } else if dark { hex(0x1f1f1f) } else { hex(0xfafafa) };
+        let stroke = if hot { t.border } else { t.border_soft };
         let p = ui.painter();
-        p.rect(rect, 6.0, fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+        p.rect(rect, 10.0, fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
         let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
-        let inner = rect.shrink2(egui::vec2(18.0, 16.0));
-        let title_g = p.layout(title.to_string(), FontId::new(15.0, bold_family()), fade(t.text), inner.width());
-        let sub_g = p.layout(sub.to_string(), FontId::new(12.5, FontFamily::Proportional), fade(t.text_secondary), inner.width());
+        let inner = rect.shrink2(egui::vec2(17.6, 20.0));
+        let title_g = p.layout(title.to_string(), FontId::new(16.0, bold_family()), fade(t.text), inner.width());
+        let sub_g = p.layout(sub.to_string(), FontId::new(13.1, FontFamily::Proportional), fade(t.text_muted), inner.width());
         let th = title_g.size().y;
         p.galley(inner.min, title_g, t.text);
-        p.galley(inner.min + egui::vec2(0.0, th + 4.0), sub_g, t.text_secondary);
+        p.galley(inner.min + egui::vec2(0.0, th + 4.0), sub_g, t.text_muted);
     }
     resp
 }
@@ -527,4 +532,476 @@ pub fn flat_icon(ui: &mut egui::Ui, name: &str, size: f32, on: bool) -> egui::Re
     }
     paint_icon(ui, rect.center(), size, name, if on || resp.hovered() { t.text } else { t.text_secondary });
     resp
+}
+
+/// A button on the blue document chip (`.pmd-pane-chip button`): 18 px, no
+/// border, white icon; `on` (or hover) lays a faint white wash behind it.
+pub fn chip_btn(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if on || resp.hovered() {
+            ui.painter().rect_filled(rect, 3.0, Color32::from_white_alpha(if on { 46 } else { 36 }));
+        }
+        paint_icon(ui, rect.center(), 14.0, name, Color32::WHITE);
+    }
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// Settings rows, after the desktop's `.pmd-settings-row`: a bold title over a
+// full-width grey description, the control at the right edge (or, for a set of
+// choices, a segmented control under the text), a hairline between rows.
+//
+// Search: while the dialog's search box has text, a row shows only if its
+// title, description or section name contains it, and a section's heading is
+// drawn only above its first matching row.
+
+fn st_id(k: &str) -> egui::Id {
+    egui::Id::new(("settings-search", k))
+}
+
+/// The current search (lowercased), or empty.
+pub fn settings_query(ctx: &egui::Context) -> String {
+    ctx.data(|d| d.get_temp::<String>(st_id("q"))).unwrap_or_default()
+}
+
+pub fn set_settings_query(ctx: &egui::Context, q: &str) {
+    ctx.data_mut(|d| d.insert_temp(st_id("q"), q.trim().to_lowercase()));
+}
+
+/// Sections that had a matching row in this frame's indexing pass.
+pub fn settings_hits(ctx: &egui::Context) -> std::collections::HashSet<String> {
+    ctx.data(|d| d.get_temp::<std::collections::HashSet<String>>(st_id("hits"))).unwrap_or_default()
+}
+
+/// Start a pass over the settings: forget the section and pending heading;
+/// `index` also clears the hit list it is about to fill.
+pub fn settings_begin_pass(ctx: &egui::Context, index: bool) {
+    ctx.data_mut(|d| {
+        d.insert_temp(st_id("section"), String::new());
+        d.insert_temp::<Option<String>>(st_id("pending"), None);
+        if index {
+            d.insert_temp(st_id("hits"), std::collections::HashSet::<String>::new());
+        }
+    });
+}
+
+fn draw_setting_head(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    // `.pmd-settings-section-title`: 13.6 px semibold muted capitals.
+    let t = tokens_ui(ui);
+    ui.add_space(12.0);
+    let spaced: String = name.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
+    let r = ui.label(bold(spaced.trim_end()).size(13.6).color(t.text_muted));
+    r
+}
+
+/// A section heading (`WORKSPACE`, ...). Returns its response when drawn now
+/// (not while searching, when it waits for the section's first match).
+pub fn setting_head(ui: &mut egui::Ui, name: &str) -> Option<egui::Response> {
+    let ctx = ui.ctx().clone();
+    ctx.data_mut(|d| d.insert_temp(st_id("section"), name.to_string()));
+    if settings_query(&ctx).is_empty() {
+        Some(draw_setting_head(ui, name))
+    } else {
+        ctx.data_mut(|d| d.insert_temp(st_id("pending"), Some(name.to_string())));
+        None
+    }
+}
+
+/// While searching, matching rows are drawn into a results column (this
+/// target) and everything else in the sections is drawn nowhere.
+#[derive(Clone)]
+struct ResultsTarget {
+    layer: egui::LayerId,
+    origin: egui::Pos2,
+    width: f32,
+    clip: egui::Rect,
+    y: f32,
+}
+
+/// Start the results column at `ui`'s cursor (search render pass).
+pub fn settings_results_begin(ui: &egui::Ui) {
+    let t = ResultsTarget { layer: ui.layer_id(), origin: ui.cursor().min, width: ui.available_width(), clip: ui.clip_rect(), y: 0.0 };
+    ui.ctx().data_mut(|d| d.insert_temp(st_id("target"), Some(t)));
+}
+
+/// End the results column, reserving its height in `ui`.
+pub fn settings_results_end(ui: &mut egui::Ui) {
+    let t: Option<ResultsTarget> = ui.ctx().data_mut(|d| d.get_temp::<Option<ResultsTarget>>(st_id("target")).flatten());
+    ui.ctx().data_mut(|d| d.insert_temp::<Option<ResultsTarget>>(st_id("target"), None));
+    if let Some(t) = t {
+        ui.allocate_space(egui::vec2(t.width, t.y));
+    }
+}
+
+/// Draw with `f` into the results column when there is one, else into `ui`.
+fn with_target<R>(ui: &mut egui::Ui, key: &str, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let target: Option<ResultsTarget> = ctx.data(|d| d.get_temp::<Option<ResultsTarget>>(st_id("target")).flatten());
+    match target {
+        Some(mut t) => {
+            let rect = egui::Rect::from_min_size(t.origin + egui::vec2(0.0, t.y), egui::vec2(t.width, 100_000.0));
+            let mut out = egui::Ui::new(ctx.clone(), ui.id().with(("settings-result", key)), egui::UiBuilder::new().layer_id(t.layer).max_rect(rect).layout(egui::Layout::top_down(egui::Align::LEFT)));
+            out.set_clip_rect(t.clip);
+            out.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            let r = f(&mut out);
+            t.y += out.min_rect().height() + 4.0;
+            ctx.data_mut(|d| d.insert_temp(st_id("target"), Some(t)));
+            r
+        }
+        None => f(ui),
+    }
+}
+
+/// Go on with a section after another one was drawn in the middle of it
+/// (its heading is not drawn again).
+pub fn setting_resume(ui: &mut egui::Ui, name: &str) {
+    ui.ctx().data_mut(|d| d.insert_temp(st_id("section"), name.to_string()));
+}
+
+/// Whether a row shows under the current search (drawing its section's
+/// heading first if it is the section's first match).
+fn row_visible(ui: &mut egui::Ui, title: &str, desc: &str) -> bool {
+    let ctx = ui.ctx().clone();
+    let q = settings_query(&ctx);
+    if q.is_empty() {
+        return true;
+    }
+    let section: String = ctx.data(|d| d.get_temp(st_id("section"))).unwrap_or_default();
+    let hit = title.to_lowercase().contains(&q) || desc.to_lowercase().contains(&q) || section.to_lowercase().contains(&q);
+    if hit {
+        let mut hits = settings_hits(&ctx);
+        if hits.insert(section) {
+            ctx.data_mut(|d| d.insert_temp(st_id("hits"), hits));
+        }
+        let pending: Option<String> = ctx.data_mut(|d| d.get_temp::<Option<String>>(st_id("pending")).flatten());
+        if let Some(h) = pending {
+            ctx.data_mut(|d| d.insert_temp::<Option<String>>(st_id("pending"), None));
+            with_target(ui, &format!("head-{h}"), |ui| draw_setting_head(ui, &h));
+        }
+    }
+    hit
+}
+
+fn setting_text(ui: &mut egui::Ui, w: f32, title: &str, desc: Option<&str>) {
+    let t = tokens_ui(ui);
+    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+        ui.set_width(w);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.add(egui::Label::new(RichText::new(title).size(15.2).color(t.text).family(bold_family())).wrap());
+        if let Some(d) = desc.filter(|d| !d.is_empty()) {
+            ui.add(egui::Label::new(RichText::new(d).size(13.6).color(t.text_muted).line_height(Some(19.0))).wrap());
+        }
+    });
+}
+
+fn setting_rule(ui: &mut egui::Ui) {
+    ui.add_space(12.0);
+    let r = ui.max_rect();
+    let col = if ui.visuals().dark_mode { hex(0x292929) } else { hex(0xececec) };
+    ui.painter().hline(r.x_range(), ui.cursor().min.y, Stroke::new(1.0_f32, col));
+    ui.add_space(1.0);
+}
+
+/// A row with its control at the right edge, at the control's own width
+/// (measured last frame).
+pub fn setting_row<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    if !row_visible(ui, title, desc.unwrap_or("")) {
+        return None;
+    }
+    with_target(ui, title, |ui| setting_row_in(ui, title, desc, control))
+}
+
+fn setting_row_in<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let id = ui.id().with(("setting-row-w", title));
+    let w = ui.available_width();
+    let known: Option<f32> = ui.data(|d| d.get_temp(id));
+    let ctl_w = known.unwrap_or(260.0).clamp(16.0, (w * 0.6).max(16.0));
+    ui.add_space(12.0);
+    let (out, used) = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            setting_text(ui, (w - ctl_w - 16.0).max(80.0), title, desc);
+            let r = ui.allocate_ui_with_layout(egui::vec2(ctl_w, 0.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                control(ui)
+            });
+            (r.inner, r.response.rect.width())
+        })
+        .inner;
+    if known.is_none_or(|k| (k - used).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
+    }
+    setting_rule(ui);
+    Some(out)
+}
+
+/// A row whose control is a set of choices: drawn under the text as a
+/// segmented control (`.pmd-theme-editor`), the chosen segment in the accent.
+pub fn setting_block<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    if !row_visible(ui, title, desc.unwrap_or("")) {
+        return None;
+    }
+    with_target(ui, title, |ui| setting_block_in(ui, title, desc, control))
+}
+
+fn setting_block_in<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let t = tokens_ui(ui);
+    let w = ui.available_width();
+    ui.add_space(12.0);
+    setting_text(ui, w, title, desc);
+    ui.add_space(6.0);
+    let out = ui
+        .scope(|ui| {
+            let v = ui.visuals_mut();
+            v.selection.bg_fill = t.accent;
+            v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+            for wv in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.noninteractive] {
+                wv.corner_radius = CornerRadius::ZERO;
+            }
+            v.widgets.hovered.weak_bg_fill = t.hover;
+            ui.spacing_mut().button_padding = egui::vec2(11.0, 4.0);
+            egui::Frame::new()
+                .stroke(Stroke::new(1.0_f32, t.border))
+                .corner_radius(CornerRadius::same(4))
+                .fill(t.bg)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        control(ui)
+                    })
+                    .inner
+                })
+                .inner
+        })
+        .inner;
+    setting_rule(ui);
+    Some(out)
+}
+
+/// The desktop's checkbox: 16 px, 3 px corners; checked = accent fill with a
+/// white tick, unchecked = a bordered box.
+pub fn checkbox(ui: &mut egui::Ui, v: &mut bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    if resp.clicked() {
+        *v = !*v;
+        resp.mark_changed();
+    }
+    let b = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+    if *v {
+        ui.painter().rect_filled(b, 3.0, if resp.hovered() { t.accent_hover } else { t.accent });
+        let p = |x: f32, y: f32| egui::pos2(b.min.x + x * b.width(), b.min.y + y * b.height());
+        ui.painter().line(vec![p(0.24, 0.52), p(0.42, 0.70), p(0.77, 0.32)], Stroke::new(2.0_f32, Color32::WHITE));
+    } else {
+        ui.painter().rect_filled(b, 3.0, if resp.hovered() { t.hover } else { t.bg });
+        ui.painter().rect_stroke(b, 3.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+    }
+    resp
+}
+
+/// A row with a checkbox at the right edge.
+pub fn setting_check(ui: &mut egui::Ui, v: &mut bool, title: &str, desc: Option<&str>) -> egui::Response {
+    if !row_visible(ui, title, desc.unwrap_or("")) {
+        return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
+    }
+    with_target(ui, title, |ui| setting_check_in(ui, v, title, desc))
+}
+
+fn setting_check_in(ui: &mut egui::Ui, v: &mut bool, title: &str, desc: Option<&str>) -> egui::Response {
+    let w = ui.available_width();
+    ui.add_space(12.0);
+    let r = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            setting_text(ui, w - 40.0, title, desc);
+            ui.allocate_ui_with_layout(egui::vec2(24.0, 0.0), egui::Layout::right_to_left(egui::Align::Min), |ui| checkbox(ui, v)).inner
+        })
+        .inner;
+    setting_rule(ui);
+    r
+}
+
+/// A row with a number box at the right edge (`input[type=number]`, 165 px).
+pub fn setting_number(ui: &mut egui::Ui, title: &str, desc: Option<&str>, value: egui::DragValue<'_>) -> egui::Response {
+    let t = tokens_ui(ui);
+    let dark = ui.visuals().dark_mode;
+    setting_row(ui, title, desc, |ui| {
+        let v = ui.visuals_mut();
+        let fill = if dark { hex(0x3b3b3b) } else { t.bg };
+        for wv in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+            wv.weak_bg_fill = fill;
+            wv.bg_fill = fill;
+            wv.corner_radius = CornerRadius::same(3);
+        }
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, t.border);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, t.text_faint);
+        ui.add_sized([165.0, 24.0], value)
+    })
+    .unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()))
+}
+
+/// A row whose control sits under its text at the full width (the desktop's
+/// rows that are not wrapped in a `<label>`: radio lists, folder pickers,
+/// list editors).
+pub fn setting_below<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    if !row_visible(ui, title, desc.unwrap_or("")) {
+        return None;
+    }
+    with_target(ui, title, |ui| {
+        let w = ui.available_width();
+        ui.add_space(12.0);
+        setting_text(ui, w, title, desc);
+        ui.add_space(6.0);
+        let out = ui
+            .allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.set_max_width(w);
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                control(ui)
+            })
+            .inner;
+        setting_rule(ui);
+        Some(out)
+    })
+}
+
+/// A desktop setting this edition does not have yet: its title and
+/// description, dimmed like the desktop's unavailable rows, and a note.
+pub fn setting_missing(ui: &mut egui::Ui, title: &str, desc: Option<&str>) {
+    if !row_visible(ui, title, desc.unwrap_or("")) {
+        return;
+    }
+    with_target(ui, title, |ui| {
+        let t = tokens_ui(ui);
+        let w = ui.available_width();
+        ui.add_space(12.0);
+        ui.scope(|ui| {
+            ui.multiply_opacity(0.55);
+            setting_text(ui, w, title, desc);
+            ui.add_space(3.0);
+            ui.label(RichText::new("Not in CardMirror Native yet.").size(12.8).italics().color(t.text_muted));
+        });
+        setting_rule(ui);
+    });
+}
+
+/// A tab with no section titles (Comments & AI, Collaboration, ...): rows
+/// belong to `name` for search, but no heading is drawn unless searching.
+pub fn setting_section(ui: &mut egui::Ui, name: &str) {
+    let ctx = ui.ctx().clone();
+    ctx.data_mut(|d| d.insert_temp(st_id("section"), name.to_string()));
+    if !settings_query(&ctx).is_empty() {
+        ctx.data_mut(|d| d.insert_temp(st_id("pending"), Some(name.to_string())));
+    }
+}
+
+/// A list of radio choices, one per line (`.pmd-…-editor label`).
+pub fn radio_list<T: PartialEq + Clone>(ui: &mut egui::Ui, v: &mut T, opts: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    for (val, label) in opts {
+        if ui.radio(*v == *val, RichText::new(*label).size(14.4)).clicked() && *v != *val {
+            *v = val.clone();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A text box in the desktop's settings style (`.pmd-settings-text`, 12rem).
+pub fn settings_text(ui: &mut egui::Ui, v: &mut String, hint: &str, password: bool) -> egui::Response {
+    ui.add(egui::TextEdit::singleline(v).hint_text(hint).password(password).desired_width(192.0 - 14.0).margin(egui::Margin::symmetric(7, 5)).font(FontId::proportional(14.4)))
+}
+
+/// The desktop's large dialog (`.pmd-settings-dialog`, also used for Word
+/// Count and the other big screens): centered over a dimmed backdrop, up to
+/// 1100 × 800, a 17.6 px semibold title 20 px in with a close button at the
+/// right, a rule under the header, and the body padded 20 px. Esc, the close
+/// button or a click on the backdrop close it.
+pub fn big_dialog<R>(ctx: &egui::Context, id: &str, title: &str, open: &mut bool, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    if !*open {
+        return None;
+    }
+    let t = tokens(ctx);
+    let scr = ctx.screen_rect();
+    let size = egui::vec2((scr.width() - 80.0).clamp(420.0, 1100.0), (scr.height() - 70.0).clamp(260.0, 800.0));
+    let mut close = false;
+    let shown = egui::Modal::new(egui::Id::new(("big-dialog", id)))
+        .backdrop_color(Color32::from_black_alpha(90))
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(0).corner_radius(8))
+        .show(ctx, |outer| {
+            let (rect, _) = outer.allocate_exact_size(size, egui::Sense::hover());
+            let mut child = outer.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::LEFT)));
+            child.set_clip_rect(rect.intersect(outer.clip_rect()));
+            let ui = &mut child;
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(29.0);
+                ui.add_space(20.0);
+                ui.label(bold(title).size(17.6).color(t.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(20.0);
+                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(22.0).color(t.text_secondary)).frame(false)).on_hover_text("Close (Esc)").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(12.0);
+            ui.painter().hline(rect.x_range(), ui.cursor().min.y, Stroke::new(1.0_f32, if ui.visuals().dark_mode { hex(0x292929) } else { hex(0xececec) }));
+            ui.add_space(1.0);
+            let body_h = rect.max.y - ui.cursor().min.y;
+            egui::ScrollArea::vertical().id_salt(("big-dialog-body", id)).auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 20 }).show(ui, |ui| {
+                    ui.set_width(rect.width() - 40.0);
+                    add(ui)
+                })
+                .inner
+            })
+            .inner
+        });
+    if close || shown.should_close() {
+        *open = false;
+    }
+    Some(shown.inner)
+}
+
+/// A plain table in the desktop's style: small uppercase muted headings,
+/// equal columns (the first left-aligned, the rest right-aligned), a
+/// hairline under the heading row and under each row.
+pub fn table(ui: &mut egui::Ui, heads: &[&str], rows: &[Vec<String>]) {
+    let t = tokens_ui(ui);
+    let rule = if ui.visuals().dark_mode { hex(0x292929) } else { hex(0xececec) };
+    let w = ui.available_width();
+    let n = heads.len().max(1);
+    let cw = w / n as f32;
+    let line = |ui: &mut egui::Ui, cells: &[String], head: bool| {
+        let h = if head { 24.0 } else { 29.0 };
+        let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        for (k, cell) in cells.iter().enumerate() {
+            let (text, font, col) = if head {
+                let spaced: String = cell.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
+                (spaced, FontId::new(11.0, bold_family()), t.text_muted)
+            } else {
+                (cell.clone(), FontId::proportional(13.6), t.text)
+            };
+            let cell_r = egui::Rect::from_min_size(egui::pos2(r.min.x + cw * k as f32, r.min.y), egui::vec2(cw, h));
+            let (anchor, pos) = if k == 0 { (egui::Align2::LEFT_CENTER, cell_r.left_center() + egui::vec2(4.0, 0.0)) } else { (egui::Align2::RIGHT_CENTER, cell_r.right_center() - egui::vec2(4.0, 0.0)) };
+            ui.painter().with_clip_rect(cell_r).text(pos, anchor, text, font, col);
+        }
+        ui.painter().hline(r.x_range(), r.max.y, Stroke::new(1.0_f32, rule));
+    };
+    ui.spacing_mut().item_spacing.y = 0.0;
+    line(ui, &heads.iter().map(|s| s.to_string()).collect::<Vec<_>>(), true);
+    for row in rows {
+        line(ui, row, false);
+    }
+}
+
+/// The desktop's primary button (`.pmd-btn-primary`): accent fill, white text.
+pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    // The desktop keeps the fill when the button is unavailable (the click is
+    // just ignored).
+    let b = egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::NONE).corner_radius(4).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    ui.add(b)
 }

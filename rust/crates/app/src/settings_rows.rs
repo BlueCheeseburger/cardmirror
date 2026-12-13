@@ -1,0 +1,145 @@
+//! Settings rows named by the desktop's setting key: each takes its title and
+//! description from `settings_meta`, so the dialog uses the desktop's words.
+
+use eframe::egui;
+
+use crate::chrome;
+use crate::settings_meta::meta;
+
+fn d(desc: &'static str) -> Option<&'static str> {
+    (!desc.is_empty()).then_some(desc)
+}
+
+/// A checkbox row.
+pub fn chk(ui: &mut egui::Ui, key: &str, v: &mut bool) -> egui::Response {
+    let (t, desc) = meta(key);
+    chrome::setting_check(ui, v, t, d(desc))
+}
+
+/// A checkbox row for a setting stored as its opposite (`no_…`, `…_off`).
+pub fn chk_not(ui: &mut egui::Ui, key: &str, v: &mut bool) -> egui::Response {
+    let mut on = !*v;
+    let r = chk(ui, key, &mut on);
+    if r.changed() {
+        *v = !on;
+    }
+    r
+}
+
+/// A number-box row.
+pub fn num(ui: &mut egui::Ui, key: &str, value: egui::DragValue<'_>) -> egui::Response {
+    let (t, desc) = meta(key);
+    chrome::setting_number(ui, t, d(desc), value)
+}
+
+/// A row with its control at the right.
+pub fn row<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let (t, desc) = meta(key);
+    chrome::setting_row(ui, t, d(desc), control)
+}
+
+/// A row with a segmented control under its text.
+pub fn block<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let (t, desc) = meta(key);
+    chrome::setting_block(ui, t, d(desc), control)
+}
+
+/// A row with any control under its text.
+pub fn below<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let (t, desc) = meta(key);
+    chrome::setting_below(ui, t, d(desc), control)
+}
+
+/// A row with radio choices under its text.
+pub fn radio<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)]) -> bool {
+    below(ui, key, |ui| chrome::radio_list(ui, v, opts)).unwrap_or(false)
+}
+
+/// A row with a drop-down at the right.
+pub fn select<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)]) -> bool {
+    row(ui, key, |ui| combo(ui, key, v, opts)).unwrap_or(false)
+}
+
+/// A row with a drop-down under its text.
+pub fn select_below<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)]) -> bool {
+    below(ui, key, |ui| combo(ui, key, v, opts)).unwrap_or(false)
+}
+
+/// A drop-down (the desktop's `<select>`).
+pub fn combo<T: PartialEq + Clone>(ui: &mut egui::Ui, id: &str, v: &mut T, opts: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    let cur = opts.iter().find(|o| o.0 == *v).map_or(opts.first().map_or("", |o| o.1), |o| o.1);
+    egui::ComboBox::from_id_salt(("setting-combo", id)).width(192.0).selected_text(cur).show_ui(ui, |ui| {
+        for (val, label) in opts {
+            if ui.selectable_label(*v == *val, *label).clicked() && *v != *val {
+                *v = val.clone();
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+/// A row with a text box at the right.
+pub fn text(ui: &mut egui::Ui, key: &str, v: &mut String, hint: &str) -> bool {
+    row(ui, key, |ui| chrome::settings_text(ui, v, hint, false).changed()).unwrap_or(false)
+}
+
+/// A row with a password box at the right.
+pub fn secret(ui: &mut egui::Ui, key: &str, v: &mut String) -> bool {
+    row(ui, key, |ui| chrome::settings_text(ui, v, "", true).changed()).unwrap_or(false)
+}
+
+/// A desktop setting this edition doesn't have yet.
+pub fn missing(ui: &mut egui::Ui, key: &str) {
+    let (t, desc) = meta(key);
+    chrome::setting_missing(ui, t, d(desc));
+}
+
+/// A folder setting: the folder (or "(not set)"), Browse… and Clear.
+pub fn folder(ui: &mut egui::Ui, key: &str, v: &mut String) {
+    below(ui, key, |ui| {
+        ui.horizontal(|ui| {
+            let t = chrome::tokens_ui(ui);
+            if v.is_empty() {
+                ui.label(egui::RichText::new("(not set)").color(t.text_muted));
+            } else {
+                ui.label(v.as_str());
+            }
+            if ui.button("Browse\u{2026}").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    *v = p.display().to_string();
+                }
+            }
+            if ui.add_enabled(!v.is_empty(), egui::Button::new("Clear")).clicked() {
+                v.clear();
+            }
+        });
+    });
+}
+
+/// A list of folders: each with × to remove it, then "+ Add folder".
+pub fn folder_list(ui: &mut egui::Ui, key: &str, list: &mut Vec<String>) {
+    below(ui, key, |ui| {
+        let mut remove = None;
+        for (i, p) in list.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(p.as_str());
+                if ui.small_button("\u{d7}").on_hover_text("Remove").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            list.remove(i);
+        }
+        if ui.button("+ Add folder").clicked() {
+            if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                let p = p.display().to_string();
+                if !list.contains(&p) {
+                    list.push(p);
+                }
+            }
+        }
+    });
+}

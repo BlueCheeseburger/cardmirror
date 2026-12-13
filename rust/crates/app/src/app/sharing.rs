@@ -977,27 +977,29 @@ impl App {
     }
 
     /// Settings → Collaboration: turning sharing on, your code, recipients.
-    pub(super) fn sharing_settings(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.settings.pairing_enabled, "Enable collaboration (card sharing: the Send and Receive pills)");
+    pub(super) fn sharing_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        use crate::settings_rows as row;
+        row::chk(ui, "pairingEnabled", &mut self.settings.pairing_enabled);
         if !self.settings.pairing_enabled {
-            return;
+            ui.disable();
         }
-        ui.horizontal(|ui| {
-            ui.label("Your display name");
-            ui.add(egui::TextEdit::singleline(&mut self.settings.pairing_name).hint_text("shown on cards you send").desired_width(220.0));
-        });
         let code = self.sharing.keys.own_code();
-        ui.label("Your pairing code (share it with anyone who should be able to send you cards):");
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut code.as_str()).desired_width(330.0));
-            if ui.button("Copy").clicked() {
-                ui.ctx().copy_text(code.clone());
-            }
-            if ui.button("Regenerate").on_hover_text("A new code: anyone using the old one can no longer send to you").clicked() {
-                self.sharing.keys.regenerate();
-            }
+        let mut regen = false;
+        row::below(ui, "pairingOwnCode", |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut code.as_str()).desired_width(330.0));
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(code.clone());
+                }
+                regen = ui.button("Regenerate").on_hover_text("A new code: anyone using the old one can no longer send to you").clicked();
+            });
         });
-        ui.label(RichText::new("Recipients").strong());
+        if regen {
+            self.sharing.keys.regenerate();
+        }
+        row::below(ui, "pairingConnectedUntil", |ui| self.account_settings_ui(ui, ctx));
+        row::text(ui, "pairingDisplayName", &mut self.settings.pairing_name, "shown on cards you send");
+        row::below(ui, "pairingPartners", |ui| {
         let mut remove = None;
         let mut star = None;
         let group_starred = self.settings.starred_group.is_some();
@@ -1055,11 +1057,10 @@ impl App {
                 None => {}
             }
         }
+        });
         // Groups: a named set of recipients. Sending to one sends the card to every
         // member, with the group's name on it.
-        ui.add_space(6.0);
-        ui.label(RichText::new("Groups").strong());
-        ui.label(RichText::new("Sending to a group sends the card to every member, with the group's name on it.").small().weak());
+        row::below(ui, "pairingGroups", |ui| {
         let mut remove_group = None;
         let mut star_group = None;
         let contact_names: Vec<(String, String)> = self.contact_pairs();
@@ -1123,11 +1124,10 @@ impl App {
             self.sharing.new_group.clear();
         }
 
+        });
         // Blocked senders: cards and invites from these codes never show up. Codes
         // are self-declared, so this is a convenience filter, not security.
-        ui.add_space(6.0);
-        ui.label(RichText::new("Blocked senders").strong());
-        ui.label(RichText::new("Cards and invitations from these codes are dropped from your inbox. Codes are self-declared, so this is a convenience, not security.").small().weak());
+        row::below(ui, "pairingBlockedCodes", |ui| {
         let nickname = |contacts: &[Contact], code: &str| contacts.iter().find(|c| sh::normalize_code(&c.code) == code && !c.name.trim().is_empty()).map(|c| c.name.trim().to_string());
         let tail = |code: &str| format!("…{}", code.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<String>());
         if self.settings.blocked_codes.is_empty() {
@@ -1189,23 +1189,22 @@ impl App {
             }
         }
 
-        // How the Receive pill flashes when a card arrives.
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("When a card arrives, the Receive pill");
-            let cur = if self.settings.receive_flash.is_empty() { "once" } else { self.settings.receive_flash.as_str() }.to_string();
-            let name = |v: &str| match v {
-                "off" => "doesn't flash",
-                "repeat" => "keeps flashing until opened",
-                _ => "flashes once",
-            };
-            egui::ComboBox::from_id_salt("receive-flash").selected_text(name(&cur)).show_ui(ui, |ui| {
-                for v in ["once", "off", "repeat"] {
-                    if ui.selectable_label(cur == v, name(v)).clicked() {
-                        self.settings.receive_flash = v.to_string();
-                    }
-                }
-            });
         });
+        let (show_t, show_d) = crate::settings_meta::meta("collabShowCursors");
+        let mut show = !self.settings.hide_partner_cursors;
+        if crate::chrome::setting_check(ui, &mut show, show_t, Some(show_d)).changed() {
+            self.settings.hide_partner_cursors = !show;
+        }
+        if self.settings.receive_flash.is_empty() {
+            self.settings.receive_flash = "once".into();
+        }
+        row::block(ui, "pairingReceiveFlash", |ui| {
+            for (v, l) in [("once", "Flash once"), ("repeat", "Keep flashing"), ("off", "Off")] {
+                ui.selectable_value(&mut self.settings.receive_flash, v.to_string(), l);
+            }
+        });
+        row::missing(ui, "pairingPollSeconds");
+        row::text(ui, "pairingRelayUrl", &mut self.settings.relay_url, "");
+        row::secret(ui, "pairingRelayToken", &mut self.settings.relay_token);
     }
 }

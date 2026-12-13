@@ -347,8 +347,6 @@ impl VersionUi {
 
 /// Settings → Files → Keep version history.
 pub fn settings_ui(ui: &mut egui::Ui, s: &mut HistorySettings, usage: &mut Option<(u64, usize)>, confirm_clear: &mut bool) {
-    ui.label(RichText::new("Keep version history").strong());
-    ui.add(egui::Label::new(RichText::new("Keeps periodic snapshots of saved documents on this computer, browsable with Recover Previous Version. Standard keeps up to 30 days within modest disk caps. Extended keeps up to 90 days with much larger caps and can use several gigabytes of disk space. Custom lets you set the per-document and total disk caps yourself.").small()).wrap());
     for (t, label) in [
         (Tier::Off, "Off — keep no version snapshots"),
         (Tier::Standard, "Standard — up to 30 days, capped at 500 MB (default)"),
@@ -358,8 +356,7 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut HistorySettings, usage: &mut Optio
         ui.radio_value(&mut s.tier, t, label);
     }
     if s.tier == Tier::Custom {
-        ui.horizontal(|ui| {
-            ui.label("Per-document cap");
+        crate::chrome::setting_row(ui, "Per-document cap", None, |ui| {
             ui.add(egui::DragValue::new(&mut s.doc_cap_mb).range(0..=1_000_000).suffix(" MB"));
             ui.label("Total cap");
             ui.add(egui::DragValue::new(&mut s.total_cap_mb).range(0..=10_000_000).suffix(" MB"));
@@ -378,8 +375,7 @@ pub fn settings_ui(ui: &mut egui::Ui, s: &mut HistorySettings, usage: &mut Optio
         format!("Currently using {} MB across {n} snapshot{}.", if mb >= 100.0 { format!("{}", mb.round()) } else { format!("{mb:.1}") }, if n == 1 { "" } else { "s" })
     });
     if *confirm_clear {
-        ui.horizontal(|ui| {
-            ui.label("Delete every stored version snapshot? Documents themselves are not affected.");
+        crate::chrome::setting_row(ui, "Delete every stored version snapshot? Documents themselves are not affected.", None, |ui| {
             if ui.button("Delete").clicked() {
                 if let Some(r) = &root {
                     history::clear(r);

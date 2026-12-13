@@ -41,6 +41,10 @@ cpal = "0.15"
 # build script downloads; SHERPA_ONNX_ARCHIVE_DIR points it at local copies).
 sherpa-onnx = "2.0.3"
 
+# The macOS menu bar (File, Edit, View, ... as the desktop app has).
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.17", default-features = false }
+
 # Installers: `cargo packager --release -p cardmirror` (needs cargo-packager).
 # Separate identifier and name from the Electron app so both can be installed.
 [package.metadata.packager]
@@ -54,7 +58,10 @@ category = "Productivity"
 out-dir = "../../target/installers"
 before-packaging-command = "cargo build --release -p cardmirror"
 binaries = [{ path = "cardmirror-native", main = true }]
-icons = ["../../packaging/icons/32x32.png", "../../packaging/icons/128x128.png", "../../packaging/icons/256x256.png", "../../packaging/icons/512x512.png", "../../packaging/icons/icon.ico"]
+# icon.icns (macOS) is the folder alone: macOS draws the rounded tile itself.
+# The PNGs and .ico (Linux, Windows, and the run-time icon) carry the tile.
+# Regenerate with packaging/icons/draw_icon.py.
+icons = ["../../packaging/icons/icon.icns", "../../packaging/icons/32x32.png", "../../packaging/icons/128x128.png", "../../packaging/icons/256x256.png", "../../packaging/icons/512x512.png", "../../packaging/icons/1024x1024.png", "../../packaging/icons/icon.ico"]
 # Only .cmir is a full association. .docx must never become the default
 # (on Windows that stamps Word's ProgId and breaks New > Word Document;
 # see CLAUDE.md), so it is declared per platform below instead.

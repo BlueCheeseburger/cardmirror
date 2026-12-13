@@ -199,13 +199,56 @@ impl CompareUi {
         }
         let mut open = true;
         let mut run = false;
-        egui::Window::new("Compare documents").collapsible(false).resizable(false).max_width(460.0).open(&mut open).show(ctx, |ui| {
-            ui.add(egui::Label::new("Choose two .cmir or .docx files to see a line-by-line diff of their text, or merge them into one new file. You can select both in one go.").wrap());
-            ui.separator();
+        // The desktop's picker (`.pmd-doc-diff-dialog`): the whole window, a
+        // header bar (title; Cancel and Compare at the right), and the two
+        // file rows centered below a line of help.
+        let t = crate::chrome::tokens(ctx);
+        let rule = if ctx.style().visuals.dark_mode { Color32::from_rgb(0x29, 0x29, 0x29) } else { Color32::from_rgb(0xec, 0xec, 0xec) };
+        egui::Area::new(egui::Id::new("compare-picker")).order(egui::Order::Foreground).fixed_pos(ctx.screen_rect().min).show(ctx, |ui| {
+            let scr = ctx.screen_rect();
+            ui.painter().rect_filled(scr, 0.0, t.bg_soft);
+            ui.set_min_size(scr.size());
+            ui.set_max_size(scr.size());
+            // Header.
+            let head = egui::Rect::from_min_size(scr.min, egui::vec2(scr.width(), 54.0));
+            let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(egui::vec2(20.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            hui.label(crate::chrome::bold("Compare documents").size(17.6).color(t.text));
+            hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::primary_button(ui, "Compare", self.a.is_some() && self.b.is_some()).clicked() {
+                    run = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    open = false;
+                }
+            });
+            ui.painter().hline(head.x_range(), head.max.y, egui::Stroke::new(1.0_f32, rule));
+            // Body, centered.
+            let w = 520.0_f32.min(scr.width() - 40.0);
+            let body = egui::Rect::from_center_size(scr.center() + egui::vec2(0.0, 10.0), egui::vec2(w.max(200.0) + 300.0, 200.0));
+            let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Center)));
+            bui.label(RichText::new("Choose two .cmir or .docx files to see a line-by-line diff of their text, or merge them into one new file. You can select both in one go.").size(13.0).color(t.text_secondary));
+            bui.add_space(8.0);
             for first in [true, false] {
-                ui.label(RichText::new(if first { "FIRST DOCUMENT" } else { "SECOND DOCUMENT" }).small().strong());
-                ui.horizontal(|ui| {
-                    if ui.button("Choose…").clicked() {
+                let (r, _) = bui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
+                bui.painter().rect(r, 4.0, t.surface, egui::Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+                let label = if first { "FIRST DOCUMENT" } else { "SECOND DOCUMENT" };
+                let spaced: String = label.chars().flat_map(|c| [c, '\u{200A}']).collect();
+                let g = bui.painter().layout_no_wrap(spaced, egui::FontId::new(10.5, crate::chrome::bold_family()), t.text_muted);
+                let lw = g.size().x;
+                bui.painter().galley(egui::pos2(r.min.x + 12.0, r.center().y - g.size().y / 2.0), g, t.text_muted);
+                let s = if first { &self.a } else { &self.b };
+                let (name, col, italic) = match s {
+                    Some(s) => (s.name.clone(), t.text, false),
+                    None => ("No file chosen".to_string(), t.text_muted, true),
+                };
+                let mut rt = RichText::new(name).size(13.0).color(col);
+                if italic {
+                    rt = rt.italics();
+                }
+                let mut row = bui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(r.min.x + 12.0 + lw + 10.0, r.min.y), egui::pos2(r.max.x - 6.0, r.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                row.label(rt);
+                row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Choose\u{2026}").clicked() {
                         if let Some(mut picks) = filters(rfd::FileDialog::new()).pick_files() {
                             if picks.len() >= 2 {
                                 self.b = Some(side_of(picks.remove(1)));
@@ -215,23 +258,16 @@ impl CompareUi {
                             }
                         }
                     }
-                    let s = if first { &self.a } else { &self.b };
-                    match s {
-                        Some(s) => {
-                            ui.label(&s.name).on_hover_text(s.path.display().to_string());
-                        }
-                        None => {
-                            ui.weak("None selected");
-                        }
-                    }
                 });
+                bui.add_space(6.0);
             }
-            ui.add_space(4.0);
-            run = ui.add_enabled(self.a.is_some() && self.b.is_some(), egui::Button::new("Compare")).clicked();
             if let Some(e) = &self.error {
-                ui.colored_label(Color32::from_rgb(0xCF, 0x22, 0x2E), e);
+                bui.colored_label(Color32::from_rgb(0xCF, 0x22, 0x2E), e);
             }
         });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
         if run {
             self.run_compare();
         }

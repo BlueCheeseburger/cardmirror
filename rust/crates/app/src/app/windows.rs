@@ -184,6 +184,12 @@ impl App {
     /// Once a frame, whichever windows are drawn: the timer's beeps, finished
     /// background saves, the recovery-copy tick.
     pub(super) fn global_tick(&mut self, ctx: &egui::Context) {
+        // The theme follows its setting, and in System mode the OS, live.
+        let dark = super::theme_is_dark(&self.settings.display.theme, ctx);
+        if dark != self.settings.display.dark {
+            self.settings.display.dark = dark;
+            super::apply_theme(ctx, dark);
+        }
         let now = crate::reading::now_ms();
         self.settings.reading.timer.check_expired(now);
         if self.settings.reading.timer.running {

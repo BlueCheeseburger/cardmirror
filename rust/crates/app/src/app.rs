@@ -21,6 +21,7 @@ mod askai;
 mod voiceclean;
 mod imageai;
 mod clodui;
+mod settings_page;
 mod accountui;
 mod home;
 mod linked;
@@ -92,6 +93,10 @@ pub struct Settings {
     pub display: Display,
     pub recent: Vec<PathBuf>,
     pub outline_max_level: u8,
+    /// Set once the desktop's defaults (outline depth 3) were applied to
+    /// settings saved before they were adopted (missing = false = not yet).
+    #[serde(default)]
+    pub desktop_defaults: bool,
     /// Outline search: the one heading level searched (0 = all), whether to keep non-matching rows (the desktop hides them by default), and whether text under a heading counts.
     pub nav_search_level: u8,
     pub nav_search_show_all: bool,
@@ -448,6 +453,8 @@ pub struct App {
     settings_jump: Option<&'static str>,
     /// The Settings section at the top of the view (lit in its sidebar).
     settings_section: &'static str,
+    settings_tab: usize,
+    settings_query: String,
     /// The Doc / Card menu buttons' shared width (the wider label's).
     ribbon_menu_w: f32,
     /// Reload From Disk over unsaved edits: waiting for the go-ahead (tab uid).
@@ -536,6 +543,9 @@ pub struct App {
     /// The formatted-macro editor: (macro id, its editor).
     macro_editor: Option<(String, Editor)>,
     kbmap: crate::kbmap::KeyboardMap,
+    /// The macOS menu bar.
+    #[cfg(target_os = "macos")]
+    menu_bar: Option<crate::menu::MenuBar>,
     /// The armed paintbrush: Some(false) highlight, Some(true) background.
     paintbrush: Option<bool>,
     /// Settings → Editing → Custom styles: "Edit as JSON" (text, error).
@@ -704,7 +714,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> Self {
         let mut settings: Settings =
             load_settings(cc.storage).unwrap_or_else(|| Settings {
-                outline_max_level: 4,
+                outline_max_level: 3,
+                desktop_defaults: true,
                 chrome_scale_pct: 100,
                 show_outline: true,
                 export_font: "Calibri".into(),
@@ -716,6 +727,13 @@ impl App {
         if settings.export_font.is_empty() {
             settings.export_font = "Calibri".into();
         }
+        if !settings.desktop_defaults {
+            // The desktop's navigation depth is 3; 4 was this edition's old default.
+            if settings.outline_max_level == 4 {
+                settings.outline_max_level = 3;
+            }
+            settings.desktop_defaults = true;
+        }
         if settings.relay_url.is_empty() {
             settings.relay_url = "https://scouting-assistant.up.railway.app/relay".into();
         }
@@ -724,6 +742,7 @@ impl App {
         }
         let loaded = fonts::load(settings.display.font.as_deref());
         cc.egui_ctx.set_fonts(loaded.defs);
+        settings.display.dark = theme_is_dark(&settings.display.theme, &cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.display.dark);
 
         let (cut_tx, cut_rx) = std::sync::mpsc::channel();
@@ -813,6 +832,8 @@ impl App {
             file_index: Default::default(),
             settings_jump: None,
             settings_section: "Appearance",
+            settings_tab: 0,
+            settings_query: String::new(),
             ribbon_menu_w: 0.0,
             confirm_reload: None,
             damaged: None,
@@ -875,6 +896,8 @@ impl App {
             key_note: None,
             macro_editor: None,
             kbmap: Default::default(),
+            #[cfg(target_os = "macos")]
+            menu_bar: None,
             paintbrush: None,
             styles_json: None,
             recoverable: crate::persist::find_recoverable(),
@@ -897,6 +920,13 @@ impl App {
                 }
             }
         }
+        // Dialogs open centered each launch, as the desktop's do (egui would
+        // otherwise reopen them where they were last left).
+        cc.egui_ctx.memory_mut(|m| m.reset_areas());
+        #[cfg(target_os = "macos")]
+        {
+            app.menu_bar = crate::menu::MenuBar::install(&cc.egui_ctx, &app.settings.key_overrides, &app.settings.recent);
+        }
         // The previous session's record becomes the last workspace.
         app.load_home();
         for f in files {
@@ -913,6 +943,62 @@ impl App {
             // Launched with no document: land on the Home screen.
             app.new_tab();
             app.show_home(false);
+        }
+        // Testing hook: CARDMIRROR_OPEN opens one screen at launch, for
+        // screenshot comparisons with the desktop app: "settings" or
+        // "settings:<Tab>", "wordcount", "flashcards", "quickcards", "compare",
+        // "clean", "history", "autoscroll", "reference:<n>".
+        if let Some(what) = std::env::var_os("CARDMIRROR_OPEN") {
+            let what = what.to_string_lossy().into_owned();
+            let (screen, arg) = what.split_once(':').unwrap_or((what.as_str(), ""));
+            match screen {
+                "settings" => {
+                    app.show_settings = true;
+                    if let Some(i) = SETTINGS_TABS.iter().position(|t| t.eq_ignore_ascii_case(arg)) {
+                        app.settings_tab = i;
+                    }
+                    if let Some(q) = arg.strip_prefix('?') {
+                        app.settings_query = q.to_string();
+                    }
+                }
+                "wordcount" => app.word_count_open = true,
+                "flashcards" => app.learn.manage_open = true,
+                "quickcards" => app.qc_manage = true,
+                "compare" => app.compare.open = true,
+                "clean" => app.clean.open = true,
+                "history" => app.exec("recoverPreviousVersion", &cc.egui_ctx),
+                "autoscroll" => app.exec("toggleAutoScroll", &cc.egui_ctx),
+                // "reference:<n>": Create Reference on the body of the n-th
+                // card that has a cite, with the excerpt put right below it.
+                "reference" => {
+                    use cardmirror_core::Kind;
+                    let n: usize = arg.parse().unwrap_or(0);
+                    let opts = app.settings.colors.reference.clone();
+                    if let Some(t) = app.tabs.last_mut() {
+                        let ed = &mut t.editor;
+                        let heads: Vec<usize> = (0..ed.doc.paras.len()).filter(|&i| ed.doc.paras[i].kind == Kind::Tag).collect();
+                        let mut seen = 0;
+                        for h in heads {
+                            let r: Vec<usize> = ed.doc.card_range(h).collect();
+                            if r.len() < 3 {
+                                continue;
+                            }
+                            if seen < n {
+                                seen += 1;
+                                continue;
+                            }
+                            let (from, to) = (r[2], *r.last().unwrap());
+                            ed.sel = cardmirror_core::Selection { anchor: cardmirror_core::Pos::new(from, 0), head: cardmirror_core::Pos::new(to, ed.doc.paras[to].len()) };
+                            if let Some(c) = ed.create_reference(&opts, &app.settings.display) {
+                                let at = to + 1;
+                                ed.doc.paras.splice(at..at, c.paras);
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         app
     }
@@ -4001,7 +4087,7 @@ impl App {
             },
             "createReference" => {
                 let opts = self.settings.colors.reference.clone();
-                match self.tabs[a].editor.create_reference(&opts, normal) {
+                match self.tabs[a].editor.create_reference(&opts, &self.settings.display) {
                     Some(c) => {
                         copy = Some(c);
                         say = Some("Copied!".into());
@@ -4243,9 +4329,14 @@ impl App {
                 say = Some(if self.settings.integrity_off { "Paragraph integrity off" } else { "Paragraph integrity on" }.into());
             }
             "cycleTheme" => {
-                let dark = !self.settings.display.dark;
-                self.settings.display.dark = dark;
-                apply_theme(ctx, dark);
+                // System -> Light -> Dark -> System, as the desktop's Cycle Theme.
+                let next = match self.settings.display.theme.as_str() {
+                    "system" => "light",
+                    "light" => "dark",
+                    _ => "system",
+                };
+                self.settings.display.theme = next.into();
+                say = Some(format!("Theme: {}", match next { "light" => "Light", "dark" => "Dark", _ => "System" }));
             }
             "openJournalsFolder" => match crate::persist::recovery_dir() {
                 Some(d) => {
@@ -4555,7 +4646,7 @@ impl App {
         use crate::chrome::{REM, ROW_GAP, ROW_H};
         let full = ui.available_rect_before_wrap();
         let h = 2.0 * ROW_H + ROW_GAP;
-        let right_w = 3.0 * 1.6 * REM + 2.0 * 3.0;
+        let right_w = 2.0 * 1.6 * REM + 3.0;
         // Which panels fit: drop from the end of the cascade until they do.
         let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "docops", "view", "panes", "comments"];
         if !self.settings.ribbon_buttons.is_empty() {
@@ -4563,12 +4654,26 @@ impl App {
         }
         let budget = full.width() - right_w - 12.0;
         let widths: std::collections::HashMap<&str, f32> = ui.data(|d| d.get_temp(egui::Id::new("ribbon-widths"))).unwrap_or_default();
-        for drop in ["custom", "speech", "comments", "panes", "table", "marks", "numbering"] {
+        // Same hide order as the desktop's ribbon resizer (least essential
+        // first); the speech, doc-menu and panes groups never drop.
+        let hide_order: [&[&str]; 10] = [
+            &["comments"],
+            &["cite"],
+            &["styles"],
+            &["numbering"],
+            &["custom"],
+            &["undo", "marks", "table"],
+            &["docops"],
+            &["colors"],
+            &["file"],
+            &["view"],
+        ];
+        for group in hide_order {
             let total: f32 = panels.iter().map(|p| widths.get(p).copied().unwrap_or(0.0)).sum();
             if total <= budget {
                 break;
             }
-            panels.retain(|p| *p != drop);
+            panels.retain(|p| !group.contains(p));
         }
         let top = full.min.y + (full.height().max(h) - h) / 2.0;
         let left = egui::Rect::from_min_size(egui::pos2(full.min.x, top), egui::vec2(full.width() - right_w, h));
@@ -4581,7 +4686,10 @@ impl App {
             self.ribbon_panel(&mut lui, ctx, p);
             new_widths.insert(p, lui.cursor().min.x - x0);
         }
-        if new_widths != widths {
+        // Re-lay out only on a real change: float widths jitter by a hair
+        // between frames, and an exact compare would redraw forever.
+        let moved = new_widths.len() != widths.len() || new_widths.iter().any(|(k, w)| widths.get(k).is_none_or(|o| (o - w).abs() > 0.5));
+        if moved {
             ui.data_mut(|d| d.insert_temp(egui::Id::new("ribbon-widths"), new_widths));
             ctx.request_repaint();
         }
@@ -4916,12 +5024,10 @@ impl App {
                 let mut flip = false;
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                    // The desktop shows Paragraph Integrity alone here (its Paste
+                    // Text "T" is the browser edition's; the desktop uses F2).
                     if icon_btn(ui, "paragraph-integrity", ib, ROW_H, 0.85 * REM, integ, true).on_hover_text("Paragraph Integrity").clicked() {
                         flip = true;
-                    }
-                    let (resp, _) = text_btn(ui, job("T", crate::chrome::fmt(0.85 * REM, false, tk.text)), ib, ROW_H, false);
-                    if resp.on_hover_text(self.with_key("Paste Text — paste the clipboard as unformatted text", "pasteAsText")).clicked() {
-                        run = Some("pasteAsText");
                     }
                 });
                 if flip {
@@ -5026,7 +5132,6 @@ impl App {
         use crate::chrome::{icon_btn, REM, ROW_H};
         let w = 1.6 * REM;
         let tv = self.settings.reading.timer.visible;
-        let dark = self.settings.display.dark;
         let tips = [
             self.with_key("Keyboard shortcuts", "openShortcutsReference"),
             self.with_key("Settings", "openSettings"),
@@ -5037,11 +5142,6 @@ impl App {
         let mut timer = false;
         Self::ribbon_rows(ui, |ui, r| {
             if r == 0 {
-                // Light / dark: shows what a click switches to.
-                let t = if dark { "Switch to light mode" } else { "Switch to dark mode" };
-                if icon_btn(ui, if dark { "sun" } else { "moon" }, w, ROW_H, 0.85 * REM, false, true).on_hover_text(t).clicked() {
-                    run = Some("cycleTheme");
-                }
                 if icon_btn(ui, "shortcuts", w, ROW_H, 0.85 * REM, false, true).on_hover_text(&tips[0]).clicked() {
                     run = Some("openShortcutsReference");
                 }
@@ -5049,9 +5149,6 @@ impl App {
                     run = Some("openSettings");
                 }
             } else {
-                if icon_btn(ui, "github", w, ROW_H, 0.85 * REM, false, true).on_hover_text("CardMirror on GitHub").clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/BlueCheeseburger/cardmirror"));
-                }
                 // The timer toggle fills with the accent while the timer shows.
                 let r = icon_btn(ui, "timer", w, ROW_H, 0.85 * REM, false, true);
                 if tv {
@@ -5565,43 +5662,10 @@ impl App {
     }
 
     fn shortcuts_window(&mut self, ctx: &egui::Context) {
-        if !self.shortcuts_open {
-            return;
-        }
-        let mut open = true;
-        let o = self.settings.key_overrides.clone();
-        egui::Window::new("Keyboard Shortcuts").open(&mut open).default_width(460.0).default_height(520.0).show(ctx, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.shortcuts_filter).hint_text("Filter commands or keys").desired_width(f32::INFINITY));
-            let q = self.shortcuts_filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut last = "";
-                for (id, label, group, _) in crate::keymap::commands() {
-                    let keys: Vec<String> = crate::keymap::keys_for(id, &o).iter().map(|k| crate::keymap::display(k)).collect();
-                    let shown = keys.join(", ");
-                    if !q.is_empty() && !label.to_lowercase().contains(&q) && !shown.to_lowercase().contains(&q) {
-                        continue;
-                    }
-                    if *group != last {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(*group).strong());
-                        last = group;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(*label);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if shown.is_empty() {
-                                ui.weak("unbound");
-                            } else {
-                                ui.label(RichText::new(shown).monospace());
-                            }
-                        });
-                    });
-                }
-            });
-        });
-        if !open {
-            self.shortcuts_open = false;
-        }
+        // The desktop's Keyboard shortcuts screen (Settings → Keyboard opens it).
+        let mut open = self.shortcuts_open;
+        crate::chrome::big_dialog(ctx, "keyboard-shortcuts", "Keyboard shortcuts", &mut open, |ui| self.keyboard_settings(ui));
+        self.shortcuts_open = open;
     }
 
     fn speech_windows(&mut self, ctx: &egui::Context) {
@@ -5760,52 +5824,47 @@ impl App {
                 ui.selectable_value(v, "D2D2D2".to_string(), "Protected Grey");
             });
         };
-        ui.horizontal(|ui| {
-            ui.label("Default colors: highlight");
+        crate::chrome::setting_row(ui, "Default highlight color", Some("The highlight the \"Reset to Default Colors\" command (command bar; unbound) puts back on the highlight swatch picker. One of Word's highlight colors; yellow by default."), |ui| {
             hl_combo(ui, "def-hl", &mut c.default_highlight);
             ui.label("background");
             sh_combo(ui, "def-sh", &mut c.default_shading);
         });
-        ui.horizontal(|ui| {
-            ui.label("Standardize exceptions: highlight");
+        crate::chrome::setting_row(ui, "Standardize exceptions: highlight", None, |ui| {
             hl_combo(ui, "exc-hl", &mut c.highlight_exception);
             ui.label("background");
             sh_combo(ui, "exc-sh", &mut c.shading_exception);
         });
         egui::CollapsingHeader::new("Create Reference").show(ui, |ui| {
             let r = &mut c.reference;
-            ui.checkbox(&mut r.include_heading, "Add a heading line");
+            crate::chrome::setting_check(ui, &mut r.include_heading, "Add a heading line", None);
             ui.add_enabled_ui(r.include_heading, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Brackets");
+                crate::chrome::setting_block(ui, "Brackets", None, |ui| {
                     for d in ["[", "[[", "<", "<<", "{", "{{"] {
                         ui.selectable_value(&mut r.delimiter, d.to_string(), d);
                     }
                 });
-                ui.checkbox(&mut r.include_cite, "Put the cite in the heading");
-                ui.horizontal(|ui| {
-                    ui.label("Custom label (%Cite% marks where the cite goes)");
+                crate::chrome::setting_check(ui, &mut r.include_cite, "Include the cite in the heading", Some("When on (default), the card's cite appears in the heading — the SMITH 24 in <<SMITH 24 FOR REFERENCE>>. In a custom heading it goes wherever %Cite% sits (or is prepended if there's no %Cite%)."));
+                crate::chrome::setting_row(ui, "Custom label (%Cite% marks where the cite goes)", None, |ui| {
                     ui.add(egui::TextEdit::singleline(&mut r.custom_heading).hint_text("FOR REFERENCE").desired_width(160.0));
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut r.heading_bold, "Bold");
-                    ui.checkbox(&mut r.heading_italic, "Italic");
-                    ui.checkbox(&mut r.heading_emphasized, "Emphasis");
+                    crate::chrome::setting_check(ui, &mut r.heading_bold, "Bold", None);
+                    crate::chrome::setting_check(ui, &mut r.heading_italic, "Italic", None);
+                    crate::chrome::setting_check(ui, &mut r.heading_emphasized, "Emphasis", None);
                     ui.add_enabled(!r.heading_emphasized, egui::Checkbox::new(&mut r.heading_underlined, "Underline"));
                 });
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut r.shrink, "Shrink the text by");
+                crate::chrome::setting_check(ui, &mut r.shrink, "Shrink the text by", None);
                 ui.add_enabled(r.shrink, egui::DragValue::new(&mut r.shrink_pt).range(1.0..=10.0).speed(0.5).suffix(" pt"));
             });
-            ui.horizontal(|ui| {
-                ui.label("Highlights become");
+            crate::chrome::setting_block(ui, "Highlights become", Some("What happens to highlighted text in the copied excerpt: converted to a grey background (default — the marking stays visible in Word without occupying the highlight layer), converted to a background of the same color, kept as highlights, or removed."), |ui| {
                 ui.selectable_value(&mut r.highlight, RefHighlight::Shading, "gray background");
                 ui.selectable_value(&mut r.highlight, RefHighlight::Convert, "background in the same color");
                 ui.selectable_value(&mut r.highlight, RefHighlight::Keep, "kept");
                 ui.selectable_value(&mut r.highlight, RefHighlight::Remove, "removed");
             });
-            ui.checkbox(&mut r.gray50, "Gray-50% body text");
+            crate::chrome::setting_check(ui, &mut r.gray50, "Use Gray-50% body text", Some("When on, the body text of the copied excerpt is rendered in Gray-50% (#808080) instead of black. The heading line stays black either way."));
         });
     }
 
@@ -6142,76 +6201,127 @@ impl App {
         self.settings.reading = rs;
     }
 
+    /// The single-document window's blue title bar (the desktop's
+    /// `#doc-header`): speech mark at the left, the name in the middle
+    /// (click it to switch documents), Save, Autosave, hide-outline and
+    /// Close at the right.
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
         let t = crate::chrome::tokens_ui(ui);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            let mut close = None;
-            let mut make_speech = None;
-            let mut move_win: Option<(usize, Option<u64>)> = None;
-            let targets = self.window_targets();
-            let n = self.tabs.len();
-            let plus_w = 30.0;
-            let avail = ui.available_width() - plus_w;
-            let each = if n == 1 { avail } else { (avail / n as f32).clamp(110.0, 260.0) };
-            for i in 0..n {
-                let speech = self.speech == Some(self.tabs[i].uid);
-                let mut label = self.tabs[i].label();
-                if speech {
-                    label = format!("Speech \u{b7} {label}");
+        let mut close = None;
+        let mut make_speech = None;
+        let mut move_win: Option<(usize, Option<u64>)> = None;
+        let mut switch_to = None;
+        let mut new_doc = false;
+        let mut save = false;
+        let mut toggle_auto = false;
+        let mut toggle_nav = false;
+        let targets = self.window_targets();
+        let i = self.active;
+        let uid = self.tabs[i].uid;
+        let speech = self.speech == Some(uid);
+        let has_path = self.tabs[i].path.is_some();
+        let auto = self.tabs[i].autosave;
+        let n = self.tabs.len();
+        let full = ui.max_rect();
+        let bar = if speech { egui::Color32::from_rgb(0xB4, 0x53, 0x09) } else { t.accent };
+        ui.painter().rect_filled(full, 0.0, bar);
+        let mut label = self.tabs[i].label();
+        if speech {
+            label = format!("Speech \u{b7} {label}");
+        }
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+        let row = egui::Rect::from_min_max(egui::pos2(full.min.x + 6.0, full.min.y + 4.0), egui::pos2(full.max.x - 6.0, full.min.y + 22.0));
+        // Right cluster.
+        let right_w = 18.0 * 3.0 + 4.0 * 2.0 + if has_path { 22.0 } else { 0.0 };
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(row.max.x - right_w, row.min.y), row.max)).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        rui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+        if crate::chrome::chip_btn(&mut rui, "save", false).on_hover_text("Save").clicked() {
+            save = true;
+        }
+        if has_path && crate::chrome::chip_btn(&mut rui, "autosave", auto).on_hover_text(if auto { "Autosave is on \u{2014} click to turn off" } else { "Autosave is off \u{2014} click to turn on" }).clicked() {
+            toggle_auto = true;
+        }
+        if crate::chrome::chip_btn(&mut rui, "nav-toggle", self.settings.show_outline).on_hover_text("Hide the outline").clicked() {
+            toggle_nav = true;
+        }
+        if crate::chrome::chip_btn(&mut rui, "close", false).on_hover_text("Close this document").clicked() {
+            close = Some(i);
+        }
+        // Left: the speech mark.
+        let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(row.min, egui::vec2(18.0, 18.0))).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        if crate::chrome::chip_btn(&mut lui, "mic", speech).on_hover_text(if speech { "This is the speech document \u{2014} click to unmark" } else { "Make this the speech document" }).clicked() {
+            make_speech = Some(i);
+        }
+        // The name, centered; a click lists the open documents.
+        let name_rect = egui::Rect::from_min_max(egui::pos2(row.min.x + 18.0 + 4.0, full.min.y), egui::pos2(row.max.x - right_w - 4.0, full.max.y));
+        let resp = ui.interact(name_rect, egui::Id::new("chip-name"), egui::Sense::click());
+        // Left-aligned after the mic button, as the desktop's `.pmd-pane-chip-name`.
+        ui.painter().with_clip_rect(name_rect).text(egui::pos2(name_rect.min.x, name_rect.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(12.48), egui::Color32::WHITE);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(220.0);
+            for k in 0..n {
+                let lab = self.tabs[k].label();
+                if ui.selectable_label(k == i, lab).clicked() {
+                    switch_to = Some(k);
+                    ui.close();
                 }
-                let tr = crate::chrome::doc_tab(ui, egui::Id::new(("doc-tab", self.tabs[i].uid)), &label, i == self.active, each);
-                let r = tr.tab;
-                if tr.close {
-                    close = Some(i);
-                } else if r.clicked() {
-                    self.active = i;
-                    self.tabs[i].editor.request_focus = true;
-                }
-                if r.middle_clicked() {
-                    close = Some(i);
-                }
-                r.context_menu(|ui| {
-                    if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
-                        make_speech = Some(i);
-                        ui.close();
-                    }
-                    window_menu_items(ui, self.tabs.len() > 1, &targets, |to| move_win = Some((i, to)));
-                    if ui.button("Close").clicked() {
-                        close = Some(i);
-                        ui.close();
-                    }
-                });
             }
-            // The rest of the strip, then New.
-            let rest = (ui.available_width() - plus_w).max(0.0);
-            if rest > 0.0 {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(rest, 24.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, 0.0, t.surface_alt);
-            }
-            let (r, resp) = ui.allocate_exact_size(egui::vec2(plus_w, 24.0), egui::Sense::click());
-            ui.painter().rect_filled(r, 0.0, if resp.hovered() { t.hover_strong } else { t.surface_alt });
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), t.text_secondary);
-            if resp.on_hover_text("New document").clicked() {
-                self.new_tab();
-            }
-            if let Some((i, to)) = move_win {
-                self.pending_move = Some((self.tabs[i].uid, to));
-            }
-            if let Some(i) = make_speech {
-                let uid = self.tabs[i].uid;
-                self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
-            }
-            if let Some(i) = close {
-                self.request_close_tab(i);
+            ui.separator();
+            if ui.button("New document").clicked() {
+                new_doc = true;
+                ui.close();
             }
         });
+        resp.context_menu(|ui| {
+            if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
+                make_speech = Some(i);
+                ui.close();
+            }
+            window_menu_items(ui, n > 1, &targets, |to| move_win = Some((i, to)));
+            if ui.button("Close").clicked() {
+                close = Some(i);
+                ui.close();
+            }
+        });
+        if let Some(k) = switch_to {
+            self.active = k;
+            self.tabs[k].editor.request_focus = true;
+        }
+        if new_doc {
+            self.new_tab();
+        }
+        if save {
+            self.exec("save", &ui.ctx().clone());
+        }
+        if toggle_auto {
+            self.tabs[i].autosave = !self.tabs[i].autosave;
+        }
+        if toggle_nav {
+            self.settings.show_outline = !self.settings.show_outline;
+        }
+        if let Some((i, to)) = move_win {
+            self.pending_move = Some((self.tabs[i].uid, to));
+        }
+        if let Some(i) = make_speech {
+            let uid = self.tabs[i].uid;
+            self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
+        }
+        if let Some(i) = close {
+            self.request_close_tab(i);
+        }
     }
 
     fn outline(&mut self, ui: &mut egui::Ui) {
         let max = self.settings.outline_max_level;
         let tk = crate::chrome::tokens_ui(ui);
-        ui.add_space(4.0);
+        // The header band (`.pmd-nav-header`): 43 px, its own fill, a rule under it.
+        {
+            let r = ui.max_rect();
+            let band = egui::Rect::from_min_max(egui::pos2(r.min.x - 8.0, r.min.y - 8.0), egui::pos2(r.max.x + 8.0, r.min.y + 35.0));
+            let fill = if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) };
+            ui.painter().rect_filled(band, 0.0, fill);
+            ui.painter().hline(band.x_range(), band.max.y, egui::Stroke::new(1.0_f32, tk.divider));
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             // The depth buttons: show headings down to this level.
@@ -6823,8 +6933,7 @@ impl App {
             rs.readout_ui(ui, &mut self.tabs[self.active].editor, "Selection");
             let e = &self.tabs[self.active].editor;
             let h = e.sel.head;
-            ui.separator();
-            ui.label(format!("{} · ¶ {}", e.doc.paras[h.para].kind.label(), h.para + 1));
+            let _ = h;
             if e.read_mode {
                 ui.separator();
                 ui.label(RichText::new("Read mode").strong());
@@ -6850,23 +6959,20 @@ impl App {
                     }
                 }
             }
-            ui.separator();
-            if ui.button("Search").on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
-                let ctx = ui.ctx().clone();
-                self.open_palette(&ctx);
+            {
+                // The desktop's icon-only search pill.
+                let t = crate::chrome::tokens_ui(ui);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(35.0, 17.0), egui::Sense::click());
+                ui.painter().rect_stroke(r, 3.0, egui::Stroke::new(1.0_f32, if resp.hovered() { t.text_secondary } else { t.text_secondary }), egui::StrokeKind::Inside);
+                crate::chrome::paint_icon(ui, r.center(), 14.0, "search", t.text_secondary);
+                if resp.on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.open_palette(&ctx);
+                }
             }
             self.sharing_pills(ui);
-            ui.separator();
             let cloud = self.tabs[self.active].path.clone().and_then(|p| self.cloud_for(&p));
             let tab = &mut self.tabs[self.active];
-            let tip = if tab.path.is_some() {
-                "Save this document automatically 5 seconds after you stop typing"
-            } else {
-                "Save the document once to turn on autosave"
-            };
-            ui.add_enabled_ui(tab.path.is_some(), |ui| {
-                ui.checkbox(&mut tab.autosave, "Autosave").on_hover_text(tip);
-            });
             // The file's state: amber when it changed on disk, a note when this
             // tab is a conflicted copy. Click for the choices.
             let pill = match &tab.disk {
@@ -6928,9 +7034,50 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(format!("{:.0}%", self.settings.display.zoom * 100.0));
+                // [-] 100% [+], the desktop's zoom controls.
+                let t = crate::chrome::tokens_ui(ui);
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let mut zbtn = |ui: &mut egui::Ui, name: &str, tip: &str| {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                    crate::chrome::button_face(ui, r, &resp, false, true);
+                    crate::chrome::paint_icon(ui, r.center(), 13.0, name, t.text_secondary);
+                    resp.on_hover_text(tip).clicked()
+                };
+                if zbtn(ui, "plus", "Zoom in") {
+                    self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0);
+                }
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(48.0, 18.0), egui::Sense::click());
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", self.settings.display.zoom * 100.0), egui::FontId::proportional(12.8), t.text_secondary);
+                if resp.on_hover_text("Reset zoom").clicked() {
+                    self.settings.display.zoom = 1.0;
+                }
+                if zbtn(ui, "minus", "Zoom out") {
+                    self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5);
+                }
             });
         });
+    }
+
+    /// Menu bar clicks since the last frame.
+    #[cfg(target_os = "macos")]
+    fn menu_actions(&mut self, ctx: &egui::Context) {
+        use crate::menu::MenuAction;
+        let Some(bar) = &self.menu_bar else { return };
+        for act in bar.take() {
+            match act {
+                MenuAction::Command(id) => self.exec(id, ctx),
+                MenuAction::Url(u) => ctx.open_url(egui::OpenUrl::new_tab(u)),
+                MenuAction::OpenRecent(p) => self.open_path(&p),
+                MenuAction::Edit(ev) => ctx.input_mut(|i| i.events.push(ev)),
+                MenuAction::CheckForUpdates => self.updater.check(true, ctx),
+                MenuAction::CrashDumps => {
+                    if let Some(d) = crate::persist::recovery_dir() {
+                        let _ = std::fs::create_dir_all(&d);
+                        reveal_path(&d);
+                    }
+                }
+            }
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -6943,540 +7090,144 @@ impl App {
         // light the one at the top of the view.
         let seen: std::cell::RefCell<Vec<(&'static str, f32)>> = Default::default();
         let head = |ui: &mut egui::Ui, name: &'static str| {
-            let r = ui.label(crate::chrome::bold(name).size(18.0));
-            ui.add_space(4.0);
-            seen.borrow_mut().push((name, r.rect.top()));
-            if jump == Some(name) {
-                r.scroll_to_me(Some(egui::Align::TOP));
+            if let Some(r) = crate::chrome::setting_head(ui, name) {
+                seen.borrow_mut().push((name, r.rect.top()));
+                if jump == Some(name) {
+                    r.scroll_to_me(Some(egui::Align::TOP));
+                }
             }
         };
-        let lit = self.settings_section;
-        let mut picked: Option<&'static str> = None;
+        let picked: Option<&'static str> = None;
         let mut view_top = 0.0;
         let mut close_now = false;
-        let mut pick_root = false;
-        let mut pick_exclusion = false;
-        let mut pick_priority: Option<bool> = None;
-        let size = egui::vec2((ctx.screen_rect().width() - 80.0).clamp(480.0, 880.0), max_h.clamp(300.0, 640.0));
+        let size = egui::vec2((ctx.screen_rect().width() - 80.0).clamp(480.0, 1100.0), max_h.clamp(300.0, 800.0));
         let tk = crate::chrome::tokens(ctx);
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).fixed_size(size).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).frame(egui::Frame::window(&ctx.style()).inner_margin(0)).title_bar(false).max_width(size.x).show(ctx, |ui| {
+        // The desktop's Settings dialog: a title row with a search box, a row
+        // of category tabs, then the sections that belong to the open tab.
+        if let Some(j) = jump {
+            self.settings_tab = settings_tab_of(j);
+        }
+        let tab_cell = std::cell::Cell::new(self.settings_tab.min(SETTINGS_TABS.len() - 1));
+        let keyboard_tab = SETTINGS_TABS.iter().position(|t| *t == "Keyboard").unwrap_or(4);
+        let open_keys = std::cell::Cell::new(false);
+        let mut query = std::mem::take(&mut self.settings_query);
+        crate::chrome::set_settings_query(ctx, &query);
+        // While searching, every tab's sections are candidates: an indexing
+        // pass (drawn nowhere) finds the sections with a matching row, then
+        // only those are drawn, each showing only its matching rows.
+        let index_pass = std::cell::Cell::new(false);
+        let show = |name: &str| {
+            let q = crate::chrome::settings_query(ctx);
+            if q.is_empty() {
+                settings_tab_of(name) == tab_cell.get()
+            } else {
+                index_pass.get() || name.to_lowercase().contains(&q) || crate::chrome::settings_hits(ctx).contains(name)
+            }
+        };
+        let shown = egui::Modal::new(Id::new("settings-modal")).backdrop_color(egui::Color32::from_black_alpha(90)).frame(egui::Frame::window(&ctx.style()).inner_margin(0).corner_radius(8)).show(ctx, |ui_outer| {
+            // A fixed-size box: a wide row inside can't stretch the dialog.
+            let (rect, _) = ui_outer.allocate_exact_size(size, egui::Sense::hover());
+            let mut child = ui_outer.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::LEFT)));
+            child.set_clip_rect(rect.intersect(ui_outer.clip_rect()));
+            let ui = &mut child;
             ui.set_max_width(size.x);
-            // Title row.
+            // The desktop's header: title 20 px in, search box and close on the right.
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                ui.label(crate::chrome::bold("Settings").size(17.0).color(tk.text));
+                ui.set_min_height(29.0);
+                ui.add_space(20.0);
+                ui.label(crate::chrome::bold("Settings").size(17.6).color(tk.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(10.0);
-                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(20.0).color(tk.text_secondary)).frame(false)).on_hover_text("Close (Esc)").clicked() {
+                    ui.add_space(20.0);
+                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(22.0).color(tk.text_secondary)).frame(false)).on_hover_text("Close (Esc)").clicked() {
                         close_now = true;
+                    }
+                    ui.add_space(14.0);
+                    let r = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Search settings").desired_width(288.0 - 20.0).margin(egui::Margin::symmetric(10, 6)).font(egui::FontId::proportional(13.6)));
+                    if r.changed() {
+                        crate::chrome::set_settings_query(ui.ctx(), &query);
                     }
                 });
             });
-            ui.add_space(6.0);
-            let r = ui.separator();
-            let _ = r;
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(16.0);
+                for (i, name) in SETTINGS_TABS.iter().enumerate() {
+                    let on = tab_cell.get() == i;
+                    let font = egui::FontId::proportional(14.4);
+                    let col = if on { tk.text } else { tk.text_secondary };
+                    let g = ui.painter().layout_no_wrap(name.to_string(), font, col);
+                    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 26.0, 38.0), egui::Sense::click());
+                    if r.hovered() && !on {
+                        ui.painter().rect_filled(rect.shrink2(egui::vec2(2.0, 3.0)), 4.0, tk.hover);
+                    }
+                    ui.painter().galley(rect.center() - g.size() / 2.0, g, col);
+                    if on {
+                        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(rect.min.x + 8.0, rect.max.y - 2.0), egui::pos2(rect.max.x - 8.0, rect.max.y)), 1.0, tk.accent);
+                    }
+                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        // The desktop's Keyboard tab opens the Keyboard shortcuts screen.
+                        if i == keyboard_tab {
+                            open_keys.set(true);
+                        } else {
+                            tab_cell.set(i);
+                        }
+                    }
+                }
+            });
+            {
+                let r = ui.max_rect();
+                let y = ui.cursor().min.y;
+                ui.painter().hline(r.x_range(), y, egui::Stroke::new(1.0_f32, tk.divider));
+            }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                // The section sidebar.
-                let side_h = size.y - 48.0;
-                egui::Frame::new().fill(tk.bg_soft).inner_margin(egui::Margin::symmetric(8, 8)).show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
-                    ui.set_width(168.0);
-                    ui.set_min_height(side_h);
-                    egui::ScrollArea::vertical().id_salt("settings-side").max_height(side_h).show(ui, |ui| {
-                        for name in SETTINGS_SECTIONS {
-                            if *name == "Verbatim Flow" && !cfg!(windows) {
-                                continue;
-                            }
-                            let on = lit == *name;
-                            let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
-                            if on {
-                                ui.painter().rect_filled(rect, 4.0, tk.accent_soft);
-                            } else if r.hovered() {
-                                ui.painter().rect_filled(rect, 4.0, tk.hover);
-                            }
-                            let (font, col) = if on { (egui::FontId::new(13.0, crate::chrome::bold_family()), tk.accent) } else { (egui::FontId::proportional(13.0), tk.text) };
-                            ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, *name, font, col);
-                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                picked = Some(name);
-                            }
-                        }
-                    });
-                    });
-                });
-                ui.add_space(1.0);
-                let body_w = size.x - 168.0 - 16.0 - 40.0 - 14.0;
+                let side_h = size.y - 116.0;
+                let body_w = size.x - 40.0 - 14.0;
                 egui::ScrollArea::vertical().id_salt("settings-body").auto_shrink([false, false]).max_height(side_h + 16.0).max_width(body_w + 40.0).show(ui, |ui| {
                     view_top = ui.clip_rect().top();
-                    egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 12, bottom: 24 }).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 24 }).show(ui, |ui| {
                         ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                         ui.set_width(body_w);
                         ui.set_max_width(body_w);
-            head(ui, "Appearance");
-            let mut dark = self.settings.display.dark;
-            if ui.checkbox(&mut dark, "Dark mode").on_hover_text("Dark window and page. Also the sun / moon button on the ribbon's right, or Dark Mode in Search Everything.").changed() {
-                self.settings.display.dark = dark;
-                apply_theme(ui.ctx(), dark);
-            }
-            self.ribbon_button_settings(ui);
-            let mut chrome = self.settings.chrome_scale_pct;
-            ui.add(egui::Slider::new(&mut chrome, 50..=300).step_by(10.0).suffix("%").text("Chrome Scale")).on_hover_text("Scales the whole window, the interface and the document together. Stacks with Zoom: if the document looks too big, lower Zoom to compensate.");
-            self.settings.chrome_scale_pct = chrome;
-            let d = &mut self.settings.display;
-            ui.add(egui::Slider::new(&mut d.zoom, 0.5..=3.0).text("Zoom"));
-            ui.add(egui::Slider::new(&mut d.page_width, 500.0..=1400.0).text("Text width (px)"));
-            ui.add(egui::Slider::new(&mut d.pocket_pt, 12.0..=40.0).text("Pocket size (pt)"));
-            ui.add(egui::Slider::new(&mut d.hat_pt, 10.0..=36.0).text("Hat size (pt)"));
-            ui.add(egui::Slider::new(&mut d.block_pt, 10.0..=30.0).text("Block size (pt)"));
-            ui.add(egui::Slider::new(&mut d.tag_pt, 8.0..=24.0).text("Tag size (pt)"));
-            ui.add(egui::Slider::new(&mut d.cite_pt, 8.0..=24.0).text("Cite size (pt)"));
-            ui.add(egui::Slider::new(&mut d.body_pt, 6.0..=20.0).text("Body size (pt)"));
-            ui.add(egui::Slider::new(&mut d.small_body_ratio, 0.4..=1.0).text("Un-underlined text scale"));
-            ui.checkbox(&mut d.read.keep_entire_cite, "Read mode: keep entire cite").on_hover_text("A cite with anything read aloud in it shows whole (qualifications, source, date), not just the cite-marked and highlighted parts.");
-            ui.checkbox(&mut d.read.bold_cites, "Read mode: treat bold as a cite").on_hover_text("Hand-bolded text right after a tag, with no underline, is read like a cite.");
-            ui.checkbox(&mut d.read.paragraph_integrity, "Read mode: preserve paragraph integrity").on_hover_text("Convert Cards to Read Mode keeps each body paragraph that has read-aloud text on its own line instead of flowing them together.");
-            ui.checkbox(&mut d.read.show_undertags, "Read mode: show undertags");
-            ui.checkbox(&mut d.read.show_background, "Read mode: show background color").on_hover_text("Text with a background color stays visible next to highlighted text.");
-            ui.checkbox(&mut d.mark_unread, "Turn text after a mark red").on_hover_text("When on, all card body text after a mark turns red, which visually denotes portions you didn't read. This is bounded per card. The red is written into Send Docs, Read Docs and Marked Docs saved as Word files; your own document and other saves do not carry it.");
-            ui.checkbox(&mut d.distinguish_shading, "Distinguish background color from highlighting").on_hover_text("When on, background color gets a faint dot grid over its fill so it can be told apart from highlighting at a glance. Display-only: the file and exports are untouched.");
-            ui.checkbox(&mut d.show_numbering, "Show card numbering");
-            let seps = [("period", "1."), ("paren", "1)"), ("dash", "1 -"), ("colon", "1:"), ("emdash", "1—"), ("endash", "1–"), ("doublehyphen", "1--"), ("triplehyphen", "1---"), ("bracket", "1]"), ("brackets", "[1]")];
-            ui.horizontal(|ui| {
-                ui.label("Number style");
-                egui::ComboBox::from_id_salt("numfmt").selected_text(seps.iter().find(|s| s.0 == d.num_format).map_or("1.", |s| s.1)).show_ui(ui, |ui| {
-                    for (k, l) in seps {
-                        ui.selectable_value(&mut d.num_format, k.to_string(), l);
-                    }
-                });
-                ui.label("Substructure");
-                egui::ComboBox::from_id_salt("subfmt").selected_text(seps.iter().find(|s| s.0 == d.sub_format).map_or("a.", |s| s.1).replace('1', "a")).show_ui(ui, |ui| {
-                    for (k, l) in seps {
-                        ui.selectable_value(&mut d.sub_format, k.to_string(), l.replace('1', "a"));
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut d.sub_caps, "Capital substructure letters");
-                ui.checkbox(&mut d.sub_bold, "Bold substructure letters");
-            });
-            {
-                for (label, which) in [("Indent numbered cards", 0), ("Indent lettered cards", 1)] {
-                    let cur = if which == 0 { &mut d.num_indent } else { &mut d.sub_indent };
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        for (v, t) in [("off", "Off"), ("tag", "Tag line"), ("card", "Whole card")] {
-                            ui.selectable_value(cur, v.to_string(), t);
-                        }
-                    });
+            let mut body = |ui: &mut egui::Ui| {
+                if tab_cell.get() == keyboard_tab && crate::chrome::settings_query(ui.ctx()).is_empty() {
+                    ui.add_space(32.0);
+                    ui.vertical_centered(|ui| ui.label(RichText::new("No settings in this section yet.").italics().color(tk.text_faint)));
                 }
+                self.settings_page(ui, ctx, &show, &head, &mut refont);
+            };
+            let searching = !crate::chrome::settings_query(ui.ctx()).is_empty();
+            if searching {
+                index_pass.set(true);
+                crate::chrome::settings_begin_pass(ui.ctx(), true);
+                let mut idx = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()).sizing_pass().invisible());
+                body(&mut idx);
+                index_pass.set(false);
             }
-            ui.horizontal(|ui| {
-                ui.label("Display font");
-                let mut f = d.font.clone().unwrap_or_default();
-                if ui.add(egui::TextEdit::singleline(&mut f).hint_text(self.font_family.clone().unwrap_or_default()).desired_width(160.0)).lost_focus() {
-                    d.font = if f.trim().is_empty() { None } else { Some(f.trim().to_string()) };
-                    refont = true;
-                }
-            });
-            ui.label(RichText::new(format!("Using: {}", self.font_family.as_deref().unwrap_or("built-in font"))).small());
-            ui.separator();
-            head(ui, "You");
-            ui.horizontal(|ui| {
-                ui.label("Name on comments");
-                ui.text_edit_singleline(&mut self.settings.user_name);
-            });
-            ui.horizontal(|ui| {
-                ui.label("Initials");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.user_initials).desired_width(60.0));
-            });
-            ui.separator();
-            head(ui, "Editing");
-            ui.checkbox(&mut self.settings.strip_highlight_on_clear, "Clear (F12) also strips highlighting");
-            let mut integ = !self.settings.integrity_off;
-            if ui.checkbox(&mut integ, "Paragraph integrity: F3 only cleans up whitespace").changed() {
-                self.settings.integrity_off = !integ;
+            crate::chrome::settings_begin_pass(ui.ctx(), false);
+            if searching {
+                crate::chrome::settings_results_begin(ui);
+                let mut sink = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()).invisible());
+                body(&mut sink);
+                crate::chrome::settings_results_end(ui);
+            } else {
+                body(ui);
             }
-            let mut pil = !self.settings.no_pilcrows;
-            if ui.checkbox(&mut pil, "When F3 merges, mark old breaks with 6 pt pilcrows").changed() {
-                self.settings.no_pilcrows = !pil;
-            }
-            ui.horizontal(|ui| {
-                use cardmirror_core::condense::HeadingMode;
-                ui.label("Condense: heading handling").on_hover_text("How selection-based condense without paragraph integrity treats structural elements (headings, cites, undertags) inside the selection. \"Strict\" blocks attempts to condense that include structural elements. \"Respect\" (default) keeps structural paragraphs unmerged and merges everything else in the selection. \"Demolish\" merges everything in the selection.");
-                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Strict, "Strict");
-                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Respect, "Respect");
-                ui.selectable_value(&mut self.settings.heading_mode, HeadingMode::Demolish, "Demolish");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Condense with warning markers");
-                for d in ["[", "[[", "<", "<<", "{", "{{"] {
-                    let cur = if self.settings.warning_delim.is_empty() { "[" } else { self.settings.warning_delim.as_str() };
-                    if ui.selectable_label(cur == d, d).clicked() {
-                        self.settings.warning_delim = d.into();
-                    }
-                }
-            });
-            let mut protect = !self.settings.shrink_unprotected;
-            if ui.checkbox(&mut protect, "Shrink leaves omission notes ([Table Omitted] …) full size").changed() {
-                self.settings.shrink_unprotected = !protect;
-            }
-            self.shrink_settings(ui);
-            ui.checkbox(&mut self.settings.colors.cite_nearest_only, "Copy Previous Cite copies only the nearest cite");
-            let mut bridge = !self.settings.gap_bridge_off;
-            if ui.checkbox(&mut bridge, "Bridge formatting across gaps automatically").changed() {
-                self.settings.gap_bridge_off = !bridge;
-            }
-            ui.horizontal(|ui| {
-                ui.label("Gaps that bridge:");
-                ui.selectable_value(&mut self.settings.gap_whitespace_only, false, "whitespace and punctuation");
-                ui.selectable_value(&mut self.settings.gap_whitespace_only, true, "whitespace only");
-            });
-            ui.checkbox(&mut self.settings.undertag_quotes, "Extract Undertag: wrap in quotes");
-            ui.checkbox(&mut self.settings.spellcheck, "Editor spellcheck");
-            let mut skip = !self.settings.spell_check_names;
-            if ui.add_enabled(self.settings.spellcheck, egui::Checkbox::new(&mut skip, "Spellcheck: skip names and capitalized words")).changed() {
-                self.settings.spell_check_names = !skip;
-            }
-            self.color_settings(ui);
-            ui.checkbox(&mut self.settings.autosave_default, "Turn autosave on for documents I open");
-            ui.separator();
-            ui.checkbox(&mut self.settings.highlight_underlined_only, "Highlight underlined text only").on_hover_text("F11, Ctrl+Shift+F11, the paintbrush and the color pickers only paint body text that is underlined or emphasized. Tags, cites, analytics and headings are painted whole. Removing still clears the whole selection, and when nothing selected is underlined the key removes whatever highlight is there.");
-            let mut f9 = !self.settings.f9_keeps_formatting;
-            if ui.checkbox(&mut f9, "F9 toggle-off also clears direct formatting").on_hover_text("When on, pressing F9 to toggle underlining off also strips direct formatting in the range (highlight included). When off, only the underline is removed.").changed() {
-                self.settings.f9_keeps_formatting = !f9;
-            }
-            ui.label(RichText::new("Custom acronym letters").strong());
-            self.acronym_settings(ui);
-            ui.label(RichText::new("Custom styles").strong());
-            self.custom_styles_settings(ui);
-            ui.separator();
-            head(ui, "Speech documents");
-            ui.horizontal(|ui| {
-                ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.speech_template).hint_text("Speech {speech} {date:M-D h-mmA}").desired_width(260.0));
-            }).response.on_hover_text("Fields: {speech} is what you type at the prompt, {date:FORMAT} a date with tokens YYYY YY MMMM MMM MM M dddd ddd DD D HH H hh h mm m ss s A a; text in [brackets] is literal. Empty uses the default.");
-            ui.checkbox(&mut self.settings.speech_cmir, "Save new speech documents as .cmir (otherwise .docx)");
-            ui.checkbox(&mut self.settings.speech_no_pocket, "Start new speech documents blank (no pocket heading with the file name)");
-            ui.horizontal(|ui| {
-                ui.label("Folder");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.speech_folder).hint_text("empty = don't save automatically").desired_width(260.0));
-            });
-            head(ui, "Typing aids");
-            let ac = &mut self.settings.autocorrect;
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut ac.smart_quotes, "Smart quotes");
-                ui.add_enabled(ac.smart_quotes, egui::Checkbox::new(&mut ac.quote_years, "Curl '24 as an apostrophe"));
-            });
-            ui.checkbox(&mut ac.auto_capitalize, "Auto-capitalize sentences in tags and analytics");
-            ui.checkbox(&mut ac.link_urls, "Link URLs as you type");
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut ac.custom_dash, "Custom dash:");
-                for t in ["---", "--"] {
-                    ui.selectable_value(&mut ac.dash_trigger, t.to_string(), t);
-                }
-                ui.label("→");
-                for (k, l) in [("em", "—"), ("em-spaced", " — "), ("en", "–"), ("en-spaced", " – ")] {
-                    ui.selectable_value(&mut ac.dash_style, k.to_string(), l);
-                }
-            });
-            ui.horizontal(|ui| {
-                let other = if ac.dash_trigger == "---" { "--" } else { "---" };
-                ui.add_enabled(ac.custom_dash, egui::Checkbox::new(&mut ac.dash_other, format!("Also {other} →")));
-                for (k, l) in [("em", "—"), ("em-spaced", " — "), ("en", "–"), ("en-spaced", " – ")] {
-                    ui.selectable_value(&mut ac.dash_other_style, k.to_string(), l);
-                }
-            });
-            ui.checkbox(&mut ac.custom_autocorrect, "Custom autocorrect (replace text as you type):");
-            let mut remove = None;
-            for (k, (f, t)) in ac.entries.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{f} → {t}"));
-                    if ui.small_button("×").clicked() {
-                        remove = Some(k);
-                    }
-                });
-            }
-            if let Some(k) = remove {
-                ac.entries.remove(k);
-            }
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.settings.ac_new_from).hint_text("type").desired_width(80.0));
-                ui.label("→");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.ac_new_to).hint_text("becomes").desired_width(140.0));
-                let f = self.settings.ac_new_from.trim().to_string();
-                let dup = self.settings.autocorrect.entries.iter().any(|(x, _)| *x == f);
-                if ui.add_enabled(!f.is_empty() && !dup, egui::Button::new("Add")).clicked() {
-                    let t = self.settings.ac_new_to.clone();
-                    self.settings.autocorrect.entries.push((f, t));
-                    self.settings.ac_new_from.clear();
-                    self.settings.ac_new_to.clear();
-                }
-            });
-            ui.separator();
-            if matches!(jump, Some("Read times") | Some("Timer")) {
-                ui.label("").scroll_to_me(Some(egui::Align::TOP));
-            }
-            crate::reading::settings_ui(ui, &mut self.settings.reading);
-            ui.separator();
-            head(ui, "Files");
-            ui.label(RichText::new("File search").strong());
-            ui.weak("Folders Search Everything looks in for files (f) and for the cards inside them (e). Read in the background, newest first.");
-            {
-                let fs = &mut self.settings.file_search;
-                let mut remove = None;
-                for (i, r) in fs.roots.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(r);
-                        if ui.small_button("✖").on_hover_text("Stop searching this folder").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    fs.roots.remove(i);
-                }
-                let mut remove = None;
-                for (i, r) in fs.exclusions.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Excluded: {r}"));
-                        if ui.small_button("✖").on_hover_text("Search this folder again").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    fs.exclusions.remove(i);
-                }
-                ui.horizontal(|ui| {
-                    pick_root = ui.button("Add folder…").clicked();
-                    pick_exclusion = ui.add_enabled(!fs.roots.is_empty(), egui::Button::new("Exclude a folder…")).clicked();
-                });
-                for (label, high) in [("Highest priority", true), ("Preferred", false)] {
-                    let list = if high { &mut self.settings.file_search_highest } else { &mut self.settings.file_search_preferred };
-                    let mut remove = None;
-                    for (i, r) in list.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{label}: {r}"));
-                            if ui.small_button("✖").on_hover_text("Stop prioritising this folder").clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                    }
-                    if let Some(i) = remove {
-                        list.remove(i);
-                    }
-                    if ui.button(format!("Add a {} folder…", label.to_lowercase())).on_hover_text(if high { "Files in these folders are listed before everything else" } else { "Files in these folders win ties inside a match level" }).clicked() {
-                        pick_priority = Some(high);
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Formats:");
-                    for (v, l) in [("both", "Both"), ("cmir", ".cmir only"), ("docx", ".docx only")] {
-                        let on = fs.formats == v || (v == "both" && fs.formats.is_empty());
-                        if ui.radio(on, l).clicked() {
-                            fs.formats = v.into();
-                        }
-                    }
-                });
-                ui.checkbox(&mut self.settings.file_search_alphabetical, "Order equally good file matches alphabetically (not newest first)");
-                ui.label("Searching inside a file (Tab on a file in Search Everything):");
-                ui.horizontal_wrapped(|ui| {
-                    let mut kinds = self.settings.file_search_object_types.clone().unwrap_or_else(|| vec!["block".into(), "tag".into()]);
-                    let before = kinds.clone();
-                    for (k, l) in [("pocket", "Pockets"), ("hat", "Hats"), ("block", "Blocks"), ("tag", "Tags"), ("analytic", "Analytics"), ("cite", "Cites")] {
-                        let mut on = kinds.iter().any(|x| x == k);
-                        if ui.checkbox(&mut on, l).changed() {
-                            kinds.retain(|x| x != k);
-                            if on {
-                                kinds.push(k.into());
-                            }
-                        }
-                    }
-                    if kinds != before {
-                        self.settings.file_search_object_types = Some(kinds);
-                    }
-                });
-                let mut depth = self.settings.file_search_outline_depth.unwrap_or(3);
-                if ui.add(egui::Slider::new(&mut depth, 1..=4).text("outline opens to level")).changed() {
-                    self.settings.file_search_outline_depth = Some(depth);
-                }
-                ui.label("Author search: attack words (e a, then a last name)");
-                let mut words = self.settings.author_attack_words.clone().unwrap_or_else(|| cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS.to_string());
-                if ui.add(egui::TextEdit::multiline(&mut words).desired_rows(2).desired_width(f32::INFINITY)).changed() {
-                    self.settings.author_attack_words = (words != cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS).then_some(words);
-                }
-                ui.weak("A heading that names the author and holds one of these is listed first, as a response. A short all-caps entry like AT matches only as written.");
-                if let Ok(d) = self.file_index.data.lock() {
-                    let s = d.status;
-                    if !d.scope.roots.is_empty() {
-                        let cards: usize = d.taglines.iter().map(|t| t.record.tags.len()).sum();
-                        ui.weak(if s.running {
-                            format!("Indexing… {} of {} files", s.indexed, s.files)
-                        } else {
-                            format!("{} files, {} cards indexed{}", s.files, cardmirror_core::readtime::format_number(cards), if s.capped { " (full: the oldest files are left out)" } else { "" })
-                        });
-                    }
-                }
-            }
-            ui.add_space(6.0);
-            let mut auto = !self.settings.no_auto_apply_disk;
-            if ui
-                .checkbox(&mut auto, "Show changes saved by someone else")
-                .on_hover_text("When another device or program saves a file you have open and you have no unsaved edits, the new version appears on its own. With unsaved edits you get the amber “Changed on disk” pill to decide.")
-                .changed()
-            {
-                self.settings.no_auto_apply_disk = !auto;
-            }
-            crate::history::settings_ui(ui, &mut self.settings.history, &mut self.history_usage, &mut self.history_confirm_clear);
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.settings.show_dropzone, "Show the dropzone (Ctrl+` parks the card at the cursor)");
-            let ps = &mut self.settings.presets;
-            ui.checkbox(&mut ps.use_prefix, "Prefix preset saves");
-            egui::Grid::new("presets").show(ui, |ui| {
-                for h in ["Copy", "Prefix", "Folder (blank: beside the file)", ".cmir", "Card numbers"] {
-                    ui.label(RichText::new(h).small());
-                }
-                ui.end_row();
-                let rows: [(&str, &mut String, &mut String, &mut bool, Option<&mut bool>); 4] = [
-                    ("Send Doc", &mut ps.send_prefix, &mut ps.send_folder, &mut ps.send_cmir, Some(&mut ps.send_remove_numbers)),
-                    ("Read Doc", &mut ps.read_prefix, &mut ps.read_folder, &mut ps.read_cmir, None),
-                    ("Marked Cards", &mut ps.marked_prefix, &mut ps.marked_folder, &mut ps.marked_cmir, Some(&mut ps.marked_remove_numbers)),
-                    ("Starred Doc", &mut ps.starred_prefix, &mut ps.starred_folder, &mut ps.starred_cmir, Some(&mut ps.starred_remove_numbers)),
-                ];
-                for (label, prefix, folder, cmir, remove) in rows {
-                    ui.label(label);
-                    ui.add(egui::TextEdit::singleline(prefix).desired_width(90.0).clip_text(false));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(folder).desired_width(200.0));
-                        if ui.small_button("Browse…").clicked() {
-                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                *folder = d.display().to_string();
-                            }
-                        }
-                    });
-                    ui.checkbox(cmir, "");
-                    match remove {
-                        Some(r) => {
-                            ui.horizontal(|ui| {
-                                ui.selectable_value(r, false, "Freeze as text");
-                                ui.selectable_value(r, true, "Remove");
-                            });
-                        }
-                        None => {
-                            ui.label(RichText::new("kept").small().weak());
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-            ui.separator();
-            head(ui, "Plugins");
-            self.plugin_settings(ui);
-            if cfg!(windows) {
-                head(ui, "Verbatim Flow");
-                ui.checkbox(&mut self.settings.flow_host_on_launch, "Keep a Verbatim Flow connection warm").on_hover_text("Start the background connection to Excel when CardMirror launches, so your first Send to Flow is fast instead of waiting a second or two for it to spin up. Leave off to start it on demand the first time you use a Flow command. You can also start it any time with the \"Start Flow Connection\" command.");
-            }
-            head(ui, "Voice control (experimental)");
-            if let Some(m) = crate::voice::settings_ui(ui, &mut self.settings.voice, &mut self.voice, ctx) {
-                self.status = Some((m, ctx.input(|i| i.time) + 6.0));
-            }
-            head(ui, "Collaboration");
-            self.sharing_settings(ui);
-            ui.horizontal(|ui| {
-                ui.label("Relay URL");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.relay_url).desired_width(300.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Relay token");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.relay_token).password(true).desired_width(300.0));
-            });
-            ui.label(RichText::new("Needed to start a session unless your account is connected below. Joining with an invite link works without one.").small().weak());
-            self.account_settings_ui(ui, ctx);
-            let mut show = !self.settings.hide_partner_cursors;
-            if ui
-                .checkbox(&mut show, "Show partner cursors in sessions")
-                .on_hover_text("Your partners' live cursors and selections. Off keeps the document syncing; it only hides the cursors (and stops broadcasting yours).")
-                .changed()
-            {
-                self.settings.hide_partner_cursors = !show;
-            }
-            ui.separator();
-            head(ui, "Updates");
-            self.updater.settings_ui(ui, ctx, &mut self.settings.no_auto_update_check, &mut self.settings.update_checks_paused_until);
-            ui.separator();
-            head(ui, "Workspace");
-            ui.horizontal(|ui| {
-                ui.label("Three-pane layout with three documents");
-                ui.selectable_value(&mut self.settings.wide_layout, false, "Compact");
-                ui.selectable_value(&mut self.settings.wide_layout, true, "Wide-scroll");
-            })
-            .response
-            .on_hover_text("Compact shows all three side by side, narrow. Wide-scroll shows two full panes and the edge of the third; click the edge to bring it in.");
-            let mut remember = !self.settings.no_last_workspace;
-            if ui.checkbox(&mut remember, "Remember my last workspace").on_hover_text("Offer the windows and documents you had open when you last quit, on the Home screen under Last workspace. Save Current Layout keeps a set on purpose.").changed() {
-                self.settings.no_last_workspace = !remember;
-            }
-            ui.horizontal(|ui| {
-                ui.label("Arrange Windows: speech doc side");
-                ui.selectable_value(&mut self.settings.arrange_speech_left, true, "Left");
-                ui.selectable_value(&mut self.settings.arrange_speech_left, false, "Right");
-            });
-            let mut pct = crate::placement::speech_pct_or_default(self.settings.arrange_speech_pct);
-            if ui.add(egui::Slider::new(&mut pct, crate::placement::MIN_SPEECH_PCT..=crate::placement::MAX_SPEECH_PCT).text("Arrange Windows: speech doc share of the screen (%)")).changed() {
-                self.settings.arrange_speech_pct = pct;
-            }
-            ui.separator();
-            head(ui, "Keyboard");
-            self.keyboard_settings(ui);
-            ui.separator();
-            head(ui, "Card cutter");
-            ui.checkbox(&mut self.settings.card_cutter_enabled, "Turn on the card cutter (needs the engine file and an Anthropic API key)");
-            if self.settings.card_cutter_enabled {
-                ui.horizontal(|ui| {
-                    ui.label("Engine file");
-                    ui.add(egui::TextEdit::singleline(&mut self.settings.card_cutter_engine_path).hint_text("cardcutter.global.js").desired_width(220.0));
-                    if ui.button("Choose…").clicked() {
-                        if let Some(p) = rfd::FileDialog::new().set_title("Select card-cutter engine file").add_filter("JavaScript", &["js"]).pick_file() {
-                            self.settings.card_cutter_engine_path = p.display().to_string();
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Anthropic API key");
-                    ui.add(egui::TextEdit::singleline(&mut self.settings.anthropic_api_key).password(true).desired_width(220.0));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Model");
-                    ui.add(egui::TextEdit::singleline(&mut self.settings.ai_model).hint_text("claude-sonnet-4-6").desired_width(220.0));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Emphasis");
-                    for (k, l) in [("voice", "Voice"), ("independent", "Independent"), ("minimal", "Minimal")] {
-                        ui.radio_value(&mut self.settings.card_cutter_emphasis, k.to_string(), l);
-                    }
-                });
-            }
-            ui.separator();
-            head(ui, "AI");
-            self.ai_settings_ui(ui);
-            ui.separator();
-            head(ui, "Saving");
-            ui.horizontal(|ui| {
-                ui.label("Default font written into .docx");
-                ui.text_edit_singleline(&mut self.settings.export_font);
-            });
-            if ui.button("Reset appearance").clicked() {
-                let dark = self.settings.display.dark;
-                self.settings.display = Display { dark, ..Display::default() };
-                refont = true;
+            if searching && crate::chrome::settings_hits(ui.ctx()).is_empty() {
+                ui.add_space(24.0);
+                ui.label(RichText::new("No settings match your search.").color(tk.text_muted));
             }
                         });
                     });
                 });
             });
         });
+        if shown.should_close() {
+            open = false;
+        }
         if close_now || (open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && ctx.memory(|m| m.focused().is_none())) {
             open = false;
         }
@@ -7492,31 +7243,11 @@ impl App {
                 self.settings_section = name;
             }
         }
-        if pick_root {
-            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to search").pick_folder() {
-                let d = d.to_string_lossy().into_owned();
-                if !self.settings.file_search.roots.contains(&d) {
-                    self.settings.file_search.roots.push(d);
-                }
-            }
+        self.settings_tab = tab_cell.get();
+        if open_keys.get() {
+            self.shortcuts_open = true;
         }
-        if let Some(high) = pick_priority {
-            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to prioritise").pick_folder() {
-                let d = d.to_string_lossy().into_owned();
-                let list = if high { &mut self.settings.file_search_highest } else { &mut self.settings.file_search_preferred };
-                if !list.contains(&d) {
-                    list.push(d);
-                }
-            }
-        }
-        if pick_exclusion {
-            if let Some(d) = rfd::FileDialog::new().set_title("Choose a folder to leave out").pick_folder() {
-                let d = d.to_string_lossy().into_owned();
-                if !self.settings.file_search.exclusions.contains(&d) {
-                    self.settings.file_search.exclusions.push(d);
-                }
-            }
-        }
+        self.settings_query = query;
         self.show_settings = open;
         if refont {
             let loaded = fonts::load(self.settings.display.font.as_deref());
@@ -7687,6 +7418,8 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
+        #[cfg(target_os = "macos")]
+        self.menu_actions(ctx);
         {
             // Settings saved before Chrome Scale existed load it as 0.
             if self.settings.chrome_scale_pct == 0 {
@@ -7713,7 +7446,9 @@ impl eframe::App for App {
         }
         self.other_windows(ctx, dialogs);
         if std::env::var_os("CARDMIRROR_FRAME_TIMES").is_some() {
-            eprintln!("frame {:?}", frame_start.elapsed());
+            // What asked for this frame (to track down idle redraws).
+            let causes: Vec<String> = ctx.repaint_causes().iter().map(|c| c.to_string()).collect();
+            eprintln!("frame {:?} causes {:?}", frame_start.elapsed(), causes);
         }
     }
 
@@ -7848,7 +7583,13 @@ impl App {
             self.recovery_dialog(ctx);
         }
         let title = windows::window_title(self.win_name.as_deref(), &self.tabs[self.active].label());
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Only on a change: every viewport command asks for another frame, so
+        // sending the title each frame kept the app redrawing nonstop at idle.
+        let key = egui::Id::new(("sent-title", ctx.viewport_id()));
+        if ctx.data(|d| d.get_temp::<String>(key)).as_deref() != Some(title.as_str()) {
+            ctx.data_mut(|d| d.insert_temp(key, title.clone()));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
 
         let home = self.home_open;
         let mut name_it = false;
@@ -7857,10 +7598,7 @@ impl App {
         let named = self.win_name.is_some();
         if !home {
         let tk = crate::chrome::tokens(ctx);
-        egui::TopBottomPanel::top("menubar").show_separator_line(false).frame(egui::Frame::new().fill(tk.bg).inner_margin(egui::Margin { left: 4, right: 4, top: 1, bottom: 1 })).show(ctx, |ui| {
-            self.menubar(ui, ctx);
-        });
-        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.bg_soft).stroke(egui::Stroke::new(1.0_f32, tk.border_soft)).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 7 })).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.surface).stroke(egui::Stroke::new(1.0_f32, tk.border_soft)).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 7 })).show(ctx, |ui| {
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
                 self.ribbon(ui, ctx);
@@ -7871,6 +7609,11 @@ impl App {
                 }
             });
             scope.response.context_menu(|ui| {
+                // The desktop has no menu bar; its File and Collaborate items
+                // live on the ribbon's right-click menu here.
+                ui.menu_button("File", |ui| self.file_menu_items(ui, ctx));
+                ui.menu_button("Collaborate", |ui| self.collab_menu_items(ui, ctx));
+                ui.separator();
                 if ui.button(if named { "Rename Window…" } else { "Name This Window…" }).clicked() {
                     name_it = true;
                     ui.close();
@@ -7886,9 +7629,6 @@ impl App {
             });
         });
         }
-        if !home && !self.settings.workspace {
-            egui::TopBottomPanel::top("tabs").frame(egui::Frame::new().fill(crate::chrome::tokens(ctx).surface_alt)).show_separator_line(false).show(ctx, |ui| self.tab_bar(ui));
-        }
         if name_it {
             self.name_prompt = Some(windows::NamePrompt { win: self.win_id, text: self.win_name.clone().unwrap_or_default(), focus: true });
         }
@@ -7897,9 +7637,6 @@ impl App {
         }
         if save_layout {
             self.save_current_layout(ctx);
-        }
-        if !home {
-            egui::TopBottomPanel::bottom("status").frame(crate::chrome::strip_frame(ctx, 8, 3)).show(ctx, |ui| self.status_bar(ui));
         }
         if !home && self.settings.show_dropzone && self.dropzone.open {
             egui::TopBottomPanel::bottom("dropzone").resizable(true).max_height(240.0).show(ctx, |ui| {
@@ -8000,7 +7737,15 @@ impl App {
             egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
         }
         if !home && self.settings.show_outline {
-            egui::SidePanel::left("outline").default_width(260.0).resizable(true).show(ctx, |ui| self.outline(ui));
+            egui::SidePanel::left("outline").default_width(299.0).resizable(true).show(ctx, |ui| self.outline(ui));
+        }
+        // The status bar and the blue document title sit beside the outline,
+        // under the ribbon, as on the desktop (the outline runs full height).
+        if !home {
+            egui::TopBottomPanel::bottom("status").frame(crate::chrome::strip_frame(ctx, 8, 3)).show(ctx, |ui| self.status_bar(ui));
+        }
+        if !home && !self.settings.workspace {
+            egui::TopBottomPanel::top("tabs").exact_height(26.0).frame(egui::Frame::new()).show_separator_line(false).show(ctx, |ui| self.tab_bar(ui));
         }
         let page = self.settings.display.palette().page;
         if home {
@@ -8205,11 +7950,7 @@ impl App {
             }
             Outline => self.settings.show_outline = !self.settings.show_outline,
             Panes => self.settings.workspace = !self.settings.workspace,
-            DarkMode => {
-                let dark = !self.settings.display.dark;
-                self.settings.display.dark = dark;
-                apply_theme(ctx, dark);
-            }
+            DarkMode => self.exec("cycleTheme", ctx),
             CardNumbering => self.settings.display.show_numbering = !self.settings.display.show_numbering,
             Comments => self.settings.hide_comments = !self.settings.hide_comments,
             Dropzone => {
@@ -8336,6 +8077,15 @@ pub(crate) fn reveal_path(dir: &Path) {
     };
 }
 
+/// Whether `theme` ("system" / "light" / "dark") shows dark right now.
+fn theme_is_dark(theme: &str, ctx: &egui::Context) -> bool {
+    match theme {
+        "light" => false,
+        "dark" => true,
+        _ => ctx.system_theme().map_or(true, |t| t == egui::Theme::Dark),
+    }
+}
+
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     crate::chrome::apply(ctx, dark);
 }
@@ -8362,10 +8112,24 @@ fn editor_scoped(id: &str) -> bool {
 }
 
 /// The Settings sections, in the order the window lists them (its sidebar).
-const SETTINGS_SECTIONS: &[&str] = &[
-    "Appearance", "You", "Editing", "Speech documents", "Typing aids", "Files", "Plugins", "Verbatim Flow",
-    "Voice control (experimental)", "Collaboration", "Updates", "Workspace", "Keyboard", "Card cutter", "AI", "Saving",
-];
+/// The Settings dialog's tabs, in the desktop's order.
+const SETTINGS_TABS: &[&str] = &["General", "Files", "Appearance", "Editing", "Keyboard", "Comments & AI", "Collaboration", "Plugins", "Accessibility"];
+
+/// Which tab a section lives on.
+fn settings_tab_of(section: &str) -> usize {
+    let name = settings_page::SECTION_TABS.iter().find(|(s, _)| *s == section).map(|(_, t)| *t).unwrap_or(match section {
+        // Older section names (Search Everything's settings rows).
+        "Updates" | "Read times" => "General",
+        "Files" | "Saving" | "Speech documents" => "Files",
+        "Appearance" => "Appearance",
+        "Editing" | "Typing aids" => "Editing",
+        "Keyboard" => "Keyboard",
+        "You" | "Card cutter" | "AI" => "Comments & AI",
+        _ => "General",
+    });
+    SETTINGS_TABS.iter().position(|t| *t == name).unwrap_or(0)
+}
+
 
 /// Custom ribbon buttons (`MAX_RIBBON_CUSTOM_BUTTONS`).
 const MAX_RIBBON_BUTTONS: usize = 10;
@@ -8459,8 +8223,7 @@ impl App {
         self.kbmap.ui(ui, &mut self.settings.key_overrides, &mut self.settings.keyboard_macros, &self.settings.custom_styles);
         ui.separator();
         ui.label("Click + to add a key, × to remove one, ↺ to restore a command's defaults. A macro's key beats a command on the same key.");
-        ui.horizontal(|ui| {
-            ui.label("Search");
+        crate::chrome::setting_row(ui, "Search", None, |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.key_filter).hint_text("command or key").desired_width(240.0));
         });
         if let Some(n) = &self.key_note {
@@ -8816,7 +8579,6 @@ impl App {
     /// and Edit as JSON for the whole list.
     fn custom_styles_settings(&mut self, ui: &mut egui::Ui) {
         use cardmirror_core::custom_styles::{self as cs, CustomStyle};
-        ui.label(RichText::new("Your own character styles. Each is a Style: … command (run it from Search Everything, or give it a key under Keyboard below). Running one on text that already has it removes it.").small().weak());
         if let Some((text, err)) = self.styles_json.as_mut() {
             ui.add(egui::TextEdit::multiline(text).code_editor().desired_rows(10).desired_width(f32::INFINITY));
             if let Some(e) = err {
@@ -8845,8 +8607,7 @@ impl App {
         for (i, st) in self.settings.custom_styles.iter_mut().enumerate() {
             let header = egui::CollapsingHeader::new(RichText::new(st.name.clone())).id_salt(("custom-style", st.id.clone()));
             header.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Name");
+                crate::chrome::setting_row(ui, "Name", None, |ui| {
                     let mut name = st.name.clone();
                     if ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0)).changed() {
                         st.name = name.chars().take(40).collect();
@@ -8857,20 +8618,19 @@ impl App {
                 });
                 let f = &mut st.format;
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut f.bold, "Bold");
-                    ui.checkbox(&mut f.italic, "Italic");
-                    ui.checkbox(&mut f.strikethrough, "Strikethrough");
-                    if ui.checkbox(&mut f.superscript, "Superscript").changed() && f.superscript {
+                    crate::chrome::setting_check(ui, &mut f.bold, "Bold", None);
+                    crate::chrome::setting_check(ui, &mut f.italic, "Italic", None);
+                    crate::chrome::setting_check(ui, &mut f.strikethrough, "Strikethrough", None);
+                    if crate::chrome::setting_check(ui, &mut f.superscript, "Superscript", None).changed() && f.superscript {
                         f.subscript = false;
                     }
-                    if ui.checkbox(&mut f.subscript, "Subscript").changed() && f.subscript {
+                    if crate::chrome::setting_check(ui, &mut f.subscript, "Subscript", None).changed() && f.subscript {
                         f.superscript = false;
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Text colour");
+                crate::chrome::setting_block(ui, "Text colour", None, |ui| {
                     let mut has = f.color.is_some();
-                    if ui.checkbox(&mut has, "").changed() {
+                    if crate::chrome::setting_check(ui, &mut has, "", None).changed() {
                         f.color = has.then(|| "C00000".to_string());
                     }
                     if let Some(c) = f.color.as_mut() {
@@ -8887,8 +8647,7 @@ impl App {
                         }
                     });
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Font");
+                crate::chrome::setting_row(ui, "Font", None, |ui| {
                     let mut font = f.font.clone().unwrap_or_default();
                     if ui.add(egui::TextEdit::singleline(&mut font).hint_text("unchanged").desired_width(140.0)).changed() {
                         let t: String = font.trim().chars().take(64).collect();
@@ -8896,7 +8655,7 @@ impl App {
                     }
                     ui.label("Size");
                     let mut has = f.size.is_some();
-                    if ui.checkbox(&mut has, "").changed() {
+                    if crate::chrome::setting_check(ui, &mut has, "", None).changed() {
                         f.size = has.then_some(11.0);
                     }
                     if let Some(sz) = f.size.as_mut() {
@@ -9065,7 +8824,6 @@ impl App {
     /// what Alt+F10 / Alt+F11 / Underline Acronym mark when the selection is
     /// exactly that phrase.
     fn acronym_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Type a phrase, then click its letters: pick the w, m and d of \"weapons of mass destruction\" and the acronym commands mark \"WMD\". Used when the selection is exactly that phrase (any case).").small().weak());
         let mut remove = None;
         for (i, p) in self.settings.acronym_patterns.iter_mut().enumerate() {
             ui.horizontal(|ui| {
@@ -9178,7 +8936,6 @@ impl App {
     }
 
     fn plugin_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Plugins add commands (Search Everything, keys, custom ribbon buttons). They run with full access to CardMirror and your documents, so only the curated list can be installed from GitHub. Plugins installed in the desktop app show up here too, or load a bundle from a file.").small().weak());
         let ctx = ui.ctx().clone();
         let relay = self.settings.relay_url.clone();
         self.plugin_installer.install_box(ui, &ctx, &relay);
@@ -9294,7 +9051,6 @@ impl App {
 
     /// Settings → Appearance → Custom ribbon buttons (`ribbonCustomButtons`).
     fn ribbon_button_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Custom ribbon buttons").strong()).on_hover_text("Up to 10 buttons to the right of the comments buttons, each running a command of your choice. With none configured the section is hidden.");
         let plugin_cmds: Vec<(String, String)> = self.plugin_commands().into_iter().map(|c| (c.id, c.label)).collect();
         let list = &mut self.settings.ribbon_buttons;
         let (mut remove, mut up) = (None, None);
@@ -9334,8 +9090,7 @@ impl App {
     /// Settings → Editing: Shrink to N pt and your own Shrink protections.
     fn shrink_settings(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
-        ui.horizontal(|ui| {
-            ui.label("Shrink to size (points)");
+        crate::chrome::setting_row(ui, "Shrink to size (points)", Some("The size the Card menu's \"Shrink to N pt\" row shrinks a card's text to (default 4, from 1 to 20). It merges the card's body paragraphs into one, removes every highlight, underline and emphasis from it, shrinks all of the text to this size, and puts a warning line above and below (the two settings below)."), |ui| {
             let mut pt = s.shrink_to_pt.unwrap_or(4.0);
             if ui.add(egui::DragValue::new(&mut pt).range(1.0..=20.0).speed(0.5)).on_hover_text("The size the Card menu's \"Shrink to N pt\" shrinks a card's text to. It merges the card's body paragraphs into one, removes every highlight, underline and emphasis from it, shrinks all of the text to this size, and puts a warning line above and below.").changed() {
                 s.shrink_to_pt = Some(pt);
@@ -9345,10 +9100,9 @@ impl App {
             ("Shrink to size: warning before", &mut s.shrink_to_before, SHRINK_TO_BEFORE),
             ("Shrink to size: warning after", &mut s.shrink_to_after, SHRINK_TO_AFTER),
         ] {
-            ui.horizontal(|ui| {
-                ui.label(label);
+            crate::chrome::setting_row(ui, label, Some("Leave empty for no line. It stays at normal size."), |ui| {
                 let mut t = field.clone().unwrap_or_else(|| default.to_string());
-                if ui.add(egui::TextEdit::singleline(&mut t).desired_width(300.0)).on_hover_text("Leave empty for no line. It stays at normal size.").changed() {
+                if ui.add(egui::TextEdit::singleline(&mut t).desired_width(260.0)).changed() {
                     *field = Some(t);
                 }
             });
