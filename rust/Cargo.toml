@@ -16,3 +16,6 @@ codegen-units = 4
 # egui with the window title left-aligned (vendor/egui/src/containers/window.rs).
 [patch.crates-io]
 egui = { path = "vendor/egui" }
+# epaint that can show a variable font (Apple's system font) at a weight, with
+# the OS's letter spacing and kerning (search for "CardMirror" in vendor/epaint).
+epaint = { path = "vendor/epaint" }

@@ -29,6 +29,13 @@ pub struct Tokens {
     /// without darkening.
     pub accent_soft: Color32,
     pub link: Color32,
+    pub divider_faint: Color32,
+    pub danger: Color32,
+    pub warning: Color32,
+    /// The speech document's bar.
+    pub speech_bg: Color32,
+    pub speech_border: Color32,
+    pub speech_text: Color32,
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -53,6 +60,12 @@ pub const LIGHT: Tokens = Tokens {
     accent_hover: hex(0x1d4ed8),
     accent_soft: hex(0xe1e9fc),
     link: hex(0x0563c1),
+    divider_faint: hex(0xececec),
+    danger: hex(0xcc0000),
+    warning: hex(0xb45309),
+    speech_bg: hex(0xfff3cd),
+    speech_border: hex(0xffe69c),
+    speech_text: hex(0x5a3e00),
 };
 
 pub const DARK: Tokens = Tokens {
@@ -73,6 +86,12 @@ pub const DARK: Tokens = Tokens {
     accent_hover: hex(0x7aa5ff),
     accent_soft: hex(0x26324a),
     link: hex(0x7ab0ff),
+    divider_faint: hex(0x292929),
+    danger: hex(0xef4444),
+    warning: hex(0xf59e0b),
+    speech_bg: hex(0x3a3220),
+    speech_border: hex(0x6a5a30),
+    speech_text: hex(0xffdd88),
 };
 
 /// The tokens for the theme the context is showing.
@@ -95,6 +114,76 @@ pub fn tokens_ui(ui: &egui::Ui) -> Tokens {
 /// The UI font's bold face (egui's `strong()` only changes the color).
 pub fn bold_family() -> FontFamily {
     FontFamily::Name(crate::fonts::UI_BOLD.into())
+}
+
+/// The UI font at CSS weight 700 (`bold_family` is 600).
+pub fn heavy_family() -> FontFamily {
+    FontFamily::Name(crate::fonts::UI_HEAVY.into())
+}
+
+/// Which lines a text has, for [`text_lines`].
+#[derive(Clone, Copy, Default)]
+pub struct TextLines {
+    /// 1, or 2 for `underline double`.
+    pub under: u8,
+    pub strike: bool,
+    /// `text-underline-offset`; None = the font's own.
+    pub offset: Option<f32>,
+}
+
+/// Underline and strike a laid-out text of `size` at `at`, where Chromium
+/// draws them, broken around the descenders they cross.
+pub fn text_lines(p: &egui::Painter, at: egui::Pos2, g: &egui::Galley, size: f32, color: Color32, lines: TextLines) {
+    use egui::emath::GuiRounding as _;
+    let ppp = p.pixels_per_point();
+    let (gap, w) = egui::epaint::text::css_underline(size);
+    let first = lines.offset.unwrap_or(gap);
+    let mut tops = Vec::new();
+    if lines.under > 0 {
+        tops.push(first);
+    }
+    if lines.under > 1 {
+        let y = first + size / 10.0 + 1.0;
+        tops.push(if lines.offset.is_some() { y.ceil() } else { y.round() });
+    }
+    for row in &g.rows {
+        let Some(end) = row.glyphs.iter().rposition(|g| !g.chr.is_whitespace()) else { continue };
+        let glyphs = &row.glyphs[..=end];
+        let (x, base) = (at.x + row.pos.x, at.y + row.pos.y + glyphs[0].pos.y);
+        let draw = |a: f32, b: f32, y: f32| {
+            if b > a {
+                let y = y.round_to_pixels(ppp);
+                p.rect_filled(egui::Rect::from_min_max(egui::pos2((x + a).round_to_pixels(ppp), y), egui::pos2((x + b).round_to_pixels(ppp), y + w)), 0.0, color);
+            }
+        };
+        for top in &tops {
+            let mut from = glyphs[0].pos.x;
+            for g in glyphs {
+                let [a, b] = g.css_ink;
+                // With an offset of its own, Chromium draws the line whole.
+                if b > a && lines.offset.is_none() {
+                    draw(from, g.pos.x + a - w, base + top);
+                    from = g.pos.x + b + w;
+                }
+            }
+            draw(from, glyphs[end].max_x(), base + top);
+        }
+        if lines.strike {
+            let up = (glyphs[0].font_ascent.round() / 3.0 + size / 20.0).round();
+            draw(glyphs[0].pos.x, glyphs[end].max_x(), base - up);
+        }
+    }
+}
+
+/// The UI font at weight 400 or 700, upright or italic.
+pub fn ui_face(heavy: bool, italic: bool) -> FontFamily {
+    use crate::fonts as f;
+    match (heavy, italic) {
+        (false, false) => FontFamily::Proportional,
+        (true, false) => heavy_family(),
+        (false, true) => FontFamily::Name(f::UI_ITALIC.into()),
+        (true, true) => FontFamily::Name(f::UI_HEAVY_ITALIC.into()),
+    }
 }
 
 /// Text in the UI font's bold face.
@@ -414,6 +503,20 @@ pub fn button_face(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, on: b
     ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
 }
 
+/// A split button's face: one border around both halves, each with its own
+/// hover and pressed tint (its rectangle, hovered, pressed).
+pub fn split_face(ui: &egui::Ui, rect: egui::Rect, halves: [(egui::Rect, bool, bool); 2]) {
+    let t = tokens_ui(ui);
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, t.bg);
+    for (r, hovered, on) in halves {
+        if on || hovered {
+            p.rect_filled(r.intersect(rect), 3.0, if on { t.hover_strong } else { t.hover });
+        }
+    }
+    p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+}
+
 /// A square-ish icon button: `w` × `h` with the icon at `icon` points.
 pub fn icon_btn(ui: &mut egui::Ui, name: &str, w: f32, h: f32, icon: f32, on: bool, enabled: bool) -> egui::Response {
     let t = tokens_ui(ui);
@@ -461,10 +564,15 @@ pub fn job_width(ui: &egui::Ui, j: &egui::text::LayoutJob) -> f32 {
 /// .25rem; border-left: 1px; padding-left: .5rem`) after the section's
 /// `.35rem` gap.
 pub fn panel_rule(ui: &mut egui::Ui) {
+    panel_rule_at(ui, 0.25, 0.5);
+}
+
+/// The same with its own margin and padding, in rem.
+pub fn panel_rule_at(ui: &mut egui::Ui, margin: f32, pad: f32) {
     let t = tokens_ui(ui);
     let h = 2.0 * ROW_H + ROW_GAP;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(0.35 * REM + 0.25 * REM + 1.0 + 0.5 * REM, h), egui::Sense::hover());
-    let x = rect.min.x + 0.6 * REM + 0.5;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2((0.35 + margin + pad) * REM + 1.0, h), egui::Sense::hover());
+    let x = rect.min.x + (0.35 + margin) * REM + 0.5;
     ui.painter().vline(x, rect.y_range(), Stroke::new(1.0_f32, t.border_soft));
 }
 
@@ -485,7 +593,7 @@ pub fn menu_btn<R>(ui: &mut egui::Ui, label: &str, w: f32, add: impl FnOnce(&mut
     let t = tokens_ui(ui);
     let j = job(label, fmt(0.78 * REM, false, t.text));
     let tw = job_width(ui, &j);
-    let w = if w > 0.0 { w } else { tw + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM };
+    let w = if w > 0.0 { w } else { tw + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM + 2.2 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H), egui::Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), resp.id.with("popup"));
     if ui.is_rect_visible(rect) {
@@ -542,7 +650,7 @@ pub fn chip_btn(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
         if on || resp.hovered() {
             ui.painter().rect_filled(rect, 3.0, Color32::from_white_alpha(if on { 46 } else { 36 }));
         }
-        paint_icon(ui, rect.center(), 14.0, name, Color32::WHITE);
+        paint_icon(ui, rect.center(), if name == "close" { 15.2 } else { 14.4 }, name, Color32::WHITE);
     }
     resp
 }
@@ -995,6 +1103,114 @@ pub fn table(ui: &mut egui::Ui, heads: &[&str], rows: &[Vec<String>]) {
     for row in rows {
         line(ui, row, false);
     }
+}
+
+/// The small pop-ups (`.pmd-route-dialog`): centered over a dimmed window,
+/// 20 px side padding, rows 12 px apart. `None` when a click outside or Esc
+/// dismissed it.
+pub fn route_dialog<R>(ctx: &egui::Context, id: impl std::hash::Hash, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let shadow = egui::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(if ctx.style().visuals.dark_mode { 204 } else { 64 }) };
+    let frame = egui::Frame::new().fill(tokens(ctx).bg).corner_radius(8).shadow(shadow).inner_margin(egui::Margin::symmetric(20, 16));
+    let m = egui::Modal::new(egui::Id::new(("route-dialog", egui::Id::new(id)))).backdrop_color(Color32::from_black_alpha(if ctx.style().visuals.dark_mode { 140 } else { 102 })).frame(frame).show(ctx, |ui| {
+        ui.set_width(width - 40.0);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 12.0);
+        add(ui)
+    });
+    (!m.should_close()).then_some(m.inner)
+}
+
+/// A pop-up's title line (`.pmd-route-header`).
+pub fn route_header(ui: &mut egui::Ui, text: &str) {
+    let t = tokens_ui(ui);
+    ui.add(egui::Label::new(RichText::new(text).size(15.2).color(t.text)).wrap());
+}
+
+/// Cancel and OK at a pop-up's bottom right: `Some(false)` / `Some(true)`.
+pub fn route_buttons(ui: &mut egui::Ui, ok: &str, cancel: &str) -> Option<bool> {
+    let t = tokens_ui(ui);
+    let mut out = None;
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 25.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
+        if ui.add(egui::Button::new(RichText::new(ok).size(13.6).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4)).clicked() {
+            out = Some(true);
+        }
+        if ui.add(egui::Button::new(RichText::new(cancel).size(13.6).color(t.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4)).clicked() {
+            out = Some(false);
+        }
+    });
+    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        out = Some(true);
+    }
+    out
+}
+
+/// A yes / no question (`confirmDialog`): Some(answer) once given.
+pub fn confirm(ctx: &egui::Context, id: &str, title: &str, message: &str, ok: &str, cancel: &str) -> Option<bool> {
+    let t = tokens(ctx);
+    route_dialog(ctx, id, 460.0, |ui| {
+        route_header(ui, title);
+        egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(message).size(14.4).color(t.text).line_height(Some(20.2))).wrap());
+        });
+        route_buttons(ui, ok, cancel)
+    })
+    .unwrap_or(Some(false))
+}
+
+/// A choice card (`.pmd-route-btn`): a title over a muted line, with its key
+/// in a badge. `dashed`: the "make a new one" look, with a blue title.
+pub fn route_card(ui: &mut egui::Ui, size: egui::Vec2, title: &str, sub: &str, key: Option<&str>, centered: bool, dashed: bool, enabled: bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let p = ui.painter();
+    let fill = if enabled && resp.hovered() { if dashed { t.hover } else { t.surface } } else if dashed { t.bg } else { t.surface };
+    p.rect_filled(rect, 6.0, fill);
+    if dashed {
+        let r = rect.shrink(0.5);
+        // 6 px corners, as the solid ones.
+        let mut pts = Vec::new();
+        for (c, from) in [(r.left_top() + egui::vec2(6.0, 6.0), 180.0_f32), (r.right_top() + egui::vec2(-6.0, 6.0), 270.0), (r.right_bottom() - egui::vec2(6.0, 6.0), 0.0), (r.left_bottom() + egui::vec2(6.0, -6.0), 90.0)] {
+            pts.extend((0..=4).map(|k| c + 6.0 * egui::Vec2::angled((from + 22.5 * k as f32).to_radians())));
+        }
+        pts.push(pts[0]);
+        p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0_f32, t.border_soft), 3.0, 2.0));
+    } else {
+        p.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+    }
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.5) };
+    let (pad, right) = if centered { (9.6, 9.6) } else { (13.8, 39.4) };
+    let w = (rect.width() - pad - right).max(10.0);
+    let mk = |text: &str, font: FontId, color: Color32| {
+        let mut j = egui::text::LayoutJob::default();
+        let lh = font.size * 1.3;
+        j.append(text, 0.0, egui::TextFormat { font_id: font, color, line_height: Some(lh), ..Default::default() });
+        j.wrap.max_width = w;
+        if centered {
+            j.halign = egui::Align::Center;
+        } else {
+            j.wrap.max_rows = 1;
+        }
+        p.layout_job(j)
+    };
+    let named = |n: &str| FontFamily::Name(n.into());
+    let a = mk(title, FontId::new(14.4, named(crate::fonts::BUTTON_BOLD)), fade(if dashed { t.accent } else { t.text }));
+    let b = mk(sub, FontId::new(12.8, named(crate::fonts::BUTTON)), fade(t.text_muted));
+    let h = a.size().y + b.size().y;
+    let x = if centered { rect.center().x } else { rect.min.x + pad };
+    let y = rect.center().y - h / 2.0 - 1.0;
+    let ah = a.size().y;
+    p.galley(egui::pos2(x, y), a, t.text);
+    p.galley(egui::pos2(x, y + ah), b, t.text);
+    if let Some(k) = key {
+        let g = p.layout_no_wrap(k.to_string(), FontId::monospace(10.9), t.text_muted);
+        let sz = egui::vec2(g.size().x + 12.2, 15.6);
+        let c = if centered { egui::pos2(rect.max.x - 4.8 - sz.x / 2.0, rect.min.y + 4.8 + sz.y / 2.0) } else { egui::pos2(rect.max.x - 10.6 - sz.x / 2.0, rect.center().y) };
+        let r = egui::Rect::from_center_size(c, sz);
+        p.rect(r, 4.0, t.bg, Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+        p.galley(c - g.size() / 2.0, g, t.text_muted);
+    }
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
 /// The desktop's primary button (`.pmd-btn-primary`): accent fill, white text.

@@ -44,6 +44,10 @@ pub(super) const SECTION_TABS: &[(&str, &str)] = &[
     ("Insert surfaces", "Editing"),
     ("Translation", "Editing"),
     ("Cards from Logos", "Editing"),
+    ("New flows", "Flow"),
+    ("Look", "Flow"),
+    ("Sending cards", "Flow"),
+    ("Flow files", "Flow"),
     ("Comments & AI", "Comments & AI"),
     ("Collaboration", "Collaboration"),
     ("Plugins", "Plugins"),
@@ -116,6 +120,7 @@ impl App {
         self.settings_files(ui, show, head);
         self.settings_appearance(ui, show, head, refont);
         self.settings_editing(ui, show, head);
+        self.settings_flow(ui, show, head);
         if show("Comments & AI") {
             chrome::setting_section(ui, "Comments & AI");
             self.settings_comments_ai(ui);
@@ -449,6 +454,11 @@ impl App {
             head(ui, "Nav pane & indicators");
             row::missing(ui, "formatNavPaneByType");
             row::missing(ui, "navFontScalePct");
+            row::block(ui, "navLongHeadings", |ui| {
+                for (v, l) in [(0u8, "Cut off the end"), (1, "Cut off the middle"), (2, "Wrap")] {
+                    ui.selectable_value(&mut self.settings.nav_long, v, l);
+                }
+            });
             row::missing(ui, "showCitePreview");
             row::missing(ui, "flashcardDueDot");
         }
@@ -706,6 +716,37 @@ impl App {
             row::missing(ui, "logosImportCondense");
             row::missing(ui, "logosImportShrink");
             row::missing(ui, "logosImportHighlight");
+        }
+    }
+
+    fn settings_flow(&mut self, ui: &mut egui::Ui, show: &dyn Fn(&str) -> bool, head: &dyn Fn(&mut egui::Ui, &'static str)) {
+        let f = &mut self.settings.flow;
+        if show("New flows") {
+            head(ui, "New flows");
+            row::block(ui, "flowDefaultLayout", |ui| {
+                ui.selectable_value(&mut f.stock_issues, false, "Advantages");
+                ui.selectable_value(&mut f.stock_issues, true, "Stock issues");
+            });
+        }
+        if show("Look") {
+            head(ui, "Look");
+            row::color(ui, "flowAffColor", &mut f.aff);
+            row::color(ui, "flowNegColor", &mut f.neg);
+            row::num(ui, "flowFontSize", egui::DragValue::new(&mut f.font_size).range(10..=20));
+            row::num(ui, "flowRowHeight", egui::DragValue::new(&mut f.row_height).range(20..=64));
+            row::block(ui, "flowTypeface", |ui| {
+                ui.selectable_value(&mut f.mono, false, "Sans");
+                ui.selectable_value(&mut f.mono, true, "Mono");
+            });
+            row::chk(ui, "flowRowNumbers", &mut f.row_numbers);
+        }
+        if show("Sending cards") {
+            head(ui, "Sending cards");
+            row::chk(ui, "flowSendSectionTitles", &mut f.section_titles);
+        }
+        if show("Flow files") {
+            head(ui, "Files");
+            row::chk(ui, "flowAutosave", &mut f.autosave);
         }
     }
 

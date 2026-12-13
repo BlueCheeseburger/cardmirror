@@ -207,6 +207,7 @@ impl App {
         }
         self.job_results(ctx);
         self.link_sync();
+        self.flow_tick(ctx);
         self.home_tick(ctx);
         self.updater.tick(ctx, !self.settings.no_auto_update_check, self.settings.update_checks_paused_until);
         let installed = self.plugin_list.clone();

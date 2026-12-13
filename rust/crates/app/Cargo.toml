@@ -18,6 +18,7 @@ eframe = { version = "0.32", features = ["persistence"] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 fontdb = "0.23"
+ttf-parser = "0.25"
 arboard = "3"
 resvg = { version = "0.45", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }

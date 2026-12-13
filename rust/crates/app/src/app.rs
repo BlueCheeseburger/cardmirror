@@ -21,6 +21,7 @@ mod askai;
 mod voiceclean;
 mod imageai;
 mod clodui;
+mod flowdock;
 mod settings_page;
 mod accountui;
 mod home;
@@ -91,6 +92,7 @@ impl Tab {
 #[serde(default)]
 pub struct Settings {
     pub display: Display,
+    pub flow: flowdock::FlowSettings,
     pub recent: Vec<PathBuf>,
     pub outline_max_level: u8,
     /// Set once the desktop's defaults (outline depth 3) were applied to
@@ -101,6 +103,9 @@ pub struct Settings {
     pub nav_search_level: u8,
     pub nav_search_show_all: bool,
     pub nav_search_content: bool,
+    /// Long headings in the nav pane: 0 cut off at the end, 1 in the middle,
+    /// 2 wrapped (`navLongHeadings`).
+    pub nav_long: u8,
     /// Chrome Scale: whole-window UI scale in percent (50 to 300, step 10).
     pub chrome_scale_pct: u32,
     /// New Speech Document: filename template (empty = the default), save as .cmir, folder, and no pocket heading.
@@ -381,6 +386,10 @@ pub struct App {
     /// Verbatim Flow (Windows): the bridge once used, and a send waiting on
     /// "overwrite?" (its cells, the cell it would start at).
     flow: Option<crate::flow::Bridge>,
+    /// The flow along the bottom of the window.
+    flows: flowdock::FlowDock,
+    /// A scripted run (`CARDMIRROR_SCRIPT`).
+    testdrive: crate::testdrive::TestDrive,
     /// Plugins: the runtime with the enabled ones loaded, what's installed,
     /// load errors by plugin, what they were loaded for, the last timer
     /// state handed to listeners.
@@ -413,6 +422,8 @@ pub struct App {
     shortcuts_filter: String,
     /// Outline: headings whose contents are folded, the tab and paragraph count they were set against, and the search box.
     outline_folded: std::collections::HashSet<usize>,
+    /// Headings opened past the depth shown.
+    outline_opened: std::collections::HashSet<usize>,
     outline_folded_for: (u64, usize),
     outline_query: String,
     outline_search: bool,
@@ -781,6 +792,8 @@ impl App {
             refocus_editor: false,
             beeper: Default::default(),
             flow: None,
+            flows: flowdock::FlowDock::load(),
+            testdrive: crate::testdrive::TestDrive::from_env(),
             plugins: None,
             plugin_list: Vec::new(),
             plugin_errors: Default::default(),
@@ -803,6 +816,7 @@ impl App {
             perf_sys: None,
             shortcuts_filter: String::new(),
             outline_folded: Default::default(),
+            outline_opened: Default::default(),
             outline_folded_for: (0, 0),
             outline_query: String::new(),
             outline_search: false,
@@ -947,7 +961,7 @@ impl App {
         // Testing hook: CARDMIRROR_OPEN opens one screen at launch, for
         // screenshot comparisons with the desktop app: "settings" or
         // "settings:<Tab>", "wordcount", "flashcards", "quickcards", "compare",
-        // "clean", "history", "autoscroll", "reference:<n>".
+        // "clean", "history", "autoscroll", "reference:<n>", "newflow", "flow:<path>".
         if let Some(what) = std::env::var_os("CARDMIRROR_OPEN") {
             let what = what.to_string_lossy().into_owned();
             let (screen, arg) = what.split_once(':').unwrap_or((what.as_str(), ""));
@@ -967,6 +981,8 @@ impl App {
                 "compare" => app.compare.open = true,
                 "clean" => app.clean.open = true,
                 "history" => app.exec("recoverPreviousVersion", &cc.egui_ctx),
+                "newflow" => app.new_flow(),
+                "flow" => app.open_flow_path(Path::new(arg)),
                 "autoscroll" => app.exec("toggleAutoScroll", &cc.egui_ctx),
                 // "reference:<n>": Create Reference on the body of the n-th
                 // card that has a cite, with the excerpt put right below it.
@@ -3560,6 +3576,9 @@ impl App {
     /// (` ), or at its end (Alt+` ). A notice names what was sent and offers
     /// Undo while the speech doc is unchanged since.
     fn send_to_speech_at(&mut self, at_end: bool, ctx: &egui::Context) {
+        if self.flow_takes_send(at_end, ctx) {
+            return;
+        }
         let Some(s) = self.speech else {
             self.say("No speech document. Mark a tab as the speech doc first (right-click its tab).", ctx);
             return;
@@ -3614,6 +3633,9 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.key_capture.is_none() && self.flow_keys(ctx) {
+            return;
+        }
         if self.settings.spellcheck && self.speller.is_none() {
             self.speller = Some(Arc::new(std::sync::Mutex::new(cardmirror_core::spell::Speller::new(&self.settings.user_dictionary))));
         }
@@ -4146,6 +4168,9 @@ impl App {
                     self.find_text = sel;
                 }
             }
+            "zoomIn" if self.flows.zoom_by(self.win_id, Some(10)) => {}
+            "zoomOut" if self.flows.zoom_by(self.win_id, Some(-10)) => {}
+            "zoomReset" if self.flows.zoom_by(self.win_id, None) => {}
             "zoomIn" => self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0),
             "zoomOut" => self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5),
             "zoomReset" => self.settings.display.zoom = 1.0,
@@ -4294,6 +4319,10 @@ impl App {
             "showPerformanceStats" => self.perf_open = true,
             "newSpeechDocument" => self.speech_prompt = Some(String::new()),
             "selectSpeechDoc" => self.speech_pick = true,
+            "markActiveAsSpeech" | "markSpeechDoc" if self.flows.focused(self.win_id) => {
+                let on = !self.flows.speech;
+                self.flows.set_speech(self.win_id, on);
+            }
             "markActiveAsSpeech" | "markSpeechDoc" => {
                 let uid = self.tabs[a].uid;
                 self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
@@ -4648,7 +4677,7 @@ impl App {
         let h = 2.0 * ROW_H + ROW_GAP;
         let right_w = 2.0 * 1.6 * REM + 3.0;
         // Which panels fit: drop from the end of the cascade until they do.
-        let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "docops", "view", "panes", "comments"];
+        let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "view", "panes", "comments"];
         if !self.settings.ribbon_buttons.is_empty() {
             panels.push("custom");
         }
@@ -4656,14 +4685,13 @@ impl App {
         let widths: std::collections::HashMap<&str, f32> = ui.data(|d| d.get_temp(egui::Id::new("ribbon-widths"))).unwrap_or_default();
         // Same hide order as the desktop's ribbon resizer (least essential
         // first); the speech, doc-menu and panes groups never drop.
-        let hide_order: [&[&str]; 10] = [
+        let hide_order: [&[&str]; 9] = [
             &["comments"],
             &["cite"],
             &["styles"],
             &["numbering"],
             &["custom"],
             &["undo", "marks", "table"],
-            &["docops"],
             &["colors"],
             &["file"],
             &["view"],
@@ -4683,7 +4711,13 @@ impl App {
         let mut new_widths = widths.clone();
         for p in &panels {
             let x0 = lui.cursor().min.x;
-            self.ribbon_panel(&mut lui, ctx, p);
+            // While the flow has the keyboard its styles take the place of
+            // the document's.
+            match *p {
+                "styles" if self.flows.focused(self.win_id) => self.flows.styles(&mut lui, self.win_id),
+                "cite" if self.flows.focused(self.win_id) => {}
+                p => self.ribbon_panel(&mut lui, ctx, p),
+            }
             new_widths.insert(p, lui.cursor().min.x - x0);
         }
         // Re-lay out only on a real change: float widths jitter by a hair
@@ -4756,7 +4790,7 @@ impl App {
                 }
             }
             "speech" => {
-                panel_rule(ui);
+                crate::chrome::panel_rule_at(ui, 0.2, 0.4);
                 let marked = self.speech == Some(self.tabs[self.active].uid);
                 let tips = [
                     tip(self, "New speech document", "newSpeechDocument"),
@@ -4785,13 +4819,13 @@ impl App {
                 ];
                 let size = 0.78 * REM;
                 let face = |ui: &egui::Ui, label: &str, k: Kind| {
-                    let mut f = crate::chrome::fmt(size, k != Kind::Undertag, tk.text);
+                    let mut f = crate::chrome::fmt(size, false, tk.text);
+                    f.font_id.family = crate::chrome::ui_face(k != Kind::Undertag, k == Kind::Undertag);
                     match k {
                         Kind::Block => f.underline = egui::Stroke::new(1.0_f32, tk.text),
                         Kind::Analytic => f.color = analytic,
                         Kind::Undertag => {
                             f.color = undertag;
-                            f.italics = true;
                         }
                         _ => {}
                     }
@@ -4799,7 +4833,7 @@ impl App {
                     job(label, f)
                 };
                 // Equal columns (`repeat(3, 1fr)`), at least 3rem.
-                let col_w = cells.iter().flatten().map(|(l, _, k)| job_width(ui, &face(ui, l, *k))).fold(0.0_f32, f32::max) + 0.45 * REM * 2.0 + 10.0;
+                let col_w = cells.iter().flatten().map(|(l, _, k)| job_width(ui, &face(ui, l, *k))).fold(0.0_f32, f32::max) + 0.45 * REM * 2.0 + 2.0;
                 let col_w = col_w.max(3.0 * REM);
                 let keys: Vec<String> = cells.iter().flatten().map(|(_, id, _)| crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default()).collect();
                 let mut all: Option<cardmirror_core::similar::StyleSel> = None;
@@ -4813,11 +4847,7 @@ impl App {
                         if *k == Kind::Hat {
                             // The double underline (`text-decoration: underline double`).
                             let g = ui.painter().layout_job(face(ui, label, *k));
-                            let x0 = rect.center().x - g.size().x / 2.0;
-                            let y = rect.center().y + g.size().y / 2.0 - 1.5;
-                            for dy in [0.0, 2.0] {
-                                ui.painter().hline(x0..=x0 + g.size().x, y + dy, egui::Stroke::new(1.0_f32, tk.text));
-                            }
+                            crate::chrome::text_lines(ui.painter(), rect.center() - g.size() / 2.0, &g, size, tk.text, crate::chrome::TextLines { under: 2, ..Default::default() });
                         }
                         let key = &keys[r * 3 + c];
                         if !key.is_empty() {
@@ -4850,13 +4880,14 @@ impl App {
                     [("Underline", "applyUnderline", Some(Evidence::Underline)), ("Clear", "clearToNormal", None)],
                 ];
                 let face = |label: &str, ev: Option<Evidence>| {
-                    let mut f = crate::chrome::fmt(size, ev == Some(Evidence::Cite) || ev == Some(Evidence::Emphasis), tk.text);
+                    let mut f = crate::chrome::fmt(size, false, tk.text);
+                    f.font_id.family = crate::chrome::ui_face(matches!(ev, Some(Evidence::Cite | Evidence::Emphasis)), false);
                     if matches!(ev, Some(Evidence::Underline) | Some(Evidence::Emphasis)) {
                         f.underline = egui::Stroke::new(1.0_f32, tk.text);
                     }
                     job(label, f)
                 };
-                let pad = 0.45 * REM * 2.0 + 10.0;
+                let pad = 0.45 * REM * 2.0 + 2.0;
                 let col_w: Vec<f32> = (0..2).map(|c| (0..2).map(|r| job_width(ui, &face(cells[r][c].0, cells[r][c].2)) + pad).fold(3.0 * REM, f32::max)).collect();
                 let keys: Vec<String> = cells.iter().flatten().map(|(_, id, _)| crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default()).collect();
                 let mut all = None;
@@ -4865,10 +4896,8 @@ impl App {
                         let on = e2.is_some() && ev == *e2;
                         let (resp, rect) = text_btn(ui, face(label, *e2), col_w[c], ROW_H, on);
                         if *e2 == Some(Evidence::Emphasis) {
-                            // The emphasis box.
-                            let g = ui.painter().layout_job(face(label, *e2));
-                            let b = egui::Rect::from_center_size(rect.center(), g.size() + egui::vec2(4.0, 1.0));
-                            ui.painter().rect_stroke(b, 0.0, egui::Stroke::new(1.0_f32, tk.text), egui::StrokeKind::Outside);
+                            // The emphasis box is the button's own border.
+                            ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0_f32, tk.text), egui::StrokeKind::Inside);
                         }
                         let key = &keys[r * 2 + c];
                         if !key.is_empty() {
@@ -4909,7 +4938,7 @@ impl App {
             "docmenu" => {
                 panel_rule(ui);
                 // Both buttons as wide as the wider (`grid-template-columns: auto`).
-                let w = ["Doc", "Card"].iter().map(|l| job_width(ui, &job(l, crate::chrome::fmt(0.78 * REM, false, tk.text)))).fold(0.0_f32, f32::max) + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM;
+                let w = ["Doc", "Card"].iter().map(|l| job_width(ui, &job(l, crate::chrome::fmt(0.78 * REM, false, tk.text)))).fold(0.0_f32, f32::max) + 0.25 * REM * 2.0 + 0.12 * REM + 0.65 * REM + 2.2;
                 self.ribbon_menu_w = w;
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
@@ -4918,7 +4947,7 @@ impl App {
                 });
             }
             "undo" => {
-                panel_gap(ui);
+                panel_rule(ui);
                 let (tu, tr) = (tip(self, "Undo", "undo"), tip(self, "Redo", "redo"));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
@@ -4961,7 +4990,7 @@ impl App {
                             j.append(label, 0.0, f);
                         }
                         let (resp, _) = text_btn(ui, j, w, ROW_H, on);
-                        if resp.on_hover_text(self.with_key(name, id)).clicked() {
+                        if resp.on_hover_text(self.with_key(name, id)).clicked() && !self.flows.ribbon_mark(self.win_id, id) {
                             run = Some(id);
                         }
                     }
@@ -4983,9 +5012,16 @@ impl App {
                     })
                     .response
                     .on_hover_text("Table operations");
-                    if icon_btn(ui, "image", 1.45 * REM, ROW_H, 0.78 * REM, false, true).on_hover_text("Insert image at cursor").clicked() {
-                        pick = Some("insertImage");
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = crate::chrome::COL_GAP;
+                        if icon_btn(ui, "image", 1.45 * REM, ROW_H, 0.78 * REM, false, true).on_hover_text("Insert image at cursor").clicked() {
+                            pick = Some("insertImage");
+                        }
+                        let on = !self.settings.integrity_off;
+                        if icon_btn(ui, "paragraph-integrity", 1.45 * REM, ROW_H, 0.85 * REM, on, true).on_hover_text("Paragraph Integrity").clicked() {
+                            self.settings.integrity_off = on;
+                        }
+                    });
                 });
                 if pick.is_some() {
                     run = pick;
@@ -5018,22 +5054,6 @@ impl App {
                     self.settings.display.show_numbering = !shown;
                 }
             }
-            "docops" => {
-                panel_rule(ui);
-                let integ = !self.settings.integrity_off;
-                let mut flip = false;
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
-                    // The desktop shows Paragraph Integrity alone here (its Paste
-                    // Text "T" is the browser edition's; the desktop uses F2).
-                    if icon_btn(ui, "paragraph-integrity", ib, ROW_H, 0.85 * REM, integ, true).on_hover_text("Paragraph Integrity").clicked() {
-                        flip = true;
-                    }
-                });
-                if flip {
-                    self.settings.integrity_off = integ;
-                }
-            }
             "view" => {
                 panel_rule(ui);
                 let e = &self.tabs[self.active].editor;
@@ -5056,9 +5076,15 @@ impl App {
             "panes" => {
                 panel_rule(ui);
                 let on = self.settings.workspace;
-                if icon_btn(ui, "three-pane", ib, ROW_H, 0.78 * REM, on, true).on_hover_text("Three-pane workspace").clicked() {
-                    self.settings.workspace = !on;
-                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
+                    if icon_btn(ui, "three-pane", ib, ROW_H, 0.78 * REM, on, true).on_hover_text("Three-pane workspace").clicked() {
+                        self.settings.workspace = !on;
+                    }
+                    if icon_btn(ui, "flow", ib, ROW_H, 0.78 * REM, false, true).on_hover_text("New flow").clicked() {
+                        self.new_flow();
+                    }
+                });
             }
             "comments" => {
                 panel_rule(ui);
@@ -5200,16 +5226,16 @@ impl App {
                 (c.font.clone().unwrap_or_else(|| "000000".into()), t, false)
             }
         };
-        let (mw, aw) = (1.75 * REM, 1.05 * REM);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(mw + aw - 1.0, ROW_H), egui::Sense::hover());
-        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw, ROW_H));
-        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw - 1.0, 0.0), egui::vec2(aw, ROW_H));
+        // One border around both halves, and a rule between them.
+        let (mw, aw) = (1.75 * REM + 1.0, 1.05 * REM + 1.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(mw + aw, ROW_H), egui::Sense::hover());
+        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw + 1.0, ROW_H));
+        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw, 0.0), egui::vec2(aw, ROW_H));
         let _ = resp;
         let main = ui.interact(main_r, egui::Id::new(("color-main", which)), egui::Sense::click()).on_hover_text(tip);
         let arrow = ui.interact(arrow_r, egui::Id::new(("color-arrow", which)), egui::Sense::click()).on_hover_text(["Highlight color", "Background color", "Font color"][which as usize]);
-        crate::chrome::button_face(ui, main_r, &main, armed, true);
         let arrow_open = egui::Popup::is_id_open(ctx, arrow.id.with("popup"));
-        crate::chrome::button_face(ui, arrow_r, &arrow, arrow_open, true);
+        crate::chrome::split_face(ui, rect, [(main_r, main.hovered(), armed), (arrow_r, arrow.hovered(), arrow_open)]);
         crate::chrome::chevron(ui, arrow_r.center());
         // Glyph above the bar (`flex-direction: column`).
         let gy = main_r.center().y - 2.0;
@@ -5303,18 +5329,14 @@ impl App {
         let p = &e.doc.paras[h.para];
         let pt = self.settings.display.run_pt(p.kind, &p.marks_at(h.offset.saturating_sub(1)));
         let label = if (pt - pt.round()).abs() < 0.05 { format!("{}", pt.round() as i32) } else { format!("{pt:.1}") };
-        let (mw, aw) = (1.75 * REM, 1.05 * REM);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(mw + aw - 1.0, ROW_H), egui::Sense::hover());
-        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw, ROW_H));
-        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw - 1.0, 0.0), egui::vec2(aw, ROW_H));
+        let (mw, aw) = (1.75 * REM + 1.0, 1.05 * REM + 1.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(mw + aw, ROW_H), egui::Sense::hover());
+        let main_r = egui::Rect::from_min_size(rect.min, egui::vec2(mw + 1.0, ROW_H));
+        let arrow_r = egui::Rect::from_min_size(rect.min + egui::vec2(mw, 0.0), egui::vec2(aw, ROW_H));
         let main = ui.interact(main_r, egui::Id::new("font-size-main"), egui::Sense::click()).on_hover_text("Font size at cursor");
         let arrow = ui.interact(arrow_r, egui::Id::new("font-size-arrow"), egui::Sense::click()).on_hover_text("Font size");
-        // The input is borderless on the panel; only the arrow is a button.
-        if main.hovered() {
-            ui.painter().rect_filled(main_r, 3.0, tk.hover);
-        }
+        crate::chrome::split_face(ui, rect, [(main_r, main.hovered(), false), (arrow_r, arrow.hovered(), false)]);
         ui.painter().text(main_r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(0.85 * REM), tk.text);
-        crate::chrome::button_face(ui, arrow_r, &arrow, false, true);
         crate::chrome::chevron(ui, arrow_r.center());
         if main.clicked() || arrow.clicked() {
             self.picker = Some(3);
@@ -6312,43 +6334,64 @@ impl App {
     }
 
     fn outline(&mut self, ui: &mut egui::Ui) {
+        if self.flows.shows_tabs(self.win_id) {
+            let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
+            let st = self.settings.flow.clone();
+            self.flows.tabs(ui, full, self.win_id, &st);
+            return;
+        }
         let max = self.settings.outline_max_level;
         let tk = crate::chrome::tokens_ui(ui);
-        // The header band (`.pmd-nav-header`): 43 px, its own fill, a rule under it.
+        // The header band (`.pmd-nav-header`): 42.6 px, its own fill, a rule
+        // along its bottom; the depth buttons left, search and close right.
+        let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
         {
-            let r = ui.max_rect();
-            let band = egui::Rect::from_min_max(egui::pos2(r.min.x - 8.0, r.min.y - 8.0), egui::pos2(r.max.x + 8.0, r.min.y + 35.0));
+            let band = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 42.6));
             let fill = if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) };
             ui.painter().rect_filled(band, 0.0, fill);
-            ui.painter().hline(band.x_range(), band.max.y, egui::Stroke::new(1.0_f32, tk.divider));
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.painter().hline(band.x_range(), band.max.y - 0.5, egui::Stroke::new(1.0_f32, tk.divider));
             // The depth buttons: show headings down to this level.
             for (lvl, name) in [(1u8, "Pocket"), (2, "Hat"), (3, "Block"), (4, "Tag")] {
                 let on = max == lvl;
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+                let rect = egui::Rect::from_min_size(full.min + egui::vec2(16.0 + 28.6 * (lvl - 1) as f32, 8.0), egui::vec2(25.6, 25.6));
+                let r = ui.interact(rect, egui::Id::new(("nav-depth", self.win_id, lvl)), egui::Sense::click());
                 let (fill, stroke, fg) = if on { (tk.accent, tk.accent, Color32::WHITE) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
-                ui.painter().rect(rect, 4.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lvl.to_string(), egui::FontId::proportional(12.0), fg);
+                ui.painter().rect(rect, 3.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lvl.to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), fg);
                 if r.on_hover_text(format!("Show headings down to {name}")).clicked() {
                     self.settings.outline_max_level = lvl;
+                    self.outline_folded.clear();
+                    self.outline_opened.clear();
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::chrome::flat_icon(ui, "close", 14.0, false).on_hover_text("Hide the navigation pane").clicked() {
-                    self.settings.show_outline = false;
+            let icon = |ui: &mut egui::Ui, from_right: f32, name: &str, on: bool, tip: &str| {
+                let at = egui::Rect::from_min_size(egui::pos2(full.max.x - from_right, full.min.y + 9.6), egui::vec2(22.4, 22.4));
+                let r = ui.interact(at, egui::Id::new(("nav-icon", self.win_id, egui::Id::new(name))), egui::Sense::click());
+                if on || r.hovered() {
+                    ui.painter().rect_filled(at, 3.0, if on { tk.hover_strong } else { tk.hover });
                 }
-                if crate::chrome::flat_icon(ui, "search", 14.0, self.outline_search).on_hover_text("Search headings").clicked() {
-                    self.outline_search = !self.outline_search;
-                    self.outline_focus = self.outline_search;
-                    if !self.outline_search {
-                        self.outline_query.clear();
-                    }
+                crate::chrome::paint_icon(ui, at.center(), 17.6, name, if on || r.hovered() { tk.text } else { tk.text_muted });
+                r.on_hover_text(tip).clicked()
+            };
+            let find = icon(ui, 61.8, "search", self.outline_search, "Search headings");
+            let close = icon(ui, 35.4, "close", false, "Hide the navigation pane");
+            if close {
+                self.settings.show_outline = false;
+            }
+            if find {
+                self.outline_search = !self.outline_search;
+                self.outline_focus = self.outline_search;
+                if !self.outline_search {
+                    self.outline_query.clear();
                 }
-            });
-        });
-        ui.add_space(2.0);
+            }
+            // Past the panel's own 2 px margin, then the list's 8 px padding.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(48.6);
+            if self.outline_search {
+                ui.spacing_mut().item_spacing.y = 4.0;
+            }
+        }
         if self.outline_search {
             // Up / Down walk the matches, Enter jumps to the lit one: taken before the box sees them.
             let box_id = egui::Id::new("outline-search-box");
@@ -6395,8 +6438,8 @@ impl App {
                 let n = self.outline_hits_shown;
                 ui.label(RichText::new(if n == 0 { "No matches".to_string() } else { format!("{n} {}", if n == 1 { "match" } else { "matches" }) }).small().weak());
             }
+            ui.separator();
         }
-        ui.separator();
         // One section per pane in the workspace; drag between sections copies.
         let sections: Vec<usize> = if self.settings.workspace {
             self.active_slots().iter().filter_map(|s| self.slot_active[*s].and_then(|u| self.tab_index(u))).collect()
@@ -6537,12 +6580,14 @@ impl App {
         self.outline_sel.retain(|p| *p < nparas);
         if self.outline_folded_for != (uid, nparas) {
             self.outline_folded.clear();
+            self.outline_opened.clear();
             self.outline_folded_for = (uid, nparas);
         }
-        let all: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| it.level <= max).collect();
-        let has_kids: std::collections::HashSet<usize> = all.windows(2).filter(|w| w[1].level > w[0].level).map(|w| w[0].para).collect();
         // The search is live only while its bar is open.
         let q = if self.outline_search { self.outline_query.trim().to_string() } else { String::new() };
+        // Deeper headings are there to be opened, unless a search is listing.
+        let all: Vec<cardmirror_core::OutlineItem> = ed.doc.outline().into_iter().filter(|it| q.is_empty() || it.level <= max).collect();
+        let has_kids: std::collections::HashSet<usize> = all.windows(2).filter(|w| w[1].level > w[0].level).map(|w| w[0].para).collect();
         let (qlevel, qcontent, qshow_all) = (self.settings.nav_search_level, self.settings.nav_search_content, self.settings.nav_search_show_all);
         let search: Option<std::sync::Arc<cardmirror_core::outlinesearch::OutlineSearch>> = if q.is_empty() {
             None
@@ -6572,7 +6617,8 @@ impl App {
                     }
                     hide_below = None;
                 }
-                if self.outline_folded.contains(&it.para) && has_kids.contains(&it.para) {
+                let shut = if it.level >= max { !self.outline_opened.contains(&it.para) } else { self.outline_folded.contains(&it.para) };
+                if shut && has_kids.contains(&it.para) {
                     hide_below = Some(it.level);
                 }
                 keep.push(it.clone());
@@ -6597,101 +6643,162 @@ impl App {
         }
         let current = ed.current_heading();
         let tk = crate::chrome::tokens_ui(ui);
-        let row_h = 24.0;
+        let mut toggle: Option<(usize, bool)> = None;
+        let long = self.settings.nav_long;
+        // A row's text: size, face and color by level (`.pmd-nav-level-N`).
+        let night = ui.visuals().dark_mode;
+        let font = |it: &cardmirror_core::OutlineItem| match it.level {
+            1 => (egui::FontId::new(15.2, crate::chrome::heavy_family()), tk.text),
+            2 => (egui::FontId::new(14.4, crate::chrome::bold_family()), tk.text),
+            3 => (egui::FontId::new(13.6, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), tk.text),
+            _ => (egui::FontId::proportional(13.6), if it.kind == Kind::Analytic { if night { Color32::from_rgb(0x8a, 0xa9, 0xd1) } else { Color32::from_rgb(0x1f, 0x38, 0x64) } } else { tk.text_muted }),
+        };
+        let title_of = |it: &cardmirror_core::OutlineItem| {
+            let t = it.title.trim();
+            if t.is_empty() { format!("({})", it.kind.label()) } else { t.to_string() }
+        };
+        // Where each row's chevron and label start.
+        let chevron_x = |level: u8| 15.0 + 12.0 * (level as f32 - 1.0);
+        let label_x = |level: u8| match level {
+            1 => 29.6,
+            2 => 41.1,
+            3 => 52.5,
+            _ => 64.5,
+        };
+        let list_w = ui.available_width();
+        // Wrapped headings make their rows taller; the rest are fixed.
+        let wraps = |it: &cardmirror_core::OutlineItem| long == 2 && q.is_empty() && it.level <= 3;
+        let row_job = |it: &cardmirror_core::OutlineItem, w: f32| {
+            let (f, c) = font(it);
+            egui::text::LayoutJob::simple(title_of(it), f, c, w)
+        };
+        let mut tops = Vec::with_capacity(items.len() + 1);
+        let mut y = 0.0;
+        for it in &items {
+            tops.push(y);
+            let line = match it.level {
+                1 => 18.0,
+                2 => 17.0,
+                _ => 16.0,
+            };
+            let lines = if wraps(it) { ui.fonts(|f| f.layout_job(row_job(it, list_w + 8.0 - label_x(it.level) - 21.0))).rows.len().max(1) } else { 1 };
+            y += line * lines as f32 + 6.4;
+        }
+        tops.push(y);
         // Only the visible rows are built, so a 5,000-card file costs nothing extra.
         egui::ScrollArea::vertical().id_salt(("outline", self.tabs[ti].uid)).auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
-            let (_, area) = ui.allocate_space(egui::vec2(w, row_h * items.len() as f32));
-            let first = (vp.min.y / row_h).floor().max(0.0) as usize;
-            let last = ((vp.max.y / row_h).ceil() as usize + 1).min(items.len());
+            let (_, area) = ui.allocate_space(egui::vec2(w, y));
+            // Rows reach the pane's left edge, past the panel's margin.
+            let left = area.min.x - 8.0;
+            ui.set_clip_rect(egui::Rect::from_min_max(egui::pos2(left, ui.clip_rect().min.y), ui.clip_rect().max));
+            let first = tops.partition_point(|t| *t <= vp.min.y).saturating_sub(1);
+            let last = tops.partition_point(|t| *t < vp.max.y).min(items.len());
             for (k, it) in items.iter().enumerate().take(last).skip(first) {
-                let indent = 6.0 + (it.level as f32 - 1.0) * 12.0;
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(area.min.x + indent, area.min.y + k as f32 * row_h),
-                    egui::vec2((w - indent).max(40.0), row_h - 1.0),
-                );
-                let mut title = it.title.trim().to_string();
-                if title.is_empty() {
-                    title = format!("({})", it.kind.label());
-                }
-                if title.chars().count() > 80 {
-                    title = title.chars().take(80).collect::<String>() + "…";
-                }
+                let rect = egui::Rect::from_min_max(egui::pos2(left, area.min.y + tops[k]), egui::pos2(area.max.x, area.min.y + tops[k + 1]));
+                let title = title_of(it);
                 let hit = search.as_ref().and_then(|s| s.hits.get(&item_idx[k]).copied());
-                let rich = match it.kind {
-                    Kind::Pocket => crate::chrome::bold(title.clone()).size(14.0).color(tk.text),
-                    Kind::Hat => crate::chrome::bold(title.clone()).size(13.5).color(tk.text),
-                    Kind::Block => RichText::new(title.clone()).size(13.0).color(tk.text),
-                    Kind::Analytic => RichText::new(title.clone()).size(12.5).italics().color(tk.text_secondary),
-                    _ => RichText::new(title.clone()).size(12.5).color(tk.text_secondary),
-                };
-                // A search hit marks the matched text; a match only in the text under the heading gets a dot.
-                let text: egui::WidgetText = match hit {
-                    None => rich.into(),
-                    Some(range) => {
-                        let font = egui::TextStyle::Button.resolve(ui.style());
-                        let size = if matches!(it.kind, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Analytic) { font.size } else { font.size * 0.85 };
-                        let fmt = |bg: Color32, col: Color32| egui::TextFormat { font_id: egui::FontId::new(size, font.family.clone()), color: col, background: bg, ..Default::default() };
-                        let tc = ui.visuals().text_color();
-                        let lead = it.title.chars().take_while(|c| c.is_whitespace()).count();
-                        let n = title.chars().count();
-                        let (s, e) = range.map_or((0, 0), |(s, e)| (s.saturating_sub(lead).min(n), e.saturating_sub(lead).min(n)));
-                        let part = |a: usize, b: usize| title.chars().skip(a).take(b.saturating_sub(a)).collect::<String>();
-                        let mut job = egui::text::LayoutJob::default();
-                        if range.is_none() {
-                            job.append("• ", 0.0, fmt(Color32::TRANSPARENT, Color32::from_rgb(0xE0, 0x9A, 0x00)));
-                        }
-                        job.append(&part(0, s), 0.0, fmt(Color32::TRANSPARENT, tc));
-                        job.append(&part(s, e), 0.0, fmt(Color32::from_rgba_unmultiplied(0xFF, 0xD2, 0x00, 130), tc));
-                        job.append(&part(e, n), 0.0, fmt(Color32::TRANSPARENT, tc));
-                        job.into()
-                    }
-                };
-                // Starred headings get a tinted row.
-                if ed.doc.paras[it.para].starred {
-                    ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(0xF2, 0xB7, 0x05, 60));
-                }
+                let starred = ed.doc.paras[it.para].starred;
+                let r = ui
+                    .interact(rect, egui::Id::new(("outline-row", uid, it.para)), egui::Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let over = ui.rect_contains_pointer(rect);
+                // The current or picked heading: a tinted row with a blue bar.
                 let picked = self.outline_sel.contains(&it.para);
+                let lit = picked || (self.outline_sel.is_empty() && current == Some(it.para));
+                let dark = ui.visuals().dark_mode;
+                let (fill, bar) = if lit {
+                    let (soft, mid, bar) = if dark { (0x1f2a45, 0x2a3a60, 0x6b8fee) } else { (0xeaf2ff, 0xd8e7ff, 0x2867d8) };
+                    let c = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+                    (c(if over { mid } else { soft }), c(bar))
+                } else if starred {
+                    (Color32::from_rgba_unmultiplied(224, 161, 0, 41), Color32::TRANSPARENT)
+                } else if over {
+                    (tk.surface, if dark { Color32::from_gray(0x55) } else { Color32::from_gray(0xc0) })
+                } else {
+                    (Color32::TRANSPARENT, Color32::TRANSPARENT)
+                };
+                ui.painter().rect_filled(rect, 0.0, fill);
+                ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, bar);
                 if active_row == Some(k) {
-                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.5, Color32::from_rgb(0xE0, 0x9A, 0x00)), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.5_f32, Color32::from_rgb(0xE0, 0x9A, 0x00)), egui::StrokeKind::Inside);
                     if std::mem::take(&mut self.outline_active_moved) {
                         ui.scroll_to_rect(rect, None);
                     }
                 }
-                // The current or picked heading: a full-width tinted row with the accent bar.
-                let lit = picked || (self.outline_sel.is_empty() && current == Some(it.para));
-                if lit {
-                    let row = egui::Rect::from_min_max(egui::pos2(area.min.x, rect.min.y), egui::pos2(area.max.x, rect.max.y));
-                    ui.painter().rect_filled(row, 0.0, tk.accent_soft);
-                    ui.painter().rect_filled(egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())), 0.0, tk.accent);
-                }
-                let mut rect = rect;
-                if q.is_empty() && has_kids.contains(&it.para) {
-                    // Drawn by hand: a Button here made the side panel grow every frame.
-                    let cr = egui::Rect::from_min_size(rect.min, egui::vec2(14.0, row_h - 1.0));
-                    let folded = self.outline_folded.contains(&it.para);
-                    let resp = ui.interact(cr, egui::Id::new(("outline-fold", uid, it.para)), egui::Sense::click()).on_hover_text(if folded { "Expand" } else { "Collapse" });
-                    let col = if resp.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-                    ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, if folded { "\u{23F5}" } else { "\u{23F7}" }, egui::FontId::proportional(9.0), col);
-                    if resp.clicked() {
-                        if folded {
-                            self.outline_folded.remove(&it.para);
-                        } else {
-                            self.outline_folded.insert(it.para);
+                let (font_id, color) = font(it);
+                let label = egui::Rect::from_min_max(egui::pos2(left + label_x(it.level), rect.min.y + 3.2), egui::pos2(rect.max.x - 12.0, rect.max.y - 3.2));
+                // A search hit marks the matched text; a match only in the
+                // text under the heading gets a dot.
+                let mut job = egui::text::LayoutJob::default();
+                let part = |a: usize, b: usize| title.chars().skip(a).take(b.saturating_sub(a)).collect::<String>();
+                let fmt = |bg: Color32, col: Color32| egui::TextFormat { font_id: font_id.clone(), color: col, background: bg, ..Default::default() };
+                let n = title.chars().count();
+                match hit {
+                    None => job.append(&title, 0.0, fmt(Color32::TRANSPARENT, color)),
+                    Some(range) => {
+                        let lead = it.title.chars().take_while(|c| c.is_whitespace()).count();
+                        let (s, e) = range.map_or((0, 0), |(s, e)| (s.saturating_sub(lead).min(n), e.saturating_sub(lead).min(n)));
+                        if range.is_none() {
+                            job.append("• ", 0.0, fmt(Color32::TRANSPARENT, Color32::from_rgb(0xE0, 0x9A, 0x00)));
                         }
+                        job.append(&part(0, s), 0.0, fmt(Color32::TRANSPARENT, color));
+                        job.append(&part(s, e), 0.0, fmt(Color32::from_rgba_unmultiplied(0xFF, 0xD2, 0x00, 130), color));
+                        job.append(&part(e, n), 0.0, fmt(Color32::TRANSPARENT, color));
                     }
                 }
-                rect.min.x += 14.0;
-                let r = ui
-                    .scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                        ui.add(egui::Button::new(text).frame(false).truncate().sense(egui::Sense::click_and_drag()))
-                    })
-                    .inner
-                    .on_hover_text("Click to jump; Ctrl-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize); drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
-                if r.double_clicked() && q.is_empty() && has_kids.contains(&it.para) {
-                    if !self.outline_folded.remove(&it.para) {
-                        self.outline_folded.insert(it.para);
+                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                if wraps(it) {
+                    job.wrap.max_width = label.width();
+                    let g = painter.layout_job(job);
+                    painter.galley(label.min, g, color);
+                } else {
+                    let whole = painter.layout_job(job.clone());
+                    let y = |g: &egui::Galley| label.center().y - g.size().y / 2.0;
+                    let tail = if long == 1 && hit.is_none() && it.level <= 3 { nav_label_tail(&title) } else { 0 };
+                    if whole.size().x <= label.width() {
+                        painter.galley(egui::pos2(label.min.x, y(&whole)), whole, color);
+                    } else if tail > 0 {
+                        // Cut in the middle: the last few characters stay.
+                        let end = painter.layout_no_wrap(title[tail..].to_string(), font_id.clone(), color);
+                        let mut head = egui::text::LayoutJob::simple(title[..tail].to_string(), font_id.clone(), color, 0.0);
+                        head.wrap = egui::text::TextWrapping::truncate_at_width((label.width() - end.size().x).max(10.0));
+                        let head = painter.layout_job(head);
+                        let x = label.min.x + head.size().x;
+                        painter.galley(egui::pos2(label.min.x, y(&head)), head, color);
+                        painter.galley(egui::pos2(x, y(&end)), end, color);
+                    } else {
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(label.width());
+                        let g = painter.layout_job(job);
+                        painter.galley(egui::pos2(label.min.x, y(&g)), g, color);
                     }
+                }
+                let folds = q.is_empty() && has_kids.contains(&it.para);
+                let shut = if it.level >= max { !self.outline_opened.contains(&it.para) } else { self.outline_folded.contains(&it.para) };
+                let line_y = rect.min.y + 3.2 + (font_id.size * 1.18) / 2.0;
+                if folds {
+                    let size = font_id.size * 0.7;
+                    let at = egui::Rect::from_center_size(egui::pos2(left + chevron_x(it.level) + size / 2.0, line_y), egui::vec2(size + 4.0, rect.height()));
+                    let resp = ui.interact(at, egui::Id::new(("outline-fold", uid, it.para)), egui::Sense::click()).on_hover_text(if shut { "Expand" } else { "Collapse" });
+                    crate::chrome::paint_icon(ui, at.center(), size, if shut { "chevron-right" } else { "chevron-down" }, if resp.hovered() { tk.text } else { tk.text_faint });
+                    if resp.clicked() {
+                        toggle = Some((it.para, it.level >= max));
+                    }
+                }
+                // The star, in the indent: there on hover, gold once set.
+                if it.kind != Kind::Pocket && (starred || over) && search.is_none() {
+                    let at = egui::Rect::from_center_size(egui::pos2(left + 3.0 + 4.8 + 6.0, rect.center().y), egui::vec2(13.3, 13.3));
+                    let resp = ui.interact(at, egui::Id::new(("outline-star", uid, it.para)), egui::Sense::click()).on_hover_text(if starred { "Unstar" } else { "Star" });
+                    let gold = Color32::from_rgb(0xe0, 0xa1, 0x00);
+                    let c = if starred || resp.hovered() { gold } else { tk.text_muted.gamma_multiply(0.7) };
+                    crate::chrome::paint_icon(ui, at.center(), 12.0, if starred { "star-filled" } else { "star" }, c);
+                    if resp.clicked() {
+                        act = Some(OutlineAct::Star(ti, it.para));
+                    }
+                }
+                let r = r.on_hover_text("Click to jump; Ctrl-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize); drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
+                if r.double_clicked() && q.is_empty() && has_kids.contains(&it.para) {
+                    toggle = Some((it.para, it.level >= max));
                 } else if r.clicked() {
                     let m = ui.input(|i| i.modifiers);
                     if m.command {
@@ -6713,7 +6820,6 @@ impl App {
                     }
                 }
                 {
-                    let starred = ed.doc.paras[it.para].starred;
                     let on_sel = self.outline_sel.contains(&it.para);
                     let targets: Vec<usize> = if on_sel { self.outline_sel.clone() } else { vec![it.para] };
                     let what = if targets.len() > 1 { format!("{} headings", targets.len()) } else { "heading".to_string() };
@@ -6835,6 +6941,12 @@ impl App {
                 }
             }
         });
+        if let Some((para, deep)) = toggle {
+            let set = if deep { &mut self.outline_opened } else { &mut self.outline_folded };
+            if !set.remove(&para) {
+                set.insert(para);
+            }
+        }
         act
     }
 
@@ -6918,7 +7030,13 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
-        ui.horizontal(|ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.style_mut().override_font_id = Some(egui::FontId::new(12.8, egui::FontFamily::Name(fonts::UI_DIGITS.into())));
+            let muted = crate::chrome::tokens_ui(ui).text_secondary;
+            ui.visuals_mut().widgets.noninteractive.fg_stroke.color = muted;
+            // The document's read time isn't the flow's.
+            let flowing = self.flows.focused(self.win_id) && !self.settings.workspace;
             if self.settings.show_dropzone {
                 let n = self.dropzone.items.len();
                 let label = if n == 0 { "Dropzone".to_string() } else { format!("Dropzone ({n})") };
@@ -6926,11 +7044,17 @@ impl App {
                     self.dropzone.open = !self.dropzone.open;
                 }
             }
-            if ui.small_button("Σ").on_hover_text("Word count and every reader's read time").clicked() {
-                self.word_count_open = true;
+            if !flowing {
+                let t = crate::chrome::tokens_ui(ui);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(18.4, 18.4), egui::Sense::click());
+                crate::chrome::button_face(ui, r, &resp, false, true);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Σ", egui::FontId::proportional(12.8), t.text);
+                if resp.on_hover_text("Word count and every reader's read time").clicked() {
+                    self.word_count_open = true;
+                }
+                let rs = self.settings.reading.clone();
+                rs.readout_ui(ui, &mut self.tabs[self.active].editor, "Selection");
             }
-            let rs = self.settings.reading.clone();
-            rs.readout_ui(ui, &mut self.tabs[self.active].editor, "Selection");
             let e = &self.tabs[self.active].editor;
             let h = e.sel.head;
             let _ = h;
@@ -6959,52 +7083,21 @@ impl App {
                     }
                 }
             }
+            if !flowing {
+                self.file_badge(ui, now);
+            }
             {
                 // The desktop's icon-only search pill.
                 let t = crate::chrome::tokens_ui(ui);
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(35.0, 17.0), egui::Sense::click());
-                ui.painter().rect_stroke(r, 3.0, egui::Stroke::new(1.0_f32, if resp.hovered() { t.text_secondary } else { t.text_secondary }), egui::StrokeKind::Inside);
-                crate::chrome::paint_icon(ui, r.center(), 14.0, "search", t.text_secondary);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(34.8, 17.2), egui::Sense::click());
+                ui.painter().rect_stroke(r, 8.6, egui::Stroke::new(1.0_f32, t.text_secondary), egui::StrokeKind::Inside);
+                crate::chrome::paint_icon(ui, r.center(), 15.2, "search", t.text_secondary);
                 if resp.on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
                     let ctx = ui.ctx().clone();
                     self.open_palette(&ctx);
                 }
             }
             self.sharing_pills(ui);
-            let cloud = self.tabs[self.active].path.clone().and_then(|p| self.cloud_for(&p));
-            let tab = &mut self.tabs[self.active];
-            // The file's state: amber when it changed on disk, a note when this
-            // tab is a conflicted copy. Click for the choices.
-            let pill = match &tab.disk {
-                crate::disk::State::Changed { since, .. } => Some((
-                    format!("⚠ Changed on disk · {}", crate::disk::relative_time(now - since)),
-                    egui::Color32::from_rgb(0xC9, 0x7A, 0x00),
-                    "Another device or program changed this file. Click to choose what to keep.",
-                )),
-                crate::disk::State::KeptCopy { .. } => Some((
-                    "Conflicted copy".to_string(),
-                    ui.visuals().text_color(),
-                    "This is a copy saved beside the original because the original changed on disk. Click for the original.",
-                )),
-                crate::disk::State::Local => None,
-            };
-            if let Some((label, color, hint)) = pill {
-                let uid = tab.uid;
-                ui.separator();
-                if ui.add(egui::Button::new(RichText::new(label).color(color).strong())).on_hover_text(hint).clicked() {
-                    self.disk_prompt = Some(uid);
-                }
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
-            }
-            if let Some(p) = cloud {
-                if let Some(path) = self.tabs[self.active].path.clone() {
-                    ui.separator();
-                    let r = ui.add(egui::Button::new(RichText::new(format!("☁ {}", p.label())).small()).frame(false));
-                    if r.on_hover_text(format!("This file is in {}. What you see is this computer's copy, as of the last sync. Click to show it in its folder.", p.label())).clicked() {
-                        reveal_path(path.parent().unwrap_or(&path));
-                    }
-                }
-            }
             self.updater.chip(ui);
             self.plugin_installer.chip(ui);
             if let Some((msg, until)) = &self.status {
@@ -7036,25 +7129,87 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // [-] 100% [+], the desktop's zoom controls.
                 let t = crate::chrome::tokens_ui(ui);
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let mut zbtn = |ui: &mut egui::Ui, name: &str, tip: &str| {
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                ui.spacing_mut().item_spacing.x = 6.4;
+                let zbtn = |ui: &mut egui::Ui, name: &str, tip: &str| {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.4, 18.4), egui::Sense::click());
                     crate::chrome::button_face(ui, r, &resp, false, true);
-                    crate::chrome::paint_icon(ui, r.center(), 13.0, name, t.text_secondary);
+                    crate::chrome::paint_icon(ui, r.center(), 12.8, name, t.text_secondary);
                     resp.on_hover_text(tip).clicked()
                 };
-                if zbtn(ui, "plus", "Zoom in") {
+                let flow = self.flows.zoom(self.win_id);
+                if zbtn(ui, "plus", "Zoom in") && !self.flows.zoom_by(self.win_id, Some(10)) {
                     self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0);
                 }
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(48.0, 18.0), egui::Sense::click());
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", self.settings.display.zoom * 100.0), egui::FontId::proportional(12.8), t.text_secondary);
-                if resp.on_hover_text("Reset zoom").clicked() {
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", flow.map_or(self.settings.display.zoom * 100.0, |z| z as f32)), egui::FontId::proportional(12.8), t.text_secondary);
+                if resp.on_hover_text("Reset zoom").clicked() && !self.flows.zoom_by(self.win_id, None) {
                     self.settings.display.zoom = 1.0;
                 }
-                if zbtn(ui, "minus", "Zoom out") {
+                if zbtn(ui, "minus", "Zoom out") && !self.flows.zoom_by(self.win_id, Some(-10)) {
                     self.settings.display.zoom = (self.settings.display.zoom - 0.1).max(0.5);
                 }
             });
+        });
+    }
+
+    /// Where the document's file is (`createPaneDiskBadge`): a computer, or
+    /// its sync service's mark; amber with a time when it changed on disk.
+    fn file_badge(&mut self, ui: &mut egui::Ui, now: f64) {
+        use cardmirror_core::cloud::Provider;
+        let Some(path) = self.tabs[self.active].path.clone() else { return };
+        let cloud = self.cloud_for(&path);
+        let t = crate::chrome::tokens_ui(ui);
+        let (uid, disk) = (self.tabs[self.active].uid, &self.tabs[self.active].disk);
+        const HINT: &str = "Click to show it in its folder; right-click to copy its path.";
+        let (label, tip, changed) = match disk {
+            crate::disk::State::Changed { since, .. } => {
+                let when = crate::disk::relative_time(now - since);
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+                (when.clone(), format!("Changed on disk {when}: another device or program wrote it. Click to decide."), true)
+            }
+            crate::disk::State::KeptCopy { .. } => ("Copy".into(), "This is a copy saved beside the original because the original changed on disk. Click for the original.".into(), true),
+            crate::disk::State::Local => (String::new(), cloud.map_or(format!("On this computer. {HINT}"), |p| format!("In {} \u{b7} as of last sync. {HINT}", p.label())), false),
+        };
+        let (icon, tint) = match cloud {
+            None => ("disk-local", t.text_muted),
+            Some(Provider::Dropbox) => ("disk-dropbox", Color32::WHITE),
+            Some(Provider::OneDrive) => ("disk-onedrive", Color32::WHITE),
+            Some(Provider::GoogleDrive) => ("disk-gdrive", Color32::WHITE),
+            Some(Provider::ICloud) => ("disk-icloud", Color32::WHITE),
+            #[allow(unreachable_patterns)]
+            Some(_) => ("disk-cloud", t.text_muted),
+        };
+        let amber = matches!(disk, crate::disk::State::Changed { .. });
+        let dark = ui.visuals().dark_mode;
+        let color = if !amber { t.text_muted } else if dark { Color32::from_rgb(0xf0, 0xb4, 0x29) } else { Color32::from_rgb(0x8a, 0x5a, 0x00) };
+        let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.9), color);
+        let w = 23.0 + if g.size().x > 0.0 { g.size().x + 3.0 } else { 0.0 };
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 17.0), egui::Sense::click());
+        if amber {
+            let (fill, line) = if dark { (Color32::from_rgb(0x3a, 0x32, 0x20), Color32::from_rgb(0x6a, 0x5a, 0x30)) } else { (Color32::from_rgb(0xff, 0xf6, 0xdc), Color32::from_rgb(0xe0, 0xb2, 0x4a)) };
+            ui.painter().rect(r, 8.5, fill, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Inside);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, 8.5, t.hover);
+        }
+        crate::chrome::paint_icon(ui, egui::pos2(r.min.x + 11.5, r.center().y), 13.0, icon, if amber && cloud.is_none() { color } else { tint });
+        ui.painter().galley(egui::pos2(r.min.x + 21.0, r.center().y - g.size().y / 2.0), g, color);
+        let resp = resp.on_hover_text(tip);
+        if resp.clicked() {
+            if changed {
+                self.disk_prompt = Some(uid);
+            } else {
+                reveal_path(path.parent().unwrap_or(&path));
+            }
+        }
+        resp.context_menu(|ui| {
+            if ui.button("Copy file path").clicked() {
+                ui.ctx().copy_text(path.display().to_string());
+                ui.close();
+            }
+            if ui.button("Show in folder").clicked() {
+                reveal_path(path.parent().unwrap_or(&path));
+                ui.close();
+            }
         });
     }
 
@@ -7416,6 +7571,17 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.testdrive.feed(ctx, raw);
+        if let Some((verb, what)) = self.testdrive.ask.take() {
+            match (verb.as_str(), what.split_once(' ')) {
+                ("set", Some(("theme", v))) => self.settings.display.theme = v.to_string(),
+                ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
+                _ => self.exec(&what, ctx),
+            }
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
         #[cfg(target_os = "macos")]
@@ -7458,6 +7624,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.home_on_exit();
+        self.flows.store();
         // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
         for t in self.all_tabs() {
             crate::persist::clear_recovery(t.uid);
@@ -7598,7 +7765,11 @@ impl App {
         let named = self.win_name.is_some();
         if !home {
         let tk = crate::chrome::tokens(ctx);
-        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.surface).stroke(egui::Stroke::new(1.0_f32, tk.border_soft)).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 7 })).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::new().fill(tk.surface).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 8 })).show_separator_line(false).show(ctx, |ui| {
+            // 64 px in all, with the rule along the bottom inside them.
+            let r = ui.max_rect();
+            let base = ui.clip_rect();
+            ui.painter().hline(base.x_range(), r.max.y.min(base.max.y) + 7.5, egui::Stroke::new(1.0_f32, tk.border_soft));
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
                 self.ribbon(ui, ctx);
@@ -7730,26 +7901,35 @@ impl App {
         let has_notes = self.tabs[self.active].editor.doc.doc_id.as_deref().is_some_and(|d| !self.learn.store.notes_for_doc(d).is_empty());
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some() || has_notes;
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
-        if !home {
-            self.ai_panels_ui(ctx);
-        }
-        if !home && !self.settings.hide_comments && has_comments {
-            egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
-        }
         if !home && self.settings.show_outline {
-            egui::SidePanel::left("outline").default_width(299.0).resizable(true).show(ctx, |ui| self.outline(ui));
+            egui::SidePanel::left("outline").default_width(300.0).resizable(true).show(ctx, |ui| {
+                // Fill the panel, or it shrinks to its longest heading.
+                ui.set_min_width(ui.available_width());
+                self.outline(ui)
+            });
         }
         // The status bar and the blue document title sit beside the outline,
         // under the ribbon, as on the desktop (the outline runs full height).
+        // The flow and the comments are above the status bar.
         if !home {
-            egui::TopBottomPanel::bottom("status").frame(crate::chrome::strip_frame(ctx, 8, 3)).show(ctx, |ui| self.status_bar(ui));
+            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| self.status_bar(ui));
         }
-        if !home && !self.settings.workspace {
+        // Expanded, the flow covers the documents and their title bar.
+        let covered = !home && self.flow_panel(ctx);
+        if !home && !covered {
+            self.ai_panels_ui(ctx);
+        }
+        if !home && !covered && !self.settings.hide_comments && has_comments {
+            egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
+        }
+        if !home && !covered && !self.settings.workspace {
             egui::TopBottomPanel::top("tabs").exact_height(26.0).frame(egui::Frame::new()).show_separator_line(false).show(ctx, |ui| self.tab_bar(ui));
         }
         let page = self.settings.display.palette().page;
         if home {
             self.home_screen(ctx);
+        } else if covered {
+            // Nothing of the documents shows.
         } else if self.settings.workspace {
             egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx));
         } else {
@@ -7765,6 +7945,7 @@ impl App {
             self.updater.dialog(ctx);
             self.plugin_install_dialogs(ctx);
         }
+        self.flow_dialogs(ctx);
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
         self.handle_text_drops(ctx);
@@ -8111,9 +8292,15 @@ fn editor_scoped(id: &str) -> bool {
     )
 }
 
+/// Where the part of a heading that stays when its middle is cut starts: its
+/// last seven non-blank characters (`navLabelTailStart`). 0 = too short.
+fn nav_label_tail(text: &str) -> usize {
+    text.char_indices().rev().filter(|(_, c)| !c.is_whitespace()).nth(6).map_or(0, |(i, _)| i)
+}
+
 /// The Settings sections, in the order the window lists them (its sidebar).
 /// The Settings dialog's tabs, in the desktop's order.
-const SETTINGS_TABS: &[&str] = &["General", "Files", "Appearance", "Editing", "Keyboard", "Comments & AI", "Collaboration", "Plugins", "Accessibility"];
+const SETTINGS_TABS: &[&str] = &["General", "Files", "Appearance", "Editing", "Keyboard", "Flow", "Comments & AI", "Collaboration", "Plugins", "Accessibility"];
 
 /// Which tab a section lives on.
 fn settings_tab_of(section: &str) -> usize {

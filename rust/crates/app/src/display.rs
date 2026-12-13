@@ -97,13 +97,18 @@ pub struct Palette {
     pub comment: Color32,
 }
 
+/// `--pmd-line-height-heading` for headings, `--pmd-line-height` otherwise.
+fn line_factor(kind: Kind) -> f32 {
+    if kind.is_heading() || kind == Kind::Analytic { 1.2 } else { 1.3 }
+}
+
 impl Display {
     /// The document's colors. The page is always white with dark text, in
     /// dark mode too (dark mode darkens the window around it), so a card
     /// looks the way it prints and highlights read as they do in Word.
     pub fn palette(&self) -> Palette {
         Palette {
-            text: Color32::from_rgb(0x11, 0x11, 0x11),
+            text: Color32::from_rgb(0x22, 0x22, 0x22),
             page: Color32::WHITE,
             muted: Color32::from_rgb(0x88, 0x88, 0x88),
             link: Color32::from_rgb(0x05, 0x63, 0xC1),
@@ -244,6 +249,8 @@ impl Display {
             return job;
         }
         let base_pt = self.kind_pt(p.kind);
+        // A line of only shrunk text still sits on the paragraph's own line.
+        job.strut = fonts::doc_baseline(self.px(base_pt), self.px(base_pt) * line_factor(p.kind));
         if p.runs.is_empty() {
             // An empty paragraph still needs a row of the right height.
             job.append("", 0.0, self.format(p.kind, &Marks::default(), base_pt, read_mode));
@@ -379,8 +386,8 @@ impl Display {
         // The desktop's line heights: 1.2 for headings (`--pmd-line-height-heading`),
         // 1.3 for everything else, on the paragraph's own size (a smaller run
         // doesn't shrink the line; a larger one grows it).
-        let factor = if structural || kind == Kind::Analytic { 1.2 } else { 1.3 };
-        let line_height = Some(self.px(base_pt).max(size) * factor);
+        // A subscript hangs from the line's foot instead of its baseline.
+        let line_height = (!m.subscript).then(|| self.px(base_pt).max(size) * line_factor(kind));
         TextFormat {
             font_id: FontId::new(size, fonts::family(bold, italic)),
             line_height,

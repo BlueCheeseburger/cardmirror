@@ -2872,10 +2872,9 @@ impl Editor {
                 let above = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
                     + if zone_start { ZONE_HEADER * display.zoom + 6.0 } else { 0.0 };
                 let pad = match p.kind {
-                    // `.pmd-pocket`: 8 px padding inside a 3 px border.
-                    Kind::Pocket => 11.0 * display.zoom,
+                    // `.pmd-pocket`: 8 px padding inside a 3 px border, above and below.
+                    Kind::Pocket => 22.0 * display.zoom,
                     Kind::Raw => 12.0 * display.zoom,
-                    Kind::Hat => 4.0 * display.zoom,
                     _ => 0.0,
                 };
                 // Read mode: a paragraph with nothing read aloud takes no room.
@@ -3007,7 +3006,8 @@ impl Editor {
         let i = self.lead(i);
         let l = self.layouts[i].as_ref().unwrap();
         let pad_top = match self.doc.paras[i].kind {
-            Kind::Pocket | Kind::Raw => 6.0 * display.zoom,
+            Kind::Pocket => 11.0 * display.zoom,
+            Kind::Raw => 6.0 * display.zoom,
             _ => 0.0,
         };
         // Centered / right-aligned galleys are laid out around x = 0 / x = wrap.
@@ -3438,30 +3438,17 @@ impl Editor {
                 match p.kind {
                     Kind::Pocket => {
                         let r = Rect::from_min_size(
-                            Pos2::new(origin.x + self.text_left - 6.0, o.y - 6.0 * display.zoom),
-                            Vec2::new(page_w + 12.0, g.size().y + 12.0 * display.zoom),
+                            Pos2::new(origin.x + self.text_left, o.y - 11.0 * display.zoom),
+                            Vec2::new(page_w, g.size().y + 22.0 * display.zoom),
                         );
-                        painter.rect_stroke(r, 0.0, Stroke::new(2.5 * display.zoom, pal.border), egui::StrokeKind::Inside);
+                        painter.rect_stroke(r, 0.0, Stroke::new(3.0 * display.zoom, pal.border), egui::StrokeKind::Inside);
                     }
                     // Hat: `text-decoration: underline double`; Block: a single
                     // underline. Under each line of the text only, as the
                     // desktop draws them.
                     Kind::Hat | Kind::Block if self.fused[i].is_none() => {
-                        let double = p.kind == Kind::Hat;
-                        let w = (1.0 * display.zoom).max(1.0);
-                        let ink = pal.text;
-                        for row in &g.rows {
-                            let r = row.rect();
-                            let (x0, x1) = (o.x + r.min.x, o.x + r.max.x);
-                            if x1 - x0 < 1.0 {
-                                continue;
-                            }
-                            let y = o.y + r.max.y - row.row.height() * 0.12;
-                            painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(w, ink));
-                            if double {
-                                painter.line_segment([Pos2::new(x0, y + 2.5 * w), Pos2::new(x1, y + 2.5 * w)], Stroke::new(w, ink));
-                            }
-                        }
+                        let under = if p.kind == Kind::Hat { 2 } else { 1 };
+                        crate::chrome::text_lines(&painter, o, &g, display.px(display.kind_pt(p.kind)), pal.text, crate::chrome::TextLines { under, ..Default::default() });
                     }
                     Kind::Raw if self.fused[i].is_none() && p.table.is_empty() => {
                         let r = Rect::from_min_size(

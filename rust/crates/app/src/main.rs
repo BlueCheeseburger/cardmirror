@@ -16,6 +16,7 @@ mod dropzone;
 mod editor;
 mod file_index;
 mod flow;
+mod flowsession;
 mod chrome;
 mod icons_data;
 mod fonts;
@@ -41,6 +42,7 @@ mod save_as;
 mod settings_meta;
 mod settings_rows;
 mod sessions;
+mod testdrive;
 mod update;
 mod voice;
 

@@ -635,12 +635,11 @@ const STREAM_DEAD: Duration = Duration::from_secs(60);
 /// its own fetch is in flight: the relay's stream handler updates the room
 /// row on its event loop, and a fetch holding that row's share lock until
 /// its response is written would freeze the relay.
-fn stream_thread(relay: Relay, room: String, sid: String, tx: Sender<ToWorker>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, gate: std::sync::Arc<std::sync::Mutex<()>>) {
+pub(crate) fn stream_thread(relay: Relay, room: String, sid: String, ev: impl Fn(StreamEvent) -> bool, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, gate: std::sync::Arc<std::sync::Mutex<()>>) {
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
     let mut backoff = 1u64;
     let mut ever_helloed = false;
-    let ev = |e: StreamEvent| tx.send(ToWorker::Stream(e)).is_ok();
     while !stop.load(Ordering::SeqCst) {
         let mut held = Some(gate.lock().unwrap_or_else(|e| e.into_inner()));
         match relay.open_room_stream(&room, &sid) {
@@ -928,7 +927,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
     {
         let (r, room, sid, stop, gate) = (relay.clone(), room.clone(), sid.clone(), stop.clone(), gate.clone());
-        std::thread::spawn(move || stream_thread(r, room, sid, self_tx, stop, gate));
+        std::thread::spawn(move || stream_thread(r, room, sid, move |e| self_tx.send(ToWorker::Stream(e)).is_ok(), stop, gate));
     }
     // The first catch-up waits for the stream's hello (as the desktop
     // app's does), or a few seconds if it doesn't come.

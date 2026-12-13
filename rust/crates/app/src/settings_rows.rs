@@ -143,3 +143,15 @@ pub fn folder_list(ui: &mut egui::Ui, key: &str, list: &mut Vec<String>) {
         }
     });
 }
+
+/// A color setting (`#rrggbb`): a swatch that opens the color picker.
+pub fn color(ui: &mut egui::Ui, key: &str, v: &mut String) {
+    row(ui, key, |ui| {
+        let n = u32::from_str_radix(v.trim_start_matches('#'), 16).unwrap_or(0);
+        let mut rgb = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        ui.spacing_mut().interact_size = egui::vec2(44.0, 24.0);
+        if ui.color_edit_button_srgb(&mut rgb).changed() {
+            *v = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+        }
+    });
+}

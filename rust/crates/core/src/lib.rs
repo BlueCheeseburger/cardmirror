@@ -34,6 +34,7 @@ pub mod docx_export;
 pub mod docx_import;
 pub mod edit;
 pub mod flow;
+pub mod flowdoc;
 pub mod export;
 pub mod history;
 pub mod home;
@@ -56,6 +57,7 @@ pub mod plugin_install;
 pub mod timer;
 pub mod translate;
 pub mod update;
+pub mod usercolor;
 pub mod voice;
 pub mod zones;
 

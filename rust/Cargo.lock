@@ -831,6 +831,7 @@ dependencies = [
  "sha2 0.10.9",
  "sherpa-onnx",
  "sysinfo",
+ "ttf-parser",
  "ureq",
  "x25519-dalek",
 ]
@@ -1695,8 +1696,6 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63adcea970b7a13094fe97a36ab9307c35a750f9e24bf00bb7ef3de573e0fddb"
 dependencies = [
  "ab_glyph",
  "ahash",
@@ -1709,6 +1708,7 @@ dependencies = [
  "parking_lot",
  "profiling",
  "serde",
+ "ttf-parser",
 ]
 
 [[package]]
