@@ -47,6 +47,8 @@ fn url_encode(s: &str) -> String {
 
 #[derive(Default)]
 pub struct State {
+    /// Counts answers, so a search knows when to run again.
+    pub rev: u64,
     /// The query `rows` answers.
     asked: String,
     rows: Vec<LogosResult>,
@@ -58,7 +60,7 @@ pub struct State {
     rx: Option<Receiver<(String, Result<Vec<LogosResult>, String>)>>,
     fetching: Option<Receiver<Result<Vec<Para>, String>>>,
     /// A card being fetched for the right-click preview (its title, for the window).
-    previewing: Option<(String, Receiver<Result<Vec<Para>, String>>)>,
+    previewing: Option<(String, String, Receiver<Result<Vec<Para>, String>>)>,
 }
 
 pub enum Answer<'a> {
@@ -75,6 +77,7 @@ impl State {
         if let Some(rx) = &self.rx {
             while let Ok((query, res)) = rx.try_recv() {
                 if self.pending.as_deref() == Some(query.as_str()) {
+                    self.rev += 1;
                     self.pending = None;
                     match res {
                         Ok(rows) => {
@@ -97,6 +100,7 @@ impl State {
         }
         if self.pending.as_deref() != Some(q) {
             self.pending = Some(q.to_string());
+            self.rev += 1;
             self.due = Some(Instant::now() + DEBOUNCE);
         }
         match self.due {
@@ -114,6 +118,12 @@ impl State {
             Some(d) => ctx.request_repaint_after(d.saturating_duration_since(Instant::now())),
             None => {}
         }
+    }
+
+    /// Forget a failed search, so it is tried again.
+    pub fn retry(&mut self) {
+        self.error = None;
+        self.rev += 1;
     }
 
     pub fn answer(&self, q: &str) -> Answer<'_> {
@@ -139,9 +149,9 @@ impl State {
         });
     }
 
-    pub fn start_preview(&mut self, id: &str, title: &str, highlight: &str, ctx: &eframe::egui::Context) {
+    pub fn start_preview(&mut self, id: &str, title: &str, sub: &str, highlight: &str, ctx: &eframe::egui::Context) {
         let (tx, rx) = channel();
-        self.previewing = Some((title.to_string(), rx));
+        self.previewing = Some((title.to_string(), sub.to_string(), rx));
         let (id, hl, c) = (id.to_string(), highlight.to_string(), ctx.clone());
         std::thread::spawn(move || {
             let _ = tx.send(fetch_card(&id).map(|card| build_card_paras(&card, &hl)));
@@ -149,10 +159,10 @@ impl State {
         });
     }
 
-    pub fn take_preview(&mut self) -> Option<(String, Result<Vec<Para>, String>)> {
-        let r = self.previewing.as_ref()?.1.try_recv().ok()?;
-        let (title, _) = self.previewing.take()?;
-        Some((title, r))
+    pub fn take_preview(&mut self) -> Option<(String, String, Result<Vec<Para>, String>)> {
+        let r = self.previewing.as_ref()?.2.try_recv().ok()?;
+        let (title, sub, _) = self.previewing.take()?;
+        Some((title, sub, r))
     }
 
     pub fn fetching(&self) -> bool {

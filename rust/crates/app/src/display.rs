@@ -3,6 +3,7 @@
 //! file. Direct formatting on runs (size, color, highlight) wins over it.
 
 use cardmirror_core::docx_import::highlight_hex;
+use cardmirror_core::edit::is_marker_run;
 use cardmirror_core::{Evidence, Kind, Marks, Para};
 use eframe::egui::{text::LayoutJob, Align, Color32, FontId, Stroke, TextFormat};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub struct Display {
     pub hat_pt: f32,
     pub block_pt: f32,
     pub tag_pt: f32,
+    pub analytic_pt: f32,
+    pub undertag_pt: f32,
     pub body_pt: f32,
     pub cite_pt: f32,
     /// Size of body text that is not underlined, emphasized or cited, as
@@ -51,6 +54,9 @@ pub struct Display {
     /// Card body after a reading marker drawn red (`markUnreadAfterMarker`,
     /// off by default); written into Send / Read / Marked Docs saved to Word.
     pub mark_unread: bool,
+    /// Reading marks drawn as a flag pill, the rest of their card faded
+    /// (`markerPill`, on by default). The text itself doesn't change.
+    pub marker_pill: bool,
 }
 
 impl Default for Display {
@@ -63,11 +69,13 @@ impl Default for Display {
             hat_pt: 22.0,
             block_pt: 16.0,
             tag_pt: 13.0,
+            analytic_pt: 13.0,
+            undertag_pt: 12.0,
             body_pt: 11.0,
             cite_pt: 13.0,
             small_body_ratio: 1.0,
             page_width: 780.0,
-            highlight: "cyan".into(),
+            highlight: "yellow".into(),
             read: Default::default(),
             font: None,
             show_numbering: true,
@@ -79,8 +87,17 @@ impl Default for Display {
             sub_indent: "off".into(),
             distinguish_shading: true,
             mark_unread: false,
+            marker_pill: true,
         }
     }
+}
+
+/// How much of the text after a mark still shows (`.pmd-marker-faded`).
+pub const FADE: f32 = 0.36;
+
+/// "2:15" from "Marked at 2:15" or "Marked 2:15".
+pub fn pill_time(text: &str) -> &str {
+    text.rsplit(' ').next().unwrap_or(text)
 }
 
 pub struct Palette {
@@ -99,7 +116,7 @@ pub struct Palette {
 
 /// `--pmd-line-height-heading` for headings, `--pmd-line-height` otherwise.
 fn line_factor(kind: Kind) -> f32 {
-    if kind.is_heading() || kind == Kind::Analytic { 1.2 } else { 1.3 }
+    if kind.is_heading() || matches!(kind, Kind::Analytic | Kind::Undertag) { 1.2 } else { 1.3 }
 }
 
 impl Display {
@@ -132,6 +149,8 @@ impl Display {
             Kind::Hat => self.hat_pt,
             Kind::Block => self.block_pt,
             Kind::Tag => self.tag_pt,
+            Kind::Analytic => self.analytic_pt,
+            Kind::Undertag => self.undertag_pt,
             _ => self.body_pt,
         }
     }
@@ -202,8 +221,8 @@ impl Display {
     }
 
     /// Lay out a paragraph, with a card number drawn first when given.
-    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, number: Option<(&str, bool)>) -> LayoutJob {
-        let mut job = self.layout_job_inner(p, wrap, read_mode, hidden);
+    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, faded: &[bool], number: Option<(&str, bool)>) -> LayoutJob {
+        let mut job = self.layout_job_inner(p, wrap, read_mode, hidden, faded);
         if let Some((text, bold)) = number {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
@@ -225,7 +244,7 @@ impl Display {
         job
     }
 
-    fn layout_job_inner(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>) -> LayoutJob {
+    fn layout_job_inner(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, faded: &[bool]) -> LayoutJob {
         let pal = self.palette();
         let mut job = LayoutJob::default();
         job.wrap.max_width = wrap;
@@ -256,13 +275,26 @@ impl Display {
             job.append("", 0.0, self.format(p.kind, &Marks::default(), base_pt, read_mode));
             return job;
         }
+        // The emphasis box's side borders take up room on the line.
+        let mut boxed = false;
         for (ri, r) in p.runs.iter().enumerate() {
+            let emphasis = r.marks.evidence == Some(Evidence::Emphasis);
+            let edge = if emphasis != boxed { self.box_line() } else { 0.0 };
+            boxed = emphasis;
             if hidden.is_some_and(|h| h.get(ri).copied().unwrap_or(false)) {
                 // Read mode hides this text. It stays in the galley (one char
                 // each, so positions line up) at a size too small to see.
                 let t: String = r.text.chars().map(|_| ' ').collect();
                 let f = TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
                 job.append(&t, 0.0, f);
+                continue;
+            }
+            if self.marker_pill && is_marker_run(r) {
+                // Room for the pill, then the mark's text too small to see;
+                // the editor paints the pill.
+                let t: String = r.text.chars().map(|_| ' ').collect();
+                let f = TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
+                job.append(&t, self.pill_width(&r.text), f);
                 continue;
             }
             if r.note.is_some() {
@@ -292,9 +324,34 @@ impl Display {
                 continue;
             }
             let text: String = r.text.chars().map(|c| if c == '\u{2028}' { '\n' } else { c }).collect();
-            job.append(&text, 0.0, self.format(p.kind, &r.marks, base_pt, read_mode));
+            let mut f = self.format(p.kind, &r.marks, base_pt, read_mode);
+            if faded.get(ri).copied().unwrap_or(false) {
+                f.color = f.color.gamma_multiply(FADE);
+                f.background = f.background.gamma_multiply(FADE);
+                f.underline.color = f.underline.color.gamma_multiply(FADE);
+                f.strikethrough.color = f.strikethrough.color.gamma_multiply(FADE);
+            }
+            job.append(&text, edge, f);
         }
         job
+    }
+
+    /// The emphasis box's line: 1 pt, cut to whole pixels as a browser does.
+    pub fn box_line(&self) -> f32 {
+        (1.333 * self.zoom).floor().max(1.0)
+    }
+
+    /// A mark pill's type size (`0.66em` of the body text).
+    pub fn pill_size(&self) -> f32 {
+        self.px(self.body_pt) * 0.66
+    }
+
+    /// Room a mark's pill takes on its line, margins included.
+    pub fn pill_width(&self, text: &str) -> f32 {
+        // Digits are 0.606 em wide in the UI font's tabular figures, the colon 0.604 em with its spacing.
+        let em = self.pill_size();
+        let w: f32 = pill_time(text).chars().map(|c| if c.is_ascii_digit() { 0.6494 } else { 0.4336 }).sum();
+        em * (0.1 + 0.4 + 0.95 + 0.25 + w + 0.5 + 0.25) + 2.0
     }
 
     /// Width reserved for a footnote number.
@@ -345,7 +402,13 @@ impl Display {
             valign = if m.superscript { Align::TOP } else { Align::BOTTOM };
         }
         let size = self.px(pt);
-        let mut color = pal.text;
+        // `--pmd-color-analytic` / `--pmd-color-undertag`.
+        let mut color = match kind {
+            Kind::Analytic => Color32::from_rgb(0x1F, 0x38, 0x64),
+            Kind::Undertag => Color32::from_rgb(0x38, 0x56, 0x23),
+            _ if m.undertag => Color32::from_rgb(0x38, 0x56, 0x23),
+            _ => pal.text,
+        };
         if let Some(c) = m.color.as_deref().and_then(hex) {
             color = c;
         }
@@ -397,6 +460,7 @@ impl Display {
             underline: if underlined { Stroke::new(stroke_w, color) } else { Stroke::NONE },
             strikethrough: if m.strike { Stroke::new(1.0 * self.zoom, color) } else { Stroke::NONE },
             valign,
+            expand_bg: 0.0,
             ..Default::default()
         }
     }

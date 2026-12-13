@@ -225,6 +225,9 @@ pub struct Settings {
     /// Search Everything's file results: folders listed first, then folders listed after them (the deepest match wins).
     pub file_search_highest: Vec<String>,
     pub file_search_preferred: Vec<String>,
+    /// Files starred in Search Everything, listed first under `f`.
+    #[serde(default)]
+    pub file_search_pins: Vec<String>,
     /// Searching inside a file (Tab): which kinds are searched (None = block, tag) and how deep the outline opens (None = 3).
     pub file_search_object_types: Option<Vec<String>>,
     pub file_search_outline_depth: Option<u8>,
@@ -677,6 +680,8 @@ enum AnchorThen {
 
 /// "Add Quick Card from File": the file and header picked, waiting for a name.
 struct QcFilePick {
+    /// The header chosen in Search Everything (its paragraph).
+    chosen: Option<usize>,
     source: Doc,
     path: PathBuf,
     filter: String,
@@ -692,6 +697,8 @@ struct QcPendingLink {
 }
 
 struct ZonePick {
+    /// The header chosen in Search Everything (its paragraph).
+    chosen: Option<usize>,
     source: Doc,
     /// For a Word source: where each paragraph came from, and the file's bytes.
     src_paras: Vec<(usize, u32)>,
@@ -1816,19 +1823,16 @@ impl App {
 
     /// "Add Quick Card from File": pick the file, then a header in it.
     fn pick_qc_file(&mut self, ctx: &egui::Context) {
-        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror and Word", &["cmir", "docx"]).add_filter("CardMirror", &["cmir"]).add_filter("Word", &["docx"]).pick_file() else { return };
-        match crate::quick_cards::read_doc_file(&p) {
-            Ok((source, src_paras, bytes)) => self.qc_file_pick = Some(QcFilePick { source, path: p, filter: String::new(), src_paras, bytes }),
-            Err(e) => self.say(format!("Couldn't open the file: {e}"), ctx),
-        }
+        self.open_palette(ctx);
+        self.palette.show_pick(crate::palette::Pick::QuickCard);
     }
 
     fn qc_file_pick_ui(&mut self, ctx: &egui::Context) {
         let Some(pick) = self.qc_file_pick.as_mut() else { return };
         let mut open = true;
-        let mut chosen: Option<usize> = None;
+        let mut chosen: Option<usize> = pick.chosen;
         let file = pick.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        egui::Window::new(format!("Quick card from {file}")).default_width(420.0).open(&mut open).show(ctx, |ui| {
+        if chosen.is_none() { egui::Window::new(format!("Quick card from {file}")).default_width(420.0).open(&mut open).show(ctx, |ui| {
             ui.label("Choose the header. The quick card points at it and inserts whatever is under it at the time.");
             ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
             let f = pick.filter.to_lowercase();
@@ -1846,7 +1850,7 @@ impl App {
                     });
                 }
             });
-        });
+        }); }
         if let Some(h) = chosen {
             let pick = self.qc_file_pick.take().unwrap();
             let paras = crate::quick_cards::section_with_heading(&pick.source, h);
@@ -2275,14 +2279,11 @@ impl App {
         }
         if !from_file {
             let source = self.tabs[self.active].editor.doc.clone();
-            self.zone_pick = Some(ZonePick { source, src_paras: Vec::new(), bytes: Vec::new(), path: None, filter: String::new(), live: false });
+            self.zone_pick = Some(ZonePick { source, src_paras: Vec::new(), bytes: Vec::new(), path: None, filter: String::new(), live: false, chosen: None });
             return;
         }
-        let Some(p) = rfd::FileDialog::new().add_filter("CardMirror and Word", &["cmir", "docx"]).add_filter("CardMirror", &["cmir"]).add_filter("Word", &["docx"]).pick_file() else { return };
-        match Self::read_source(&p) {
-            Ok((doc, src_paras, bytes)) => self.zone_pick = Some(ZonePick { source: doc, src_paras, bytes, path: Some(p), filter: String::new(), live: false }),
-            Err(e) => self.say(format!("Couldn't open the source: {e}"), ctx),
-        }
+        self.open_palette(ctx);
+        self.palette.show_pick(crate::palette::Pick::LinkedCopy);
     }
 
     /// A linked-copy source file: its document, where its paragraphs came from
@@ -2395,12 +2396,12 @@ impl App {
         // Heading picker.
         let Some(pick) = self.zone_pick.as_mut() else { return };
         let mut open = true;
-        let mut chosen: Option<String> = None;
+        let mut chosen: Option<String> = pick.chosen.and_then(|p| pick.source.paras.get(p)).and_then(|p| p.id.clone());
         let title = match &pick.path {
             Some(p) => format!("Linked copy from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             None => "Linked copy from this document".to_string(),
         };
-        egui::Window::new(title).default_width(420.0).open(&mut open).show(ctx, |ui| {
+        if chosen.is_none() { egui::Window::new(title).default_width(420.0).open(&mut open).show(ctx, |ui| {
             ui.label("Choose the section to copy. It stays linked: refresh it when the source changes.");
             ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
             let f = pick.filter.to_lowercase();
@@ -2419,7 +2420,7 @@ impl App {
                     });
                 }
             });
-        });
+        }); }
         if let Some(h) = chosen {
             let pick = self.zone_pick.take().unwrap();
             let doc_path = self.tabs[self.active].path.clone();
@@ -2687,7 +2688,7 @@ impl App {
                     if r.clicked() {
                         focus = Some(*uid);
                     }
-                    r.context_menu(|ui| {
+                    crate::chrome::context_menu(&r, |ui| {
                         for (s2, name) in [(0usize, "pane 1"), (1, "pane 2"), (2, "pane 3")] {
                             if s2 != slot && ui.button(format!("Move to {name}")).clicked() {
                                 move_to = Some((*uid, s2));
@@ -3328,7 +3329,7 @@ impl App {
                                 if l.double_clicked() {
                                     acts.push(NAct::Edit(n.note_id.clone(), k, c.text.clone()));
                                 }
-                                l.context_menu(|ui| {
+                                crate::chrome::context_menu(&l, |ui| {
                                     if ui.button("Edit").clicked() {
                                         acts.push(NAct::Edit(n.note_id.clone(), k, c.text.clone()));
                                         ui.close();
@@ -3510,7 +3511,7 @@ impl App {
                             } else if lbl.clicked() {
                                 acts.push(Act::Select(t.id.clone()));
                             }
-                            lbl.context_menu(|ui| {
+                            crate::chrome::context_menu(&lbl, |ui| {
                                 if ui.button("Edit").clicked() {
                                     acts.push(Act::Edit(t.id.clone(), c.id.clone(), c.text.clone()));
                                     ui.close();
@@ -6294,7 +6295,7 @@ impl App {
                 ui.close();
             }
         });
-        resp.context_menu(|ui| {
+        crate::chrome::context_menu(&resp, |ui| {
             if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
                 make_speech = Some(i);
                 ui.close();
@@ -6823,7 +6824,7 @@ impl App {
                     let on_sel = self.outline_sel.contains(&it.para);
                     let targets: Vec<usize> = if on_sel { self.outline_sel.clone() } else { vec![it.para] };
                     let what = if targets.len() > 1 { format!("{} headings", targets.len()) } else { "heading".to_string() };
-                    r.context_menu(|ui| {
+                    crate::chrome::context_menu(&r, |ui| {
                         // Search results: only what leaves the document as it is.
                         if search.is_some() {
                             if ui.button(format!("Select {what} and contents")).clicked() {
@@ -7004,7 +7005,17 @@ impl App {
         if let Some(c) = self.cloud_cache.get(path) {
             return *c;
         }
-        let env = self.cloud_env.get_or_insert_with(|| {
+        let env = self.cloud_env();
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let shown = real.to_string_lossy().into_owned();
+        // Windows' canonical form carries a \\?\ prefix the sync clients' paths don't.
+        let hit = cardmirror_core::cloud::classify(shown.strip_prefix(r"\\?\").unwrap_or(&shown), env);
+        self.cloud_cache.insert(path.to_path_buf(), hit);
+        hit
+    }
+
+    fn cloud_env(&mut self) -> &cardmirror_core::cloud::CloudEnv {
+        self.cloud_env.get_or_insert_with(|| {
             let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
             let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
             let info: Option<serde_json::Value> = [var("APPDATA").map(|d| PathBuf::from(d).join("Dropbox/info.json")), var("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Dropbox/info.json")), Some(PathBuf::from(&home).join(".dropbox/info.json"))]
@@ -7019,13 +7030,7 @@ impl App {
                 onedrive_roots: ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"].iter().filter_map(|k| var(k)).collect(),
                 dropbox_roots,
             }
-        });
-        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let shown = real.to_string_lossy().into_owned();
-        // Windows' canonical form carries a \\?\ prefix the sync clients' paths don't.
-        let hit = cardmirror_core::cloud::classify(shown.strip_prefix(r"\\?\").unwrap_or(&shown), env);
-        self.cloud_cache.insert(path.to_path_buf(), hit);
-        hit
+        })
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -7201,7 +7206,7 @@ impl App {
                 reveal_path(path.parent().unwrap_or(&path));
             }
         }
-        resp.context_menu(|ui| {
+        crate::chrome::context_menu(&resp, |ui| {
             if ui.button("Copy file path").clicked() {
                 ui.ctx().copy_text(path.display().to_string());
                 ui.close();
@@ -7576,6 +7581,8 @@ impl eframe::App for App {
         if let Some((verb, what)) = self.testdrive.ask.take() {
             match (verb.as_str(), what.split_once(' ')) {
                 ("set", Some(("theme", v))) => self.settings.display.theme = v.to_string(),
+                ("set", Some(("roots", v))) => self.settings.file_search.roots = v.split(';').map(str::to_string).collect(),
+                ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
                 _ => self.exec(&what, ctx),
             }
@@ -7779,7 +7786,7 @@ impl App {
                     crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
                 }
             });
-            scope.response.context_menu(|ui| {
+            crate::chrome::context_menu(&scope.response, |ui| {
                 // The desktop has no menu bar; its File and Collaborate items
                 // live on the ribbon's right-click menu here.
                 ui.menu_button("File", |ui| self.file_menu_items(ui, ctx));
@@ -7925,6 +7932,10 @@ impl App {
         if !home && !covered && !self.settings.workspace {
             egui::TopBottomPanel::top("tabs").exact_height(26.0).frame(egui::Frame::new()).show_separator_line(false).show(ctx, |ui| self.tab_bar(ui));
         }
+        if let Some(q) = self.tabs[self.active].editor.search_request.take() {
+            self.open_palette(ctx);
+            self.palette.show_query(&q);
+        }
         let page = self.settings.display.palette().page;
         if home {
             self.home_screen(ctx);
@@ -8007,6 +8018,47 @@ impl App {
         self.palette.show();
     }
 
+    /// The settings this edition has, with what each is set to now.
+    fn setting_rows(&mut self, ctx: &egui::Context) -> Vec<(&'static str, &'static str, crate::chrome::Probed)> {
+        let id = Id::new("settings-probed");
+        let stamp = serde_json::to_string(&self.settings).unwrap_or_default();
+        if let Some((s, v)) = ctx.data(|d| d.get_temp::<(String, Vec<(&'static str, &'static str, crate::chrome::Probed)>)>(id)) {
+            if s == stamp {
+                return v;
+            }
+        }
+        let v = self.probe_settings(ctx, None);
+        ctx.data_mut(|d| d.insert_temp(id, (stamp, v.clone())));
+        v
+    }
+
+    /// Run the Settings dialog's rows without drawing them, flipping `flip`.
+    fn probe_settings(&mut self, ctx: &egui::Context, flip: Option<&str>) -> Vec<(&'static str, &'static str, crate::chrome::Probed)> {
+        crate::chrome::set_settings_query(ctx, "");
+        crate::chrome::settings_begin_pass(ctx, false);
+        crate::chrome::probe_begin(ctx, flip.map(str::to_string));
+        let head = |ui: &mut egui::Ui, name: &'static str| {
+            crate::chrome::setting_head(ui, name);
+        };
+        let mut refont = false;
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let mut ui = egui::Ui::new(ctx.clone(), Id::new("settings-probe"), egui::UiBuilder::new().max_rect(rect).sizing_pass().invisible());
+        self.settings_page(&mut ui, ctx, &|_| true, &head, &mut refont);
+        let p = crate::chrome::probe_end(ctx);
+        p.rows.into_iter().filter_map(|(k, s, v)| settings_page::SECTION_TABS.iter().find(|x| x.0 == s).map(|x| (k, x.0, v))).collect()
+    }
+
+    /// A header chosen in a file for a linked copy or a quick card.
+    fn header_picked(&mut self, pick: crate::palette::Pick, path: PathBuf, para: usize, ctx: &egui::Context) {
+        match crate::quick_cards::read_doc_file(&path) {
+            Ok((source, src_paras, bytes)) => match pick {
+                crate::palette::Pick::LinkedCopy => self.zone_pick = Some(ZonePick { source, src_paras, bytes, path: Some(path), filter: String::new(), live: false, chosen: Some(para) }),
+                crate::palette::Pick::QuickCard => self.qc_file_pick = Some(QcFilePick { source, path, filter: String::new(), src_paras, bytes, chosen: Some(para) }),
+            },
+            Err(e) => self.say(format!("Couldn't open the file: {e}"), ctx),
+        }
+    }
+
     /// Search Everything: draw it and act on a pick.
     fn palette_frame(&mut self, ctx: &egui::Context) {
         use crate::palette::{Action, Sources};
@@ -8033,7 +8085,16 @@ impl App {
         let doc_dir = self.tabs[self.active].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         let plugin_commands = self.plugin_commands();
         let windows = self.window_rows();
-        let attack_words = cardmirror_core::authorsearch::parse_attack_words(self.settings.author_attack_words.as_deref().unwrap_or(cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS));
+        let settings = self.setting_rows(ctx);
+        // Each Settings tab opens on its first section.
+        let tabs: Vec<(&'static str, &'static str)> = SETTINGS_TABS.iter().filter_map(|t| settings_page::SECTION_TABS.iter().find(|s| s.1 == *t).map(|s| (*t, s.0))).collect();
+        let dropbox = self.cloud_env().dropbox_roots.clone();
+        let pasted = move |text: &str| -> Option<PathBuf> {
+            let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+            let os = if cfg!(windows) { cardmirror_core::pastedpath::Os::Windows } else if cfg!(target_os = "macos") { cardmirror_core::pastedpath::Os::Mac } else { cardmirror_core::pastedpath::Os::Linux };
+            cardmirror_core::pastedpath::candidates(text, &cardmirror_core::pastedpath::Env { os, home: &home, dropbox_roots: &dropbox }).into_iter().map(PathBuf::from).find(|p| p.is_file())
+        };
+        let attack_words = cardmirror_core::authorsearch::parse_attack_words(self.settings.author_attack_words.as_deref().filter(|w| *w != cardmirror_core::authorsearch::PREVIOUS_DEFAULT_ATTACK_WORDS).unwrap_or(cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS));
         let dive_kinds = self.settings.file_search_object_types.clone().unwrap_or_else(|| vec!["block".into(), "tag".into()]);
         let src = Sources {
             quick: &self.qc.cards,
@@ -8050,6 +8111,11 @@ impl App {
             dive_depth: self.settings.file_search_outline_depth.unwrap_or(3),
             highest: &self.settings.file_search_highest,
             preferred: &self.settings.file_search_preferred,
+            pins: &self.settings.file_search_pins,
+            settings: &settings,
+            tabs: &tabs,
+            tab_of: |s| SETTINGS_TABS[settings_tab_of(s)],
+            pasted: &pasted,
         };
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
@@ -8075,7 +8141,44 @@ impl App {
                 self.show_settings = true;
                 self.settings_jump = Some(section);
             }
+            Action::OpenSetting(section, title) => {
+                self.show_settings = true;
+                self.settings_query.clear();
+                self.settings_jump = settings_page::SECTION_TABS.iter().find(|s| s.0 == section).map(|s| s.0);
+                crate::chrome::settings_scroll_to(ctx, title);
+            }
+            Action::FlipSetting(key) => {
+                self.probe_settings(ctx, Some(key));
+                let now = self.setting_rows(ctx);
+                let title = crate::settings_meta::meta(key).0;
+                let v = match now.iter().find(|s| s.0 == key).map(|s| &s.2) {
+                    Some(crate::chrome::Probed::Toggle(on)) => if *on { "On" } else { "Off" }.to_string(),
+                    Some(crate::chrome::Probed::Choice(v, _)) => v.clone(),
+                    _ => String::new(),
+                };
+                self.say(format!("{title}: {v}"), ctx);
+            }
             Action::OpenFile(p) => self.open_path(&p),
+            Action::OpenFlow(p) => self.open_flow_path(&p),
+            Action::TogglePin(p) => {
+                let p = p.to_string_lossy().into_owned();
+                let pins = &mut self.settings.file_search_pins;
+                match pins.iter().position(|x| *x == p) {
+                    Some(i) => drop(pins.remove(i)),
+                    None => pins.push(p),
+                }
+            }
+            Action::Exclude(p) => {
+                let p = p.to_string_lossy().into_owned();
+                if !self.settings.file_search.exclusions.contains(&p) {
+                    self.settings.file_search.exclusions.push(p);
+                }
+                let scope = self.settings.file_search.clone();
+                let now = ctx.input(|i| i.time);
+                self.file_index.ensure(&scope, now, true, ctx);
+            }
+            Action::Picked(pick, path, para) => self.header_picked(pick, path, para, ctx),
+            Action::Toast(m) => self.say(m, ctx),
             Action::FocusWindow(id) => self.focus_window(id, ctx),
         }
     }

@@ -773,6 +773,10 @@ fn row_visible(ui: &mut egui::Ui, title: &str, desc: &str) -> bool {
     let ctx = ui.ctx().clone();
     let q = settings_query(&ctx);
     if q.is_empty() {
+        if ctx.data(|d| d.get_temp::<String>(st_id("goto"))).is_some_and(|g| g == title) {
+            ctx.data_mut(|d| d.remove::<String>(st_id("goto")));
+            ui.scroll_to_cursor(Some(egui::Align::Center));
+        }
         return true;
     }
     let section: String = ctx.data(|d| d.get_temp(st_id("section"))).unwrap_or_default();
@@ -1220,4 +1224,138 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Res
     // just ignored).
     let b = egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::NONE).corner_radius(4).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     ui.add(b)
+}
+
+/// A browser's "normal" line for the UI font at `size`: its height and how
+/// far down its baseline is (measured in Chromium on macOS).
+pub fn css_line(size: f32) -> (f32, f32) {
+    const T: [(f32, f32, f32); 17] = [(9.6, 11.0, 9.0), (10.88, 13.0, 11.0), (11.2, 13.0, 11.0), (11.52, 13.0, 11.0), (11.84, 13.0, 11.0), (12.0, 15.0, 12.0), (12.16, 15.0, 12.0), (12.48, 15.0, 12.0), (12.8, 15.0, 12.0), (13.12, 16.0, 13.0), (13.6, 16.0, 13.0), (14.4, 17.0, 14.0), (14.72, 17.0, 14.0), (15.2, 18.0, 15.0), (16.0, 18.0, 15.0), (17.6, 21.0, 17.0), (20.0, 23.0, 19.0)];
+    let m = T.iter().min_by(|a, b| (a.0 - size).abs().total_cmp(&(b.0 - size).abs())).unwrap();
+    (m.1, m.2)
+}
+
+/// Lay out one line of UI text, cut with "…" at `max` points.
+pub fn css_job(text: &str, size: f32, family: FontFamily, color: Color32, spacing: f32, max: f32) -> egui::text::LayoutJob {
+    let mut j = egui::text::LayoutJob::default();
+    j.append(text, 0.0, egui::TextFormat { font_id: FontId::new(size, family), color, extra_letter_spacing: spacing, ..Default::default() });
+    j.wrap = egui::text::TextWrapping { max_width: max, max_rows: 1, break_anywhere: true, overflow_character: Some('\u{2026}') };
+    j
+}
+
+/// Draw a laid-out line with the top of its CSS line box at `at`.
+pub fn css_put(p: &egui::Painter, at: egui::Pos2, g: std::sync::Arc<egui::Galley>, size: f32) {
+    let base = g.rows.first().and_then(|r| r.glyphs.iter().rev().find(|g| g.chr.is_alphanumeric()).or(r.glyphs.first()).map(|gl| r.pos.y + gl.pos.y)).unwrap_or(0.0);
+    p.galley(at + egui::vec2(0.0, css_line(size).1 - base), g, Color32::PLACEHOLDER);
+}
+
+/// Two colors mixed (`color-mix(in srgb, a pct, b)`).
+pub fn mix(a: Color32, b: Color32, pct: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 * pct + y as f32 * (1.0 - pct)).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+// Reading and flipping settings without drawing them: Search Everything's
+// "Toggle …" and "Cycle …" rows. While a probe is on, the rows of the
+// Settings dialog record what they are instead of drawing themselves.
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Probed {
+    Toggle(bool),
+    /// The choice now, and the one a cycle moves to.
+    Choice(String, String),
+    Other,
+}
+
+#[derive(Clone, Default)]
+pub struct Probe {
+    /// Every row: its desktop key, its section and its value.
+    pub rows: Vec<(&'static str, String, Probed)>,
+    /// The row to flip (or move to its next choice).
+    pub flip: Option<String>,
+}
+
+pub fn probe_begin(ctx: &egui::Context, flip: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(st_id("probe"), Some(Probe { rows: Vec::new(), flip })));
+}
+
+pub fn probe_end(ctx: &egui::Context) -> Probe {
+    ctx.data_mut(|d| {
+        let p = d.get_temp::<Option<Probe>>(st_id("probe")).flatten().unwrap_or_default();
+        d.insert_temp::<Option<Probe>>(st_id("probe"), None);
+        p
+    })
+}
+
+/// Record a row; None when no probe is on, else whether to flip it.
+pub fn probe_row(ctx: &egui::Context, key: &str, v: impl FnOnce() -> Probed) -> Option<bool> {
+    ctx.data_mut(|d| {
+        let mut p = d.get_temp::<Option<Probe>>(st_id("probe")).flatten()?;
+        let section = d.get_temp::<String>(st_id("section")).unwrap_or_default();
+        let flip = p.flip.as_deref() == Some(key);
+        if let Some(m) = crate::settings_meta::META.iter().find(|m| m.0 == key) {
+            p.rows.push((m.0, section, v()));
+        }
+        d.insert_temp(st_id("probe"), Some(p));
+        Some(flip)
+    })
+}
+
+/// The setting (by title) the dialog should scroll to once.
+pub fn settings_scroll_to(ctx: &egui::Context, title: &str) {
+    ctx.data_mut(|d| d.insert_temp(st_id("goto"), title.to_string()));
+}
+
+/// A right-click menu in the desktop's look (`.pmd-nav-context-menu`): white,
+/// 4 px corners, full-width 27 px rows.
+pub fn context_menu(resp: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
+    let t = tokens(&resp.ctx);
+    let dark = resp.ctx.style().visuals.dark_mode;
+    let frame = egui::Frame::new().fill(t.bg).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).inner_margin(egui::Margin::symmetric(0, 4)).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if dark { 128 } else { 38 }) });
+    egui::Popup::context_menu(resp).frame(frame).show(|ui| {
+        menu_look(ui);
+        add(ui)
+    });
+}
+
+/// Make plain buttons inside `ui` read as menu rows.
+pub fn menu_look(ui: &mut egui::Ui) {
+    let t = tokens_ui(ui);
+    ui.set_min_width(198.0);
+    ui.set_max_width(ui.data(|d| d.get_temp::<f32>(ui.id().with("menu-width"))).unwrap_or(198.0));
+    let s = ui.style_mut();
+    s.spacing.item_spacing = egui::vec2(0.0, 0.0);
+    s.spacing.button_padding = egui::vec2(24.0, 5.6);
+    s.spacing.interact_size.y = 27.2;
+    s.text_styles.insert(TextStyle::Button, FontId::new(13.6, FontFamily::Proportional));
+    s.text_styles.insert(TextStyle::Body, FontId::new(13.6, FontFamily::Proportional));
+    let w = &mut s.visuals.widgets;
+    for (v, fill) in [(&mut w.inactive, Color32::TRANSPARENT), (&mut w.hovered, t.hover), (&mut w.active, t.hover), (&mut w.open, t.hover)] {
+        v.weak_bg_fill = fill;
+        v.bg_fill = fill;
+        v.bg_stroke = Stroke::NONE;
+        v.corner_radius = CornerRadius::ZERO;
+        v.expansion = 0.0;
+    }
+}
+
+/// One row of a right-click menu, with its key at the right.
+pub fn menu_item(ui: &mut egui::Ui, label: &str, hint: &str, enabled: bool) -> egui::Response {
+    let t = tokens_ui(ui);
+    let g = ui.painter().layout_job(css_job(label, 13.6, FontFamily::Proportional, if enabled { t.text } else { t.text_muted }, 0.0, f32::INFINITY));
+    let h = ui.painter().layout_job(css_job(hint, 11.56, FontFamily::Proportional, t.text_muted, 0.0, f32::INFINITY));
+    let need = 28.0 + g.size().x + if hint.is_empty() { 0.0 } else { 24.0 + h.size().x } + 24.0;
+    // As wide as the widest row (known after the first frame).
+    let id = ui.id().with("menu-width");
+    let w = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(198.0).max(need);
+    ui.data_mut(|d| d.insert_temp(id, w));
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 27.2), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0, t.hover);
+    }
+    css_put(ui.painter(), rect.min + egui::vec2(28.0, 5.6), g, 13.6);
+    if !hint.is_empty() {
+        let x = rect.max.x - 24.0 - h.size().x;
+        css_put(ui.painter(), egui::pos2(x, rect.min.y + 5.6), h, 11.52);
+    }
+    resp
 }

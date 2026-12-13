@@ -85,7 +85,7 @@ impl FileEntry {
     pub fn new(path: PathBuf, rel_path: String, mtime_ms: u64) -> Self {
         let base = rel_path.rsplit(['/', '\\']).next().unwrap_or(&rel_path).to_string();
         let lower = base.to_lowercase();
-        let name = if lower.ends_with(".cmir") || lower.ends_with(".docx") { base[..base.len() - 5].to_string() } else { base };
+        let name = if lower.ends_with(".cmir") || lower.ends_with(".docx") || lower.ends_with(".xlsx") { base[..base.len() - 5].to_string() } else { base };
         let dir = match rel_path.rfind(['/', '\\']) {
             Some(i) => rel_path[..i].to_lowercase(),
             None => String::new(),
@@ -108,6 +108,139 @@ pub fn search_files(files: &[FileEntry], query: &str, alphabetical: bool) -> Vec
         |f| f.dir_lower.clone(),
         |a, b| if alphabetical { a.name_lower.cmp(&b.name_lower) } else { b.mtime_ms.cmp(&a.mtime_ms) },
     )
+}
+
+/// Typos a word of this length may hold and still suggest a file
+/// (`allowedTypos`): none for one or two letters, one up to five, then two.
+pub fn allowed_typos(chars: usize) -> usize {
+    match chars {
+        0..=2 => 0,
+        3..=5 => 1,
+        _ => 2,
+    }
+}
+
+/// Edit distance with adjacent swaps counted as one edit (`editDistance`),
+/// giving up with `cap + 1` once every path is past `cap`.
+pub fn edit_distance(a: &[char], b: &[char], cap: usize) -> usize {
+    if a == b {
+        return 0;
+    }
+    if a.len().abs_diff(b.len()) > cap {
+        return cap + 1;
+    }
+    let mut prev2: Vec<usize> = Vec::new();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i];
+        let mut row_min = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(prev2[j - 2] + 1);
+            }
+            row_min = row_min.min(v);
+            cur.push(v);
+        }
+        if row_min > cap {
+            return cap + 1;
+        }
+        prev2 = std::mem::replace(&mut prev, cur);
+    }
+    prev[b.len()].min(cap + 1)
+}
+
+/// Fewest edits turning `token` into the start of `word` (`prefixDistance`).
+/// A word whose first letter differs (other than the first two swapped) is
+/// skipped.
+fn prefix_distance(token: &[char], word: &[char], cap: usize) -> usize {
+    if word.starts_with(token) {
+        return 0;
+    }
+    if cap == 0 {
+        return 1;
+    }
+    if word.first() != token.first() && !(word.len() > 1 && token.len() > 1 && word[0] == token[1] && word[1] == token[0]) {
+        return cap + 1;
+    }
+    let mut best = cap + 1;
+    for len in token.len().saturating_sub(cap).max(1)..=word.len().min(token.len() + cap) {
+        if best == 0 {
+            break;
+        }
+        best = best.min(edit_distance(token, &word[..len], cap.min(best - 1)));
+    }
+    best
+}
+
+fn name_words(s: &str) -> Vec<Vec<char>> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.chars().collect()).collect()
+}
+
+/// "Did you mean" (`suggestFiles`): files whose names are a typo or two from
+/// `query`, fewest edits first, then newest. For when nothing matched.
+pub fn suggest_files(files: &[FileEntry], query: &str, limit: usize) -> Vec<FileEntry> {
+    let tokens: Vec<Vec<char>> = tokenize_query(query).iter().flat_map(|t| name_words(t)).collect();
+    if tokens.iter().all(|t| allowed_typos(t.len()) == 0) {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, &FileEntry)> = files
+        .iter()
+        .filter_map(|f| {
+            let words = name_words(&f.name_lower);
+            let mut edits = 0;
+            for t in &tokens {
+                let cap = allowed_typos(t.len());
+                let best = words.iter().map(|w| prefix_distance(t, w, cap)).min()?;
+                if best > cap {
+                    return None;
+                }
+                edits += best;
+            }
+            (edits > 0).then_some((edits, f))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.mtime_ms.cmp(&a.1.mtime_ms)));
+    scored.into_iter().take(limit).map(|(_, f)| f.clone()).collect()
+}
+
+/// A macOS Finder alias's data starts with a bookmark: `book`, 4 zero bytes,
+/// `mark` (`looksLikeMacAlias`).
+pub fn looks_like_mac_alias(head: &[u8]) -> bool {
+    head.len() >= 12 && &head[..8] == b"book\0\0\0\0" && &head[8..12] == b"mark"
+}
+
+/// Whether a file is a Finder alias named like a document. Cloud files that
+/// hold no data yet aren't read (that would download them).
+fn is_alias(_path: &Path, _md: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+        if _md.len() < 12 || _md.len() > 4 << 20 || _md.blocks() == 0 {
+            return false;
+        }
+        let mut head = [0u8; 16];
+        return std::fs::File::open(_path).and_then(|mut f| f.read(&mut head)).is_ok_and(|n| looks_like_mac_alias(&head[..n]));
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// A flow in the search folders, and whether CardMirror wrote it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlowFile {
+    pub file: FileEntry,
+    pub cardmirror: bool,
+}
+
+/// `queryFlows`: flows matching `query`, CardMirror's own first, each group
+/// ranked like file search.
+pub fn search_flows(flows: &[FlowFile], query: &str, limit: usize) -> Vec<FlowFile> {
+    let ranked = rank(flows, query, |f| f.file.name_lower.clone(), |f| f.file.dir_lower.clone(), |a, b| b.file.mtime_ms.cmp(&a.file.mtime_ms));
+    let (own, rest): (Vec<_>, Vec<_>) = ranked.into_iter().partition(|f| f.cardmirror);
+    own.into_iter().chain(rest).take(limit).collect()
 }
 
 pub fn is_at_or_under(path: &str, dir: &str) -> bool {
@@ -196,10 +329,21 @@ fn mtime_ms(m: &std::fs::Metadata) -> u64 {
     m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// What a walk of the search folders found.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    pub files: Vec<FileEntry>,
+    /// The documents (and nothing else) inside excluded folders: searched
+    /// only when nothing outside them matched.
+    pub excluded: Vec<FileEntry>,
+    /// Every spreadsheet, with its size and whether it holds no data yet.
+    pub sheets: Vec<(FileEntry, u64, bool)>,
+}
+
 /// Walk the search folders for openable files (`scan`): `.cmir` / `.docx`,
-/// not Word's `~$` lock files, minus exclusions; one entry per path.
-pub fn list_files(scope: &Scope) -> Vec<FileEntry> {
-    fn walk(root: &Path, cur: &Path, scope: &Scope, out: &mut Vec<FileEntry>, depth: usize) {
+/// not Word's `~$` lock files or Finder aliases; one entry per path.
+pub fn list_all(scope: &Scope) -> Listing {
+    fn walk(root: &Path, cur: &Path, scope: &Scope, out: &mut Listing, depth: usize) {
         if depth > 64 {
             return;
         }
@@ -207,27 +351,49 @@ pub fn list_files(scope: &Scope) -> Vec<FileEntry> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let full = e.path();
-            if is_path_excluded(&full.to_string_lossy(), &scope.exclusions, &scope.roots) {
-                continue;
-            }
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() {
                 walk(root, &full, scope, out, depth + 1);
-            } else if ft.is_file() && !name.starts_with("~$") && scope.wants(&name) {
-                let Ok(md) = e.metadata() else { continue };
-                let rel = full.strip_prefix(root).unwrap_or(&full).to_string_lossy().into_owned();
-                out.push(FileEntry::new(full, rel, mtime_ms(&md)));
+                continue;
+            }
+            let sheet = name.to_lowercase().ends_with(".xlsx");
+            if !ft.is_file() || name.starts_with("~$") || !(sheet || scope.wants(&name)) {
+                continue;
+            }
+            let Ok(md) = e.metadata() else { continue };
+            let excluded = is_path_excluded(&full.to_string_lossy(), &scope.exclusions, &scope.roots);
+            if (sheet && excluded) || (!sheet && is_alias(&full, &md)) {
+                continue;
+            }
+            let rel = full.strip_prefix(root).unwrap_or(&full).to_string_lossy().into_owned();
+            let f = FileEntry::new(full, rel, mtime_ms(&md));
+            if sheet {
+                #[cfg(unix)]
+                let empty = std::os::unix::fs::MetadataExt::blocks(&md) == 0 && md.len() > 0;
+                #[cfg(not(unix))]
+                let empty = false;
+                out.sheets.push((f, md.len(), empty));
+            } else if excluded {
+                out.excluded.push(f);
+            } else {
+                out.files.push(f);
             }
         }
     }
-    let mut out = Vec::new();
+    let mut out = Listing::default();
     for r in &scope.roots {
         let root = PathBuf::from(r);
         walk(&root, &root, scope, &mut out, 0);
     }
     let mut seen = std::collections::HashSet::new();
-    out.retain(|f| seen.insert(f.path.clone()));
+    out.files.retain(|f| seen.insert(f.path.clone()));
+    out.excluded.retain(|f| seen.insert(f.path.clone()));
+    out.sheets.retain(|f| seen.insert(f.0.path.clone()));
     out
+}
+
+pub fn list_files(scope: &Scope) -> Vec<FileEntry> {
+    list_all(scope).files
 }
 
 /// The taglines of one file: each card's tag and its cite text.
@@ -400,6 +566,10 @@ pub const MAX_TAGLINES: usize = 600_000;
 pub struct TaglineCache {
     pub version: u32,
     pub files: HashMap<String, (u64, TaglineRecord)>,
+    /// Spreadsheets checked: modified time, size, and 0 not a flow, 1 a flow,
+    /// 2 one CardMirror wrote.
+    #[serde(default)]
+    pub flows: HashMap<String, (u64, u64, u8)>,
 }
 
 impl TaglineCache {
@@ -438,6 +608,22 @@ pub fn parse_taglines(path: &Path) -> Option<TaglineRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggests_names_a_typo_away() {
+        let f = |p: &str, m| FileEntry::new(PathBuf::from(format!("/r/{p}")), p.into(), m);
+        let files = [f("Neg/Cap K.cmir", 5), f("Neg/Capitalism Good.docx", 4), f("Aff/Warming DA AT.docx", 3), f("Aff/Nuclear War Impacts.cmir", 2), f("Old/Cap K 2019.docx", 1)];
+        let names = |q: &str, n| suggest_files(&files, q, n).into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names("cpa k", 3), ["Cap K", "Cap K 2019"]);
+        assert_eq!(names("warmng", 3), ["Warming DA AT"]);
+        assert_eq!(names("nculaer war", 3), ["Nuclear War Impacts"]);
+        for q in ["nuclaer wr", "xq", "zebra", "cap x", "cap k", ""] {
+            assert!(names(q, 3).is_empty(), "{q}");
+        }
+        assert_eq!(names("cpa", 1), ["Cap K"]);
+        assert!(looks_like_mac_alias(b"book\0\0\0\0mark"));
+        assert!(!looks_like_mac_alias(b"PK\x03\x04 a real docx"));
+    }
     use crate::model::{Marks, Para, Run};
 
     fn f(rel: &str, t: u64) -> FileEntry {

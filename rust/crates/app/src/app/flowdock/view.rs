@@ -638,7 +638,7 @@ impl FlowDock {
             }
             let here = self.view(win).head;
             if sheet.cell(here.row, here.col).is_some_and(|c| c.src.is_some()) {
-                resp.context_menu(|ui| {
+                crate::chrome::context_menu(&resp, |ui| {
                     ui.set_min_width(180.0);
                     if ui.button("Jump to the card (⌘J)").clicked() {
                         self.jump_from(win, here);
@@ -768,7 +768,7 @@ impl FlowDock {
                 if r.double_clicked() {
                     self.view(win).tab_rename = Some((id.clone(), name.clone(), true));
                 }
-                r.context_menu(|ui| {
+                crate::chrome::context_menu(&r, |ui| {
                     ui.set_min_width(180.0);
                     if ui.button("Rename").clicked() {
                         self.view(win).tab_rename = Some((id.clone(), name.clone(), true));

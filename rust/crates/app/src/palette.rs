@@ -8,13 +8,20 @@
 
 use std::path::{Path, PathBuf};
 
-use cardmirror_core::search::{self, FileEntry, TaglineRow};
-use cardmirror_core::authorsearch::{AuthorRow, Role};
-use cardmirror_core::{Doc, Para};
-use eframe::egui::{self, Color32, Key, RichText};
+use std::collections::HashMap;
 
+use cardmirror_core::authorsearch::{self, AuthorRow, Role};
+use cardmirror_core::logos::LogosResult;
+use cardmirror_core::search::{self, FileEntry, FlowFile, TaglineRow};
+use cardmirror_core::{Doc, Para};
+use eframe::egui::{self, Key, RichText};
+
+use crate::chrome::Probed;
 use crate::display::Display;
 use crate::editor::{Editor, RichClipboard};
+use crate::settings_meta::SEARCH;
+
+mod view;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
@@ -173,74 +180,73 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::InsertLatestReceived, "Insert Latest Received Card", "insertReceivedAtCursor", "receive"),
 ];
 
-/// (setting, its Settings section). Picking one opens Settings at the section.
-pub const SETTINGS: &[(&str, &str)] = &[
-    ("Groups of recipients", "Collaboration"),
-    ("Blocked senders", "Collaboration"),
-    ("Recent senders", "Collaboration"),
-    ("Receive pill flash", "Collaboration"),
-    ("Plugins", "Plugins"),
-    ("Install a plugin from GitHub", "Plugins"),
-    ("Browse plugins", "Plugins"),
-    ("Updates", "Updates"),
-    ("Check for updates", "Updates"),
-    ("Check for updates automatically", "Updates"),
-    ("Pause automatic checks for 1 week", "Updates"),
-    ("Arrange Windows: speech doc side", "Workspace"),
-    ("Arrange Windows: speech doc share of the screen (%)", "Workspace"),
-    ("Appearance", "Appearance"),
-    ("Font sizes", "Appearance"),
-    ("Read mode dims text that isn't highlighted", "Appearance"),
-    ("Show card numbering", "Appearance"),
-    ("Name and initials on comments", "Appearance"),
-    ("Editing", "Editing"),
-    ("Clear (F12) also strips highlighting", "Editing"),
-    ("Paragraph integrity", "Editing"),
-    ("Pilcrows when F3 merges", "Editing"),
-    ("Copy Previous Cite copies only the nearest cite", "Editing"),
-    ("Bridge formatting across gaps automatically", "Editing"),
-    ("Editor spellcheck", "Editing"),
-    ("Turn autosave on for documents I open", "Editing"),
-    ("Typing aids: smart quotes, dashes, autocorrect", "Editing"),
-    ("Read times", "Read times"),
-    ("Readers and speaking speeds", "Read times"),
-    ("Timer", "Timer"),
-    ("Files", "Files"),
-    ("File search folders", "Files"),
-    ("Show changes saved by someone else", "Files"),
-    ("Keep version history", "Files"),
-    ("Show the dropzone", "Files"),
-    ("Preset saves: Send / Read / Marked / Starred", "Files"),
-    ("Collaboration relay", "Collaboration"),
-    ("Card cutter", "Card cutter"),
-];
+/// An author search's groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Group {
+    Responses,
+    By,
+    Logos,
+}
 
 #[derive(Clone, Debug)]
 enum Row {
-    Quick(usize),
-    FileCard(TaglineRow),
+    Quick(usize, Option<String>),
+    /// A card in the user's files; `true` when it is in an excluded folder.
+    FileCard(TaglineRow, bool),
     Dropzone(u64),
     Command(Cmd),
     /// A custom style's "Style: …" command (its id).
     Style(String),
     /// A plugin command (its id).
     Plugin(String),
-    Setting(&'static str, &'static str),
-    File(FileEntry),
-    Folder(PathBuf),
-    Note(String),
+    /// A Settings tab or one of the dialog's own sections: name, right-hand text, section.
+    SettingsTab(String, String, &'static str),
+    /// A setting, by the desktop's key.
+    Setting(&'static str),
+    /// "Toggle …" / "Cycle …" a setting in place.
+    Flip(&'static str),
+    /// A file; whether it is pinned, and whether it is in an excluded folder.
+    File(FileEntry, bool, bool),
+    Flow(FlowFile),
+    /// A folder or file while browsing, and where it sits below the folder shown.
+    Folder(PathBuf, String),
+    /// "Show N results from excluded folders" (cards, how many).
+    ExcludedToggle(bool, usize),
     /// Another window (its id), from the `w` source.
     Window(u64),
     /// A Logos card (from the web); inserted after it is fetched.
-    Logos(cardmirror_core::logos::LogosResult),
-    /// An author-search result: a card by them, or a heading naming them.
-    Author(AuthorRow),
-    /// A section title in the author search (does nothing when picked).
-    Section(String),
+    Logos(LogosResult),
+    /// Search Logos for this: name, right-hand text, query, and whether it
+    /// looks for an author's own cards and lists them in place.
+    LogosSearch(String, &'static str, String, bool),
+    /// An author-search result: a card by them, or a heading answering them.
+    Author(AuthorRow, String),
+    /// An author-search group's heading: name, how many, right-hand text.
+    AuthorGroup(Group, String, usize, &'static str),
     /// Inside a file: an outline row (index, foldable, folded).
     Outline(usize, bool, bool),
     /// Inside a file: a search hit (index into the objects).
     Object(usize),
+}
+
+struct Item {
+    /// A heading drawn above the row.
+    section: Option<String>,
+    row: Row,
+}
+
+impl From<Row> for Item {
+    fn from(row: Row) -> Self {
+        Item { section: None, row }
+    }
+}
+
+/// What a header is being picked for (`pickFileOnly`): the bar then lists
+/// files and folders only, and a file is something to look inside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    LinkedCopy,
+    QuickCard,
 }
 
 /// What the app should do with a pick.
@@ -255,7 +261,17 @@ pub enum Action {
     /// Run a plugin command (its id).
     RunPlugin(String),
     OpenSettings(&'static str),
+    /// Open Settings at one setting (its section and its title).
+    OpenSetting(&'static str, &'static str),
+    /// Flip or cycle a setting (the desktop's key).
+    FlipSetting(&'static str),
     OpenFile(PathBuf),
+    OpenFlow(PathBuf),
+    TogglePin(PathBuf),
+    Exclude(PathBuf),
+    /// A header chosen in a file: its paragraph.
+    Picked(Pick, PathBuf, usize),
+    Toast(String),
     /// Bring this window to the front (restoring it if minimized).
     FocusWindow(u64),
     /// Fetch this Logos card and insert it (id, at the end of the document).
@@ -306,7 +322,7 @@ pub struct Sources<'a> {
     /// The active document's folder (`/c`).
     pub doc_dir: Option<PathBuf>,
     /// Settings → Keyboard, for the shortcuts shown beside commands.
-    pub key_overrides: &'a std::collections::HashMap<String, Vec<String>>,
+    pub key_overrides: &'a HashMap<String, Vec<String>>,
     pub custom_styles: &'a [cardmirror_core::custom_styles::CustomStyle],
     /// Loaded plugins' commands: (id, label, keywords, default keys).
     pub plugin_commands: &'a [crate::plugins::Command],
@@ -320,6 +336,20 @@ pub struct Sources<'a> {
     /// Folder priorities for file results.
     pub highest: &'a [String],
     pub preferred: &'a [String],
+    /// Files kept at the top of the `f` list.
+    pub pins: &'a [String],
+    /// The settings this edition has: (key, Settings section, value now).
+    pub settings: &'a [(&'static str, &'static str, Probed)],
+    /// Settings' tabs, with the section each one opens on.
+    pub tabs: &'a [(&'static str, &'static str)],
+    pub tab_of: fn(&str) -> &'static str,
+    pub pasted: &'a dyn Fn(&str) -> Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct Found {
+    items: Vec<Item>,
+    empty: String,
 }
 
 #[derive(Default)]
@@ -329,7 +359,7 @@ pub struct Palette {
     selected: usize,
     shown: usize,
     focus: bool,
-    preview: Option<(String, Editor, Vec<Para>)>,
+    preview: Option<(String, String, Editor, Vec<Para>)>,
     /// `/` browsing: the folder being shown (None: the search folders).
     browse_dir: Option<PathBuf>,
     /// Switch Window pressed again while open: rows to move the highlight by.
@@ -338,6 +368,22 @@ pub struct Palette {
     in_file: Option<InFile>,
     /// The Logos source (`g`, `e g`, and after your own cards on `e`).
     pub logos: crate::logos::State,
+    pub pick: Option<Pick>,
+    /// The search last run, and what it answered.
+    found: Found,
+    found_for: u64,
+    last_query: String,
+    /// The excluded folders' lists opened for this query (files, cards).
+    excluded_open: [bool; 2],
+    /// Author groups folded shut, and whether their Logos cards were asked for.
+    closed: Vec<Group>,
+    author_logos: bool,
+    /// A file asked to be excluded, waiting for a yes.
+    excluding: Option<(PathBuf, String)>,
+    /// When the bar opened (its blue ring fades out).
+    opened_at: Option<f64>,
+    scroll: f32,
+    reveal: bool,
 }
 
 /// A file opened for searching inside (`f` → Tab).
@@ -430,7 +476,12 @@ impl InFile {
     }
 }
 
+/// Results drawn per page.
 const PAGE: usize = 50;
+/// Most files or cards listed from excluded folders (the row counts them all).
+const EXCLUDED_LIMIT: usize = 200;
+const PLACEHOLDER: &str = "Search\u{2026}";
+const PICK_PLACEHOLDER: &str = "Find a file, then pick a header\u{2026}";
 
 fn load_file_card(r: &TaglineRow) -> Result<Vec<Para>, String> {
     let bytes = std::fs::read(&r.path).map_err(|e| e.to_string())?;
@@ -443,6 +494,42 @@ fn load_file_card(r: &TaglineRow) -> Result<Vec<Para>, String> {
     Ok(doc.paras[range].to_vec())
 }
 
+/// `label`'s rank for a query: where its first word sits (a match only in
+/// the extra words comes last), then by name. None when a word is missing.
+fn word_rank(label: &str, extra: &str, tokens: &[String]) -> Option<usize> {
+    let l = label.to_lowercase();
+    let hay = format!("{l} {}", extra.to_lowercase());
+    tokens.iter().all(|t| hay.contains(t.as_str())).then(|| tokens.first().map_or(0, |t| l.find(t.as_str()).unwrap_or(usize::MAX)))
+}
+
+/// Words that find a command whose label has another word of the same group.
+const SYNONYMS: [&[&str]; 2] = [&["fix", "repair", "restore"], &["delete", "remove"]];
+
+fn ranked<T>(items: impl Iterator<Item = (T, String, String)>, tokens: &[String]) -> Vec<T> {
+    let mut v: Vec<(usize, String, T)> = items.filter_map(|(t, label, extra)| word_rank(&label, &extra, tokens).map(|r| (r, label.to_lowercase(), t))).collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    v.into_iter().map(|x| x.2).collect()
+}
+
+/// "de la cruz" → "De La Cruz".
+pub fn display_name(words: &[String]) -> String {
+    let mut up = true;
+    words
+        .join(" ")
+        .chars()
+        .map(|c| {
+            let o = if up { c.to_uppercase().next().unwrap_or(c) } else { c };
+            up = c == ' ' || c == '-';
+            o
+        })
+        .collect()
+}
+
+/// The folder part of a path inside a search folder.
+fn dir_name(rel: &str) -> String {
+    rel.rfind(['/', '\\']).map_or(String::new(), |i| rel[..i].to_string())
+}
+
 impl Palette {
     pub fn show(&mut self) {
         self.open = true;
@@ -453,6 +540,10 @@ impl Palette {
         self.shown = PAGE;
         self.step_by = 0;
         self.in_file = None;
+        self.pick = None;
+        self.found_for = 0;
+        self.opened_at = None;
+        self.scroll = 0.0;
     }
 
     /// Open on the `w` source (Switch Window).
@@ -461,9 +552,21 @@ impl Palette {
         self.query = "w ".into();
     }
 
+    /// Open on a search already typed.
+    pub fn show_query(&mut self, query: &str) {
+        self.show();
+        self.query = query.into();
+    }
+
+    /// Open to find a file and choose a header in it.
+    pub fn show_pick(&mut self, pick: Pick) {
+        self.show();
+        self.pick = Some(pick);
+    }
+
     /// Whether the bar is open on the `w` source (`isInWindowMode`).
     pub fn in_window_mode(&self) -> bool {
-        self.open && self.query.trim_start().split_once(' ').map_or(self.query.trim_start() == "w", |(p, _)| p == "w")
+        self.open && self.pick.is_none() && self.query.trim_start().split_once(' ').map_or(self.query.trim_start() == "w", |(p, _)| p == "w")
     }
 
     /// Move the highlight (wrapping) the next time it is drawn.
@@ -471,432 +574,384 @@ impl Palette {
         self.step_by += by;
     }
 
+    /// The bar's text as its one-letter source and the words after it.
+    fn prefix(&self) -> (&'static str, &str) {
+        if self.pick.is_some() && !self.query.starts_with('/') {
+            return ("f", self.query.trim());
+        }
+        let q = self.query.as_str();
+        if q.eq_ignore_ascii_case("/") || q.eq_ignore_ascii_case("/c") {
+            return ("pending", "");
+        }
+        for p in ["/c", "/", "q", "d", "c", "s", "f", "g", "w", "e"] {
+            if let Some(r) = q.get(..p.len()).filter(|h| h.eq_ignore_ascii_case(p)).map(|_| &q[p.len()..]) {
+                if r.starts_with(char::is_whitespace) {
+                    // "e g " is the Logos search with nothing typed yet.
+                    return (p, if p == "e" { r.trim_start() } else { r.trim() });
+                }
+            }
+        }
+        ("", q.trim())
+    }
+
+    fn browsing(&self) -> bool {
+        self.in_file.is_none() && matches!(self.prefix().0, "/" | "/c")
+    }
+
     /// The query the Logos source should be answering, if the bar is on it:
-    /// `g text`, `e g text`, or `e text` (your own cards first, Logos after).
+    /// `g text`, `e g text`, `e text` (your own cards first, Logos after), or
+    /// an author whose Logos cards were asked for.
     fn logos_query(&self) -> Option<String> {
         if self.in_file.is_some() {
             return None;
         }
-        let q = self.query.trim_start();
-        let (prefix, rest) = q.split_once(' ').map(|(p, r)| (p, r.trim())).unwrap_or((q, ""));
-        let sub = |r: &str| -> Option<String> {
-            match r.split_once(' ') {
-                Some(("g" | "G", r)) => Some(r.to_string()),
-                Some(("q" | "Q" | "a" | "A", _)) => None,
-                _ if r.len() == 1 && r.chars().all(|c| "qgaQGA".contains(c)) => None,
-                _ => Some(r.to_string()),
-            }
-        };
+        let (prefix, rest) = self.prefix();
         match prefix {
             "g" => Some(rest.to_string()),
-            "e" => sub(rest),
+            "e" => match evidence_sub(rest) {
+                Some((None, q)) | Some((Some('g'), q)) => Some(q.to_string()),
+                Some((Some('a'), q)) if self.author_logos => authorsearch::parse_author_query(q).map(|a| a.words.join(" ")),
+                _ => None,
+            },
             _ => None,
         }
         .filter(|s| !s.trim().is_empty())
     }
 
-    fn logos_rows(&self, query: &str, note: &mut Option<String>) -> Vec<Row> {
+    fn logos_rows(&self, query: &str, empty: &mut String) -> Vec<Item> {
         use crate::logos::Answer;
         match self.logos.answer(query) {
             Answer::Rows(rows) => {
-                if rows.is_empty() {
-                    *note = Some("No matching cards on Logos.".into());
-                }
-                rows.iter().cloned().map(Row::Logos).collect()
+                *empty = "No matching cards on Logos.".into();
+                rows.iter().cloned().map(|r| Row::Logos(r).into()).collect()
             }
             Answer::Searching => {
-                *note = Some("Searching Logos\u{2026}".into());
+                *empty = "Searching Logos\u{2026}".into();
                 Vec::new()
             }
             Answer::Failed(m) => {
-                *note = Some(format!("Couldn't reach Logos: {m}"));
+                *empty = format!("Couldn't reach Logos: {m}");
                 Vec::new()
             }
         }
     }
 
-    fn rows(&self, src: &Sources) -> (Vec<Row>, Option<String>) {
+    /// What the search depends on: it runs again when this changes.
+    fn search_key(&self, src: &Sources) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&self.query, &self.browse_dir, self.excluded_open, &self.closed, self.author_logos, self.logos.rev, self.pick.is_some()).hash(&mut h);
+        src.index.data.lock().map(|d| d.rev).unwrap_or(0).hash(&mut h);
+        (src.quick.len(), src.dropzone.map(|d| d.items.len()), src.pins, src.windows.iter().map(|w| w.id).collect::<Vec<_>>()).hash(&mut h);
+        for (k, _, v) in src.settings {
+            (k, format!("{v:?}")).hash(&mut h);
+        }
+        if let Some(f) = &self.in_file {
+            let mut c: Vec<_> = f.collapsed.iter().collect();
+            c.sort();
+            (&f.path, c).hash(&mut h);
+        }
+        h.finish().max(1)
+    }
+
+    fn search(&self, src: &Sources) -> Found {
         if let Some(f) = &self.in_file {
             let q = self.query.trim();
             if q.is_empty() {
-                return (f.visible().into_iter().map(|(i, fo, fd)| Row::Outline(i, fo, fd)).collect(), Some(format!("In {} · Enter inserts · right-click folds a heading · Esc goes back", f.name)));
+                return Found { items: f.visible().into_iter().map(|(i, fo, fd)| Row::Outline(i, fo, fd).into()).collect(), empty: "No headings in this file.".into() };
             }
             let items: Vec<usize> = (0..f.objects.len()).collect();
-            let rows = search::rank(&items, q, |&i| f.objects[i].label.to_lowercase(), |&i| f.objects[i].cite.to_lowercase(), |_, _| std::cmp::Ordering::Equal).into_iter().map(Row::Object).collect::<Vec<_>>();
-            let note = rows.is_empty().then(|| format!("Nothing in {} matches.", f.name));
-            return (rows, note);
+            let items = search::rank(&items, q, |&i| f.objects[i].label.to_lowercase(), |&i| f.objects[i].cite.to_lowercase(), |_, _| std::cmp::Ordering::Equal).into_iter().map(|i| Row::Object(i).into()).collect();
+            return Found { items, empty: if f.objects.is_empty() { "No searchable objects in this file." } else { "No matching objects in this file." }.into() };
         }
-        let q = self.query.trim_start();
-        let (prefix, rest) = match q.split_once(' ') {
-            Some((p, r)) if p.len() == 1 || p == "/c" => (p, r.trim()),
-            _ if q.len() == 1 || q.starts_with('/') => (q, ""),
-            _ => ("", q.trim()),
-        };
+        let (prefix, query) = self.prefix();
+        let tokens = search::tokenize_query(query);
         let data = src.index.data.lock().ok();
-        let status = data.as_ref().map(|d| d.status).unwrap_or_default();
-        let index_note = if data.as_ref().is_some_and(|d| d.scope.roots.is_empty()) {
-            Some("Add folders under Settings → Files → File search to search your files and the cards in them.".to_string())
-        } else if status.running {
-            Some(format!("Indexing cards in your files… {} of {} files", status.indexed, status.files))
-        } else if status.capped {
-            Some("The card index is full; the oldest files are left out.".to_string())
-        } else {
-            None
-        };
-        let quick = |query: &str| -> Vec<Row> {
-            crate::quick_cards::search(src.quick, query, &[]).into_iter().map(|r| Row::Quick(r.index)).collect()
-        };
-        let file_cards = |query: &str, limit: usize| -> Vec<Row> {
-            data.as_ref().map(|d| search::search_taglines(&d.taglines, query, limit).0).unwrap_or_default().into_iter().map(Row::FileCard).collect()
-        };
-        let dz = |query: &str| -> Vec<Row> {
-            let Some(d) = src.dropzone else { return Vec::new() };
-            let items: Vec<(u64, String)> = d.items.iter().map(|i| (i.id, i.label.to_lowercase())).collect();
-            search::rank(&items, query, |i| i.1.clone(), |_| String::new(), |_, _| std::cmp::Ordering::Equal).into_iter().map(|(id, _)| Row::Dropzone(id)).collect()
-        };
-        let cmds = |query: &str| -> Vec<Row> {
-            let items: Vec<usize> = (0..COMMANDS.len()).collect();
-            let mut rows: Vec<Row> = search::rank(&items, query, |&i| COMMANDS[i].1.to_lowercase(), |&i| COMMANDS[i].3.to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Command(COMMANDS[i].0)).collect();
-            // Every other command in the key table, by its label, after the curated ones.
-            let known: std::collections::HashSet<&str> = COMMANDS.iter().map(|c| c.2).collect();
-            let rest_cmds: Vec<&'static (&'static str, &'static str, &'static str, &'static [&'static str])> = crate::keymap::commands().filter(|c| !known.contains(c.0) && !c.0.starts_with("custom-style.")).collect();
-            rows.extend(search::rank(&rest_cmds, query, |c| c.1.to_lowercase(), |c| c.2.to_lowercase(), |a, b| a.1.cmp(b.1)).into_iter().map(|c| Row::Command(Cmd::Run(c.0))));
-            let styles: Vec<usize> = (0..src.custom_styles.len()).collect();
-            rows.extend(search::rank(&styles, query, |&i| format!("style: {}", src.custom_styles[i].name.to_lowercase()), |_| "custom style format".to_string(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Style(src.custom_styles[i].id.clone())));
-            let pcs: Vec<usize> = (0..src.plugin_commands.len()).collect();
-            rows.extend(search::rank(&pcs, query, |&i| src.plugin_commands[i].label.to_lowercase(), |&i| src.plugin_commands[i].keywords.join(" ").to_lowercase(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Plugin(src.plugin_commands[i].id.clone())));
-            rows
-        };
-        let sets = |query: &str| -> Vec<Row> {
-            let items: Vec<usize> = (0..SETTINGS.len()).collect();
-            search::rank(&items, query, |&i| SETTINGS[i].0.to_lowercase(), |&i| SETTINGS[i].1.to_lowercase(), |a, b| a.cmp(b)).into_iter().map(|i| Row::Setting(SETTINGS[i].0, SETTINGS[i].1)).collect()
-        };
-        let files = |query: &str| -> Vec<Row> {
-            data.as_ref().map(|d| search::search_files_by_priority(&d.files, query, src.alphabetical, src.highest, src.preferred)).unwrap_or_default().into_iter().map(Row::File).collect()
-        };
-        let mut note = None;
-        let rows = match prefix {
-            "e" | "q" => {
-                if rest.is_empty() {
-                    note = Some(if prefix == "e" {
-                        "Searching all evidence. Add a letter to narrow your search · q my cards".to_string()
-                    } else {
-                        "Type to search your quick cards and the cards in your files.".to_string()
-                    });
-                    Vec::new()
-                } else if let Some(r) = rest.strip_prefix("g ").or((rest == "g").then_some("")) {
-                    if r.trim().is_empty() {
-                        note = Some("Type to search Logos \u{2014} cards from the round docs teams open-source on opencaselist (college and HS policy).".into());
-                        Vec::new()
-                    } else {
-                        self.logos_rows(r, &mut note)
-                    }
-                } else if let Some(r) = rest.strip_prefix("a ").or((rest == "a").then_some("")) {
-                    author_rows(&data, r, src, &mut note)
-                } else {
-                    let r = rest.strip_prefix("q ").unwrap_or(rest);
-                    let mut v = quick(r);
-                    v.extend(file_cards(r, 500));
-                    // `e text` (no letter): the web's cards come after your own.
-                    if prefix == "e" && !rest.starts_with("q ") {
-                        let mut ln = None;
-                        v.extend(self.logos_rows(r, &mut ln));
-                        if v.is_empty() {
-                            note = note.or(ln);
-                        }
-                    }
-                    v
-                }
-            }
-            "g" => {
-                if rest.is_empty() {
-                    note = Some("Type to search Logos \u{2014} cards from the round docs teams open-source on opencaselist (college and HS policy).".into());
-                    Vec::new()
-                } else {
-                    self.logos_rows(rest, &mut note)
-                }
-            }
-            "d" => {
-                if src.dropzone.is_none() {
-                    note = Some("Turn on the dropzone in Settings → Files.".into());
-                }
-                dz(rest)
-            }
-            "c" => cmds(rest),
-            "s" => sets(rest),
-            "f" => files(rest),
-            "w" => {
-                let found = search_windows(src.windows, rest);
-                note = Some(if found.is_empty() {
-                    if src.windows.is_empty() { "No other CardMirror windows are open.".into() } else { "No matching windows.".into() }
-                } else {
-                    "Enter switches to the window · Ctrl+Tab steps on".into()
-                });
-                found.into_iter().map(Row::Window).collect()
-            }
-            p if p.starts_with('/') => {
-                let roots: Vec<PathBuf> = data.as_ref().map(|d| d.scope.roots.iter().map(PathBuf::from).collect()).unwrap_or_default();
-                let dir = self.browse_dir.clone().or_else(|| if p == "/c" { src.doc_dir.clone() } else { None });
-                let filter = if p == "/c" { rest.to_string() } else { format!("{}{}", p.trim_start_matches('/'), if rest.is_empty() { String::new() } else { format!(" {rest}") }) };
-                if p == "/c" && src.doc_dir.is_none() && self.browse_dir.is_none() {
-                    note = Some("This document hasn't been saved, so it has no folder.".into());
-                }
-                browse(&roots, dir.as_deref(), filter.trim())
-            }
-            _ => {
-                if rest.is_empty() {
-                    note = Some("Type to search everything · e cards · d dropzone · c commands · s settings · f files · w windows · / folders".into());
-                    Vec::new()
-                } else {
-                    let mut v = quick(rest);
-                    v.truncate(8);
-                    v.extend(file_cards(rest, 8));
-                    let mut c = cmds(rest);
-                    c.truncate(8);
-                    v.extend(c);
-                    let mut s = sets(rest);
-                    s.truncate(5);
-                    v.extend(s);
-                    let mut f = files(rest);
-                    f.truncate(10);
-                    v.extend(f);
-                    let mut d = dz(rest);
-                    d.truncate(5);
-                    v.extend(d);
-                    if rest.to_lowercase().contains("version") {
-                        v.insert(0, Row::Note(format!("CardMirror Native {}", crate::app::APP_VERSION)));
-                    }
-                    v
-                }
-            }
-        };
-        (rows, note.or(index_note))
-    }
+        let Some(d) = data.as_deref() else { return Found::default() };
+        let no_roots = d.scope.roots.is_empty();
 
-    pub fn ui(&mut self, ctx: &egui::Context, src: &Sources, display: &Display) -> Action {
-        if !self.open {
-            return Action::None;
-        }
-        if let Some(a) = self.preview_ui(ctx, display) {
-            return a;
-        }
-        let wanted = self.logos_query();
-        self.logos.want(wanted.as_deref(), ctx);
-        let (rows, note) = self.rows(src);
-        let n = rows.len();
-        let mut action = Action::None;
-        let (down, up, enter, alt, tab, esc) = ctx.input(|i| {
-            (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.modifiers.alt, i.key_pressed(Key::Tab), i.key_pressed(Key::Escape))
-        });
-        if esc {
-            if let Some(f) = self.in_file.take() {
-                self.query = f.saved_query;
-                self.selected = 0;
-                self.focus = true;
-                return Action::None;
-            }
-            self.open = false;
-            return Action::Close;
-        }
-        let step = std::mem::take(&mut self.step_by);
-        if step != 0 && n > 0 {
-            self.selected = (self.selected as i32 + step).rem_euclid(n as i32) as usize;
-            if self.selected >= self.shown {
-                self.shown += PAGE;
-            }
-        }
-        if down && self.selected + 1 < n {
-            self.selected += 1;
-            if self.selected >= self.shown {
-                self.shown += PAGE;
-            }
-        }
-        if up && self.selected > 0 {
-            self.selected -= 1;
-        }
-        let mut pick: Option<(usize, bool)> = None;
-        let mut preview: Option<usize> = None;
-        let mut open_file: Option<usize> = None;
-        let width = (ctx.screen_rect().width() - 32.0).min(640.0);
-        egui::Window::new("Search Everything")
-            .title_bar(false)
-            .resizable(false)
-            .min_width(width)
-            .max_width(width)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
-            .show(ctx, |ui| {
-                let shown = n.min(self.shown);
-                egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.55).show(ui, |ui| {
-                    for (k, row) in rows.iter().enumerate().take(shown) {
-                        let sel = k == self.selected;
-                        let (badge, title, detail) = describe(row, src, self.in_file.as_ref());
-                        let resp = ui
-                            .horizontal(|ui| {
-                                ui.set_width(width - 24.0);
-                                ui.label(RichText::new(badge).small().monospace().color(Color32::GRAY));
-                                let r = ui.selectable_label(sel, RichText::new(&title).strong());
-                                if !detail.is_empty() {
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.add(egui::Label::new(RichText::new(&detail).small().weak()).truncate()).on_hover_text(&detail);
-                                    });
-                                }
-                                r
-                            })
-                            .inner;
-                        if sel && (up || down) {
-                            resp.scroll_to_me(None);
-                        }
-                        if resp.clicked() {
-                            pick = Some((k, false));
-                        }
-                        if resp.secondary_clicked() {
-                            preview = Some(k);
-                        }
-                    }
-                    if n > shown && ui.link(format!("Show more ({} more)", n - shown)).clicked() {
-                        self.shown += PAGE;
-                    }
+        let quick = |q: &str| -> Vec<Item> { crate::quick_cards::search(src.quick, q, &[]).into_iter().map(|r| Row::Quick(r.index, r.snippet).into()).collect() };
+        let dz = |q: &str| -> Vec<Item> {
+            let t = search::tokenize_query(q);
+            let Some(d) = src.dropzone else { return Vec::new() };
+            d.items.iter().rev().filter(|i| t.iter().all(|t| i.label.to_lowercase().contains(t.as_str()))).map(|i| Row::Dropzone(i.id).into()).collect()
+        };
+        let cmds = || -> Vec<Item> {
+            let known: std::collections::HashSet<&str> = COMMANDS.iter().map(|c| c.2).collect();
+            let synonyms = |label: &str, words: &str| -> String {
+                let l = label.to_lowercase();
+                let mut w = words.to_string();
+                for g in SYNONYMS.iter().filter(|g| g.iter().any(|x| l.contains(x))) {
+                    w.push(' ');
+                    w.push_str(&g.join(" "));
+                }
+                w
+            };
+            let all = COMMANDS
+                .iter()
+                .map(|c| (Row::Command(c.0), c.1.to_string(), synonyms(c.1, c.3)))
+                .chain(crate::keymap::commands().filter(|c| !known.contains(c.0) && !c.0.starts_with("custom-style.")).map(|c| (Row::Command(Cmd::Run(c.0)), c.1.to_string(), synonyms(c.1, c.2))))
+                .chain(src.custom_styles.iter().map(|s| (Row::Style(s.id.clone()), format!("Style: {}", s.name), "custom style format".to_string())))
+                .chain(src.plugin_commands.iter().map(|c| (Row::Plugin(c.id.clone()), c.label.clone(), c.keywords.join(" "))));
+            ranked(all, &tokens).into_iter().map(Item::from).collect()
+        };
+        let meta = |key: &str| SEARCH.iter().find(|m| m.0 == key);
+        // "Toggle …" rows first, then "Cycle …", as the desktop lists them.
+        let flips = || -> Vec<Item> {
+            let of = |cycle: bool| {
+                let all = src.settings.iter().filter(move |s| matches!(s.2, Probed::Choice(..)) == cycle && s.2 != Probed::Other).filter_map(|s| {
+                    let m = meta(s.0).filter(|m| !m.2.is_empty())?;
+                    let words = if cycle { format!("cycle {} {}", m.1, m.3) } else { format!("toggle {} on off enable disable {}", m.1, m.3) };
+                    // Ranked by the setting's own name.
+                    Some((Row::Flip(s.0), crate::settings_meta::meta(s.0).0.to_string(), words))
                 });
-                if let Some(t) = &note {
-                    ui.label(RichText::new(t).small().weak());
-                }
-                // A fixed id: rows appearing above it must not make it a new widget (and drop focus).
-                let r = ui.add(egui::TextEdit::singleline(&mut self.query).id(egui::Id::new("palette-query")).hint_text("Search everything…").desired_width(f32::INFINITY));
-                if self.focus {
-                    r.request_focus();
-                    self.focus = false;
-                }
-                if r.changed() {
-                    self.selected = 0;
-                    self.shown = PAGE;
-                    if !self.query.starts_with('/') {
-                        self.browse_dir = None;
-                    }
-                }
-                ui.label(RichText::new("Enter picks · Alt+Enter inserts at the end · right-click a card to preview · Tab opens a card's file or searches inside a file · Esc closes").small().weak());
-            });
-        if enter && n > 0 {
-            pick = Some((self.selected.min(n - 1), alt));
-        }
-        if tab && n > 0 {
-            open_file = Some(self.selected.min(n - 1));
-        }
-        if let Some(k) = preview {
-            if self.in_file.is_some() {
-                self.toggle_or_reveal(&rows[k]);
-            }
-        }
-        if let (Some(k), None) = (preview.filter(|_| self.in_file.is_none()), self.preview.as_ref()) {
-            if let Row::Logos(r) = &rows[k] {
-                let title = if r.tag.trim().is_empty() { r.cite.clone() } else { r.tag.clone() };
-                self.logos.start_preview(&r.id, &title, &display.highlight, ctx);
-            }
-        }
-        if let Some((title, res)) = self.logos.take_preview() {
-            let paras = res.unwrap_or_else(|m| vec![Para::text_para(cardmirror_core::Kind::Normal, &format!("Couldn't load the card from Logos: {m}"))]);
-            let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
-            e.read_only = true;
-            e.request_focus = false;
-            self.preview = Some((title, e, paras));
-        }
-        if let Some(k) = preview.filter(|_| self.in_file.is_none()) {
-            if let Some((title, paras)) = card_paras(&rows[k], src) {
-                let mut e = Editor::new(Doc::new(paras.clone()), egui::Id::new("palette-preview"));
-                e.read_only = true;
-                e.request_focus = false;
-                self.preview = Some((title, e, paras));
-            }
-        }
-        if let Some(k) = open_file {
-            match &rows[k] {
-                Row::FileCard(TaglineRow { path, .. }) | Row::Author(AuthorRow { path, .. }) => {
-                    self.open = false;
-                    return Action::OpenFile(path.clone());
-                }
-                Row::File(FileEntry { path, name, .. }) => self.dive(path.clone(), name.clone(), src),
-                Row::Folder(p) if !p.is_dir() => {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.dive(p.clone(), name, src);
-                }
-                _ => {}
-            }
-        }
-        if let Some((k, at_end)) = pick {
-            action = match &rows[k] {
-                Row::Quick(_) | Row::Dropzone(_) | Row::FileCard(_) | Row::Author(_) => match card_paras(&rows[k], src) {
-                    // Cards go in and the bar stays open (and typing-ready) for the next one.
-                    Some((_, paras)) => {
-                        self.focus = true;
-                        Action::Insert { paras, at_end }
-                    }
-                    None => Action::None,
-                },
-                Row::Command(c) => {
-                    self.open = false;
-                    Action::Run(*c)
-                }
-                Row::Style(id) => {
-                    self.open = false;
-                    Action::RunStyle(id.clone())
-                }
-                Row::Plugin(id) => {
-                    self.open = false;
-                    Action::RunPlugin(id.clone())
-                }
-                Row::Setting(_, section) => {
-                    self.open = false;
-                    Action::OpenSettings(section)
-                }
-                Row::File(f) => {
-                    self.open = false;
-                    Action::OpenFile(f.path.clone())
-                }
-                Row::Folder(p) => {
-                    if p.is_dir() {
-                        self.browse_dir = Some(p.clone());
-                        self.query = "/".into();
-                        self.selected = 0;
-                        self.focus = true;
-                        Action::None
-                    } else {
-                        self.open = false;
-                        Action::OpenFile(p.clone())
-                    }
-                }
-                Row::Note(_) => {
-                    self.open = false;
-                    Action::OpenSettings("Updates")
-                }
-                Row::Window(id) => {
-                    self.open = false;
-                    Action::FocusWindow(*id)
-                }
-                Row::Logos(r) => {
-                    // Like your own cards: the bar stays open for the next one.
-                    self.focus = true;
-                    Action::Logos(r.id.clone(), at_end)
-                }
-                Row::Section(_) => Action::None,
-                Row::Outline(..) | Row::Object(_) => {
-                    let range = self.in_file.as_ref().and_then(|f| match &rows[k] {
-                        Row::Outline(i, ..) => f.outline.get(*i).map(|e| e.range.clone()),
-                        Row::Object(i) => f.objects.get(*i).map(|o| o.range.clone()),
-                        _ => None,
-                    });
-                    match (range, self.in_file.as_ref()) {
-                        (Some(r), Some(f)) => {
-                            self.focus = true;
-                            Action::Insert { paras: f.doc.paras[r].to_vec(), at_end }
-                        }
-                        _ => Action::None,
-                    }
+                ranked(all, &tokens)
+            };
+            of(false).into_iter().chain(of(true)).map(Item::from).collect()
+        };
+        let sets = || -> Vec<Item> {
+            let mut v: Vec<Item> = Vec::new();
+            let q = tokens.join(" ");
+            let mut extra = |keys: &[&str], name: String, side: &str, at: &'static str| {
+                if !q.is_empty() && keys.iter().any(|k| k.starts_with(&q) || q.starts_with(k)) {
+                    v.push(Row::SettingsTab(name, side.into(), at).into());
                 }
             };
-        }
-        action
+            let app = format!("CardMirror Native {}", crate::app::APP_VERSION);
+            extra(&["keyboard macros", "keyboard macro", "macro", "macros", "snippet", "text expansion"], "Keyboard macros".into(), "Keyboard", "Keyboard");
+            extra(&["update", "updates", "check for updates", "upgrade"], app.clone(), "Check for updates", "Updates");
+            extra(&["version", "about this install", "about", "release"], app, "About this install", "Updates");
+            v.extend(src.tabs.iter().filter(|t| tokens.iter().all(|w| t.0.to_lowercase().contains(w.as_str()))).map(|t| Row::SettingsTab(t.0.into(), "Section".into(), t.1).into()));
+            let all = src.settings.iter().filter_map(|s| meta(s.0).map(|m| (Row::Setting(s.0), crate::settings_meta::meta(s.0).0.to_string(), m.3.to_string())));
+            v.extend(ranked(all, &tokens).into_iter().map(Item::from));
+            v
+        };
+        let pinned = |f: &FileEntry| src.pins.iter().any(|p| Path::new(p) == f.path);
+        let files = |pins_first: bool| -> Vec<Item> {
+            let v = search::search_files_by_priority(&d.files, query, src.alphabetical, src.highest, src.preferred);
+            let (a, b): (Vec<_>, Vec<_>) = v.into_iter().map(|f| (pinned(&f), f)).partition(|x| pins_first && x.0);
+            a.into_iter().chain(b).map(|(p, f)| Row::File(f, p, false).into()).collect()
+        };
+        // Nothing matched: names a typo away, then what the excluded folders hold.
+        let instead = |out: &mut Vec<Item>, guess: bool| {
+            if tokens.is_empty() {
+                return;
+            }
+            if guess {
+                for (i, f) in search::suggest_files(&d.files, query, 3).into_iter().enumerate() {
+                    let p = pinned(&f);
+                    out.push(Item { section: (i == 0).then(|| "No matching files. Did you mean:".into()), row: Row::File(f, p, false) });
+                }
+            }
+            let hidden = search::search_files_by_priority(&d.excluded, query, src.alphabetical, src.highest, src.preferred);
+            if !hidden.is_empty() {
+                let head = out.is_empty().then(|| "No matching files outside your excluded folders".to_string());
+                out.push(Item { section: head, row: Row::ExcludedToggle(false, hidden.len()) });
+                if self.excluded_open[0] {
+                    out.extend(hidden.into_iter().take(EXCLUDED_LIMIT).map(|f| Row::File(f, false, true).into()));
+                }
+            }
+        };
+        let progress = d.status.running.then(|| format!("Indexing cards in your files\u{2026} {} of {} files", d.status.indexed, d.status.files));
+        let my_cards = |q: &str| -> (Vec<Item>, String) {
+            let mut v = quick(q);
+            let none = if src.quick.is_empty() { "No quick cards yet." } else { "No matching cards." };
+            if q.trim().is_empty() || no_roots {
+                let empty = match (src.quick.is_empty(), no_roots) {
+                    (true, true) => "No quick cards yet. Add a file-search folder in Settings \u{2192} Files to search the cards in your files.",
+                    (true, false) => "Type words from a card\u{2019}s tagline to search your quick cards and the cards in your files.",
+                    _ => none,
+                };
+                return (v, empty.into());
+            }
+            let mine = search::search_taglines(&d.taglines, q, 300).0;
+            if v.is_empty() && mine.is_empty() {
+                let (rows, total) = search::search_taglines(&d.excluded_taglines, q, EXCLUDED_LIMIT);
+                if total > 0 {
+                    v.push(Item { section: Some("No matching cards outside your excluded folders".into()), row: Row::ExcludedToggle(true, total) });
+                    if self.excluded_open[1] {
+                        v.extend(rows.into_iter().map(|r| Row::FileCard(r, true).into()));
+                    }
+                }
+            }
+            v.extend(mine.into_iter().map(|r| Row::FileCard(r, false).into()));
+            let empty = match &progress {
+                Some(p) => format!("No matching cards yet. {p}"),
+                None if d.status.capped => "No matching cards (the oldest files are not indexed).".into(),
+                None => "No matching cards.".into(),
+            };
+            (v, empty)
+        };
+        const LOGOS_EMPTY: &str = "Type to search Logos \u{2014} cards from the round docs teams open-source on opencaselist (college and HS policy).";
+        let mut empty = String::new();
+        let items: Vec<Item> = match prefix {
+            "pending" => {
+                empty = "Add a space: \"/ \" browses your file-search folders, \"/c \" starts in the current document\u{2019}s folder.".into();
+                Vec::new()
+            }
+            "e" => match evidence_sub(query) {
+                None => {
+                    empty = "Searching all evidence\nAdd a letter to narrow your search \u{b7} q my cards \u{b7} g Logos (web) \u{b7} a authors".into();
+                    Vec::new()
+                }
+                Some((Some('g'), q)) => {
+                    empty = LOGOS_EMPTY.into();
+                    if q.is_empty() { Vec::new() } else { self.logos_rows(q, &mut empty) }
+                }
+                Some((Some('a'), q)) => {
+                    let (v, e) = self.author_rows(d, no_roots, q, src, progress.as_deref());
+                    empty = e;
+                    v
+                }
+                Some((Some(_), q)) => {
+                    let (v, e) = my_cards(q);
+                    empty = e;
+                    v
+                }
+                // No letter: your own cards, then the web's.
+                Some((None, q)) => {
+                    let (mut v, e) = my_cards(q);
+                    let mut note = String::new();
+                    v.extend(self.logos_rows(q, &mut note));
+                    empty = match self.logos.answer(q) {
+                        crate::logos::Answer::Searching => "Searching your cards and Logos\u{2026}".into(),
+                        crate::logos::Answer::Failed(m) => format!("{e} Couldn\u{2019}t reach Logos: {m}"),
+                        _ => e,
+                    };
+                    v
+                }
+            },
+            "q" => {
+                let (v, e) = my_cards(query);
+                empty = e;
+                v
+            }
+            "g" => {
+                empty = LOGOS_EMPTY.into();
+                if query.is_empty() { Vec::new() } else { self.logos_rows(query, &mut empty) }
+            }
+            "d" => {
+                empty = match src.dropzone {
+                    None => "The dropzone is off \u{2014} turn it on in Settings \u{2192} Appearance.",
+                    Some(d) if d.items.is_empty() => "The dropzone is empty.",
+                    _ => "No matching dropzone items.",
+                }
+                .into();
+                dz(query)
+            }
+            "c" => {
+                empty = "No matching commands.".into();
+                cmds().into_iter().chain(flips()).collect()
+            }
+            "s" => {
+                empty = "No matching settings.".into();
+                sets().into_iter().chain(flips()).collect()
+            }
+            "f" => {
+                if no_roots {
+                    empty = "Add a file-search folder in Settings \u{2192} Files.".into();
+                    return Found { items: Vec::new(), empty };
+                }
+                empty = if query.is_empty() && d.files.is_empty() { "No files in the search folder." } else { "No matching files." }.into();
+                let mut v = files(true);
+                if v.is_empty() {
+                    instead(&mut v, true);
+                }
+                v
+            }
+            "w" => {
+                empty = if src.windows.is_empty() { "No other CardMirror windows are open." } else { "No matching windows." }.into();
+                search_windows(src.windows, query).into_iter().map(|id| Row::Window(id).into()).collect()
+            }
+            "/" | "/c" => {
+                let roots: Vec<PathBuf> = d.scope.roots.iter().map(PathBuf::from).collect();
+                empty = if query.is_empty() { "This folder has no documents or folders." } else { "Nothing in this folder matches." }.into();
+                if self.browse_dir.is_none() && roots.is_empty() {
+                    empty = "Add a file-search folder in Settings \u{2192} Files.".into();
+                }
+                browse(&roots, self.browse_dir.as_deref(), query, &d.files)
+            }
+            _ if query.is_empty() => {
+                empty = format!("Type to search everything \u{b7} / browse \u{b7} c commands{} \u{b7} e evidence \u{b7} f files \u{b7} s settings \u{b7} w windows", if src.dropzone.is_some() { " \u{b7} d dropzone" } else { "" });
+                Vec::new()
+            }
+            _ => {
+                empty = "No matches.".into();
+                let mut v = quick(query);
+                v.extend(dz(query));
+                v.extend(cmds());
+                v.extend(flips());
+                v.extend(sets());
+                for (i, f) in search::search_flows(&d.flows, query, 8).into_iter().enumerate() {
+                    v.push(Item { section: (i == 0).then(|| "Flows".into()), row: Row::Flow(f) });
+                }
+                let f = files(false);
+                let nothing = v.is_empty();
+                if f.is_empty() {
+                    instead(&mut v, nothing);
+                    // The everything search leaves Logos out: offer it.
+                    if nothing {
+                        let head = v.is_empty().then(|| "No matches".to_string());
+                        v.push(Item { section: head, row: Row::LogosSearch(format!("Search Logos for \u{201C}{query}\u{201D}"), "cards from opencaselist", query.to_string(), false) });
+                    }
+                }
+                v.extend(f);
+                v
+            }
+        };
+        Found { items, empty }
     }
 
-    /// Tab on a file: read it and switch to searching inside it.
+    /// `e a <name>`: the headings that answer the author, their own cards,
+    /// then their cards on Logos when asked for.
+    fn author_rows(&self, d: &crate::file_index::Data, no_roots: bool, name: &str, src: &Sources, progress: Option<&str>) -> (Vec<Item>, String) {
+        let Some(q) = authorsearch::parse_author_query(name) else {
+            return (Vec::new(), "Type an author\u{2019}s last name. Add a year to narrow it, like \u{201C}stein 21\u{201D}.".into());
+        };
+        if no_roots {
+            return (Vec::new(), "Author search reads the cards in your files: add a file-search folder in Settings \u{2192} Files.".into());
+        }
+        let res = authorsearch::search_authors(&d.taglines, name, src.attack_words, 100);
+        let who = display_name(&q.words);
+        let mut out: Vec<Item> = Vec::new();
+        let mut group = |g: Group, label: String, total: usize, rows: Vec<Row>, side: &'static str| {
+            if !rows.is_empty() {
+                out.push(Row::AuthorGroup(g, label, total, side).into());
+                if !self.closed.contains(&g) {
+                    out.extend(rows.into_iter().map(Item::from));
+                }
+            }
+        };
+        let by = |v: Vec<AuthorRow>| v.into_iter().map(|r| Row::Author(r, who.clone())).collect::<Vec<_>>();
+        group(Group::Responses, format!("Responses to {who}"), res.total_responses, by(res.responses), "strongest first");
+        group(Group::By, format!("Cards by {who}"), res.total_by, by(res.by), "newest first");
+        let plain = q.words.join(" ");
+        let logos = |name: String, side, own| Row::LogosSearch(name, side, plain.clone(), own).into();
+        if !self.author_logos {
+            out.push(logos(format!("Search Logos for cards by {who}"), "cards from opencaselist", true));
+        } else {
+            use crate::logos::Answer;
+            match self.logos.answer(&plain) {
+                Answer::Searching => out.push(logos(format!("Searching Logos for cards by {who}\u{2026}"), "", true)),
+                Answer::Failed(m) => out.push(logos(format!("Couldn\u{2019}t reach Logos: {m}"), "Enter to try again", true)),
+                Answer::Rows(rows) => {
+                    let own: Vec<Row> = rows.iter().filter(|r| authorsearch::cite_names_author(&r.cite, name)).cloned().map(Row::Logos).collect();
+                    if own.is_empty() {
+                        out.push(logos(format!("No cards by {who} on Logos. Search Logos for \u{201C}{plain}\u{201D}"), "any card that mentions them", false));
+                    } else {
+                        out.push(Row::AuthorGroup(Group::Logos, format!("Logos cards by {who}"), own.len(), "opencaselist").into());
+                        if !self.closed.contains(&Group::Logos) {
+                            out.extend(own.into_iter().map(Item::from));
+                        }
+                    }
+                }
+            }
+        }
+        (out, format!("No cards by {who} and no responses to {who} in your files.{}", progress.map(|p| format!(" {p}")).unwrap_or_default()))
+    }
+
+    /// Tab on a file (or Enter while picking a header): read it and search
+    /// inside it.
     fn dive(&mut self, path: PathBuf, name: String, src: &Sources) {
         let Ok(bytes) = std::fs::read(&path) else { return };
         let doc = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
@@ -946,17 +1001,20 @@ impl Palette {
     }
 
     fn preview_ui(&mut self, ctx: &egui::Context, display: &Display) -> Option<Action> {
-        let (title, _, _) = self.preview.as_ref()?;
-        let title = title.clone();
+        let (title, sub, _, _) = self.preview.as_ref()?;
+        let (title, sub) = (title.clone(), sub.clone());
         let mut close = false;
         let mut insert = false;
-        egui::Window::new(format!("Preview: {}", title.chars().take(70).collect::<String>())).collapsible(false).default_size([720.0, 520.0]).show(ctx, |ui| {
+        egui::Window::new(format!("Preview: {}", title.chars().take(70).collect::<String>())).order(egui::Order::Foreground).collapsible(false).default_size([720.0, 520.0]).show(ctx, |ui| {
+            if !sub.is_empty() {
+                ui.label(RichText::new(&sub).small().weak());
+            }
             ui.horizontal(|ui| {
                 insert = ui.button("Insert at cursor").clicked();
                 close = ui.button("Close").clicked();
             });
             ui.separator();
-            let e = &mut self.preview.as_mut().unwrap().1;
+            let e = &mut self.preview.as_mut().unwrap().2;
             let mut scratch = RichClipboard::default();
             e.ui(ui, display, &mut scratch);
         });
@@ -964,7 +1022,8 @@ impl Palette {
             close = true;
         }
         if insert {
-            let paras = self.preview.take().unwrap().2;
+            let paras = self.preview.take().unwrap().3;
+            self.focus = true;
             return Some(Action::Insert { paras, at_end: false });
         }
         if close {
@@ -975,30 +1034,22 @@ impl Palette {
     }
 }
 
-/// `e a <name>`: cards by the author, then headings that answer them, then
-/// headings that only name them.
-fn author_rows(data: &Option<std::sync::MutexGuard<'_, crate::file_index::Data>>, name: &str, src: &Sources, note: &mut Option<String>) -> Vec<Row> {
-    let Some(q) = cardmirror_core::authorsearch::parse_author_query(name) else {
-        *note = Some("Type an author's last name, with a year to narrow it: e a stein 21".into());
-        return Vec::new();
-    };
-    let Some(d) = data.as_ref() else { return Vec::new() };
-    let res = cardmirror_core::authorsearch::search_authors(&d.taglines, name, src.attack_words, 100);
-    let upper = q.words.join(" ").to_uppercase();
-    let mut out = Vec::new();
-    let mut group = |rows: Vec<AuthorRow>, title: String| {
-        if !rows.is_empty() {
-            out.push(Row::Section(title));
-            out.extend(rows.into_iter().map(Row::Author));
+/// After `e `: the letter that narrows it (if any) and the words. None while
+/// only the prefix, or a lone letter, is typed.
+fn evidence_sub(rest: &str) -> Option<(Option<char>, &str)> {
+    let mut it = rest.chars();
+    let first = it.next()?.to_ascii_lowercase();
+    if "qga".contains(first) {
+        let r = it.as_str();
+        if r.is_empty() {
+            // "e q" may go on: "e q " with nothing after is the whole source.
+            return None;
         }
-    };
-    group(res.by, format!("CARDS BY {upper} · {}", res.total_by));
-    group(res.responses, format!("RESPONSES TO {upper} · {} (strongest first)", res.total_responses));
-    group(res.mentions, format!("HEADINGS THAT NAME {upper} · {}", res.total_mentions));
-    if out.is_empty() {
-        *note = Some(format!("Nothing yet for {upper}. Files indexed before author search existed are re-read in the background."));
+        if r.starts_with(char::is_whitespace) {
+            return Some((Some(first), r.trim()));
+        }
     }
-    out
+    Some((None, rest))
 }
 
 /// A response / mention row's paragraphs: the whole section for a block or
@@ -1019,122 +1070,59 @@ fn load_heading(r: &AuthorRow) -> Result<Vec<Para>, String> {
 
 fn card_paras(row: &Row, src: &Sources) -> Option<(String, Vec<Para>)> {
     match row {
-        Row::Quick(i) => src.quick.get(*i).map(|c| (c.name.clone(), c.paras())),
+        Row::Quick(i, _) => src.quick.get(*i).map(|c| (c.name.clone(), c.paras())),
         Row::Dropzone(id) => src.dropzone?.items.iter().find(|i| i.id == *id).map(|i| (i.label.clone(), i.paras.clone())),
-        Row::FileCard(r) => load_file_card(r).ok().map(|p| (r.text.clone(), p)),
-        Row::Author(r) if r.role == Role::By => load_file_card(&TaglineRow { path: r.path.clone(), rel_path: r.rel_path.clone(), name: r.name.clone(), mtime_ms: r.mtime_ms, ord: r.idx, text: r.text.clone(), cite: r.cite.clone(), also_in: r.also_in }).ok().map(|p| (r.text.clone(), p)),
-        Row::Author(r) => load_heading(r).ok().map(|p| (r.text.clone(), p)),
+        Row::FileCard(r, _) => load_file_card(r).ok().map(|p| (r.text.clone(), p)),
+        Row::Author(r, _) if r.role == Role::By => load_file_card(&TaglineRow { path: r.path.clone(), rel_path: r.rel_path.clone(), name: r.name.clone(), mtime_ms: r.mtime_ms, ord: r.idx, text: r.text.clone(), cite: r.cite.clone(), also_in: r.also_in }).ok().map(|p| (r.text.clone(), p)),
+        Row::Author(r, _) => load_heading(r).ok().map(|p| (r.text.clone(), p)),
         _ => None,
     }
 }
 
-fn describe(row: &Row, src: &Sources, f: Option<&InFile>) -> (&'static str, String, String) {
-    match row {
-        Row::Outline(i, foldable, folded) => {
-            let Some(e) = f.and_then(|f| f.outline.get(*i)) else { return ("     ", String::new(), String::new()) };
-            let mark = if !*foldable { "  " } else if *folded { "+ " } else { "− " };
-            let label = if e.label.is_empty() { "(untitled)" } else { &e.label };
-            ("     ", format!("{}{}{}", "    ".repeat(e.level.saturating_sub(1) as usize), mark, label), e.kind.to_string())
-        }
-        Row::Object(i) => match f.and_then(|f| f.objects.get(*i)) {
-            Some(o) => (if o.kind == "cite" { "CITE " } else { "OBJ  " }, o.label.clone(), if o.kind == "cite" || o.cite.is_empty() { o.kind.to_string() } else { format!("{} — {}", o.kind, o.cite) }),
-            None => ("     ", String::new(), String::new()),
-        },
-        Row::Quick(i) => {
-            let c = &src.quick[*i];
-            ("QUICK", c.name.clone(), c.tags.join(", "))
-        }
-        Row::FileCard(r) => {
-            let mut d = r.name.clone();
-            if r.also_in > 0 {
-                d = format!("{d} +{}", r.also_in);
-            }
-            let t = if r.cite.is_empty() { r.text.clone() } else { format!("{} — {}", r.text, r.cite) };
-            ("CARD ", t, d)
-        }
-        Row::Dropzone(id) => ("DROP ", src.dropzone.and_then(|d| d.items.iter().find(|i| i.id == *id)).map(|i| i.label.clone()).unwrap_or_default(), String::new()),
-        Row::Command(c) => {
-            let (label, id) = match COMMANDS.iter().find(|x| x.0 == *c) {
-                Some(x) => (x.1, x.2),
-                None => match c {
-                    Cmd::Run(id) => crate::keymap::commands().find(|k| k.0 == *id).map(|k| (k.1, k.0)).unwrap_or((id, id)),
-                    _ => ("", ""),
-                },
-            };
-            let keys = crate::keymap::keys_for(id, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
-            ("CMD  ", label.to_string(), keys)
-        }
-        Row::Style(id) => {
-            let name = src.custom_styles.iter().find(|x| x.id == *id).map(|x| x.name.clone()).unwrap_or_default();
-            let cid = format!("{}{id}", cardmirror_core::custom_styles::COMMAND_PREFIX);
-            let keys = crate::keymap::keys_for(&cid, src.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default();
-            ("CMD  ", format!("Style: {name}"), keys)
-        }
-        Row::Plugin(id) => {
-            let c = src.plugin_commands.iter().find(|c| c.id == *id);
-            let keys = match src.key_overrides.get(id) {
-                Some(v) => v.first().cloned(),
-                None => c.and_then(|c| c.default_keys.first().cloned()),
-            };
-            ("CMD  ", c.map(|c| c.label.clone()).unwrap_or_default(), keys.map(|k| crate::keymap::display(&k)).unwrap_or_default())
-        }
-        Row::Setting(l, s) => ("SET  ", l.to_string(), format!("Settings → {s}")),
-        Row::File(f) => ("FILE ", f.name.clone(), f.rel_path.clone()),
-        Row::Folder(p) => (if p.is_dir() { "DIR  " } else { "FILE " }, p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()), String::new()),
-        Row::Note(t) => ("     ", t.clone(), "About this install".into()),
-        Row::Section(t) => ("     ", t.clone(), String::new()),
-        Row::Author(r) => {
-            let file = if r.also_in > 0 { format!("{} +{}", r.name, r.also_in) } else { r.name.clone() };
-            match r.role {
-                Role::By => ("BY   ", if r.cite.is_empty() { r.text.clone() } else { format!("{} — {}", r.text, r.cite) }, file),
-                _ => (if r.role == Role::Response { "RESP " } else { "NAMES" }, if r.matched.is_empty() { r.text.clone() } else { format!("{} [{}]", r.text, r.matched.join(", ")) }, file),
-            }
-        }
-        Row::Logos(r) => {
-            let badge = match r.side.as_deref() {
-                Some("A") => "AFF  ",
-                Some("N") => "NEG  ",
-                _ => "LOGOS",
-            };
-            let title = if r.tag.trim().is_empty() { r.cite.trim() } else { r.tag.trim() };
-            let cite = r.cite.trim();
-            let label = if cite.is_empty() || title == cite { title.to_string() } else { format!("{title} \u{2014} {}", cite.chars().take(120).collect::<String>()) };
-            (badge, label, cardmirror_core::logos::result_meta(r, false))
-        }
-        Row::Window(id) => match src.windows.iter().find(|w| w.id == *id) {
-            Some(w) => ("WIN  ", w.label.clone(), [if w.speech { "Speech doc" } else { "" }, if w.minimized { "Minimized" } else { "" }].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")),
-            None => ("WIN  ", String::new(), String::new()),
-        },
-    }
-}
-
-/// `/` browsing: the search folders, or the folder being shown (its
-/// folders first, then .docx / .cmir files), filtered by what's typed.
-fn browse(roots: &[PathBuf], dir: Option<&Path>, filter: &str) -> Vec<Row> {
-    let f = filter.to_lowercase();
-    let keep = |p: &Path| f.is_empty() || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&f));
+/// `/` browsing: the search folders, or the folder being shown (its folders
+/// first, then its documents). With words typed, everything below it counts.
+fn browse(roots: &[PathBuf], dir: Option<&Path>, filter: &str, files: &[FileEntry]) -> Vec<Item> {
+    let base = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tokens = search::tokenize_query(filter);
     let Some(dir) = dir else {
-        return roots.iter().filter(|r| keep(r)).map(|r| Row::Folder(r.clone())).collect();
+        let mut v: Vec<Item> = roots.iter().filter(|r| tokens.iter().all(|t| base(r).to_lowercase().contains(t.as_str()))).map(|r| Row::Folder(r.clone(), r.parent().map(|p| p.display().to_string()).unwrap_or_default()).into()).collect();
+        if !tokens.is_empty() {
+            for f in search::search_files(files, filter, false) {
+                let lead = roots.iter().find(|r| f.path.starts_with(r)).map(|r| base(r)).unwrap_or_default();
+                let sub = [lead, dir_name(&f.rel_path)].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+                v.push(Row::Folder(f.path, sub).into());
+            }
+        }
+        return v;
     };
+    if !tokens.is_empty() {
+        let under: Vec<FileEntry> = files
+            .iter()
+            .filter(|f| f.path.starts_with(dir))
+            .map(|f| FileEntry::new(f.path.clone(), f.path.strip_prefix(dir).unwrap_or(&f.path).to_string_lossy().into_owned(), f.mtime_ms))
+            .collect();
+        let mut folders: Vec<PathBuf> = under
+            .iter()
+            .flat_map(|f| f.path.ancestors().skip(1).take_while(|p| *p != dir).map(Path::to_path_buf).collect::<Vec<_>>())
+            .filter(|p| tokens.iter().all(|t| base(p).to_lowercase().contains(t.as_str())))
+            .collect();
+        folders.sort();
+        folders.dedup();
+        let sub = |p: &Path| p.parent().and_then(|p| p.strip_prefix(dir).ok()).map(|p| p.to_string_lossy().replace(['/', '\\'], " / ")).unwrap_or_default();
+        let files = search::search_files(&under, filter, false);
+        return folders.into_iter().chain(files.into_iter().map(|f| f.path)).map(|p| { let s = sub(&p); Row::Folder(p, s).into() }).collect();
+    }
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut v: Vec<PathBuf> = rd
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            !n.starts_with('.') && !n.starts_with("~$") && (p.is_dir() || n.ends_with(".docx") || n.ends_with(".cmir")) && keep(p)
+            let n = base(p).to_lowercase();
+            !n.starts_with('.') && !n.starts_with("~$") && (p.is_dir() || n.ends_with(".docx") || n.ends_with(".cmir"))
         })
         .collect();
-    v.sort_by_key(|p| (!p.is_dir(), p.file_name().map(|n| n.to_string_lossy().to_lowercase())));
-    let mut rows: Vec<Row> = Vec::new();
-    // Up one level, while still inside a search folder.
-    if let Some(parent) = dir.parent() {
-        if f.is_empty() && roots.iter().any(|r| parent.starts_with(r)) {
-            rows.push(Row::Folder(parent.to_path_buf()));
-        }
-    }
-    rows.extend(v.into_iter().map(Row::Folder));
-    rows
+    v.sort_by_key(|p| (!p.is_dir(), base(p).to_lowercase()));
+    v.into_iter().map(|p| Row::Folder(p, String::new()).into()).collect()
 }
 
 #[cfg(test)]

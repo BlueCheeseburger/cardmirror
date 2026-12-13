@@ -17,6 +17,7 @@ pub mod llm;
 pub mod logos;
 pub mod collab_undo;
 pub mod outlinesearch;
+pub mod pastedpath;
 pub mod cloud;
 pub mod cites;
 pub mod cleanup;

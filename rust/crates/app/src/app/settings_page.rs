@@ -344,7 +344,7 @@ impl App {
             row::folder_list(ui, "fileSearchExclusions", &mut s.file_search.exclusions);
             row::folder_list(ui, "fileSearchHighestFolders", &mut s.file_search_highest);
             row::folder_list(ui, "fileSearchPreferredFolders", &mut s.file_search_preferred);
-            let mut words = s.author_attack_words.clone().unwrap_or_else(|| cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS.to_string());
+            let mut words = s.author_attack_words.clone().filter(|w| w != cardmirror_core::authorsearch::PREVIOUS_DEFAULT_ATTACK_WORDS).unwrap_or_else(|| cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS.to_string());
             if row::text(ui, "authorAttackWords", &mut words, "") {
                 s.author_attack_words = (words != cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS).then_some(words);
             }
@@ -414,7 +414,7 @@ impl App {
             let d = &mut self.settings.display;
             row::below(ui, "displaySizes", |ui| {
                 egui::Grid::new("style-sizes").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                    for (l, v, lo, hi) in [("Pocket", &mut d.pocket_pt, 12.0, 40.0), ("Hat", &mut d.hat_pt, 10.0, 36.0), ("Block", &mut d.block_pt, 10.0, 30.0), ("Tag", &mut d.tag_pt, 8.0, 24.0), ("Cite", &mut d.cite_pt, 8.0, 24.0), ("Body", &mut d.body_pt, 6.0, 20.0)] {
+                    for (l, v, lo, hi) in [("Pocket", &mut d.pocket_pt, 12.0, 40.0), ("Hat", &mut d.hat_pt, 10.0, 36.0), ("Block", &mut d.block_pt, 10.0, 30.0), ("Tag", &mut d.tag_pt, 8.0, 24.0), ("Analytic", &mut d.analytic_pt, 8.0, 24.0), ("Cite", &mut d.cite_pt, 8.0, 24.0), ("Undertag", &mut d.undertag_pt, 8.0, 24.0), ("Body", &mut d.body_pt, 6.0, 20.0)] {
                         ui.label(l);
                         ui.add_sized([90.0, 24.0], egui::DragValue::new(v).range(lo..=hi).speed(0.5));
                         ui.end_row();
@@ -441,6 +441,7 @@ impl App {
             row::missing(ui, "displayParagraphSpacing");
             row::missing(ui, "displayColors");
             row::chk(ui, "distinguishShading", &mut d.distinguish_shading);
+            row::chk(ui, "markerPill", &mut d.marker_pill);
             row::chk(ui, "markUnreadAfterMarker", &mut d.mark_unread);
             row::missing(ui, "underlineFollowsFontColor");
         }
@@ -454,11 +455,7 @@ impl App {
             head(ui, "Nav pane & indicators");
             row::missing(ui, "formatNavPaneByType");
             row::missing(ui, "navFontScalePct");
-            row::block(ui, "navLongHeadings", |ui| {
-                for (v, l) in [(0u8, "Cut off the end"), (1, "Cut off the middle"), (2, "Wrap")] {
-                    ui.selectable_value(&mut self.settings.nav_long, v, l);
-                }
-            });
+            row::segments(ui, "navLongHeadings", &mut self.settings.nav_long, &[(0u8, "Cut off the end"), (1, "Cut off the middle"), (2, "Wrap")]);
             row::missing(ui, "showCitePreview");
             row::missing(ui, "flashcardDueDot");
         }

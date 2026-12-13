@@ -11,6 +11,7 @@
 //! (`flow.rs` beside this folder is the unrelated Verbatim Flow bridge.)
 
 pub mod cite;
+pub mod classify;
 pub mod find;
 pub mod ops;
 pub mod receive;

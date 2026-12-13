@@ -22,7 +22,7 @@ pub fn appearance(d: &Display) -> Appearance {
         hat: d.hat_pt,
         block: d.block_pt,
         tag: d.tag_pt,
-        analytic: d.tag_pt,
+        analytic: d.analytic_pt,
         cite: d.cite_pt,
         underline: d.body_pt,
         emphasis: d.body_pt,

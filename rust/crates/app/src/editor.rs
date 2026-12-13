@@ -297,6 +297,12 @@ pub struct Editor {
     goal_x: Option<f32>,
     /// Marks the next typed text gets (after Ctrl+B with no selection etc.).
     typing_marks: Option<Marks>,
+    /// The author of the cite right-clicked, for "Search Cards by \u{2026}".
+    cite_hit: Option<String>,
+    /// A search for the app to open in Search Everything.
+    pub search_request: Option<String>,
+    /// Marks are drawn as pills, so the caret treats each as one piece.
+    pills: bool,
     pub scroll_to_cursor: bool,
     /// Scroll so this paragraph sits at the top.
     pub scroll_to_para: Option<usize>,
@@ -490,6 +496,9 @@ impl Editor {
             editing_note: None,
             goal_x: None,
             typing_marks: None,
+            pills: false,
+            cite_hit: None,
+            search_request: None,
             scroll_to_cursor: false,
             scroll_to_para: None,
             find_matches: Vec::new(),
@@ -538,7 +547,7 @@ impl Editor {
             warning_open: "[".into(),
             warning_close: "]".into(),
             last_message: None,
-            highlight_pen: Some("cyan".into()),
+            highlight_pen: Some("yellow".into()),
             shading_pen: Some(cardmirror_core::colors::LOCKED_GRAY.into()),
             cite_nearest_only: true,
             hl_stash: Vec::new(),
@@ -1295,6 +1304,19 @@ impl Editor {
         if self.locked() || !self.sel.is_empty() {
             self.insert_text(t);
             return;
+        }
+        // Typing beside a pill is ordinary text, not more of the red mark.
+        if let Some((a, b)) = self.mark_at(self.sel.head) {
+            let h = &mut self.sel.head;
+            if h.offset > a || h.offset == 0 {
+                h.offset = if h.offset > a { b } else { a };
+                self.sel.anchor = self.sel.head;
+                let mut m = self.typing_marks.take().unwrap_or_else(|| self.doc.paras[self.sel.head.para].marks_at(self.sel.head.offset));
+                if m.color.as_deref() == Some(cardmirror_core::edit::READING_MARKER_COLOR) {
+                    m.color = None;
+                }
+                self.typing_marks = Some(m);
+            }
         }
         let h = self.sel.head;
         let p = &self.doc.paras[h.para];
@@ -2728,6 +2750,15 @@ impl Editor {
         // Card numbering indent (display-only): a number is 1 step of 1.6 em,
         // a letter 2; the tag line alone or the whole card.
         self.num_indent = vec![0.0; self.doc.paras.len()];
+        // A card's own edge (`.pmd-card`: a 2 px border and 8 px of padding).
+        let mut k = 0;
+        while k < self.doc.paras.len() {
+            let end = if matches!(self.doc.paras[k].kind, Kind::Tag | Kind::Analytic) { self.doc.card_range(k).end.max(k + 1) } else { k + 1 };
+            if matches!(self.doc.paras[k].kind, Kind::Tag | Kind::Analytic) {
+                self.num_indent[k..end].fill(CARD_EDGE);
+            }
+            k = end;
+        }
         if display.show_numbering {
             let labels = self.doc.numbering();
             let em = display.px(display.body_pt);
@@ -2736,10 +2767,10 @@ impl Editor {
                 let mode = if l.sub { &display.sub_indent } else { &display.num_indent };
                 let px = (if l.sub { 2.0 } else { 1.0 }) * 1.6 * em;
                 match mode.as_str() {
-                    "tag" => self.num_indent[s] = px,
+                    "tag" => self.num_indent[s] += px,
                     "card" => {
                         for k in self.doc.card_range(s) {
-                            self.num_indent[k] = px;
+                            self.num_indent[k] += px;
                         }
                     }
                     _ => {}
@@ -2748,7 +2779,8 @@ impl Editor {
         }
         // Turn text after a mark red (`markUnreadAfterMarker`): which runs.
         let mut unread: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.doc.paras.len()];
-        if display.mark_unread {
+        self.pills = display.marker_pill;
+        if display.mark_unread || display.marker_pill {
             for (a, b) in self.doc.unread_ranges() {
                 unread[a.para].push((a.offset, b.offset));
             }
@@ -2849,7 +2881,7 @@ impl Editor {
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let red;
-                let shown = if unread[i].is_empty() {
+                let shown = if unread[i].is_empty() || !display.mark_unread {
                     p
                 } else {
                     red = redden(p, &unread[i]);
@@ -2857,14 +2889,16 @@ impl Editor {
                 };
                 let mut hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
                 let fused_para;
+                let mut faded = if display.marker_pill { runs_in(p, &unread[i]) } else { Vec::new() };
                 let mut shown = shown;
                 if let Some(ms) = fuse_members.get(&i) {
-                    let (sp, h) = self.fuse_para(p, ms, &display.read, &unread);
+                    let (sp, h, f) = self.fuse_para(p, ms, &display.read, &unread, display.mark_unread);
+                    faded = if display.marker_pill { f } else { Vec::new() };
                     fused_para = sp;
                     shown = &fused_para;
                     hid = Some(h);
                 }
-                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
+                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
@@ -2918,10 +2952,11 @@ impl Editor {
     /// The flowed paragraph for a fused group (its first paragraph's properties,
     /// every member's runs, a space between those with something to read) and
     /// its hidden flags.
-    fn fuse_para(&self, lead: &Para, members: &[usize], o: &cardmirror_core::readmode::ReadOpts, unread: &[Vec<(usize, usize)>]) -> (Para, Vec<bool>) {
+    fn fuse_para(&self, lead: &Para, members: &[usize], o: &cardmirror_core::readmode::ReadOpts, unread: &[Vec<(usize, usize)>], red_on: bool) -> (Para, Vec<bool>, Vec<bool>) {
         let mut sp = lead.clone();
         sp.runs.clear();
         let mut hid = Vec::new();
+        let mut fade = Vec::new();
         let mut seen = false;
         for &k in members {
             if let Some(t) = self.fuse_tables.get(&k) {
@@ -2945,19 +2980,21 @@ impl Editor {
             }
             // Text after the reading marker turns red here too.
             let red;
-            let src = if unread[k].is_empty() {
+            let src = if unread[k].is_empty() || !red_on {
                 &self.doc.paras[k]
             } else {
                 red = redden(&self.doc.paras[k], &unread[k]);
                 &red
             };
+            fade.resize(sp.runs.len(), false);
+            fade.extend(runs_in(&self.doc.paras[k], &unread[k]));
             for (r, hh) in src.runs.iter().zip(h) {
                 sp.runs.push(r.clone());
                 hid.push(hh);
             }
             seen |= vis;
         }
-        (sp, hid)
+        (sp, hid, fade)
     }
 
     /// The paragraph that owns the galley paragraph `i` is drawn in.
@@ -3268,6 +3305,13 @@ impl Editor {
                     }
                 }
             }
+            // A click that lands inside a pill's hidden text goes after it.
+            if resp.clicked() && self.sel.is_empty() {
+                let h = self.sel.head;
+                if let Some((_, b)) = self.mark_at(h).filter(|&(a, b)| a < h.offset && h.offset < b) {
+                    self.sel = Selection::caret(Pos::new(h.para, b));
+                }
+            }
             self.draw_origin = origin;
             self.drawn = Some((ui.clip_rect().intersect(rect), ui.ctx().cumulative_pass_nr()));
             // A text drag ends: hand it to the app, which knows what is under the pointer.
@@ -3299,9 +3343,11 @@ impl Editor {
             if resp.secondary_clicked() {
                 self.spell_hit = None;
                 self.image_hit = None;
+                self.cite_hit = None;
                 if let Some(pointer) = resp.interact_pointer_pos() {
                     let p = self.pos_from_point((pointer - origin).to_pos2(), display);
                     self.image_hit = self.image_near(p);
+                    self.cite_hit = self.cite_author_at(p);
                     if self.spell.is_some() && !self.read_mode {
                         if let Some(&(a, b)) = self.misspellings(p.para).iter().find(|(a, b)| *a <= p.offset && p.offset <= *b) {
                             let word: String = self.doc.paras[p.para].text().chars().skip(a).take(b - a).collect();
@@ -3313,7 +3359,7 @@ impl Editor {
                 }
             }
             if let (Some(at), None) = (self.image_hit, &self.spell_hit) {
-                resp.context_menu(|ui| {
+                crate::chrome::context_menu(&resp, |ui| {
                     for (act, label) in [(ImageAct::EditAlt, "Edit alt text\u{2026}"), (ImageAct::AltAi, "Generate alt text from image (AI)"), (ImageAct::TableAi, "Generate table from image (AI)")] {
                         if ui.button(label).clicked() {
                             self.image_request = Some((act, at));
@@ -3324,7 +3370,7 @@ impl Editor {
                 });
             }
             if self.spell_hit.is_some() {
-                resp.context_menu(|ui| {
+                crate::chrome::context_menu(&resp, |ui| {
                     let Some((k, a, b, word, sugg)) = self.spell_hit.clone() else {
                         ui.close();
                         return;
@@ -3356,6 +3402,47 @@ impl Editor {
                         ui.close();
                     }
                 });
+            }
+
+            // Anywhere else: Cut, Copy, Paste, and a cite's author.
+            if self.spell_hit.is_none() && self.image_hit.is_none() {
+                let (empty, locked) = (self.sel.is_empty(), self.locked());
+                let mac = cfg!(target_os = "macos");
+                let key = |k: &str| if mac { format!("\u{2318}{k}") } else { format!("Ctrl+{k}") };
+                let cite = self.cite_hit.clone();
+                let mut act = None;
+                crate::chrome::context_menu(&resp, |ui| {
+                    for (k, label, hint, on) in [(0, "Cut", "X", !empty && !locked), (1, "Copy", "C", !empty), (2, "Paste", "V", !locked)] {
+                        if crate::chrome::menu_item(ui, label, &key(hint), on).clicked() {
+                            act = Some(k);
+                        }
+                    }
+                    if let Some(who) = &cite {
+                        ui.separator();
+                        if crate::chrome::menu_item(ui, &format!("Search Cards by {}", crate::palette::display_name(std::slice::from_ref(who))), "", true).clicked() {
+                            act = Some(3);
+                        }
+                    }
+                    if act.is_some() {
+                        ui.close();
+                    }
+                });
+                match act {
+                    Some(k @ (0 | 1)) => {
+                        let html = self.selection_html(display);
+                        if let Some(mut c) = if k == 0 { self.cut() } else { self.copy() } {
+                            c.html = Some(html);
+                            crate::clip::publish(ui.ctx(), &c, display);
+                            *clipboard = c;
+                        }
+                    }
+                    Some(2) => {
+                        self.request_focus = true;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    Some(_) => self.search_request = cite.map(|who| format!("e a {who}")),
+                    None => {}
+                }
             }
 
             // ---- keyboard ----
@@ -3457,10 +3544,6 @@ impl Editor {
                         );
                         painter.rect_filled(r, 4.0, pal.raw_bg);
                     }
-                    Kind::Analytic => {
-                        let r = Rect::from_min_size(Pos2::new(o.x - 8.0, o.y), Vec2::new(3.0, g.size().y));
-                        painter.rect_filled(r, 1.0, pal.muted);
-                    }
                     _ => {}
                 }
                 // Linked copy: a bar down the side, a header on its first paragraph.
@@ -3557,6 +3640,8 @@ impl Editor {
                             let (fg, k) = if light { (egui::Color32::BLACK, 0.11) } else { (egui::Color32::WHITE, 0.20) };
                             let mix = |a: u8, b: u8| (a as f32 * (1.0 - k) + b as f32 * k).round() as u8;
                             let dot = egui::Color32::from_rgb(mix(fill.r(), fg.r()), mix(fill.g(), fg.g()), mix(fill.b(), fg.b()));
+                            let faded = display.marker_pill && self.layouts[i].as_ref().is_some_and(|l| l.unread.iter().any(|&(x, y)| x <= at && at + n <= y));
+                            let (fill, dot) = if faded { (fill.gamma_multiply(crate::display::FADE), dot.gamma_multiply(crate::display::FADE)) } else { (fill, dot) };
                             let step = 4.0 * display.zoom.max(0.5);
                             for rr in range_rects(&g, at + pre, at + n + pre) {
                                 let rr = rr.translate(o.to_vec2());
@@ -3614,10 +3699,11 @@ impl Editor {
                         at += n;
                     }
                     boxes.extend(span);
-                    let stroke = Stroke::new(1.333 * display.zoom, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+                    let line = display.box_line();
+                    let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
                     for (a, b) in boxes {
-                        for rr in range_rects(&g, a + pre, b + pre) {
-                            painter.rect_stroke(rr.translate(o.to_vec2()).shrink2(Vec2::new(0.0, 1.0)), 0.0, stroke, egui::StrokeKind::Inside);
+                        for rr in ink_rects(&g, a + pre, b + pre) {
+                            painter.rect_stroke(rr.translate(o.to_vec2()).expand(line), 0.0, stroke, egui::StrokeKind::Inside);
                         }
                     }
                 }
@@ -3731,6 +3817,22 @@ impl Editor {
                         r.image.clone().map(|im| (at, im))
                     })
                     .collect();
+                // Reading marks, as flag pills in the room the layout left.
+                if display.marker_pill {
+                    let mut at = 0usize;
+                    for r in &p.runs {
+                        let n = r.text.chars().count();
+                        if cardmirror_core::edit::is_marker_run(r) {
+                            let c = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
+                            // The first hidden letter comes after the room left for the pill.
+                            let row = g.rows.get(g.layout_from_cursor(CCursor::new(at + pre)).row);
+                            let base = row.and_then(|r| r.glyphs.iter().max_by(|a, b| a.font_ascent.total_cmp(&b.font_ascent)).map(|g| g.pos.y)).map_or(c.max.y, |b| o.y + row.map_or(0.0, |r| r.pos.y) + b);
+                            let w = display.pill_width(&r.text);
+                            paint_pill(ui, &painter, Pos2::new(c.min.x - w, base), w, &r.text, display, self.id.with(("pill", i, at)));
+                        }
+                        at += n;
+                    }
+                }
                 // Footnote numbers (endnotes in roman numerals, like Word).
                 let (mut fnum, mut enum_) = self.notes_before[i];
                 let mut ci = 0usize;
@@ -4602,7 +4704,53 @@ impl Editor {
         }
     }
 
+    /// The first author named by the cite under a click (`citeRunAt`).
+    fn cite_author_at(&self, p: Pos) -> Option<String> {
+        let runs = &self.doc.paras.get(p.para)?.runs;
+        let mut spans = Vec::new();
+        let mut at = 0;
+        for r in runs {
+            let n = r.text.chars().count();
+            spans.push((at, at + n, r.marks.evidence == Some(cardmirror_core::Evidence::Cite)));
+            at += n;
+        }
+        let hit = spans.iter().position(|s| s.2 && s.0 <= p.offset && p.offset < s.1).or_else(|| spans.iter().position(|s| s.2 && s.1 == p.offset))?;
+        let (mut a, mut b) = (hit, hit);
+        while a > 0 && spans[a - 1].2 {
+            a -= 1;
+        }
+        while b + 1 < spans.len() && spans[b + 1].2 {
+            b += 1;
+        }
+        let cite: String = runs[a..=b].iter().map(|r| r.text.as_str()).collect();
+        cardmirror_core::authorsearch::authors_from_cite(&cite).into_iter().find(|w| w.chars().any(char::is_alphabetic))
+    }
+
+    /// The reading mark the caret touches, when marks are drawn as pills.
+    fn mark_at(&self, p: Pos) -> Option<(usize, usize)> {
+        if !self.pills {
+            return None;
+        }
+        let mut at = 0;
+        for r in &self.doc.paras.get(p.para)?.runs {
+            let n = r.text.chars().count();
+            if (at..=at + n).contains(&p.offset) && cardmirror_core::edit::is_marker_run(r) {
+                return Some((at, at + n));
+            }
+            at += n;
+        }
+        None
+    }
+
     fn key(&mut self, key: Key, m: Modifiers, ui: &Ui, display: &Display) {
+        // Backspace and Delete beside a pill take the whole mark.
+        if matches!(key, Key::Backspace | Key::Delete) && self.sel.is_empty() && !m.any() && !self.locked() {
+            let h = self.sel.head;
+            let back = key == Key::Backspace;
+            if let Some((a, b)) = self.mark_at(h).filter(|&(a, b)| if back { h.offset > a } else { h.offset < b }) {
+                self.sel = Selection { anchor: Pos::new(h.para, a), head: Pos::new(h.para, b) };
+            }
+        }
         // Only the very next Backspace can undo a typing aid.
         if key != Key::Backspace {
             self.ac_undo = None;
@@ -4625,7 +4773,10 @@ impl Editor {
                 } else if word {
                     self.doc.word_left(self.sel.head)
                 } else {
-                    self.prev_pos(self.sel.head)
+                    match self.mark_at(self.sel.head) {
+                        Some((a, b)) if !extend && a < self.sel.head.offset && self.sel.head.offset <= b => Pos::new(self.sel.head.para, a),
+                        _ => self.prev_pos(self.sel.head),
+                    }
                 };
                 set_head(self, p);
                 self.goal_x = None;
@@ -4636,7 +4787,10 @@ impl Editor {
                 } else if word {
                     self.doc.word_right(self.sel.head)
                 } else {
-                    self.next_pos(self.sel.head)
+                    match self.mark_at(self.sel.head) {
+                        Some((a, b)) if !extend && a <= self.sel.head.offset && self.sel.head.offset < b => Pos::new(self.sel.head.para, b),
+                        _ => self.next_pos(self.sel.head),
+                    }
                 };
                 set_head(self, p);
                 self.goal_x = None;
@@ -4730,6 +4884,23 @@ impl Editor {
 
 /// A copy of `p` with the runs inside `ranges` (whole runs) turned red, run
 /// for run so the hidden flags still line up.
+/// How far a card's text sits in from the page's.
+const CARD_EDGE: f32 = 10.0;
+
+/// Which of a paragraph's runs lie in `ranges`.
+fn runs_in(p: &Para, ranges: &[(usize, usize)]) -> Vec<bool> {
+    let mut at = 0;
+    p.runs
+        .iter()
+        .map(|r| {
+            let n = r.text.chars().count();
+            let a = at;
+            at += n;
+            n > 0 && ranges.iter().any(|&(x, y)| x <= a && at <= y)
+        })
+        .collect()
+}
+
 fn redden(p: &Para, ranges: &[(usize, usize)]) -> Para {
     let mut q = p.clone();
     let mut at = 0;
@@ -4755,6 +4926,30 @@ fn caret_rect(g: &Galley, c: CCursor) -> Rect {
     let r = g.pos_from_cursor(c);
     let dx = g.rows.get(g.layout_from_cursor(c).row).map_or(0.0, |row| row.pos.x);
     r.translate(Vec2::new(dx, 0.0))
+}
+
+/// A reading mark's pill (`.pmd-marker-pill`): a flag and the time in red,
+/// sitting on the line whose baseline is at `at`.
+fn paint_pill(ui: &Ui, p: &egui::Painter, at: Pos2, w: f32, text: &str, display: &Display, id: Id) {
+    let em = display.pill_size();
+    let red = egui::Color32::from_rgb(0xFF, 0, 0);
+    let time = crate::display::pill_time(text);
+    let top = at.y - 1.4463 * em;
+    let r = Rect::from_min_size(Pos2::new(at.x + 0.1 * em, top), Vec2::new(w - 0.35 * em, em * 1.43 + 2.0));
+    p.rect(r, r.height() / 2.0, red.gamma_multiply(0.1), Stroke::new(1.0_f32, red), egui::StrokeKind::Inside);
+    // The flag: a pole and its cloth, in a 16-unit square.
+    let k = 0.95 * em / 16.0;
+    let o = Pos2::new(r.min.x + 1.0 + 0.4 * em, r.center().y - 8.0 * k);
+    let q = |x: f32, y: f32| o + Vec2::new(x, y) * k;
+    p.line_segment([q(3.5, 1.5), q(3.5, 14.5)], Stroke::new(1.6 * k, red));
+    for tri in [[q(4.2, 2.3), q(12.5, 2.3), q(10.5, 5.4)], [q(4.2, 2.3), q(10.5, 5.4), q(4.2, 8.5)], [q(4.2, 8.5), q(10.5, 5.4), q(12.5, 8.5)]] {
+        p.add(egui::Shape::convex_polygon(tri.to_vec(), red, Stroke::NONE));
+    }
+    let g = p.layout_no_wrap(time.to_string(), egui::FontId::new(em, crate::chrome::bold_family()), red);
+    let base = g.rows.first().and_then(|r| r.glyphs.first().map(|x| r.pos.y + x.pos.y)).unwrap_or(0.0);
+    p.galley(Pos2::new(r.min.x + 1.0 + 1.6 * em, at.y - 0.348 * em - base), g, red);
+    let tip = if text.starts_with("Marked at ") { format!("Marked {time} into the speech") } else { format!("Marked at {time} (clock time)") };
+    ui.interact(r, id, Sense::hover()).on_hover_text(tip);
 }
 
 /// A partner's caret and selection.
@@ -4785,6 +4980,25 @@ pub fn hsl(hue: u32, s: f32, l: f32) -> egui::Color32 {
 }
 
 /// Rectangles covering chars `[a, b)` of a galley, one per row.
+/// The same, as tall as the letters (a browser's inline box), not the line.
+fn ink_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for row in &g.rows {
+        let n = row.glyphs.len();
+        let (lo, hi) = (a.max(at), b.min(at + n));
+        if lo < hi {
+            let ink = &row.glyphs[lo - at..hi - at];
+            let up = ink.iter().map(|g| g.font_ascent.round()).fold(0.0, f32::max);
+            let down = ink.iter().map(|g| g.css_descent.round()).fold(0.0, f32::max);
+            let y = row.pos.y + ink[0].pos.y;
+            out.push(Rect::from_min_max(Pos2::new(row.pos.x + ink[0].pos.x, y - up), Pos2::new(row.pos.x + ink[ink.len() - 1].max_x(), y + down)));
+        }
+        at += row.char_count_including_newline();
+    }
+    out
+}
+
 fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
     let mut out = Vec::new();
     if a >= b {

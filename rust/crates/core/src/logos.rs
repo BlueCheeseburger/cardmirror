@@ -61,25 +61,87 @@ pub fn parse_card(json: &str) -> Result<LogosCard, String> {
     serde_json::from_str::<LogosCard>(json).map_err(|_| "Logos returned a card in an unexpected shape".to_string())
 }
 
-/// "HS 24 · Lowell · Neg": the side is left off the row (its pill says
-/// Aff / Neg) and kept for the preview's subtitle.
-pub fn result_meta(r: &LogosResult, with_side: bool) -> String {
+/// The right-hand text of a Logos row: just the school (`logosRowMeta`).
+pub fn row_meta(r: &LogosResult) -> String {
+    r.school.as_deref().unwrap_or("").trim().to_string()
+}
+
+/// The preview's subtitle (`logosPreviewMeta`): "College policy · 2025
+/// caselist · UTD · Neg".
+pub fn preview_meta(r: &LogosResult) -> String {
     let div = match r.division.as_deref() {
-        Some("ndtceda") => "College",
-        Some("hspolicy") => "HS",
+        Some("ndtceda") => "College policy",
+        Some("hspolicy") => "HS policy",
         _ => "",
     };
-    let side = if !with_side {
-        ""
-    } else {
-        match r.side.as_deref() {
-            Some("A") => "Aff",
-            Some("N") => "Neg",
-            _ => "",
-        }
+    let y = r.year.as_deref().unwrap_or("").trim();
+    let year = match y {
+        "" => String::new(),
+        y if y.len() == 2 && y.bytes().all(|b| b.is_ascii_digit()) => format!("20{y} caselist"),
+        y => format!("{y} caselist"),
     };
-    let first = [div, r.year.as_deref().unwrap_or("")].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-    [first.as_str(), r.school.as_deref().unwrap_or(""), side].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" \u{b7} ")
+    let side = match r.side.as_deref() {
+        Some("A") => "Aff",
+        Some("N") => "Neg",
+        _ => "",
+    };
+    [div, &year, &row_meta(r), side].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+/// A cite cut after its year (`logosShortCite`): "Burger 26 MSOL, RN, …" →
+/// "Burger 26". With no year it is cut at its first comma, bracket or
+/// parenthesis; one that is all name stays whole.
+pub fn short_cite(cite: &str) -> String {
+    let c = cite.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cs: Vec<char> = c.chars().collect();
+    let sep = |ch: char| ch.is_whitespace() || matches!(ch, ',' | '(' | '[');
+    // Where a date or year starting at `i` ends, if one does.
+    let year_end = |i: usize| -> Option<usize> {
+        let digits = |mut p: usize, max: usize| {
+            let s = p;
+            while p < cs.len() && p - s < max && cs[p].is_ascii_digit() {
+                p += 1;
+            }
+            p - s
+        };
+        let ok = |e: usize| e >= cs.len() || !(cs[e].is_ascii_digit() || cs[e] == '/');
+        let cut = |p: usize| p < cs.len() && matches!(cs[p], '/' | '.' | '-');
+        for d1 in (1..=digits(i, 2)).rev() {
+            let p = i + d1;
+            if !cut(p) {
+                continue;
+            }
+            for d2 in (1..=digits(p + 1, 2)).rev() {
+                let q = p + 1 + d2;
+                if cut(q) {
+                    for d3 in (2..=digits(q + 1, 4)).rev() {
+                        if ok(q + 1 + d3) {
+                            return Some(q + 1 + d3);
+                        }
+                    }
+                }
+            }
+        }
+        let i = if i < cs.len() && matches!(cs[i], '\'' | '\u{2018}' | '\u{2019}') { i + 1 } else { i };
+        [4, 2].into_iter().find(|&n| digits(i, n) == n && ok(i + n)).map(|n| i + n)
+    };
+    for i in 1..cs.len() {
+        if !sep(cs[i - 1]) {
+            continue;
+        }
+        if let Some(e) = year_end(i) {
+            let mut a = i;
+            while a > 0 && sep(cs[a - 1]) {
+                a -= 1;
+            }
+            let name: String = cs[..a].iter().collect();
+            if !name.trim().is_empty() {
+                return format!("{name} {}", cs[i..e].iter().collect::<String>());
+            }
+        }
+    }
+    let cut = c.split([',', '(', '[']).next().unwrap_or("").trim();
+    if cut.is_empty() { c.clone() } else { cut.to_string() }
 }
 
 type Layer<'a> = (Vec<(usize, usize)>, &'a dyn Fn(&mut Marks));
@@ -162,6 +224,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cites_are_cut_after_the_year() {
+        for (c, w) in [
+            ("Burger 26 MSOL, RN, NEA-BC, LNC, is the Founder and CEO", "Burger 26"),
+            ("Smith and Lee '21 [prof at Yale]", "Smith and Lee '21"),
+            ("Waldenström, 2019, Uppsala", "Waldenström 2019"),
+            ("Doe 2/3/24 \"Title\"", "Doe 2/3/24"),
+            ("Kim, prof at Yale", "Kim"),
+            ("Jones", "Jones"),
+        ] {
+            assert_eq!(short_cite(c), w);
+        }
+    }
+
+    #[test]
     fn a_card_becomes_tag_cite_and_marked_body() {
         let json = r#"{"id":"7","tag":" Nukes bad ","cite":"Smith 24","cite_emphasis":[[0,5]],
             "body":["abcdefghij","","second"],
@@ -196,8 +272,8 @@ mod tests {
         let json = r#"{"results":[{"id":"1","tag":"T","cite":"C","division":"hspolicy","year":"24","school":"Lowell","side":"N"},{"tag":"no id"}]}"#;
         let r = parse_results(json);
         assert_eq!(r.len(), 1);
-        assert_eq!(result_meta(&r[0], false), "HS 24 \u{b7} Lowell");
-        assert_eq!(result_meta(&r[0], true), "HS 24 \u{b7} Lowell \u{b7} Neg");
+        assert_eq!(row_meta(&r[0]), "Lowell");
+        assert_eq!(preview_meta(&r[0]), "HS policy \u{b7} 2024 caselist \u{b7} Lowell \u{b7} Neg");
         assert!(parse_results("not json").is_empty());
         assert!(parse_card(r#"{"tag":"x"}"#).is_err());
     }

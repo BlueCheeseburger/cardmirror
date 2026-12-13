@@ -18,7 +18,11 @@ use regex::Regex;
 use crate::search::TaglineFile;
 
 /// The words that make a heading naming an author read as a response to them.
-pub const DEFAULT_ATTACK_WORDS: &str = "AT, A2, answer to, hack, biased, bought, funded, unqualified, no qualifications, reject, ignore, discredit, debunked, retracted, indict";
+pub const DEFAULT_ATTACK_WORDS: &str = "AT, answer to, hack, biased, bought, funded, unqualified, no qualifications, reject, ignore, discredit, debunked, retracted, indict, strike, agree, agrees, agreed, agreeing";
+
+/// The default before 2026-12-07 (with A2, without strike and the forms of
+/// agree). A stored copy of it, never edited, moves to the new list.
+pub const PREVIOUS_DEFAULT_ATTACK_WORDS: &str = "AT, A2, answer to, hack, biased, bought, funded, unqualified, no qualifications, reject, ignore, discredit, debunked, retracted, indict";
 
 /// The settings string ("AT, A2, hack, …") as a list.
 pub fn parse_attack_words(setting: &str) -> Vec<String> {
@@ -118,6 +122,13 @@ pub fn parse_author_query(raw: &str) -> Option<AuthorQuery> {
     } else {
         Some(AuthorQuery { words, year })
     }
+}
+
+/// Whether a cite names the author typed (and the year, when one was typed):
+/// keeps only the author's own cards out of a Logos text search.
+pub fn cite_names_author(cite: &str, raw_query: &str) -> bool {
+    let Some(q) = parse_author_query(raw_query) else { return false };
+    author_matches(&authors_from_cite(cite), &q) && (q.year.is_none() || cite_year(cite) == q.year)
 }
 
 fn author_matches(authors: &[String], q: &AuthorQuery) -> bool {
@@ -408,6 +419,14 @@ mod tests {
         assert_eq!((q.words, q.year), (vec!["de".into(), "la".into(), "cruz".into()], Some("19".into())));
         assert_eq!(parse_author_query("stein 2021").unwrap().year, Some("21".into()));
         assert!(parse_author_query("21").is_none());
+    }
+
+    #[test]
+    fn a_cite_is_kept_only_for_its_own_author_and_year() {
+        assert!(cite_names_author("Stein 21 [prof]", "stein"));
+        assert!(cite_names_author("Stein and Lee 21", "lee 21"));
+        assert!(!cite_names_author("Stein 21", "stein 19"));
+        assert!(!cite_names_author("Lee 21", "stein"));
     }
 
     #[test]

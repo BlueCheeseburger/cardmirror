@@ -183,6 +183,17 @@ pub fn load(preferred: Option<&str>) -> Loaded {
         ui_found = true;
         break;
     }
+    // Symbols the UI font lacks (\u{21b5}, \u{21e5}, \u{2298}), before egui's own fonts.
+    for (i, name) in ["Lucida Grande", "Apple Symbols", "Segoe UI Symbol", "DejaVu Sans"].into_iter().enumerate() {
+        let q = fontdb::Query { families: &[fontdb::Family::Name(name)], ..Default::default() };
+        if let Some((data, index)) = db.query(&q).and_then(|id| db.with_face_data(id, |data, index| (data.to_vec(), index))) {
+            let key = format!("cm-symbols-{i}");
+            defs.font_data.insert(key.clone(), Arc::new(exact(data, index)));
+            let list = defs.families.entry(FontFamily::Proportional).or_default();
+            let at = list.iter().take_while(|n| n.starts_with("cm-symbols-")).count();
+            list.insert(at, key);
+        }
+    }
     let base: Vec<String> = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if ui_found {
         let mut prop = vec![UI.to_string()];

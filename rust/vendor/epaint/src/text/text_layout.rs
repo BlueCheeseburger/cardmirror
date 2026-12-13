@@ -858,7 +858,11 @@ fn add_row_backgrounds(point_scale: PointScale, job: &LayoutJob, row: &Row, mesh
     for glyph in &row.glyphs {
         let format = &job.sections[glyph.section_index as usize].format;
         let color = format.background;
-        let rect = glyph.logical_rect();
+        // CardMirror: a browser paints an inline background over the letters'
+        // own height (rounded ascent and descent), not the line's.
+        let down = if glyph.css_descent > 0.0 { glyph.css_descent } else { glyph.font_height - glyph.font_ascent }.round();
+        let up = glyph.font_ascent.round();
+        let rect = Rect::from_min_max(pos2(glyph.pos.x, glyph.pos.y - up), pos2(glyph.max_x(), glyph.pos.y + down));
 
         if color == Color32::TRANSPARENT {
             end_run(run_start.take(), last_rect.right());
