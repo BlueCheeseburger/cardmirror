@@ -44,11 +44,7 @@
 >    new document, choosing a side for each conflicting line.
 > 6. **Autosave for `.docx` files**, not just `.cmir` — plus a ribbon button that
 >    shows when it's saving.
-> 7. **One prefix for cards in Search Everything** — type `e ` to search
->    your own cards and Logos's index of open-source round-doc cards (from
->    opencaselist) together; add `q` (my cards), `g` (Logos) or `a` (author
->    search, with responses to that author) to narrow it. Cards insert in full.
-> 8. **Easier to use, especially for newcomers** — small changes that make
+> 7. **Easier to use, especially for newcomers** — small changes that make
 >    CardMirror discoverable without a manual:
 >    - a. **A visible Search button** (a magnifying glass at the bottom left)
 >      for Search Everything, plus a hint on how to use it.
