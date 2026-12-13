@@ -2,9 +2,14 @@
 
 Releases of the native Rust edition, cut from the `cardmirror-rust` branch as
 GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux, and macOS on Apple
-Silicon from 0.2.1). The
-`## X.Y.Z` section matching the tag becomes the release notes. The Electron
-app's own history is in the top-level `CHANGELOG.md`.
+Silicon from 0.2.1). The `## X.Y.Z` section matching the tag becomes the release
+notes. The reasoning behind each change is in
+[DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md).
+
+Only CardMirror Native's changes belong here. The Electron app (this fork's
+`main` branch) and upstream CardMirror are in
+[the main changelog](https://github.com/BlueCheeseburger/cardmirror/blob/main/CHANGELOG.md).
+In 0.2.2 and earlier, "the desktop app" means the Electron app.
 
 To cut one: bump `version` under `[workspace.package]` in `rust/Cargo.toml`,
 add its `## X.Y.Z — YYYY-MM-DD` section here, and push to `cardmirror-rust`.
@@ -15,32 +20,32 @@ needed.
 ## Unreleased
 
 ### Changed
-- **Settings has the desktop's exact layout.** Every tab now lists the same sections and settings, in the same order and with the same names and descriptions. Settings the native edition doesn't have yet are shown dimmed and marked **Not in CardMirror Native yet**. The **Keyboard** tab opens the **Keyboard shortcuts** screen, as on the desktop. **General** now also has **About this install**, **Crash dumps** and **Back up settings** (export and import your settings).
-- **The Auto-Scroll popup matches the desktop's:** a card in the bottom-right corner with the pace in words per minute between slower and faster buttons, and **Stop**. Drag it anywhere; it stays where you leave it.
-- **A Mac menu bar like the desktop app's:** CardMirror (About, Settings…, Hide, Quit), File (with Open Recent), Speech, Edit, View, Window and Help, with the same items and shortcuts.
-- **The Home screen matches the desktop's:** the same tile sizes and corners, full-width workspace buttons, bordered workspace rows and colored CMIR / DOCX chips, and the Bulk convert tile.
-- **Settings matches the desktop's layout and wording:** the same dialog size, header, tabs and section order; rows with the desktop's titles and descriptions (about 70 settings); and search that shows only the matching settings.
-- **Word Count, Flashcards, Compare and Clean look like the desktop's dialogs,** and dialogs open centered in the window.
-- **Text spacing matches the desktop's:** its line heights and heading margins, so a document lines up with the desktop app line for line.
-- **The document title in the blue bar is left-aligned,** as on the desktop.
-- **The theme follows your system, like the desktop app.** The ribbon's light/dark button is gone; **Settings → Appearance → Theme** offers System (default), Light and Dark.
-- **Documents look like the desktop's:** Times New Roman by default, Block headings centered, emphasis boxed, and the desktop's spacing around headings.
-- **The ribbon matches the desktop's:** the right-hand group is Keyboard, Settings, Timer and Home, and the browser-only Paste Text button is gone, leaving room for the comments and flashcards group.
-- **Settings is closer to the desktop's dialog:** the desktop's tabs (including Accessibility), its checkbox, number-box and segmented-button styles, and search that filters settings across every tab.
-- **The window now has the desktop's layout.** The File / Collaborate menu bar is gone (both menus are on the ribbon's right-click menu), the outline runs the full height on the left, and the blue document title bar and the status bar sit beside it. The title bar has the speech mark, Save, Autosave, hide-outline and Close; click the name to switch documents.
+- **Settings has the Electron app's exact layout.** Every tab now lists the same sections and settings, in the same order and with the same names and descriptions. Settings the native edition doesn't have yet are shown dimmed and marked **Not in CardMirror Native yet**. The **Keyboard** tab opens the **Keyboard shortcuts** screen, as in the Electron app. **General** now also has **About this install**, **Crash dumps** and **Back up settings** (export and import your settings).
+- **The Auto-Scroll popup matches the Electron app's:** a card in the bottom-right corner with the pace in words per minute between slower and faster buttons, and **Stop**. Drag it anywhere; it stays where you leave it.
+- **A Mac menu bar like the Electron app's:** CardMirror (About, Settings…, Hide, Quit), File (with Open Recent), Speech, Edit, View, Window and Help, with the same items and shortcuts.
+- **The Home screen matches the Electron app's:** the same tile sizes and corners, full-width workspace buttons, bordered workspace rows and colored CMIR / DOCX chips, and the Bulk convert tile.
+- **Settings matches the Electron app's layout and wording:** the same dialog size, header, tabs and section order; rows with the Electron app's titles and descriptions (about 70 settings); and search that shows only the matching settings.
+- **Word Count, Flashcards, Compare and Clean look like the Electron app's dialogs,** and dialogs open centered in the window.
+- **Text spacing matches the Electron app's:** its line heights and heading margins, so a document lines up with the Electron app line for line.
+- **The document title in the blue bar is left-aligned,** as in the Electron app.
+- **The theme follows your system, like the Electron app.** The ribbon's light/dark button is gone; **Settings → Appearance → Theme** offers System (default), Light and Dark.
+- **Documents look like the Electron app's:** Times New Roman by default, Block headings centered, emphasis boxed, and the Electron app's spacing around headings.
+- **The ribbon matches the Electron app's:** the right-hand group is Keyboard, Settings, Timer and Home, and the browser-only Paste Text button is gone, leaving room for the comments and flashcards group.
+- **Settings is closer to the Electron app's dialog:** the Electron app's tabs (including Accessibility), its checkbox, number-box and segmented-button styles, and search that filters settings across every tab.
+- **The window now has the Electron app's layout.** The File / Collaborate menu bar is gone (both menus are on the ribbon's right-click menu), the outline runs the full height on the left, and the blue document title bar and the status bar sit beside it. The title bar has the speech mark, Save, Autosave, hide-outline and Close; click the name to switch documents.
 - **The text fills the window** with 20 px either side instead of a centered 780 px column (set Text width to get a narrower one).
-- **Ribbon and outline colors now match the desktop in both themes.** The ribbon uses the desktop's panel grey (it was a shade off), the outline has its own header band with a rule under it, and dark-mode links use the desktop's blue.
-- **Settings looks like the desktop's dialog.** It is a wide window over a dimmed backdrop, with a search box and a row of tabs (General, Files, Appearance, Editing, Keyboard, Comments & AI, Collaboration, Plugins) instead of a sidebar and one long page. The search box jumps to the tab of the first section whose name matches.
-- **Settings rows match the desktop's layout.** Most checkboxes, sliders and choices are now a row with a title and a grey description on the left and the control on the right, with a rule between rows. The hover tips became the descriptions.
+- **Ribbon and outline colors now match the Electron app in both themes.** The ribbon uses the Electron app's panel grey (it was a shade off), the outline has its own header band with a rule under it, and dark-mode links use the Electron app's blue.
+- **Settings looks like the Electron app's dialog.** It is a wide window over a dimmed backdrop, with a search box and a row of tabs (General, Files, Appearance, Editing, Keyboard, Comments & AI, Collaboration, Plugins) instead of a sidebar and one long page. The search box jumps to the tab of the first section whose name matches.
+- **Settings rows match the Electron app's layout.** Most checkboxes, sliders and choices are now a row with a title and a grey description on the left and the control on the right, with a rule between rows. The hover tips became the descriptions.
 - **The Home screen has a Convert tile.** It turns a .docx into a .cmir, or a .cmir into a .docx, saved beside the original (an existing file is never overwritten).
 - **More of Settings uses the row layout:** updates, voice, AI, history, reading, colors, custom styles and the card cutter settings.
-- **The app icon is the desktop app's folder icon in red**, so the two are easy to tell apart. Only the colour changed: the folder's shape, size and outline are the same, and on a Mac it sits in the same rounded tile as the desktop app in the Dock, including when run without being installed.
-- **The status bar** has the icon-only Search pill and `- 100% +` zoom buttons, as on the desktop.
-- **The ribbon hides groups in the desktop's order** when the window is narrow, so the speech group no longer disappears first.
+- **The app icon is the Electron app's folder icon in red**, so the two are easy to tell apart. Only the colour changed: the folder's shape, size and outline are the same, and on a Mac it sits in the same rounded tile as the Electron app in the Dock, including when run without being installed.
+- **The status bar** has the icon-only Search pill and `- 100% +` zoom buttons, as in the Electron app.
+- **The ribbon hides groups in the Electron app's order** when the window is narrow, so the speech group no longer disappears first.
 
 ### Fixed
-- **Create Reference keeps each part of the card at its own size.** Cites and other larger text used to shrink as if they were body text and come out too small; now every part shrinks by the set amount from the size it actually shows at, as on the desktop. Text that already had a background color keeps it instead of turning grey.
-- **Background colors show their faint dots behind the text,** as on the desktop. The dots used to be drawn over the letters and broke the outline of boxed emphasis into a dashed line.
+- **Create Reference keeps each part of the card at its own size.** Cites and other larger text used to shrink as if they were body text and come out too small; now every part shrinks by the set amount from the size it actually shows at, as in the Electron app. Text that already had a background color keeps it instead of turning grey.
+- **Background colors show their faint dots behind the text,** as in the Electron app. The dots used to be drawn over the letters and broke the outline of boxed emphasis into a dashed line.
 - **The app no longer uses a CPU core while it sits idle.** It redrew about 120 times a second even when nothing changed; now it redraws only when something does (about twice a second, for the blinking cursor), which saves battery.
 
 ## 0.2.2 — 2026-12-03

@@ -1,13 +1,19 @@
-# CardMirror, native Rust edition
+# CardMirror Native (the Rust edition)
 
 A full native rewrite of CardMirror in Rust, on the `cardmirror-rust` branch
-only. It is a work in progress: the TypeScript/Electron app in the rest of
-this repository is still the shipping app and the reference for behavior.
+only. It copies **CardMirror (this fork)**, the TypeScript app on `main`, called
+"the Electron app" here: that app is the reference for behavior. It doesn't
+follow upstream CardMirror directly; upstream changes arrive through the fork.
+See [the three editions](../README.md#three-editions).
+
+Changes: [CHANGELOG.md](./CHANGELOG.md), with the reasoning in
+[DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md). Bugs put off for later:
+[KNOWN_BUGS.md](./KNOWN_BUGS.md).
 
 ```
 rust/
   crates/core   document model, editing operations, .docx and .cmir (no UI)
-  crates/app    the desktop app (egui / eframe)
+  crates/app    CardMirror Native itself (egui / eframe)
 ```
 
 ## Build and run
@@ -60,21 +66,21 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 ## What works
 
-- **Looks like the desktop app.** The chrome uses the desktop app's colors
+- **Looks like the Electron app.** The chrome uses the Electron app's colors
   (light and dark), its system UI font, white bordered buttons and the blue
-  accent. The ribbon is the desktop's: one strip of two-row icon panels
+  accent. The ribbon is the Electron app's: one strip of two-row icon panels
   (file, speech, styles, cite, colors, Doc/Card, undo, B I U, table,
   numbering, integrity, view, three-pane, comments, custom buttons) with
   the light/dark, shortcuts, settings / GitHub, timer, home grid on the right
   (the sun / moon button switches dark mode, as does **Settings →
   Appearance → Dark mode**), using
-  the desktop's own Untitled UI icons. A narrow window drops the optional
+  the Electron app's own Untitled UI icons. A narrow window drops the optional
   panels instead of wrapping. **File** and **Collaborate** sit in a slim
   menu bar above it. The active document is the blue bar under the ribbon.
   The nav pane has the 1-4 depth buttons and a tinted current heading. The
-  Home screen has the desktop's card grid and uppercase section labels.
+  Home screen has the Electron app's card grid and uppercase section labels.
   Settings is a modal with a section sidebar. Hat and Block underlines run
-  under the text only, double for a Hat, as in the desktop.
+  under the text only, double for a Hat, as in the Electron app.
 - Opens and saves `.docx` with Verbatim's canonical styles, the
   `Debate.dotm` attached-template hook and compatibility mode 15, so files
   open cleanly for Verbatim teammates. Heading ids round-trip as
@@ -85,9 +91,9 @@ Once the Rust edition is done testing, its releases move to `main`.
 - Editing: typing, selection (mouse, Shift+arrows, double/triple click),
   word movement, Enter/Shift+Enter, Backspace/Delete, Tab indent, undo/redo,
   copy/cut/paste (formatting kept between CardMirror tabs; F2 pastes plain
-  text). Copies carry the desktop app's clipboard HTML too, so a paste into
+  text). Copies carry the Electron app's clipboard HTML too, so a paste into
   Word, Google Docs or an email keeps the cards' look (your display sizes,
-  underlines, boxes and highlights), and a paste into the desktop app (or
+  underlines, boxes and highlights), and a paste into the Electron app (or
   from it into this one) keeps cards, cites and highlighting. This covers
   copy and cut, **Copy Current Heading**, **Copy All Cards With Matching
   Cite**, **Create Reference**, and the Dropzone and Inbox copies. Comments
@@ -108,7 +114,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   (Ctrl+Shift+1/2/3), **Toggle Slot Expand / Restore** (Ctrl+Shift+F: the
   focused pane fills the workspace), **Hide Slot** and **Reveal All Slots**
   (unbound). Hiding the only visible pane says so and does nothing.
-- Small commands from the desktop's list, all rebindable and in the palette
+- Small commands from the Electron app's list, all rebindable and in the palette
   of keys: **Flip Quote Direction** (swaps each curly quote in the selection,
   twice is a no-op), **Increase / Decrease Font Size by 1pt** (each run from
   its own effective size; a caret changes what you type next),
@@ -152,11 +158,11 @@ Once the Rust edition is done testing, its releases move to `main`.
   heading), tags and a note; **Ctrl+Shift+Space** (or **Quick Card** on the
   ribbon) searches by name, then content, with tag filters, and inserts with
   Enter; **File → Manage Quick Cards…** renames, retags, notes and deletes.
-  The library is the desktop app's own `quick-cards.json`, so both apps
+  The library is the Electron app's own `quick-cards.json`, so both apps
   share it. Cards from a file insert their last stored copy.
 - Card cutter: turn it on in **Settings → Card cutter**, choose the engine
-  file (`cardcutter.global.js`, the same file the desktop app uses; by
-  default it's looked for in the desktop app's `plugins` folder) and an
+  file (`cardcutter.global.js`, the same file the Electron app uses; by
+  default it's looked for in the Electron app's `plugins` folder) and an
   Anthropic API key. **Cut Card** on the ribbon cuts the card at the cursor
   (an already-underlined card only gets highlighted), with an optional
   purpose and read-time cap; the engine's progress shows at the bottom and
@@ -175,7 +181,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   the source has changed since (checked when the document opens, or with
   **File → Check linked copies for source changes**); **Refresh**,
   **Open source** and **Detach** are on the header, and **File → Refresh all
-  linked copies** updates every one. Copies keep the desktop app's format,
+  linked copies** updates every one. Copies keep the Electron app's format,
   including its edit and change hashes, so each app reads the other's copies
   correctly. In .docx they're saved as plain content.
 
@@ -248,7 +254,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   **Download and open installer**. Automatic checks can be turned off or paused
   for a week (tournament mode); **Check for updates** always works. It reads
   this repository's GitHub Releases for tags named `native-vX.Y.Z` , pre-releases
-  included (the desktop app's `v…-bcb.N` releases are ignored), skips any
+  included (the Electron app's `v…-bcb.N` releases are ignored), skips any
   that has no installer for your OS and CPU (so the Linux-only previews are
   never offered on a Mac or PC), picks the installer, and **only installs a release that publishes a SHA-256** for it
   (a `<installer>.sha256` or a `SHA256SUMS` file): the download is hashed as it
@@ -261,7 +267,7 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 - **Move / Snap Window** (no keys by default; **Search Everything**, **Settings
   → Keyboard** or a custom ribbon button): **Move Window Left / Right / Up /
-  Down** step a window through the desktop's Win+Arrow table (halves, then
+  Down** step a window through the Electron app's Win+Arrow table (halves, then
   corners, maximize, restore, minimize; a move with nowhere to go does
   nothing), and **Window: Left Half**, **Top Right Corner**, **Left Third**,
   **Right Two Thirds**, **Bottom Middle Sixth** and the rest, **Maximize
@@ -280,7 +286,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   takes a code or link and opens the shared document in a new tab; edits
   flow both ways, and **Leave** / **End session** stop it. Sessions are
   end-to-end encrypted and use the same relay, encryption, share codes and
-  document format as the desktop app, so the two apps can be in one session
+  document format as the Electron app, so the two apps can be in one session
   together. Starting a session needs a relay URL and token
   (**Settings → Collaboration**; the bundled `relay/` server works);
   joining with an invite link doesn't. A view-only (`cmview1`) code joins
@@ -385,7 +391,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   Background Color** (the whole document, or the selection) turn every color
   into the active one, with **(except …)** versions that spare one color;
   **Reset to Default Colors**.
-- Plugins (**Settings → Plugins**): the plugins installed in the desktop app
+- Plugins (**Settings → Plugins**): the plugins installed in the Electron app
   show up here to switch on, or load a plugin bundle from a file, or
   **install from GitHub**: type `owner/repo` or a github.com URL and
   **Install** (or **Browse…** the relay's directory). A plugin repo publishes
@@ -396,18 +402,18 @@ Once the Rust edition is done testing, its releases move to `main`.
   lists what Install would accept. A lookup writes nothing; a dialog names the
   plugin, its author and the repo the code came from, and only **Install**
   writes it (decline and nothing is kept). It installs into the same folder as
-  the desktop app, so a plugin installed in either shows up in both. Each
+  the Electron app, so a plugin installed in either shows up in both. Each
   installed plugin has **Check for updates** (then **Update**, which asks once)
   and **Uninstall**. Their
   commands go in Search Everything, on keys (their default keys work) and
   on custom ribbon buttons; their own settings show under the list. They
-  get the same API as in the desktop app: extract the selection's
+  get the same API as in the Electron app: extract the selection's
   headings, tags, cites and undertags with links back to the source, jump
   back, send to running flow apps, notices, storage, settings and the
   timer.
 - Voice control (**Card → Voice → Toggle voice control**, Alt+Shift+V):
-  runs on this computer with the desktop app's recognizer (Parakeet and
-  Silero, a one-time download of about 640 MB into the desktop app's
+  runs on this computer with the Electron app's recognizer (Parakeet and
+  Silero, a one-time download of about 640 MB into the Electron app's
   `voice-models` folder, so either app's download serves both). Say a
   command word with no key held: **line** / **box** / **glow** underline,
   emphasize or highlight the selection (with nothing selected they arm a
@@ -424,7 +430,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   Settings under **Settings → Voice control**.
 - **Settings → Appearance → Custom ribbon buttons**: up to 10 buttons after
   the comment buttons, each running a command you pick, with your own label
-  (the desktop app's buttons show an icon you choose instead).
+  (the Electron app's buttons show an icon you choose instead).
 - Verbatim Flow (Windows): **Send to Flow** (one cell per line, or a
   single cell), **Send Headings to Flow** (tags, headings and the short
   cite only), **Pull Selection from Flow**, **Create New Flow** and **Start
@@ -439,7 +445,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   which then shows a blue wash in the document; the file gets its document
   id on disk right away so the card finds it again. **Manage Flashcards**
   lists cards by file with filter, **Show suspended**, **New card**,
-  **Import** / **Export** (the desktop app's JSON), and Edit / Suspend /
+  **Import** / **Export** (the Electron app's JSON), and Edit / Suspend /
   Delete (click twice) per card; an unanchored card also has **Link…** to tie
   it to a file. At the top is the review breakdown (also on the Home
   screen's Learn card): **Review all due
@@ -447,12 +453,12 @@ Once the Rust edition is done testing, its releases move to `main`.
   file and every **custom deck** that has cards due (the due count and its
   name, most due first), each reviewing just that file or deck; a **Review**
   per file is under it too. Custom decks are read from the shared store and
-  kept intact; the desktop app has no screen for making, renaming or
+  kept intact; the Electron app has no screen for making, renaming or
   filling a deck, so neither does this edition.
   The review shows the question, Space reveals, 1 = Forgot, 2 =
   Remembered, 3 = **Show in context** (opens the file and selects the
   text); forgotten cards come back later in the session. The library and
-  its schedule are the desktop app's own (`learn-store.json`), shared with
+  its schedule are the Electron app's own (`learn-store.json`), shared with
   it.
 - Doc menu → **Select Similar Formatting** (also in Search Everything, and
   bindable in Settings → Keyboard): with the cursor in some text, every run
@@ -490,7 +496,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   the space or punctuation between them (body text only). Turn it off, or
   limit it to spaces, in **Settings → Editing**.
 - Spellcheck (**Settings → Editing → Editor spellcheck**, off by default):
-  red wavy underlines, the same dictionary as the desktop app including its
+  red wavy underlines, the same dictionary as the Electron app including its
   ~1,100 debate terms, names and capitalized words skipped (on by default),
   and a right-click menu with suggestions, **Add to Dictionary** (kept
   between sessions) and **Ignore** (this session). No underlines in read
@@ -502,7 +508,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   tags and cites, optional lay rates) are in **Settings → Read times**,
   with which readouts to show and their order. Click the times to switch a
   document to lay speed (blue). **Σ** opens Word Count with every reader.
-  The counting is the desktop app's: highlighted body text at the main
+  The counting is the Electron app's: highlighted body text at the main
   rate, headings, tags, analytics and cites at the tag rate.
 - Timer (**Timer** on the ribbon): reset, the clock (click it while paused
   to type a time, `8:00` or `800`), start / pause, three speech presets
@@ -547,14 +553,14 @@ Once the Rust edition is done testing, its releases move to `main`.
   offers **Repair**, lists what would be removed with its text, and opens
   an unsaved "(repaired)" copy, leaving the original untouched. Headings
   with repeated ids get fresh ones on opening, and a reading marker saved
-  in the desktop app's newer form reads as its red `Marked h:mm`.
+  in the Electron app's newer form reads as its red `Marked h:mm`.
 - Version history (**Settings → Files → Keep version history**: Off,
   Standard (default: 30 days, 500 MB), Extended (90 days, 2 GB) or Custom
   caps; with the disk use shown and **Clear version history**). Every Save
   and autosave, at most every few minutes per document, keeps a snapshot in
   the app's data folder, written before the file itself so a save that
   hangs or fails still leaves a version. Word files get a document id as a
-  hidden property on their first save here (the desktop app reads and
+  hidden property on their first save here (the Electron app reads and
   writes the same one). **File → Recover Previous Version…** lists the
   versions newest first: when and how each was saved, its words and cards,
   what changed from the version before, and how many of its cards your
@@ -562,7 +568,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   it with its own outline; **Open a copy** opens it as a new unsaved
   document. Copies saved with **Save a copy** don't share the original's
   history.
-- **File → Compare documents…** (the desktop app's Home-screen **Compare
+- **File → Compare documents…** (the Electron app's Home-screen **Compare
   documents**): choose two .cmir or .docx files (or both at once). The
   comparison takes over the window: the first file on the left, the second
   on the right, line by line; lines only in the first are red, only in the
@@ -576,7 +582,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   with **Keep first / Keep second / Keep both**, and saves a new .docx or
   .cmir (comments and linked copies come along). **Esc** goes back, then
   closes. Text only; neither file is opened or changed.
-- **File → Clean .docx files…** (the desktop app's Home-screen **Clean**,
+- **File → Clean .docx files…** (the Electron app's Home-screen **Clean**,
   "stylepox" cleaning): pick one .docx or a folder (every .docx under it,
   skipping Word lock files). The formatting is converted to the Verbatim
   styles (bold cite lines to Cite, underline to Underline, bold underline
@@ -616,11 +622,11 @@ Once the Rust edition is done testing, its releases move to `main`.
   quick card (tags come along) and Copy. **Ctrl+P** inserts the newest received
   card (Ctrl+Alt+Shift+P at the end). Cards are end-to-end encrypted to the
   recipient's code and travel through the relay set under Collaboration;
-  the format is the desktop app's, so the two can send to each other.
+  the format is the Electron app's, so the two can send to each other.
 - **Inserting near the cursor** (received cards, quick cards, Search
   Everything) never splits the card the cursor is in: a card lands at the
   nearest card boundary, a block at the nearest block boundary, and body
-  paragraphs at the nearer paragraph edge, as in the desktop app. In read
+  paragraphs at the nearer paragraph edge, as in the Electron app. In read
   mode a received card goes to the end.
 - **Search Everything** (Ctrl+Shift+Space, or **Search** in the bottom bar):
   one box over your quick cards, the cards in your files, the dropzone,
@@ -674,7 +680,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   (**Settings → Files**). Card numbers are frozen into the text (or removed)
   so dropping cards doesn't renumber the rest. Right-click a heading in the
   outline for **Star** / **Unstar**; stars are saved in .cmir and, as a
-  hidden property, in .docx, and the desktop app reads both.
+  hidden property, in .docx, and the Electron app reads both.
 - Reading markers say "Marked at 2:15" while the speech clock runs; in read
   mode Space and Enter drop one too. **Ctrl+Alt+D** (Mark Card) marks the
   whole card at the end of its text, or unmarks it.
@@ -683,7 +689,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   brackets, cite, custom label with `%Cite%`, heading style, shrink amount,
   what highlights become, Gray-50% text).
 
-- **F8 / F9 / F10 work as in the desktop app**: Cite (F8) and Emphasis
+- **F8 / F9 / F10 work as in the Electron app**: Cite (F8) and Emphasis
   (F10) apply, so pressing again keeps them, and **Ctrl+F10** (**Remove
   Emphasis**) takes emphasis back to underline; they skip tags, analytics,
   undertags and headings, and clear direct formatting but keep highlight.
@@ -697,7 +703,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   picked for that phrase under **Settings → Editing → Custom acronym
   letters**. **Emphasis + Background Color** does F10 and the background pen
   in one step.
-- **Highlighting as in the desktop app**: F11 (and Ctrl+Shift+F11 for
+- **Highlighting as in the Electron app**: F11 (and Ctrl+Shift+F11 for
   background) repaints in the pen's colour and only removes when the
   selection already wears that colour; a double-click's trailing space is
   left out. With nothing selected, F11 (or the **Highlight** /
@@ -721,7 +727,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   named character styles, up to 24. Each opens to its controls (bold,
   italic, strikethrough, super/subscript, a text colour, a highlight, a
   font, a size) with a live sample; **Edit as JSON** shows the whole list
-  (`{ "name", "format" }` items, the desktop app's format) to paste between
+  (`{ "name", "format" }` items, the Electron app's format) to paste between
   machines. Every style is a **Style: …** command: run it from Search
   Everything or give it a key in **Settings → Keyboard**. Running it on
   text that already has all of it removes it again; with just a cursor it
@@ -735,15 +741,15 @@ Once the Rust edition is done testing, its releases move to `main`.
   this key for** list (pick a command, or **Nothing (unassigned)**; a key
   another command had is taken from it) and the same key on other layers.
 - **Keyboard** (**Settings → Keyboard**): every command's keys, grouped as
-  in the desktop app, with search. **+** captures a new key (Esc cancels),
+  in the Electron app, with search. **+** captures a new key (Esc cancels),
   **×** removes one, **↺** restores a command's defaults, **Restore all
   defaults** resets everything. A key already used by another command is
   taken from it (a note says so); letters, numbers and symbols need Ctrl,
   ⌘ or Alt. On macOS, binding one of the system's own keys (Quit, Hide,
-  Log Out, screenshots) warns. The defaults are the desktop app's (so
+  Log Out, screenshots) warns. The defaults are the Electron app's (so
   **New** is Ctrl+Alt+N, **Find and Replace** is also Ctrl+H, **Settings**
   is Ctrl+,); this edition keeps Ctrl+Shift+R for Read Mode, Ctrl+0 for
-  zoom reset. Ctrl+Tab is **Switch Window**, as in the desktop app (the old
+  zoom reset. Ctrl+Tab is **Switch Window**, as in the Electron app (the old
   Ctrl+Tab "next tab" is now **Next / Previous Document in Slot**, unbound
   until you bind it). Menus and Search Everything
   show your current keys. **Keyboard macros**: **+ Add macro**, type the
@@ -760,18 +766,18 @@ Once the Rust edition is done testing, its releases move to `main`.
 **Group 5, still to come:** Arrange Windows when Panes is on (the rest of
 multi-window); code signing, and the
 updater replacing the app itself (it downloads and opens the installer);
-the desktop's console switch that unlocks
+the Electron app's console switch that unlocks
 installing from any repository (**Load a plugin bundle from a file** is the
 way to try one that isn't on the list).
 
-**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the desktop. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
+**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
 
 **In round:** nothing; printing still goes through the browser's print
 dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
 **Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). Standard (older) Office encryption; a shared session's change
-history in Recover Previous Version (the "On close" label is read, but the desktop never writes such a snapshot, so there is nothing to port);
+history in Recover Previous Version (the "On close" label is read, but the Electron app never writes such a snapshot, so there is nothing to port);
 Custom Save's **AI comments** box (AI isn't planned).
 
 **Live views** now follow their source section while you edit it and can't be typed into (a view of a section in the same document; detach it to edit).
@@ -784,35 +790,35 @@ Custom Save's **AI comments** box (AI isn't planned).
 
 **Linked copies can come from a Word file.** **Insert linked copy from file…** takes a `.docx` as well as a `.cmir`. A raw Word heading has no stable id, so it asks first ("Add a live-update anchor to this file?") and then writes one small `pmd-heading` bookmark around that heading, copying every other part of the file as it was and checking it reads back before it replaces your file (Retry if Word has it open). Files CardMirror saved already carry the bookmarks. Checked with unit tests only: the file picker doesn't open in the headless Linux test setup, so the prompt itself was not clicked through.
 
-**Quick cards from a file** are in: **File → Add Quick Card from File…** (or the palette) picks a `.cmir` or `.docx`, then a header in it, then a name and tags. The card points at that header, and inserting it inserts whatever is under the header at that moment (the header with its section). It keeps its last copy and the file's time and size, uses the copy while the file is unchanged (a read made within two seconds of the file's own edit isn't trusted), and otherwise re-reads the file and saves the fresh copy. If the file or header is gone it inserts the last copy and says why. The header is found by its id, then by its text and kind, then by its text. A Word header gets a `pmd-heading` bookmark first, with the same prompt as a linked copy; decline and the card finds the header by its text. Shared with the desktop app's library. Unit-tested (refresh, text fallback, racy window, missing file); the picker and prompt weren't clicked through because the file dialog doesn't open headless.
+**Quick cards from a file** are in: **File → Add Quick Card from File…** (or the palette) picks a `.cmir` or `.docx`, then a header in it, then a name and tags. The card points at that header, and inserting it inserts whatever is under the header at that moment (the header with its section). It keeps its last copy and the file's time and size, uses the copy while the file is unchanged (a read made within two seconds of the file's own edit isn't trusted), and otherwise re-reads the file and saves the fresh copy. If the file or header is gone it inserts the last copy and says why. The header is found by its id, then by its text and kind, then by its text. A Word header gets a `pmd-heading` bookmark first, with the same prompt as a linked copy; decline and the card finds the header by its text. Shared with the Electron app's library. Unit-tested (refresh, text fallback, racy window, missing file); the picker and prompt weren't clicked through because the file dialog doesn't open headless.
 
-**Still not done:** the shared-session change history in Recover Previous Version (the desktop never writes that snapshot, so there is nothing to port).
+**Still not done:** the shared-session change history in Recover Previous Version (the Electron app never writes that snapshot, so there is nothing to port).
 
 **Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
 hardware that can't be tested here).
 
-**Read mode's flow** now fuses a card's body paragraphs into one, as the desktop does (turn on **Read mode: preserve paragraph integrity** to keep each on its own line); a table in a card flows its highlighted cell text inline (shown in yellow, whatever its original colour), and text after a reading marker turns red even on a highlight. The paged Reading view has its own layout and is unchanged.
+**Read mode's flow** now fuses a card's body paragraphs into one, as the Electron app does (turn on **Read mode: preserve paragraph integrity** to keep each on its own line); a table in a card flows its highlighted cell text inline (shown in yellow, whatever its original colour), and text after a reading marker turns red even on a highlight. The paged Reading view has its own layout and is unchanged.
 
-**Linked copies** are checked against their sources soon after you edit (copies of this document), when a file opens, and every ten quiet minutes, as on the desktop; a badge says "source changed" and **Refresh** is still by hand. (The desktop's live views are only of the same document, which already follow their source.)
+**Linked copies** are checked against their sources soon after you edit (copies of this document), when a file opens, and every ten quiet minutes, as in the Electron app; a badge says "source changed" and **Refresh** is still by hand. (The Electron app's live views are only of the same document, which already follow their source.)
 
 **Snapshot compaction** is in: the host of a co-editing session uploads a snapshot of the whole document to the relay every 50 posted updates, so a late joiner downloads one blob instead of the whole log. It only runs once every update the host has been sent is integrated (the relay truncates its log through the snapshot, so one taken while any wait would lose them), and a failed upload is simply retried. Tested against a real local relay: after 55 updates the relay holds a snapshot and a late joiner gets the full document from it. (Some of the older co-editing end-to-end tests don't pass against that local relay, with or without this change, so they were not usable as a regression check here.)
 
-**Undo and redo in a co-editing session** are the room's own now (Ctrl+Z / Ctrl+Y or the Undo / Redo buttons): a partner's edit no longer wipes your undo history. Your steps are undone in the shared document (Loro's undo manager, merging typing within a second), and a step that would delete a card a partner has edited is **skipped** (a notice says so) and the undo carries on with the step before it; a redo that would do the same is reversed and refused. Creating or deleting a card is an undo step of its own. Not ported: the desktop also rescues a partner's card that an undo removed as collateral (a dragged section, say) and keeps the rest of the undo; here that undo is skipped, so nothing is lost but the undo doesn't happen. Tested with two peers at the document level (a partner types in a card you created, you undo: skipped, their text stays and so does yours on both sides; your own untouched card undoes and redoes). I couldn't test it through a relay with two apps: the local relay available here won't take a second client.
+**Undo and redo in a co-editing session** are the room's own now (Ctrl+Z / Ctrl+Y or the Undo / Redo buttons): a partner's edit no longer wipes your undo history. Your steps are undone in the shared document (Loro's undo manager, merging typing within a second), and a step that would delete a card a partner has edited is **skipped** (a notice says so) and the undo carries on with the step before it; a redo that would do the same is reversed and refused. Creating or deleting a card is an undo step of its own. Not ported: the Electron app also rescues a partner's card that an undo removed as collateral (a dragged section, say) and keeps the rest of the undo; here that undo is skipped, so nothing is lost but the undo doesn't happen. Tested with two peers at the document level (a partner types in a card you created, you undo: skipped, their text stays and so does yours on both sides; your own untouched card undoes and redoes). I couldn't test it through a relay with two apps: the local relay available here won't take a second client.
 
-**"AI is editing here"** shows between Rust partners: while an AI task holds a region of your document, that region gets a purple wash, an edit you make inside it is refused (it flashes amber for a moment), and edits elsewhere shift it along. Partners see a tinted "✦ Name's AI" label over the same region. The notice rides the presence channel and is re-sent every 2 s, and a partner's ad expires after 8 s. Limit: a desktop (Electron) partner's notice isn't shown here and ours isn't shown there, because the desktop sends editor positions that can't be mapped onto paragraphs. Tested at the unit level (shift outside, refuse inside, a partner's edit releases the lease, one undo step) and the frame round trip; not tried with two real apps.
+**"AI is editing here"** shows between Rust partners: while an AI task holds a region of your document, that region gets a purple wash, an edit you make inside it is refused (it flashes amber for a moment), and edits elsewhere shift it along. Partners see a tinted "✦ Name's AI" label over the same region. The notice rides the presence channel and is re-sent every 2 s, and a partner's ad expires after 8 s. Limit: a desktop (Electron) partner's notice isn't shown here and ours isn't shown there, because the Electron app sends editor positions that can't be mapped onto paragraphs. Tested at the unit level (shift outside, refuse inside, a partner's edit releases the lease, one undo step) and the frame round trip; not tried with two real apps.
 
-**Signed-in relay accounts** are ported from the desktop flow: paste a connect code in **Settings → Collaboration**, and the app links this machine as a seat, shows the linked email and a lapse warning, picks which seat to evict when the limit is hit, renews quietly in the last 24 h, and has **Disconnect**. The entitlement lives in `pairing-entitlement.json` beside the quick cards, and on the official relay it is the bearer (with this machine's routing code in a header) unless you've set your own relay token. The browser-only web identity code (WebCrypto key proofs) doesn't apply to a desktop app and isn't ported. Tested at the response-interpretation level only; never run against the live relay.
+**Signed-in relay accounts** are ported from the Electron app's flow: paste a connect code in **Settings → Collaboration**, and the app links this machine as a seat, shows the linked email and a lapse warning, picks which seat to evict when the limit is hit, renews quietly in the last 24 h, and has **Disconnect**. The entitlement lives in `pairing-entitlement.json` beside the quick cards, and on the official relay it is the bearer (with this machine's routing code in a header) unless you've set your own relay token. The browser-only web identity code (WebCrypto key proofs) doesn't apply to a desktop app and isn't ported. Tested at the response-interpretation level only; never run against the live relay.
 
 **AI features** (Settings → AI): Anthropic, OpenRouter or Gemini with your own key, lite/full model tiers, streaming. Ported: **Format Cite** (with prompt presets), **Repair Text**, **Repair Formatting**, **Reformat Every Cite**, and the side panels for **Cross-Ex Practice** (with the trap drill and grading), **Card Credibility** and the **deeper analysis** chat, saved per document. **Not verified live:** the only real network check is that a bad key reads as an auth error; every other AI call, streaming, and how the panels look on screen were not run (no keys here).
 **Translate** (command **Translate Selection**, Settings → AI → Translation): copies the translation and leaves your selection alone. Backends are MyMemory (no key; the source language is detected locally when set to Auto), your AI provider, or Google Cloud Translation, with the optional "TRANSLATION BY …" marker in your Condense-with-warning brackets, and a visible INCOMPLETE marker when an AI reply is cut off. Unit-tested (chunking, marker, reply parsing, language detection); not run live, because MyMemory's anonymous daily quota for this sandbox's address was already used up.
 **Ask AI About Selection** (Settings → AI on; command **Ask AI About Selection**): your selection gets a purple highlight and an **AI questions** card in the comments panel, kept only on this computer like private notes (never saved into the document). Every message you send there is answered by the model with the card's tag, undertags, cites and the source paragraphs as context (up to 5 images from the selection go along), streamed as it arrives. **Convert to Flashcard** asks the model for one card from the conversation and opens the flashcard editor filled in, grounded to the same selection. `@AI` in a private note, or in a document comment thread, calls the model too (and once an AI has answered in a thread, every later message does); its reply is added as an "AI" comment. Tested: the context, prompts, mention rule, flashcard reply parsing and the store. Not run live (no keys), and the panel was never rendered or screenshotted.
 **Dictation cleanup** (Settings → Voice → **Clean up dictation with AI**, on by default, only acts when AI features and a key are set): each dictated fragment goes through a short model call with the text before the cursor and the names near it, so fillers and self-corrections are fixed before it lands; fragments land in order, and after 2.5 s or any error the raw words land as heard. The reply is only taken if it is non-empty and not far longer than what you said. Tested: reply acceptance, the message and the name finder; not run live.
 **Image AI:** right-click a picture for **Edit alt text…**, **Generate alt text from image (AI)** and **Generate table from image (AI)**. Alt text is written to the picture and added as a bracketed `[ALT TEXT: …]` line under it (in your Condense-with-warning brackets; a picture that already has alt text asks keep or regenerate first). The table comes back as a real table under the picture, with merged cells; a malformed reply gets one text-only repair pass, and one cut off by the token limit says it was too big. The picture is held while the model works, so the result lands at it even if the document shifts. Not carried over: bold and italic inside the table's cells (the table editor's cells are plain text). Tested: the prompts, context, table JSON and its merged grid, and finding a picture and setting its alt text; not run live.
-**Clod** (Settings → AI → **Enable Clod mode**, off by default): while the model is working, the line under the pill and in AI threads becomes the persona's ("Clod is making toast…", a new line every 4 seconds from the time-of-day lists, with holiday lists on their days) instead of "Thinking…", the AI signs its replies with the persona's name, and a step in flight reads "Clod is formatting the cite…". **Customize Clod…** (shown once Clod mode is on; the desktop hides it behind a shift-right-click) sets the name, pronouns, the hours of each period, and your own list per period. The activity lists are copied from the desktop's. Tested: period and holiday choice, pronoun swapping on whole words, the line; the dialog was never rendered.
+**Clod** (Settings → AI → **Enable Clod mode**, off by default): while the model is working, the line under the pill and in AI threads becomes the persona's ("Clod is making toast…", a new line every 4 seconds from the time-of-day lists, with holiday lists on their days) instead of "Thinking…", the AI signs its replies with the persona's name, and a step in flight reads "Clod is formatting the cite…". **Customize Clod…** (shown once Clod mode is on; the Electron app hides it behind a shift-right-click) sets the name, pronouns, the hours of each period, and your own list per period. The activity lists are copied from the Electron app's. Tested: period and holiday choice, pronoun swapping on whole words, the line; the dialog was never rendered.
 **AI not ported:** nothing from the editor's own AI list; the card cutter's AI tools are below.
 
 
-See `DETAILED_CHANGELOG.md` for details.
+See [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md) for details.
 
 ## Speed
 

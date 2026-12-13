@@ -2,7 +2,7 @@
 
 For the next Claude Code session picking this up. Read this, then
 `rust/README.md` (what works / not ported / speed) and the `## Unreleased`
-sections of `CHANGELOG.md` and `DETAILED_CHANGELOG.md` (rationale, what was
+sections of `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md` (rationale, what was
 verified, what wasn't).
 
 ## The ask
@@ -12,8 +12,8 @@ The user wants a **one-to-one replica of CardMirror in native Rust**, on the
 or the working branch" rule that the user granted explicitly). The
 TypeScript/Electron app stays in the repo as the behavioral reference:
 port its rules faithfully (read the TS source for each feature), don't
-invent new behavior. Keep `rust/README.md`, `CHANGELOG.md` and
-`DETAILED_CHANGELOG.md` updated with each feature (CLAUDE.md doc rules).
+invent new behavior. Keep `rust/README.md`, `rust/CHANGELOG.md` and
+`rust/DETAILED_CHANGELOG.md` updated with each feature (CLAUDE.md doc rules).
 Commit per feature and push to `cardmirror-rust`. No PRs. Releases: Linux + Apple Silicon pre-releases only, cut by bumping the workspace version and pushing (see `rust/CHANGELOG.md` and `rust-release.yml`).
 
 ## Layout

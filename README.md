@@ -8,15 +8,26 @@
 # CardMirror Native (Rust edition)
 
 This branch is **CardMirror rewritten in Rust**: a native app (egui / eframe)
-with the same look, documents, settings and shortcuts as the desktop app, but
+with the same look, documents, settings and shortcuts as the Electron app, but
 without Electron underneath. For what CardMirror is and what it does, see the
 [main README](https://github.com/BlueCheeseburger/cardmirror#readme).
+
+## Three editions
+
+| Edition | What it is | Where | Releases |
+|---|---|---|---|
+| **Upstream CardMirror** | The original, by `ant981228` | [`ant981228/cardmirror`](https://github.com/ant981228/cardmirror) | `vX.Y.Z` |
+| **CardMirror (this fork)** | Upstream plus this fork's features, on Electron | [`main`](https://github.com/BlueCheeseburger/cardmirror/tree/main) here | `vX.Y.Z-bcb.N` |
+| **CardMirror Native** (you are here) | This fork rewritten in Rust, without Electron | [`cardmirror-rust`](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust) here | `native-vX.Y.Z` |
+
+Native copies this fork, so it has the fork's features, not just upstream's.
+Each edition has its own version numbers and changelog.
 
 ## Why native
 
 Both apps on the same Mac, median of three runs:
 
-| What | Desktop app (Electron) | CardMirror Native |
+| What | CardMirror (Electron) | CardMirror Native |
 |------|-----------------------:|------------------:|
 | Launch to a usable window | 850 ms | **380 ms** |
 | Memory at idle, no files open | 690 MB | **180 MB** |
@@ -39,7 +50,7 @@ Download it from the
   Applications, then right-click it → **Open** the first time.
 - **Linux:** the `.AppImage`, the `.deb`, or the pacman package.
 
-It installs as **CardMirror Native**, next to the desktop app rather than
+It installs as **CardMirror Native**, next to the Electron app rather than
 replacing it, and checks for its own updates (Settings → General → About this
 install).
 
@@ -61,13 +72,14 @@ libraries (`libxkbcommon-x11`, `libGL`).
 ## Good to know
 
 - **Same files:** it reads and writes the same `.docx` and `.cmir` files as
-  the desktop app and Verbatim, so you can switch between them freely.
+  the Electron app and Verbatim, so you can switch between them freely.
 - **Separate settings:** it keeps its own settings. Settings → General → Back
   up settings exports and imports them.
 - **Not everything is ported yet:** settings the native edition doesn't have
   are shown dimmed in Settings, marked **Not in CardMirror Native yet**.
 - **Voice control** runs on your computer; the recognition model is a one-time
   download from Settings → Accessibility.
+- **Known bugs** are in [rust/KNOWN_BUGS.md](./rust/KNOWN_BUGS.md).
 - What changed in each release is in [rust/CHANGELOG.md](./rust/CHANGELOG.md);
   how the code is laid out, and everything that works so far, is in
   [rust/README.md](./rust/README.md).
