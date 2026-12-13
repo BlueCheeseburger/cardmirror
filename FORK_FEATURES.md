@@ -6,7 +6,7 @@ doesn't. Each section says what the feature is, how to use it, and which
 setting turns it on or off.
 
 It covers the Electron app only, the second of the
-[three editions](./README.md#three-editions). CardMirror Native, the Rust edition,
+[three editions](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust#three-editions). CardMirror Native, the Rust edition,
 is catching up with it; what Native has so far is in
 [its own README](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/README.md).
 
