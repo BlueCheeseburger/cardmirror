@@ -1884,8 +1884,11 @@ function withGapFix(
       // left dangling as a side effect of formatting a WORD, not for
       // whitespace/punctuation the user selected directly.
       if (!WORD_CHAR_RE.test(tr.doc.textBetween(r.from, r.to))) continue;
+      // A filtered paint can leave a painted symbol the gap matcher does
+      // not know as a word edge ("50%", "word —"); there any painted
+      // non-gap character is an edge, so the space beside it still fills.
       const span = expandToAdjacentBookends(tr.doc, r.from, r.to);
-      forEachGap(tr.doc, span.from, span.to, (hit) => {
+      forEachGap(tr.doc, span.from, span.to, { anyEdge: !!painted }, (hit) => {
         // Only the gaps at the EDGES of the selection get the merge treatment
         // — where it meets an adjacent word. A gap INTERNAL to the selection
         // (both bookends inside it) is part of what the user just styled;
@@ -1948,10 +1951,10 @@ function isPaintWordChar(ch: string): boolean {
 /**
  * "Highlight underlined text only" (Settings → Editing): narrow the ranges a
  * highlight / shading paint touches to the text that is underlined or
- * emphasized. Two rules, per word — the SAME word a double-click selects
- * (`word-break.ts`: a maximal run of letters, digits and apostrophes;
- * punctuation, dashes, spaces and inline leaves all end a word, so
- * "nuclear—armed" is two words and "weapons," is a word plus a comma):
+ * emphasized. Two rules, per word — a maximal run of letters and digits,
+ * with apostrophes inside it (`word-break.ts`; punctuation, dashes, spaces
+ * and inline leaves all end a word, so "nuclear—armed" is two words and
+ * "weapons," is a word plus a comma):
  *
  *   1. A word with no emphasis keeps its underlined characters.
  *   2. A word with ANY emphasis keeps only its emphasized characters — so
@@ -1959,17 +1962,19 @@ function isPaintWordChar(ch: string): boolean {
  *      weapons", painting the words highlights just the emphasized part.
  *      The whole word decides, even the part outside the selection.
  *
- * Non-word characters — spaces, punctuation, dashes — are gap content and
- * are not kept on their own: the gap bridger (when on) fills the gaps
- * between two painted neighbors, which is how the setting composes with
- * "Bridge formatting across gaps". One exception: an underlined
- * punctuation run with no whitespace that JOINS two kept words
- * ("nuclear—armed") is kept with them, because the bridger never bridges
- * dashes and a hole there would be wrong. (Before 2026-10-29 a word was
- * any run of non-whitespace, so an em-dash-joined pair counted as one
- * word and emphasis in one half suppressed the plain underline in the
- * other.) Returns the kept pieces clipped to the input ranges, merged
- * where contiguous; an empty list when nothing in the selection qualifies.
+ * Punctuation and symbols (quotes, %, dashes, commas) are not part of any
+ * word and are judged on their own: kept when underlined, even beside a
+ * word whose emphasis rule dropped the adjacent letter, and even when the
+ * selection is nothing but the mark. A tick is punctuation unless it sits
+ * between two letters ("don't"). Whitespace is never kept: the gap
+ * bridger (when on) fills the space between two painted neighbors, which
+ * is how the setting composes with "Bridge formatting across gaps".
+ * (History: before 2026-10-29 a word was any run of non-whitespace, so
+ * "nuclear—armed" was one word and emphasis in one half suppressed the
+ * underline in the other; from then until 2026-12-12 punctuation was
+ * never kept except a dash joining two kept words, which made quotes and
+ * percent signs unpaintable.) Returns the kept pieces clipped to the input
+ * ranges, merged where contiguous; an empty list when nothing qualifies.
  *
  * Only BODY text is filtered. Headings (pocket / hat / block / tag), cites
  * and analytics are painted whole — their text is read in full, so there's
@@ -2020,15 +2025,21 @@ export function restrictToUnderlinedText(
       });
       const lo = Math.max(0, from - base);
       const hi = Math.min(size, to - base);
-      // Pass 1 — words. `kept` is decided for the WHOLE textblock (the
-      // join rule below needs neighbors outside the range); the emit at
-      // the end clips to [lo, hi).
+      // A quote mark is not part of a word: an apostrophe counts as a
+      // word character only between two letters or digits ("don't"), so
+      // the ticks around 'nuclear' are punctuation like double quotes.
+      const letter = (k: number): boolean =>
+        k >= 0 && k < size && isPaintWordChar(ch[k]!) && ch[k] !== "'" && ch[k] !== '’';
+      const wordish = (k: number): boolean =>
+        letter(k) || ((ch[k] === "'" || ch[k] === '’') && letter(k - 1) && letter(k + 1));
+      // Pass 1 — words. The whole word decides, even the part outside
+      // the range; the emit at the end clips to [lo, hi).
       const kept = new Array<boolean>(size).fill(false);
       let i = 0;
       while (i < size) {
-        if (!isPaintWordChar(ch[i]!)) { i++; continue; }
+        if (!wordish(i)) { i++; continue; }
         let j = i;
-        while (j < size && isPaintWordChar(ch[j]!)) j++;
+        while (j < size && wordish(j)) j++;
         // Word is [i, j).
         // The word decides by the part of it the selection covers: if the
         // selection holds some of its emphasis, only the emphasized part is
@@ -2042,28 +2053,11 @@ export function restrictToUnderlinedText(
         for (let k = i; k < j; k++) if (keep[k]) kept[k] = true;
         i = j;
       }
-      // Pass 2 — joins. A run of punctuation with NO whitespace that sits
-      // between two kept characters ("nuclear—armed", "well-known",
-      // "x/y") is kept when it is underlined itself: the gap bridger
-      // deliberately never bridges dashes (a dash is a seam the user
-      // chose, see formatting-gaps.ts), so leaving it out would punch a
-      // hole in the paint that nothing fills. Any run touching whitespace
-      // is left to the bridger, like the space itself.
-      i = 0;
-      while (i < size) {
-        if (isPaintWordChar(ch[i]!)) { i++; continue; }
-        let j = i;
-        let hasSpace = false;
-        let allUnderlined = true;
-        while (j < size && !isPaintWordChar(ch[j]!)) {
-          if (/\s/.test(ch[j]!) || ch[j] === '\0') hasSpace = true;
-          if (!underlined[j]) allUnderlined = false;
-          j++;
-        }
-        if (!hasSpace && allUnderlined && i > 0 && j < size && kept[i - 1] && kept[j]) {
-          for (let k = i; k < j; k++) kept[k] = true;
-        }
-        i = j;
+      // Pass 2 — punctuation and symbols (quotes, %, dashes, commas) are
+      // judged on their own: kept when underlined, whatever the words
+      // beside them did. Whitespace is never kept; the bridger fills it.
+      for (let k = 0; k < size; k++) {
+        if (!wordish(k) && !/\s/.test(ch[k]!) && underlined[k]) kept[k] = true;
       }
       for (let k = lo; k < hi; k++) if (kept[k]) push(base + k, base + k + 1);
       return false;
@@ -5123,6 +5117,10 @@ export type RibbonCommandId =
   | 'wordCountSelection'
   | 'openShortcutsReference'
   | 'startUiTour'
+  | 'toggleRoundMode'
+  | 'checkForUpdates'
+  | 'openDownfile'
+  | 'exportRoundModeLog'
   | 'selectSimilar'
   | 'removeHyperlinks'
   | 'toggleLink'
@@ -5429,6 +5427,10 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'wordCountSelection',
   'openShortcutsReference',
   'startUiTour',
+  'toggleRoundMode',
+  'checkForUpdates',
+  'openDownfile',
+  'exportRoundModeLog',
   'selectSimilar',
   'removeHyperlinks',
   'toggleLink',
@@ -5678,6 +5680,10 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   wordCountSelection: 'Word Count Selection',
   openShortcutsReference: 'Open Keyboard Shortcuts',
   startUiTour: 'Take the UI Tour',
+  toggleRoundMode: 'Toggle Round Mode',
+  checkForUpdates: 'Check for CardMirror Updates',
+  openDownfile: 'Downfile…',
+  exportRoundModeLog: 'Export Round Mode Log',
   selectSimilar: 'Select Similar Formatting',
   removeHyperlinks: 'Remove Hyperlinks',
   toggleLink: 'Add / Remove Hyperlink',
@@ -5953,6 +5959,10 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   goHome: ['start screen', 'welcome screen', 'dashboard'],
   openShortcutsReference: ['hotkeys', 'key bindings', 'shortcuts'],
   startUiTour: ['tour', 'onboarding', 'walkthrough', 'coach marks', 'tutorial'],
+  toggleRoundMode: ['round mode', 'start round', 'end round', 'tournament mode', 'competition mode', 'disable ai'],
+  openDownfile: ['downfile', 'compare files', 'merge', 'canon', 'canon file', 'diff', 'sync from canon', 'update my copy'],
+  checkForUpdates: ['update', 'software update', 'new version', 'upgrade', 'latest version'],
+  exportRoundModeLog: ['round log', 'audit log', 'round report', 'export round', 'save round log'],
   zoomReset: ['actual size'],
   cycleTheme: ['dark mode', 'light mode', 'toggle theme', 'switch theme', 'appearance'],
   cycleTimerPreset: ['switch timer preset', 'toggle timer preset', 'next timer preset', 'change timer preset', 'timer profile', 'timer preset'],
@@ -6168,6 +6178,10 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   wordCountSelection: '',
   openShortcutsReference: '',
   startUiTour: '',
+  toggleRoundMode: '',
+  checkForUpdates: '',
+  openDownfile: '',
+  exportRoundModeLog: '',
   selectSimilar: '',
   removeHyperlinks: '',
   toggleLink: 'Mod-k',
@@ -6638,6 +6652,8 @@ export interface RibbonContext {
   toggleMorphMode: () => void;
   /** Open an earlier state of a co-edited doc as its own unsaved copy. */
   recoverPreviousVersion: () => void;
+  /** Pick a canon file and a copy and open a Downfile window on them. */
+  openDownfile: () => void;
   /** Cycle the theme setting light → dark → system → light. */
   cycleTheme: () => void;
   /** Cycle the timer profile College → High School → Pomodoro (wraps). */
@@ -6788,6 +6804,7 @@ const DEFAULT_RIBBON_CONTEXT: RibbonContext = {
   openJournalsFolder: () => {},
   toggleMorphMode: () => {},
   recoverPreviousVersion: () => {},
+  openDownfile: () => {},
   cycleTheme: () => {},
   cycleTimerPreset: () => {},
   toggleParagraphIntegrity: () => {},
@@ -7235,6 +7252,32 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
       return (_state, dispatch) => {
         if (!dispatch) return true;
         void import('./ui-tour.js').then((m) => m.startUiTour());
+        return true;
+      };
+    case 'toggleRoundMode':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        void import('./round-mode/round-mode-ui.js').then((m) => m.toggleRoundMode());
+        return true;
+      };
+    case 'openDownfile':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        ctx.openDownfile();
+        return true;
+      };
+    case 'checkForUpdates':
+      // The Settings button's check, from the command bar or a key.
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        showToast('Checking for updates…');
+        void import('./update-check.js').then((m) => m.checkForUpdatesNow());
+        return true;
+      };
+    case 'exportRoundModeLog':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        void import('./round-mode/round-mode-ui.js').then((m) => m.exportRoundLog());
         return true;
       };
     case 'selectSimilar':

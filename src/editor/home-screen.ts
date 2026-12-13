@@ -28,6 +28,8 @@ import {
   clearRecentExports,
   subscribeRecentExports,
   clearRecents,
+  forgetRecent,
+  forgetRecentExport,
   type RecentFile,
 } from './recents-store.js';
 import {
@@ -65,6 +67,8 @@ import {
 import { endRoomOnRelay } from './collab/collab-relay.js';
 import { promptForRouteChoice } from './text-prompt.js';
 import { showToast } from './toast.js';
+import { buildHomeTips, type HomeTipsHandle } from './home-tips.js';
+import { pickHomeGreeting } from './home-greetings.js';
 
 export interface HomeScreenCallbacks {
   newDoc: () => void;
@@ -135,7 +139,10 @@ class HomeScreen {
   private exportsEl!: HTMLDivElement;
   private learnEl!: HTMLDivElement;
   private backBtn!: HTMLButtonElement;
+  private tagline!: HTMLParagraphElement;
+  private greeting: string | null = null;
   private callbacks: HomeScreenCallbacks | null = null;
+  private tips: HomeTipsHandle | null = null;
   private unsubscribe: (() => void) | null = null;
   private visible = false;
   /** Whether the current showing was opened over a live document
@@ -214,10 +221,10 @@ class HomeScreen {
     version.title = `CardMirror version ${appVersion}`;
     title.appendChild(version);
     header.appendChild(title);
-    const tagline = document.createElement('p');
-    tagline.className = 'pmd-home-tagline';
-    tagline.textContent = 'Open a document to start, or pick up where you left off.';
-    header.appendChild(tagline);
+    this.tagline = document.createElement('p');
+    this.tagline.className = 'pmd-home-tagline';
+    this.greet();
+    header.appendChild(this.tagline);
     // Update button — the status-bar chip is under the overlay, so an
     // update would otherwise need a document open to install. Hidden
     // until the host reports one.
@@ -275,6 +282,11 @@ class HomeScreen {
       ),
     );
     inner.appendChild(actions);
+
+    // Tips: one at a time, under the primary actions. Hides itself when
+    // tips are off or all have been checked off.
+    this.tips = buildHomeTips();
+    inner.appendChild(this.tips.el);
 
     // Last workspace — "pick up where you left off", above Recent
     // because it restores a whole working set in one click where
@@ -601,6 +613,7 @@ class HomeScreen {
     this.backBtn.hidden = !this.canReturnToDoc;
     if (this.visible) return;
     this.visible = true;
+    this.greet();
     this.root.hidden = false;
     document.documentElement.classList.add('pmd-home-active');
     document.addEventListener('keydown', this.onKeyDown);
@@ -614,6 +627,12 @@ class HomeScreen {
     void this.renderSessions();
     this.renderLearn();
     this.notifyVisibility(true);
+  }
+
+  /** Put a fresh greeting under the app's name. */
+  private greet(): void {
+    this.greeting = pickHomeGreeting(this.greeting);
+    this.tagline.textContent = this.greeting;
   }
 
   hide(): void {
@@ -644,6 +663,11 @@ class HomeScreen {
     // inputs to conflict with, but still ignore the chord variants so a
     // stray modifier doesn't fire an action unexpectedly.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Left / right arrows step through the tips.
+    if (!e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (this.tips?.step(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
+      return;
+    }
     // 0 is the tenth runner (it follows 9 on the number row), kept for any
     // layout that grows past nine tiles.
     const idx = { '1': 0, '2': 1, '3': 2, '4': 3, '5': 4, '6': 5, '7': 6, '8': 7, '9': 8, '0': 9 }[e.key];
@@ -748,7 +772,7 @@ class HomeScreen {
       return;
     }
     const rows: Array<{ ts: number; el: HTMLElement }> = [
-      ...recents.map((r) => ({ ts: r.lastOpenedAt, el: this.recentRow(r) })),
+      ...recents.map((r) => ({ ts: r.lastOpenedAt, el: this.recentRow(r, () => forgetRecent(r)) })),
       ...workspaces.map((ws) => ({ ts: ws.closedAt, el: this.workspaceRow(ws) })),
     ];
     rows.sort((a, b) => b.ts - a.ts);
@@ -763,7 +787,7 @@ class HomeScreen {
     const exports = listRecentExports();
     this.exportsSection.hidden = exports.length === 0;
     this.exportsEl.innerHTML = '';
-    for (const r of exports) this.exportsEl.appendChild(this.recentRow(r));
+    for (const r of exports) this.exportsEl.appendChild(this.recentRow(r, () => forgetRecentExport(r)));
   }
 
   /** Rebuild the Sessions section from the collab store. Hidden when
@@ -1116,7 +1140,11 @@ class HomeScreen {
     return wrap;
   }
 
-  private recentRow(recent: RecentFile): HTMLButtonElement {
+  /** One file row: the file itself (click reopens it) and a ✕ that
+   *  takes it off its list. The file on disk is never touched. */
+  private recentRow(recent: RecentFile, forget: () => void): HTMLDivElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'pmd-home-recent-row';
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'pmd-home-recent';
@@ -1156,7 +1184,17 @@ class HomeScreen {
     if (reopenable) {
       row.addEventListener('click', () => this.callbacks?.openRecent(recent));
     }
-    return row;
+    wrap.appendChild(row);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'pmd-home-session-forget';
+    remove.textContent = '✕';
+    remove.title = 'Remove from this list (the file is not touched)';
+    remove.setAttribute('aria-label', `Remove ${recent.filename} from this list`);
+    remove.addEventListener('click', forget);
+    wrap.appendChild(remove);
+    return wrap;
   }
 }
 

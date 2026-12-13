@@ -365,8 +365,17 @@ interface InitialDocPayload {
   /** The name to give the new window. Passed through opaquely; the renderer
    *  applies it with `host:window-name-set`. */
   windowName?: string | null;
+  /** Open as a Downfile window: this document is the user's copy, and
+   *  the file at `fromPath` is the canon version shown read-only beside it.
+   *  The window claims both paths, so neither opens anywhere else. */
+  downfile?: { fromPath: string; fromName: string };
 }
 const pendingInitialDocs = new Map<number, InitialDocPayload>();
+/** Windows opened as Downfile windows. They are not ordinary editor
+ *  windows: a switch to the three-pane workspace leaves them open. */
+const downfileWindows = new Set<number>();
+/** The renderer reads this off the URL before anything else boots. */
+const DOWNFILE_HASH = 'downfile';
 
 /** Window id of the first window of this app session. Set on the
  *  first `createWindow` call; re-claimable by the next created
@@ -1094,8 +1103,10 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
     firstWindowId = win.id;
   }
 
+  const isDownfile = !!initialDoc?.downfile;
+  if (isDownfile) downfileWindows.add(win.id);
   if (!app.isPackaged) {
-    void win.loadURL(DEV_SERVER_URL);
+    void win.loadURL(isDownfile ? `${DEV_SERVER_URL}#${DOWNFILE_HASH}` : DEV_SERVER_URL);
     win.webContents.openDevTools({ mode: 'detach' });
   } else {
     // electron-builder packages the renderer's vite-build output
@@ -1106,6 +1117,7 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
     // packaged builds.
     void win.loadFile(
       path.join(process.resourcesPath, 'renderer', 'index.html'),
+      isDownfile ? { hash: DOWNFILE_HASH } : undefined,
     );
   }
 
@@ -1141,6 +1153,7 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
     takenOverWindows.delete(win.id);
     windowNames.delete(win.id);
     windowDocFilenames.delete(win.id);
+    downfileWindows.delete(win.id);
     // A lone floating timer must not outlive the last document
     // window (it would block `window-all-closed` from ever firing
     // on Windows / Linux).
@@ -2722,6 +2735,43 @@ function getLearnStoreOwner(): LearnStoreOwnerLike {
   return learnStoreOwner;
 }
 ipcMain.handle('host:read-learn-store', (): Promise<string> => getLearnStoreOwner().read());
+
+// ─── Round Mode ledger ────────────────────────────────────────────
+// One owner for the Round Mode state and its log (round-mode-owner.ts):
+// windows send operations, the owner writes `{userData}/round-mode.json`
+// and `round-mode-log.jsonl` and broadcasts the state. Kept apart from
+// settings so an import or reset there cannot end a round.
+interface RoundModeOwnerLike {
+  read(): Promise<string>;
+  apply(op: unknown): Promise<string>;
+  readLog(): Promise<string>;
+}
+let roundModeOwner: RoundModeOwnerLike | null = null;
+function getRoundModeOwner(): RoundModeOwnerLike {
+  if (!roundModeOwner) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require(path.join(__dirname, 'round-mode-owner.cjs')) as {
+      createRoundModeOwner(opts: {
+        dir: string;
+        info: { version: string; edition: string; platform: string };
+        onChanged: (json: string) => void;
+      }): RoundModeOwnerLike;
+    };
+    roundModeOwner = mod.createRoundModeOwner({
+      dir: app.getPath('userData'),
+      info: { version: app.getVersion(), edition: 'desktop', platform: process.platform },
+      onChanged: (json) => {
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('host:round-mode-changed', json);
+        }
+      },
+    });
+  }
+  return roundModeOwner;
+}
+ipcMain.handle('host:read-round-mode', (): Promise<string> => getRoundModeOwner().read());
+ipcMain.handle('host:round-op', (_event, op: unknown): Promise<string> => getRoundModeOwner().apply(op));
+ipcMain.handle('host:read-round-log', (): Promise<string> => getRoundModeOwner().readLog());
 ipcMain.handle('host:learn-op', (_event, op: unknown): Promise<string> => getLearnStoreOwner().apply(op));
 
 // ─── Multi-window: spawn + initial-doc handshake ──────────────────
@@ -2759,6 +2809,20 @@ ipcMain.handle('host:spawn-window', async (_event, payload: InitialDocPayload | 
     if (prevOwner !== undefined && prevOwner !== newWin.id) {
       windowOpenPaths.get(prevOwner)?.delete(norm);
     }
+    openPathOwners.set(norm, newWin.id);
+    let set = windowOpenPaths.get(newWin.id);
+    if (!set) {
+      set = new Set();
+      windowOpenPaths.set(newWin.id, set);
+    }
+    set.add(norm);
+  }
+  // A Downfile window also holds its canon file: readable there, and
+  // claimed so no other window opens it while the comparison is up.
+  const canon = payload?.downfile?.fromPath;
+  if (typeof canon === 'string' && canon) {
+    grantReadPath(canon);
+    const norm = canonicalOpenPath(canon);
     openPathOwners.set(norm, newWin.id);
     let set = windowOpenPaths.get(newWin.id);
     if (!set) {
@@ -2999,8 +3063,9 @@ ipcMain.handle('host:journal-and-close-other-windows', async (event) => {
   // whose surviving window never collected them.
   modeSwitchJournaledDocs = [];
   try {
+  // Downfile windows are not editor windows and stay open.
   const others = BrowserWindow.getAllWindows().filter(
-    (w) => w !== sender && !w.isDestroyed(),
+    (w) => w !== sender && !w.isDestroyed() && !downfileWindows.has(w.id),
   );
   await Promise.all(
     others.map(

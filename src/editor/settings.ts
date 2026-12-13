@@ -14,6 +14,7 @@ import { sanitizeAcronymPattern, type AcronymPattern } from './acronym-patterns.
 import type { IconName } from './icons.js';
 import { getHost } from './host/index.js';
 import { isLiteBuild } from './lite.js';
+import { PICKUP_CHORD_DEFAULT, normalizePickupChord } from './pickup-chord.js';
 import { DEFAULT_SPEECH_FILENAME_TEMPLATE } from './speech-filename-default.js';
 import { ctrlOrCmdWord } from './platform.js';
 import { sanitizeCustomStyles, type CustomStyle } from './custom-styles-model.js';
@@ -550,6 +551,9 @@ export interface Settings {
    *  a scrolling finger reads as a drag (iPad classroom request,
    *  2026-08-31). Sends/receives and pane resizing are unaffected. */
   dragInteractions: boolean;
+  /** The modifier keys held to drag a card off the page, as a
+   *  pickup-chord.ts string. */
+  editorPickupChord: string;
   /** When true (default), `New document` mounts the CardMirror
    *  welcome / onboarding doc. When false, it mounts a blank
    *  doc — a single empty paragraph. The starter is the same one
@@ -567,6 +571,14 @@ export interface Settings {
    *  those commands or keys were already bound). Auto-set; no settings
    *  row. See window-keys-offer.ts. */
   hasSeenWindowKeysOffer: boolean;
+  /** The one-time "which tips do you want?" question was answered.
+   *  Auto-set; no settings row. See home-tips-offer.ts. */
+  hasSeenTipsOffer: boolean;
+  /** Which home-screen tips show, by audience; each audience also sees
+   *  the tips of the more experienced ones. See home-tips.ts. */
+  homeTips: 'text-editors' | 'debate-editors' | 'cardmirror' | 'off';
+  /** Ids of tips checked off as known; they never show again. */
+  homeTipsDismissed: string[];
   /** Desktop-only. When set, "New Speech Document" saves into this
    *  directory by default (instead of leaving the doc unsaved until
    *  the user picks a location). Empty string means no default — the
@@ -729,6 +741,9 @@ export interface Settings {
    *  a setting of their own); the commands behind them stay in the palette and
    *  on their shortcuts either way. */
   showExtraFormattingButtons: boolean;
+  /** Hide the Round Mode button in the ribbon while Round Mode is off.
+   *  It always shows while a round is on. Off by default. */
+  hideRoundModeButton: boolean;
   /** Whether to check for updates automatically (desktop only).
    *  ON by default since 2026-07-27 (opt-OUT — was opt-in; the fleet
    *  wasn't converging and old builds dominated relay traffic). The
@@ -2080,12 +2095,16 @@ const DEFAULTS: Settings = {
   navSearchContent: false,
   navFollowCursor: true,
   dragInteractions: true,
+  editorPickupChord: PICKUP_CHORD_DEFAULT,
   copyPreviousCiteNearestOnly: true,
   insertHeadingsAfterSection: false,
   showOnboardingStarter: true,
   hasSeenUiTour: false,
   hasSeenCutInPlaceNotice: false,
   hasSeenWindowKeysOffer: false,
+  hasSeenTipsOffer: false,
+  homeTips: 'cardmirror',
+  homeTipsDismissed: [],
   defaultSpeechDocFolder: '',
   defaultSpeechDocFormat: 'docx',
   speechDocFilenameTemplate: DEFAULT_SPEECH_FILENAME_TEMPLATE,
@@ -2115,6 +2134,7 @@ const DEFAULTS: Settings = {
   docTheme: 'light',
   iconSet: 'modern',
   showExtraFormattingButtons: true,
+  hideRoundModeButton: false,
   checkForUpdatesOnLaunch: true,
   updateChecksPausedUntil: 0,
   commentsColumnWidth: 320,
@@ -2414,6 +2434,9 @@ export function hasCustomizedSettings(
     'hasSeenUiTour',
     'hasSeenCutInPlaceNotice',
     'hasSeenWindowKeysOffer',
+    'hasSeenTipsOffer',
+    'homeTips',
+    'homeTipsDismissed',
   ],
 ): boolean {
   try {
@@ -2570,6 +2593,8 @@ export interface SettingMeta {
     | 'enterAfterStyle'
     | 'wordCountOrder'
     | 'arrangeSpeechSide'
+    | 'pickupChord'
+    | 'homeTips'
     | 'password'
     | 'voiceInputDevice'
     | 'voiceDashStyle'
@@ -2735,10 +2760,20 @@ export const SETTING_METADATA: SettingMeta[] = [
     aliases: ['nav depth', 'outline depth', 'navigation level', 'nav pane depth'],
   },
   {
+    key: 'homeTips',
+    label: 'Tips on the home screen',
+    description:
+      'Shows one tip at a time under the New and Open buttons on the home screen. Pick who the tips are for: each choice includes the ones after it, so "New to text editors" shows every tip and "New to CardMirror" only what CardMirror adds. The check button on a tip retires it for good.',
+    kind: 'homeTips',
+    category: 'general',
+    section: 'Workspace',
+    aliases: ['tips', 'hints', 'tip of the day', 'did you know', 'home screen tips', 'carousel', 'beginner'],
+  },
+  {
     key: 'dragInteractions',
     label: 'Drag to rearrange',
     description:
-      'Move cards and sections by dragging — rows in the navigation pane, and the pickup-modifier drag in the editor. Turn this off on touch devices where scrolling with a finger keeps picking things up instead; clicking still navigates, and moving content still works via cut/paste and Send.',
+      'Move cards and sections by dragging — rows in the navigation pane, and the held-keys drag on the page (choose the keys under Keyboard). Turn this off on touch devices where scrolling with a finger keeps picking things up instead; clicking still navigates, and moving content still works via cut/paste and Send.',
     kind: 'toggle',
     category: 'general',
     section: 'Workspace',
@@ -3762,6 +3797,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     section: 'Theme & chrome',
   },
   {
+    key: 'hideRoundModeButton',
+    label: 'Hide the Round Mode button',
+    description:
+      'Off by default. When on, the Round Mode button is removed from the ribbon while Round Mode is off; start a round from Settings → General or with the Toggle Round Mode command. While Round Mode is on the button always shows, in red, so a round in progress is never hidden.',
+    kind: 'toggle',
+    category: 'appearance',
+    section: 'Theme & chrome',
+    aliases: ['round mode', 'tournament mode', 'competition mode', 'audit'],
+  },
+  {
     key: 'showExtraFormattingButtons',
     label: 'Show extra formatting buttons',
     description:
@@ -4550,7 +4595,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'highlightUnderlinedOnly',
     label: 'Highlight underlined text only',
     description:
-      'When on, Toggle Highlight and Toggle Background Color (F11 / Ctrl+F11, the paintbrush, and the color pickers) only paint body text that is underlined or emphasized, so painting over a mix of underlined and plain text highlights just the underlined parts. In a word that mixes emphasis and plain underline, only the emphasized part is painted; a word here is what a double-click selects (letters, digits, apostrophes), so a dash or comma splits words instead of joining them; a dash that joins two painted words with no space is painted with them, and punctuation beside a space is left to the gap bridging. Tags, cites, analytics and the pocket / hat / block headings are always painted whole. Toggling off and "No highlight" still clear the whole selection, and when nothing in the selection is underlined the key removes whatever highlight is there, so removal is never blocked by the filter. Composes with the automatic gap bridging above.',
+      'When on, Toggle Highlight and Toggle Background Color (F11 / Ctrl+F11, the paintbrush, and the color pickers) only paint body text that is underlined or emphasized, so painting over a mix of underlined and plain text highlights just the underlined parts. In a word that mixes emphasis and plain underline, only the emphasized part is painted; a word here is letters and digits (with apostrophes inside it), so a dash or comma splits words instead of joining them. Punctuation and symbols — quotation marks, percent signs, dashes, commas — are painted whenever they are underlined themselves, including when you select just the mark; spaces are left to the gap bridging. Tags, cites, analytics and the pocket / hat / block headings are always painted whole. Toggling off and "No highlight" still clear the whole selection, and when nothing in the selection is underlined the key removes whatever highlight is there, so removal is never blocked by the filter. Composes with the automatic gap bridging above.',
     kind: 'toggle',
     category: 'editing',
     section: 'Highlighting',
@@ -4683,6 +4728,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'editing',
     section: 'Cards from Logos',
     aliases: ['logos', 'logos highlight', 'import highlight color'],
+  },
+  {
+    key: 'editorPickupChord',
+    label: 'Keys held to drag from the page',
+    description:
+      'Hold these keys, then click and drag a card, block or other section straight off the page to move it. Three combinations are offered; Custom takes any combination of modifier keys, plus one more key if you want.',
+    kind: 'pickupChord',
+    category: 'general',
+    section: 'Editor behavior',
+    aliases: ['pickup', 'drag modifier', 'drag chord', 'drag from editor', 'click and drag', 'drag card'],
   },
 
   // ─── Comments & AI ──────────────────────────────────────────────
@@ -5093,7 +5148,8 @@ export function hiddenInLite(meta: SettingMeta): boolean {
   // Logos is a network source, absent from Lite (quick-card-search-ui.ts).
   if (/^logos/i.test(k)) return true;
   // Lite is local-only: no model download, no AI cleanup of dictation.
-  return k === 'voiceModelEngine' || k === 'voiceCleanupEnabled';
+  // Round Mode is not part of Lite, so neither is its button's setting.
+  return k === 'voiceModelEngine' || k === 'voiceCleanupEnabled' || k === 'hideRoundModeButton';
 }
 
 export function toggleableSettingMetas(env: ToggleEnv): SettingMeta[] {
@@ -5501,6 +5557,7 @@ function sanitize(s: Settings): Settings {
     navSearchContent: s.navSearchContent === true,
     navFollowCursor: s.navFollowCursor !== false,
     dragInteractions: s.dragInteractions !== false,
+    editorPickupChord: normalizePickupChord(s.editorPickupChord),
     readerReduceMotion: s.readerReduceMotion === true,
     // Default-on: preserve `false` only when explicitly set so the
     // onboarding shows up for new installs and survives upgrades
@@ -5509,6 +5566,14 @@ function sanitize(s: Settings): Settings {
     hasSeenUiTour: s.hasSeenUiTour === true,
     hasSeenCutInPlaceNotice: s.hasSeenCutInPlaceNotice === true,
     hasSeenWindowKeysOffer: s.hasSeenWindowKeysOffer === true,
+    hasSeenTipsOffer: s.hasSeenTipsOffer === true,
+    homeTips:
+      s.homeTips === 'text-editors' || s.homeTips === 'debate-editors' || s.homeTips === 'off'
+        ? s.homeTips
+        : 'cardmirror',
+    homeTipsDismissed: Array.isArray(s.homeTipsDismissed)
+      ? [...new Set(s.homeTipsDismissed.filter((id): id is string => typeof id === 'string'))]
+      : [],
     defaultSpeechDocFolder:
       typeof s.defaultSpeechDocFolder === 'string'
         ? s.defaultSpeechDocFolder
@@ -5580,6 +5645,7 @@ function sanitize(s: Settings): Settings {
     // original emoji/text glyphs (survives upgrades from before this existed).
     iconSet: s.iconSet === 'classic' ? 'classic' : 'modern',
     showExtraFormattingButtons: s.showExtraFormattingButtons !== false,
+    hideRoundModeButton: s.hideRoundModeButton === true,
     checkForUpdatesOnLaunch: !!s.checkForUpdatesOnLaunch,
     updateChecksPausedUntil:
       Number.isFinite(Number(s.updateChecksPausedUntil)) && Number(s.updateChecksPausedUntil) > 0

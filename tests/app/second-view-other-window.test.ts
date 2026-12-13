@@ -112,6 +112,8 @@ beforeAll(async () => {
   // settings: set three-pane on the store itself.
   const { settings } = await import('../../src/editor/settings.js');
   settings.set('multiDocWorkspace', true);
+  // The one-time home-screen tips question would sit over the app.
+  settings.set('hasSeenTipsOffer', true);
   app = await bootApp({
     settings: { multiDocWorkspace: true },
     open: { path: PATH, doc: sampleDoc('Body text'), docId: 'doc-id-1' },

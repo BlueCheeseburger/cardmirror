@@ -231,7 +231,13 @@ export interface KeybindingsEditorHandle {
 /** The rows live in the Keyboard shortcuts popup (reference-ui.ts), under the
  *  keyboard map, which has its own search box: so there is no search field here
  *  and the popup drives the filter through `setQuery`. */
-export function buildKeybindingsEditor(): KeybindingsEditorHandle {
+export interface KeybindingsEditorOptions {
+  /** An element to show between the shortcut list and the macros.
+   *  Asked for on every rebuild; the same element may be returned. */
+  beforeMacros?: () => HTMLElement | null;
+}
+
+export function buildKeybindingsEditor(opts: KeybindingsEditorOptions = {}): KeybindingsEditorHandle {
   const wrap = document.createElement('div');
   wrap.className = 'pmd-keybindings-editor pmd-keybindings-editor-embedded';
 
@@ -721,6 +727,9 @@ export function buildKeybindingsEditor(): KeybindingsEditorHandle {
     });
     footer.appendChild(restoreAll);
     wrap.appendChild(footer);
+
+    const between = opts.beforeMacros?.();
+    if (between) wrap.appendChild(between);
 
     // Keyboard macros — their own section below all the shortcuts.
     wrap.appendChild(renderMacrosSection());

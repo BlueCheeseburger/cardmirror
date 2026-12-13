@@ -21,6 +21,48 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.20.0-bcb.1 — 2026-12-13
+
+### From upstream
+
+Upstream 1.20.0 (`20c90d8`) is merged; its own entry is [below](#1200--2026-12-13)
+under Upstream Releases. Choices made in the merge:
+
+- **Downfile windows** are single-document windows. They join the window
+  spawn payload beside this fork's `restoreWorkspaceDocs` / `windowName`, and
+  window cleanup clears both the fork's sets and `downfileWindows`. The boot
+  line keeps the fork's form plus `!IS_DOWNFILE_WINDOW`; upstream's
+  `redundantWindowBounced` (its one-workspace-window rule) is not taken, since
+  this fork allows several three-pane windows.
+- **Co-editing** merged without conflicts: the machine-id declaration and the
+  Round Mode session log sit beside this fork's presence colors, away dots and
+  shared timer (the fork uses the Loro meta map only for the title).
+- **Keys held to drag from the page** (`editorPickupChord`) gets its own row
+  under General → Editor behavior. Upstream nests it inside a Settings
+  `keybindings` row; this fork moved the shortcut editor into the Keyboard
+  shortcuts pop-up and keeps it there. `buildKeybindingsEditor` takes upstream's
+  `beforeMacros` option as well as returning the fork's handle.
+- **Settings:** `showExtraFormattingButtons` stays (the doc-name pill and the
+  separate undo/redo setting stay gone); only `hideRoundModeButton` is added.
+  The timer position editor that came back with upstream's settings code is
+  removed again (the fork had dropped it).
+- **Update check:** upstream's shared `checkForUpdatesNow()` is used by the
+  Settings button and the new command; the fork's `revealDismissedUpdateChips()`
+  moved inside it, so the command brings back a hidden chip too.
+- **Home screen:** upstream's arrow keys for tips and ✕ per recent row, with
+  this fork's `0` key and interleaved Last workspace rows.
+- **Highlight underlined text only:** upstream's pass 2 (underlined
+  punctuation is kept on its own) replaces the fork's narrower "joins" pass,
+  but the word test still uses this fork's `isPaintWordChar`, so `%`, `°` and
+  currency signs stay part of their figure. One fork test changed to upstream's
+  intended result: an underlined comma beside a space is now highlighted.
+- **loro-prosemirror:** upstream's updated patch needs a fresh install of the
+  package (`patch-package` cannot apply it over the old one).
+- **Not verified:** Downfile, Round Mode and its log, and the tips question have
+  not been tried by hand in this fork. Typecheck (editor and desktop), link
+  check and the full test suite pass here, apart from the known root-only
+  `mac-swap-update` test.
+
 ## 1.19.0-bcb.1 — 2026-12-12
 
 ### From upstream
@@ -4297,6 +4339,226 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.20.0 — 2026-12-13
+
+### Changed: home-screen greeting
+
+- The tagline under the app's name is picked from `HOME_GREETINGS`
+  (`src/editor/home-greetings.ts`, sixteen lines, the old instruction
+  among them) by `pickHomeGreeting`, once when the home screen is built
+  and again on every `show()`. It never repeats the one it replaces. No
+  setting, and nothing depends on the time or date.
+
+### Added: Downfile (experimental)
+
+- Released as experimental. It depends on the copy keeping roughly the
+  canon's structure: without shared ids, a renamed heading or a card
+  that was both retagged and recut has nothing exact to pair on and
+  shows as added plus only-yours.
+
+- **Comparison** (`src/editor/downfile/downfile-diff.ts`), pure and
+  two-way. Each document is its sequence of top-level nodes (headings,
+  cards, analytic units, loose blocks; empty paragraphs skipped). Items
+  pair by permanent id, then kind + tag + cite, then cite + body, then
+  whole text, first with first among equal keys, never on similarity.
+  Changes: `added` (a run of unpaired canon items, anchored after the
+  partner of the nearest earlier paired canon item), `removed` (a run
+  of unpaired items of yours), `changed` (words differ), `format` (words
+  equal, mark fingerprint differs), `moved` (pairs off the longest
+  increasing subsequence of partner positions, grouped while they stay
+  adjacent in both). `wordDiff` marks the differing words of a changed
+  pair (LCS over the trimmed middle, capped at 4M cells).
+- **Apply** (`downfile-apply.ts`): one transaction per change. Canon
+  content keeps its ids. Keep-both gives your old version a new id and
+  inserts the canon's after it, so the pair is then identical and your
+  version reads as "only in your copy".
+- **Session** (`downfile-session.ts`): recomputes 350 ms after any edit
+  to your copy, holds dismissed keys for the window's life, and
+  `acceptAll` never applies `removed`, even when asked for by kind.
+- **Window.** `host:spawn-window` takes `downfile: {fromPath,
+  fromName}`; main loads the renderer with `#downfile`, claims the
+  canon's path for the new window alongside the copy's, and leaves
+  Downfile windows open when a switch to the three-pane workspace
+  closes the others. In the renderer `IS_DOWNFILE_WINDOW` forces the
+  single-document layout regardless of `multiDocWorkspace`, and the
+  window's document is never registered as a speech target, cannot
+  start or join a session, and refuses open / new / home. The canon is
+  mounted with `mountVersionPreview` (its outline is a real read-only
+  `NavigationPanel`); CSS moves your copy's outline, editor and status
+  bar to the right half and hides the pill tray.
+- **Markers** (`downfile-plugin.ts`): a plugin in every editor's list
+  (inert without a session) and one in the canon pane draw node tints,
+  word marks and an action bar per change from the session.
+- **Outlines** (`downfile-nav.ts`): marks the rows NavigationPanel has
+  drawn (by their `data-pos`) with the row's own difference and, on
+  headings, a per-kind count of the differences in the section; a
+  MutationObserver re-marks after the panel redraws. NavigationPanel
+  itself is untouched.
+- Not built: remembering a previous sync, fuzzy matching, and merging
+  the canon's words into a card while keeping your formatting (tried
+  and removed: canon-only words arrived unformatted, which was not
+  what was wanted).
+
+### Added: Check for CardMirror Updates command
+
+- `checkForUpdates` (unbound; desktop, not Lite) runs the same check as
+  the Settings button. Both now go through `update-check.ts`
+  (`checkForUpdatesNow`), which reports the outcome in a toast and joins
+  a check already in flight.
+
+### Added: Round Mode
+
+- **Ledger** (`src/editor/round-mode/round-store.ts`): a small state
+  (`active: {id, startedAt, count, head} | null`, `past: [{startedAt,
+  endedAt}]`) kept apart from the settings store, so a settings import,
+  reset or sync cannot end a round, plus a log of JSON lines. Each
+  record is chained: `head(n) = sha256(head(n-1) + "\n" + line(n))`,
+  seeded from the round id and start time. `verifyRoundLog` recomputes
+  it; a cut, edited or reordered log fails. Operations: `start`, `stop`
+  (clears the log, appends to `past`), `append` (optionally `once`-keyed,
+  written a single time per round), `clear-past`.
+- **Owners.** Desktop: `apps/desktop/src/round-mode-owner.ts` in the
+  main process (bundled like the learn-store owner) writes
+  `round-mode.json` and `round-mode-log.jsonl` under userData, serializes
+  operations, appends the record before writing the state that counts it
+  and adopts an uncounted record on load (a crash between the two), and
+  notes a `launch` when the app starts during a round. Web: `browser-host`
+  keeps both in localStorage under a Web Lock. Windows mirror the state
+  (`round-mode.ts`) and send operations in order.
+- **AI block.** `callLlm` refuses Ask AI, Repair Text, AI translation,
+  the image tools and flashcard drafting with `LlmError` kind
+  `round-mode`; `aiGateToast` says so before a feature opens its own
+  prompt. The gate works by request route (`LlmRoute`), checked in the
+  one function every request passes through. User-facing text names
+  what is blocked, feature by feature.
+- **Session log** (`round-mode/session-log.ts`), attached in
+  `installSeams`. A plugin watches the binding's remote transactions
+  (sync meta `non-local-updates` with Loro's event `by: 'import'`),
+  reads added/removed text and mark changes off the steps, and attributes
+  them to whichever peers' version-vector counters advanced since the
+  last look; a document open in several views therefore records once.
+  Bursts by the same people under the same heading merge (3 s idle, 15 s
+  cap). Excerpts are capped at 200 characters. Local edits are never
+  recorded.
+- **Identity.** Each client writes `who:<peer id>` = machine id +
+  display name into the session's `meta` map on attach (spectators
+  excepted). The machine id is the routing id of the personal code
+  (first 16 bytes of the SHA-256 of the public key), so the relay sees
+  nothing and no per-edit bytes are added. The log records declarations
+  as first seen and flags one that changes. The report matches machine
+  ids against local contacts and prints the contact's name and full
+  code on a match. The `meta` subscriber now re-adopts the shared title
+  only when the title itself changed, since declarations also land
+  there; older clients re-adopt on any `meta` change, which resets a
+  locally renamed joiner's title when someone joins.
+- **Cards.** `inbox-store` records items received during the round
+  (once per item id, since every window sees the inbox); `relayClient.send`
+  records sends that reached at least one recipient. Sender names and
+  codes are the sender's own claim.
+- **UI** (`round-mode/round-mode-ui.ts`): a shield button in a column of its
+  own at the left of the right-hand grid's first row (solid red while on;
+  tooltip with start time and elapsed), both confirmations (the stop one carries a
+  highlighted deletion warning via `promptForChoice`'s new `emphasis`
+  and offers the export first), the Settings → General section, and
+  `toggleRoundMode` / `exportRoundModeLog` commands (the export is
+  available only while a round is on). Setting `hideRoundModeButton`
+  (Appearance) hides the button only while Round Mode is off.
+- **Report** (`round-mode/round-report.ts`): people, files, cards,
+  launches, timeline, verification block with the raw records, then past
+  rounds last.
+- Not in Lite. Catch-up edits are recorded only once the document is on
+  screen; a session's content as it stood when first joined is not an
+  edit and is not logged.
+
+### Fixed: "Highlight underlined text only" dropped underlined punctuation
+
+- Since the 2026-10-29 change `restrictToUnderlinedText` treated every non-word
+  character as gap content that was never kept on its own, with one
+  rescue (an underlined dash joining two kept words). The gap bridger
+  only fills `. , ; : ? ( ) !` and spaces, so quotes, `%` and most other
+  symbols could not be painted: in a sweep they were dropped, and
+  selecting one alone left the command nothing to paint.
+- Now punctuation and symbols are judged on their own: kept when
+  underlined (or emphasized), regardless of the words beside them. The
+  emphasized-subset rule applies to letters only, so the comma after
+  `United` with only `U` emphasized is painted. The dash rescue is gone,
+  subsumed. Whitespace is still never kept.
+- A tick (`'` or `’`) is a word character only between two letters or
+  digits; around a word it is a quote mark and follows the punctuation
+  rule, so the subset rule no longer drops it.
+- Bridger: after a filtered paint, `forEachGap` runs with `anyEdge`, where
+  any character that is neither whitespace nor a gap char bounds a gap.
+  Without it the space after a painted `%` or beside a painted spaced
+  dash stayed bare, because those are not in the matcher's word class.
+  Unfiltered paints and Fix Formatting Gaps are unchanged.
+
+### Added: per-row remove on Recent and Recent exports
+
+- Home-screen file rows are now a wrapper holding the open button and
+  an ✕ (the sessions list's `pmd-home-session-forget`). The ✕ calls
+  `forgetRecent` / `forgetRecentExport` (`recents-store.ts`), which
+  drop the entry from that one list by the store's own same-file rule
+  (path, or filename for a browser entry with no path). Unlike
+  `removeRecent`, which prunes a file that failed to open from both
+  lists, these leave the other list alone. Browser entries that cannot
+  be reopened get an ✕ too.
+
+### Added: home-screen tips
+
+- `home-tips.ts` builds a carousel mounted under the home screen's
+  primary actions: previous / next (wrapping), a "Tip x of y" counter,
+  and a check button that appends the tip's id to `homeTipsDismissed`.
+  It starts on a random tip and hides itself when tips are off or none
+  are left. Tips live in `home-tips-data.ts`, each with a `level`
+  (1 basics, 2 debate-editor basics, 3 CardMirror-specific) and an
+  optional `needs` (`desktop`, `ai`, `collab`) that hides it where the
+  feature is absent. Keys are written `{Mod-Shift-S}` and rendered per
+  platform.
+- Setting `homeTips` (General → Workspace): `text-editors` (levels 1–3),
+  `debate-editors` (2–3), `cardmirror` (3, the default until the question
+  is answered) or `off`. The row also restores checked-off tips.
+- `home-tips-offer.ts` asks once per profile, in the same small prompt as the window-keys offer (`hasSeenTipsOffer`), on
+  every platform's desktop layout, after the UI tour when one is coming.
+  The macOS window-keys offer now waits on it, so a profile owed both
+  sees tips first. "Ask me next time" leaves the flag unset. The three
+  new keys are excluded from the fresh-profile heuristic
+  (`hasCustomizedSettings`).
+- `promptForChoice` gains `buttonsFromLeft`: the button row starts at
+  the left and wraps, with the cancel button after the choices. Both
+  the tips question and the window-keys offer use it. The left and
+  right arrow keys step the carousel through the home screen's key
+  handler, under the same stand-down rules as its number keys.
+
+### Added: rebindable pickup chord
+
+- New setting `editorPickupChord` (Keyboard tab, kind `pickupChord`),
+  stored as `+`-joined tokens (`pickup-chord.ts`): `mod`, or explicit
+  `ctrl` / `meta`, then `shift`, `alt`. Presets are `mod+shift+alt`
+  (default, the old hard-coded chord), `mod+alt` and `mod+shift`; any
+  other value is a custom chord, edited with one checkbox per modifier
+  under a collision warning. Custom chords spell the platform key out
+  rather than using `mod`, so they never read back as a preset.
+- A custom chord may end with `key:<KeyboardEvent.code>`, recorded by
+  pressing the key. The drag surface's key listeners moved to the capture
+  phase so that key is claimed (default prevented, propagation stopped)
+  before the editor types it or a shortcut on it fires; once claimed it
+  stays claimed until keyup, so releasing the modifiers first types
+  nothing. It is not claimed inside form fields or with Drag to rearrange
+  off. A chord always keeps at least one modifier.
+- Matching is now exact: the chord is held only while its keys and no
+  other modifier are down, which keeps a two-key chord quiet during a
+  three-key shortcut. AltGr (reported as Ctrl+Alt on Windows) never
+  counts, via `getModifierState('AltGraph')`.
+
+### Fixed: Select Speech Document stuck open
+
+- `openSelectSpeechDocModal` awaited `host.listDocs()` before it recorded
+  the overlay, so a second call in that gap (a repeated shortcut, a double
+  click) built a second overlay. Module state tracked only the later one;
+  every close path goes through that state, so the earlier overlay stayed
+  on screen with dead controls. An `opening` flag now covers the gap.
+  Regression test: `tests/editor/select-speech-doc-modal.test.ts`.
 
 ## 1.19.0 — 2026-12-12
 

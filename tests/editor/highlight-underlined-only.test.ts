@@ -99,10 +99,10 @@ describe('restrictToUnderlinedText', () => {
     expect(restrictToUnderlinedText(doc, [{ from: 1, to: 14 }])).toEqual([{ from: 1, to: 14 }]);
   });
 
-  it('a joining dash is dropped when a side is not kept, or when it is not underlined itself', () => {
-    // "armed" plain → nothing to join to: just "nuclear".
+  it('an underlined dash is kept whatever its neighbors did; a plain one is a seam', () => {
+    // "armed" plain: "nuclear" and the underlined dash, as one piece.
     const half = docOf(['nuclear', [E()]], ['—', [U()]], ['armed']);
-    expect(restrictToUnderlinedText(half, [{ from: 1, to: 14 }])).toEqual([{ from: 1, to: 8 }]);
+    expect(restrictToUnderlinedText(half, [{ from: 1, to: 14 }])).toEqual([{ from: 1, to: 9 }]);
     // Both words underlined but the dash is plain: a real seam, left alone.
     const seam = docOf(['nuclear', [U()]], ['—'], ['armed', [U()]]);
     expect(restrictToUnderlinedText(seam, [{ from: 1, to: 14 }])).toEqual([
@@ -111,8 +111,7 @@ describe('restrictToUnderlinedText', () => {
     ]);
   });
 
-  it('the join rule sees a neighbor outside the selection', () => {
-    // Select only "—armed": the dash joins to "nuclear", which is kept though unselected.
+  it('a selection starting on an underlined dash keeps it', () => {
     const doc = docOf(['nuclear', [U()]], ['—armed', [U()]]);
     expect(restrictToUnderlinedText(doc, [{ from: 8, to: 14 }])).toEqual([{ from: 8, to: 14 }]);
   });
@@ -122,11 +121,53 @@ describe('restrictToUnderlinedText', () => {
     expect(restrictToUnderlinedText(doc, [{ from: 1, to: 14 }])).toEqual([{ from: 1, to: 14 }]);
   });
 
-  it('an attached comma is not part of the word and is never kept', () => {
-    const doc = docOf(['weapons', [E()]], [',', [U()]]);
-    expect(restrictToUnderlinedText(doc, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 8 }]);
+  it('underlined punctuation is kept on its own, even beside a word whose emphasis dropped the letter next to it', () => {
     const plain = docOf(['weapons,', [U()]]);
-    expect(restrictToUnderlinedText(plain, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 8 }]);
+    expect(restrictToUnderlinedText(plain, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 9 }]);
+    // "United," with only U emphasized: U and the comma.
+    const subset = docOf(['U', [E()]], ['nited,', [U()]]);
+    expect(restrictToUnderlinedText(subset, [{ from: 1, to: 8 }])).toEqual([
+      { from: 1, to: 2 },
+      { from: 7, to: 8 },
+    ]);
+    // A plain comma after an underlined word is not underlined, so not kept.
+    const bare = docOf(['weapons', [U()]], [',']);
+    expect(restrictToUnderlinedText(bare, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 8 }]);
+  });
+
+  it('quotes and percent signs are kept when underlined', () => {
+    // “nuclear” 50% — all underlined; only the space drops out.
+    const doc = docOf(['“nuclear” 50%', [U()]]);
+    expect(restrictToUnderlinedText(doc, [{ from: 1, to: 14 }])).toEqual([
+      { from: 1, to: 10 },
+      { from: 11, to: 14 },
+    ]);
+  });
+
+  it('a selection that is only a punctuation mark paints it when underlined', () => {
+    const doc = docOf(['“nuc', [U()]], ['lear', [E()]], ['” 50%', [U()]], [' x%']);
+    const at = (text: string): { from: number; to: number } => {
+      const i = doc.textContent.indexOf(text);
+      return { from: 1 + i, to: 1 + i + text.length };
+    };
+    expect(restrictToUnderlinedText(doc, [at('“')])).toEqual([at('“')]);
+    expect(restrictToUnderlinedText(doc, [at('”')])).toEqual([at('”')]);
+    expect(restrictToUnderlinedText(doc, [at('%')])).toEqual([at('%')]);
+    // Not underlined: nothing.
+    const plainPct = { from: doc.content.size - 1, to: doc.content.size };
+    expect(restrictToUnderlinedText(doc, [plainPct])).toEqual([]);
+  });
+
+  it('ticks around a word are quote marks, not part of it', () => {
+    // 'nuclear' with "nuc" emphasized: the ticks are judged alone.
+    for (const [open, close] of [["'", "'"], ['‘', '’']] as const) {
+      const doc = docOf([open, [U()]], ['nuc', [E()]], [`lear${close}`, [U()]]);
+      expect(restrictToUnderlinedText(doc, [{ from: 1, to: 10 }])).toEqual([
+        { from: 1, to: 5 }, // tick + nuc
+        { from: 9, to: 10 }, // closing tick
+      ]);
+      expect(restrictToUnderlinedText(doc, [{ from: 1, to: 2 }])).toEqual([{ from: 1, to: 2 }]);
+    }
   });
 
   it('apostrophes stay inside the word', () => {
@@ -139,10 +180,11 @@ describe('restrictToUnderlinedText', () => {
     ]);
   });
 
-  it('an underlined standalone dash is never kept', () => {
+  it('an underlined standalone dash is kept; the spaces around it are not', () => {
     const doc = docOf(['aa', [U()]], [' — ', [U()]], ['bb', [U()]]);
     expect(restrictToUnderlinedText(doc, [{ from: 1, to: 8 }])).toEqual([
       { from: 1, to: 3 },
+      { from: 4, to: 5 },
       { from: 6, to: 8 },
     ]);
   });
@@ -263,14 +305,34 @@ describe('Highlight underlined text only — commands', () => {
     expect(mask(next.doc, 'highlight')).toBe('_____________');
   });
 
-  it('on: a spaced dash is gap content — bridged when bridging is on, unpainted when off', () => {
+  it('on: a spaced underlined dash is painted, and the spaces beside it fill when bridging is on', () => {
     const doc = docOf(['aa — bb', [U()]]);
-    settings.set('formattingGapClass', 'whitespace');
-    // Bridging on: the bridger does not bridge dashes, so the dash stays bare
-    // either way; only the filter's own output is under test here.
+    expect(mask(run(doc, 'aa — bb', applyHighlight(yellow)).doc, 'highlight')).toBe('_______');
     settings.set('autoBridgeFormattingGaps', false);
-    const next = run(doc, 'aa — bb', applyHighlight(yellow));
-    expect(mask(next.doc, 'highlight')).toBe('__   __');
+    expect(mask(run(doc, 'aa — bb', applyHighlight(yellow)).doc, 'highlight')).toBe('__ _ __');
+  });
+
+  it('on: quotes and a percent sign paint with their words, and the spaces beside them fill', () => {
+    const doc = docOf(['said “nuclear” is 50% of it', [U()]]);
+    expect(mask(run(doc, 'said “nuclear” is 50% of it', applyHighlight(yellow)).doc, 'highlight')).toBe(
+      '_'.repeat(27),
+    );
+    settings.set('autoBridgeFormattingGaps', false);
+    expect(mask(run(doc, 'said “nuclear” is 50% of it', applyHighlight(yellow)).doc, 'highlight')).toBe(
+      '____ _________ __ ___ __ __',
+    );
+  });
+
+  it('on: selecting just an underlined quote or percent sign paints it', () => {
+    const doc = docOf(['“nuc', [U()]], ['lear', [E()]], ['” is 50%', [U()]]);
+    expect(mask(run(doc, '“', applyHighlight(yellow)).doc, 'highlight')).toBe('_' + ' '.repeat(15));
+    expect(mask(run(doc, '%', applyHighlight(yellow)).doc, 'highlight')).toBe(' '.repeat(15) + '_');
+  });
+
+  it('on: punctuation the filter painted is not stripped beside an unpainted word', () => {
+    // "weapons, and": only "weapons," underlined.
+    const doc = docOf(['weapons,', [U()]], [' and']);
+    expect(mask(run(doc, 'weapons, and', applyHighlight(yellow)).doc, 'highlight')).toBe('________    ');
   });
 
   it('on: a word mixing emphasis and underline gets only the emphasized part', () => {
@@ -493,7 +555,8 @@ describe('F11 on a symbol that rides on a figure (field report: the % of "40%")'
     const money = docOf(['costs '], ['$', [E()]], ['180', [E()]], [' now']);
     expect(restrictToUnderlinedText(money, [{ from: 1, to: 15 }])).toEqual([{ from: 7, to: 11 }]);
     const comma = docOf(['one', [U()]], [',', [U()]], [' two', [U()]]);
-    // the comma beside a space is still left to the gap bridger
-    expect(restrictToUnderlinedText(comma, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 4 }, { from: 6, to: 9 }]);
+    // Upstream 1.20.0: an underlined comma is highlighted on its own, even
+    // beside a space (the space itself is still left to the gap bridger).
+    expect(restrictToUnderlinedText(comma, [{ from: 1, to: 9 }])).toEqual([{ from: 1, to: 5 }, { from: 6, to: 9 }]);
   });
 });
