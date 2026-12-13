@@ -139,7 +139,9 @@ describe('A second view in another window, from three-pane (whole app, in-proces
     app.type(' ONE');
     await pause();
     app.mod.runRibbon('newWindow');
-    await app.until(() => sentViews.length === 1, 'the view to be sent to the other window');
+    // The document reaches the host on a later tick than the send (the
+    // in-process line delivers on a timer): wait for both.
+    await app.until(() => sentViews.length === 1 && service.documentCount === 1, 'the view to be sent to the other window');
     expect(chooserAsks.at(-1)).toEqual({ name: 'File.cmir', asker: undefined });
     const { id, payload } = sentViews[0]!;
     expect(id).toBe(7);

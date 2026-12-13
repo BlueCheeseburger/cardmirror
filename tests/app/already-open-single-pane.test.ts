@@ -95,7 +95,8 @@ describe('opening a file that is already open, single-pane (whole app)', () => {
   it('Open a second view opens a linked window, as New Window does', async () => {
     await open(PATH);
     app.clickDialog('Open a second view');
-    await app.until(() => spawned.length === 1, 'the linked window to be spawned');
+    // The document reaches the host a tick after the spawn request.
+    await app.until(() => spawned.length === 1 && service.documentCount === 1, 'the linked window to be spawned');
     expect(typeof spawned[0]!['linkDoc']).toBe('string');
     expect(spawned[0]!['handle']).toBe(PATH);
     expect(service.documentCount).toBe(1);

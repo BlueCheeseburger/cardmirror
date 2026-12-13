@@ -92,7 +92,9 @@ describe('New Window in single-pane (whole app, in-process document host)', () =
     await pause();
     const before = text();
     app.mod.runRibbon('newWindow');
-    await app.until(() => spawned.length === 1, 'the second window to be spawned');
+    // The document reaches the host on a later tick than the spawn request
+    // (the in-process line delivers on a timer): wait for both.
+    await app.until(() => spawned.length === 1 && service.documentCount === 1, 'the second window to be spawned');
     const p = spawned[0]!;
     expect(typeof p['linkDoc']).toBe('string');
     expect(p['handle']).toBe(PATH);
