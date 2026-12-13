@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./logo-dark.png">
-    <img src="./logo.png" alt="CardMirror" width="280" />
+    <source media="(prefers-color-scheme: dark)" srcset="./rust/logo-dark.png">
+    <img src="./rust/logo.png" alt="CardMirror Native" width="280" />
   </picture>
 </p>
 

@@ -14,6 +14,9 @@ Outputs (in this folder):
   macos-dock.png             the icon exactly as macOS draws it in the Dock
                              (tile included), for runs without an app bundle
                              (`cargo run`), where macOS adds no tile itself
+  ../../logo.png, ../../logo-dark.png
+                             the README logo: the red folder over the wordmark,
+                             from the purple logo.png / logo-dark.png at the root
 Needs Pillow; icon.icns needs `iconutil` and macos-dock.png needs `swiftc`.
 """
 import math
@@ -119,11 +122,26 @@ def recolor(img):
     return res
 
 
+# The README logo is the folder above the "CardMirror" wordmark; rows from here
+# down are the wordmark, which stays black (or white in the dark one).
+WORDMARK_TOP = 0.72
+
+
+def readme_logos():
+    for name in ('logo.png', 'logo-dark.png'):
+        img = Image.open(os.path.join(REPO, name)).convert('RGBA')
+        w, h = img.size
+        cut = round(h * WORDMARK_TOP)
+        img.paste(recolor(img.crop((0, 0, w, cut))), (0, 0))
+        img.save(os.path.join(REPO, 'rust', name), optimize=True)
+
+
 def src(n):
     return Image.open(os.path.join(SRC, f'{n}x{n}.png'))
 
 
 def main():
+    readme_logos()
     red = {n: recolor(src(n)) for n in (16, 24, 32, 48, 64, 96, 128, 256, 512, 1024)}
     for n in (32, 128, 256, 512, 1024):
         red[n].save(os.path.join(HERE, f'{n}x{n}.png'))
