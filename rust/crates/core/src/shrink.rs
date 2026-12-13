@@ -216,15 +216,23 @@ impl Doc {
 }
 
 impl Doc {
-    /// Shrink All (Doc menu, `shrinkAllText`): Smart Shrink over the
-    /// selection, or every body paragraph in the document.
+    /// Shrink All (Doc menu, `shrinkAllText`): plain Shrink's first step over
+    /// the selection, or every body paragraph in the document. Everything
+    /// that can shrink goes to 8 pt, never a 5 / 8 split; done again it
+    /// changes nothing (and says so).
     pub fn shrink_all(&mut self, from: Pos, to: Pos, normal_pt: f32, protect: Option<&[Regex]>) -> bool {
-        if from != to {
-            return self.smart_shrink(from, to, normal_pt, protect);
-        }
         let last = self.paras.len().saturating_sub(1);
-        let end = Pos::new(last, self.paras.get(last).map_or(0, |p| p.len()));
-        self.smart_shrink(Pos::new(0, 0), end, normal_pt, protect)
+        let (from, to) = if from != to { (from, to) } else { (Pos::new(0, 0), Pos::new(last, self.paras.get(last).map_or(0, |p| p.len()))) };
+        let ranges = scope(self, from, to);
+        let pl = plan(self, &ranges, normal_pt, protect);
+        let before: Vec<_> = self.paras.iter().map(|p| p.runs.clone()).collect();
+        for &(k, a, b, _) in &pl.eligible {
+            set_size(self, k, a, b, 8.0);
+        }
+        for &(k, a, b) in &pl.protected {
+            set_size(self, k, a, b, normal_pt);
+        }
+        self.paras.iter().zip(&before).any(|(p, b)| p.runs != *b)
     }
 
     /// Shrink to Size With Warnings (Card menu "Shrink to N pt",

@@ -17,6 +17,7 @@ mod editor;
 mod file_index;
 mod flow;
 mod flowsession;
+mod sharedtimer;
 mod chrome;
 mod icons_data;
 mod fonts;

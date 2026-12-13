@@ -233,6 +233,74 @@ impl Timer {
     }
 }
 
+/// What each speech preset is for (`TIMER_PRESET_NAMES`).
+pub const PRESET_NAMES: [&str; 4] = ["Cross-ex", "Rebuttal", "Constructive", "Preset 4"];
+
+impl Timer {
+    /// Whether the speech clock holds the first preset, Cross-ex
+    /// (`isCrossExClock`): the reading bar sits that one out.
+    pub fn is_cross_ex(&self, presets: &[f64]) -> bool {
+        let Some(&first) = presets.first().filter(|m| **m > 0.0) else { return false };
+        self.mode == Mode::Speech && !self.is_stopwatch() && self.speech_total_ms == (first * 60_000.0).floor() as i64
+    }
+
+    /// The fields everyone in a shared timer has in common
+    /// (`SHARED_TIMER_FIELDS`), in the Electron app's format.
+    pub fn shared_json(&self) -> serde_json::Value {
+        let name = |m: Mode| match m {
+            Mode::Speech => "speech",
+            Mode::AffPrep => "affPrep",
+            Mode::NegPrep => "negPrep",
+        };
+        serde_json::json!({
+            "mode": name(self.mode),
+            "running": self.running,
+            "runningSince": self.running_since,
+            "speechBaseRemainingMs": self.speech_base_ms,
+            "affPrepBaseRemainingMs": self.aff_base_ms,
+            "negPrepBaseRemainingMs": self.neg_base_ms,
+            "expiredMode": self.expired.map(name),
+            "stopwatch": self.stopwatch,
+            "speechStopwatchBaseMs": self.stopwatch_base_ms,
+            "speechTotalMs": self.speech_total_ms,
+        })
+    }
+
+    /// Whether a press changed anything that is shared. The clock running out
+    /// alone doesn't count: every machine marks its own.
+    pub fn shared_changed(&self, was: &Timer) -> bool {
+        let strip = |t: &Timer| Timer { expired: None, ..t.clone() }.shared_json();
+        strip(self) != strip(was)
+    }
+
+    /// Take on a partner's shared fields. A running clock was sent as
+    /// "running since" on their clock: a live update keeps the time it had
+    /// run, one caught up on later trusts the clocks (`localizeFields`).
+    pub fn apply_shared(&mut self, v: &serde_json::Value, sent_at: i64, now: i64) {
+        let mode = |v: &serde_json::Value| match v.as_str() {
+            Some("affPrep") => Some(Mode::AffPrep),
+            Some("negPrep") => Some(Mode::NegPrep),
+            Some("speech") => Some(Mode::Speech),
+            _ => None,
+        };
+        let int = |k: &str, or: i64| v[k].as_f64().map_or(or, |x| x as i64);
+        self.mode = mode(&v["mode"]).unwrap_or(self.mode);
+        self.running = v["running"].as_bool().unwrap_or(false);
+        self.running_since = v["runningSince"].as_f64().map(|x| x as i64);
+        self.speech_base_ms = int("speechBaseRemainingMs", self.speech_base_ms);
+        self.aff_base_ms = int("affPrepBaseRemainingMs", self.aff_base_ms);
+        self.neg_base_ms = int("negPrepBaseRemainingMs", self.neg_base_ms);
+        self.expired = mode(&v["expiredMode"]);
+        self.stopwatch = v["stopwatch"].as_bool().unwrap_or(false);
+        self.stopwatch_base_ms = int("speechStopwatchBaseMs", 0);
+        self.speech_total_ms = int("speechTotalMs", self.speech_total_ms);
+        if let (true, Some(since)) = (self.running, self.running_since) {
+            let age = now - sent_at;
+            self.running_since = Some(if (0..=5000).contains(&age) { now - (sent_at - since).max(0) } else { since.min(now) });
+        }
+    }
+}
+
 /// `formatMs`: countdowns round up, a count-up rounds down.
 pub fn format_ms(ms: i64, up: bool) -> String {
     let ms = ms.max(0);
@@ -346,6 +414,29 @@ pub fn expected_read_sec(clock: f64, total: f64, speech_total: f64) -> Option<f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_clock_keeps_its_time_across_machines() {
+        let mut a = Timer::default();
+        a.load_preset(6.0, 0);
+        assert!(!a.is_cross_ex(&[3.0, 6.0]) && a.is_cross_ex(&[6.0]));
+        a.start(1_000);
+        let sent = 11_000;
+        // Their clock is 50 s ahead of ours... the time left is the same.
+        let mut b = Timer::default();
+        b.apply_shared(&a.shared_json(), sent, sent + 200);
+        assert_eq!(b.visible_ms(sent + 200), a.visible_ms(sent));
+        // Caught up on a minute later: the clocks are trusted.
+        let mut c = Timer::default();
+        c.apply_shared(&a.shared_json(), sent, sent + 60_000);
+        assert_eq!(c.visible_ms(sent + 60_000), a.visible_ms(sent + 60_000));
+        let mut d = a.clone();
+        d.expired = Some(Mode::Speech);
+        assert!(!d.shared_changed(&a));
+        d.pause(5_000);
+        assert!(d.shared_changed(&a));
+    }
+
 
     #[test]
     fn countdown_stopwatch_and_prep() {

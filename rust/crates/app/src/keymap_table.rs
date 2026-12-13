@@ -153,6 +153,7 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("timerPreset3", "Timer: Start Speech Preset 3", "Timer", &[]),
     ("timerStartAffPrep", "Timer: Start Aff Prep", "Timer", &[]),
     ("timerStartNegPrep", "Timer: Start Neg Prep", "Timer", &[]),
+    ("sharedTimerLeave", "Leave or End Shared Timer", "Timer", &[]),
     ("timerReset", "Timer: Reset", "Timer", &[]),
     ("cycleTimerPreset", "Cycle Timer Preset (College → High School → Pomodoro)", "Timer", &[]),
     ("zoomIn", "Zoom In", "Zoom & scale", &["Mod-="]),

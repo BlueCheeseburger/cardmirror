@@ -22,6 +22,8 @@ mod voiceclean;
 mod imageai;
 mod clodui;
 mod flowdock;
+mod pills;
+mod timershare;
 mod settings_page;
 mod accountui;
 mod home;
@@ -465,6 +467,8 @@ pub struct App {
     file_index: crate::file_index::FileIndex,
     /// Open Settings scrolled to this section.
     settings_jump: Option<&'static str>,
+    timer_share: timershare::TimerShare,
+    pills: pills::Pills,
     /// The Settings section at the top of the view (lit in its sidebar).
     settings_section: &'static str,
     settings_tab: usize,
@@ -852,6 +856,8 @@ impl App {
             sharing: Default::default(),
             file_index: Default::default(),
             settings_jump: None,
+            timer_share: Default::default(),
+            pills: Default::default(),
             settings_section: "Appearance",
             settings_tab: 0,
             settings_query: String::new(),
@@ -4081,6 +4087,7 @@ impl App {
                 let protect = !self.settings.shrink_unprotected;
                 say = self.tabs[a].editor.shrink(mode, normal, protect).map(Into::into);
             }
+            "sharedTimerLeave" => self.timer_share_menu(ctx),
             "toggleLink" => say = self.tabs[a].editor.toggle_link().map(Into::into),
             "pasteAsText" => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -4113,7 +4120,7 @@ impl App {
                 match self.tabs[a].editor.create_reference(&opts, &self.settings.display) {
                     Some(c) => {
                         copy = Some(c);
-                        say = Some("Copied!".into());
+                        say = Some("Reference copied!".into());
                     }
                     None => say = Some("Create Reference: select body text inside a single card first.".into()),
                 }
@@ -4676,7 +4683,11 @@ impl App {
         use crate::chrome::{REM, ROW_GAP, ROW_H};
         let full = ui.available_rect_before_wrap();
         let h = 2.0 * ROW_H + ROW_GAP;
-        let right_w = 2.0 * 1.6 * REM + 3.0;
+        let grid_w = 2.0 * 1.6 * REM + 3.0;
+        // The timer sits left of the right-hand grid, after a rule.
+        let timer = self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out;
+        let timer_w = if timer { crate::reading::timer_width(ui, &self.settings.reading) } else { 0.0 };
+        let right_w = grid_w + if timer { timer_w + 7.4 + 12.8 } else { 0.0 };
         // Which panels fit: drop from the end of the cascade until they do.
         let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "view", "panes", "comments"];
         if !self.settings.ribbon_buttons.is_empty() {
@@ -4729,7 +4740,22 @@ impl App {
             ctx.request_repaint();
         }
         // The right grid.
-        let right = egui::Rect::from_min_size(egui::pos2(full.max.x - right_w, top), egui::vec2(right_w, h));
+        let right = egui::Rect::from_min_size(egui::pos2(full.max.x - grid_w, top), egui::vec2(grid_w, h));
+        if timer {
+            let tk = crate::chrome::tokens_ui(ui);
+            let x = full.max.x - right_w;
+            ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(1.0, h)), 0.0, tk.border_soft);
+            let now = crate::reading::now_ms();
+            let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(self.active).map(|t| &t.editor), now);
+            let w = crate::reading::timer_panel(ui, egui::pos2(x + 7.4, top), &mut self.settings.reading, pace, false);
+            if (w - timer_w).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("timer-width"), w));
+                ctx.request_repaint();
+            }
+            if self.settings.reading.timer.running {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
         self.ribbon_right(&mut rui, ctx);
         ui.allocate_rect(egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, top + h)), egui::Sense::hover());
@@ -6211,9 +6237,13 @@ impl App {
         // As in the TS, the pace line lives only in the in-app panel.
         let pace = None;
         let mut rs = std::mem::take(&mut self.settings.reading);
-        let vb = egui::ViewportBuilder::default().with_title("Timer").with_always_on_top().with_inner_size([460.0, 64.0]).with_resizable(false);
+        let vb = egui::ViewportBuilder::default().with_title("Timer").with_always_on_top().with_inner_size([220.0, 64.4]).with_resizable(false);
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("cardmirror-timer"), vb, |ctx, _class| {
-            egui::CentralPanel::default().show(ctx, |ui| crate::reading::timer_panel(ui, &mut rs, pace.clone(), true));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::chrome::tokens(ctx).surface)).show(ctx, |ui| {
+                let at = ui.max_rect().min + egui::vec2(8.0, 8.0);
+                let w = crate::reading::timer_panel(ui, at, &mut rs, pace.clone(), true);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w + 16.0, 64.4)));
+            });
             if ctx.input(|i| i.viewport().close_requested()) {
                 rs.timer.popped_out = false;
             }
@@ -7042,13 +7072,6 @@ impl App {
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = muted;
             // The document's read time isn't the flow's.
             let flowing = self.flows.focused(self.win_id) && !self.settings.workspace;
-            if self.settings.show_dropzone {
-                let n = self.dropzone.items.len();
-                let label = if n == 0 { "Dropzone".to_string() } else { format!("Dropzone ({n})") };
-                if ui.selectable_label(self.dropzone.open, label).on_hover_text("The shelf of parked cards (Ctrl+` parks the card at the cursor)").clicked() {
-                    self.dropzone.open = !self.dropzone.open;
-                }
-            }
             if !flowing {
                 let t = crate::chrome::tokens_ui(ui);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(18.4, 18.4), egui::Sense::click());
@@ -7102,7 +7125,6 @@ impl App {
                     self.open_palette(&ctx);
                 }
             }
-            self.sharing_pills(ui);
             self.updater.chip(ui);
             self.plugin_installer.chip(ui);
             if let Some((msg, until)) = &self.status {
@@ -7582,6 +7604,22 @@ impl eframe::App for App {
             match (verb.as_str(), what.split_once(' ')) {
                 ("set", Some(("theme", v))) => self.settings.display.theme = v.to_string(),
                 ("set", Some(("roots", v))) => self.settings.file_search.roots = v.split(';').map(str::to_string).collect(),
+                // People and messages to draw the Send and Receive pills with.
+                ("set", Some(("sharing", _))) => {
+                    use crate::pairing::{Contact, InboxItem};
+                    self.settings.pairing_enabled = true;
+                    self.settings.show_dropzone = true;
+                    let c = |n: &str, c: &str| Contact { name: n.into(), code: c.into(), starred: false, hidden: false };
+                    self.settings.contacts = vec![c("Alex Chen", "CMPAIR1-AAAA"), c("Sam Rivera", "CMPAIR1-BBBB"), c("Coach", "CMPAIR1-CCCC")];
+                    self.settings.groups = vec![cardmirror_core::sharing::Group { id: "g1".into(), label: "Policy team".into(), member_codes: vec!["CMPAIR1-AAAA".into(), "CMPAIR1-BBBB".into()] }];
+                    let now = crate::reading::now_ms() as u64;
+                    let it = |id: &str, kind: &str, label: &str, v: serde_json::Value, from: usize, ago: u64, read: bool| InboxItem { id: id.into(), item_type: kind.into(), label: label.into(), slice_json: v, sender_code: self.settings.contacts[from].code.clone(), received_at: now - ago * 60_000, read, ..Default::default() };
+                    self.sharing.inbox = vec![
+                        it("a", "card", "Capitalism causes extinction", serde_json::json!({"content": []}), 0, 2, false),
+                        it("b", "room-invite", "1AC", serde_json::json!({"shareCode": "cmshare1.x.y", "title": "1AC vs Lexington.docx"}), 1, 60, true),
+                        it("c", "timer-invite", "t", serde_json::json!({"code": "cmshare1.x.y", "guestPass": null, "from": "Sam"}), 1, 120, true),
+                    ];
+                }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
                 _ => self.exec(&what, ctx),
@@ -7689,10 +7727,11 @@ impl App {
             _ => ("[", "]"),
         };
         // Read times and the timer: the marker label, each document's default
-        // speed, and the pace bar on the speech doc (else the active one).
+        // speed, and the pace bar on the document you're looking at.
         let now = crate::reading::now_ms();
+        self.shared_timer_tick(now, ctx);
         let marker = self.settings.reading.timer.marker_elapsed(now);
-        let target = self.speech_idx().unwrap_or(self.active);
+        let target = self.active;
         for (k, t) in self.tabs.iter_mut().enumerate() {
             if !t.editor.lay_initialized {
                 t.editor.lay = self.settings.reading.default_lay && self.settings.reading.has_lay();
@@ -7780,11 +7819,6 @@ impl App {
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
                 self.ribbon(ui, ctx);
-                if self.settings.reading.timer.visible && !self.settings.reading.timer.popped_out {
-                    let target = self.speech_idx().unwrap_or(self.active);
-                    let pace = crate::reading::pace_row(&self.settings.reading, self.tabs.get(target).map(|t| &t.editor), crate::reading::now_ms());
-                    crate::reading::timer_panel(ui, &mut self.settings.reading, pace, false);
-                }
             });
             crate::chrome::context_menu(&scope.response, |ui| {
                 // The desktop has no menu bar; its File and Collaborate items
@@ -7815,15 +7849,6 @@ impl App {
         }
         if save_layout {
             self.save_current_layout(ctx);
-        }
-        if !home && self.settings.show_dropzone && self.dropzone.open {
-            egui::TopBottomPanel::bottom("dropzone").resizable(true).max_height(240.0).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if let Some(paras) = self.dropzone.shelf_ui(ui) {
-                        self.tabs[self.active].editor.send_paras(&paras, false);
-                    }
-                });
-            });
         }
         if dialogs {
             self.flow_answers(ctx);
@@ -7942,13 +7967,15 @@ impl App {
         } else if covered {
             // Nothing of the documents shows.
         } else if self.settings.workspace {
-            egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx));
+            let area = egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx)).response.rect;
+            self.pills(ctx, area.with_max_y(area.max.y - 26.0));
         } else {
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
+            let area = egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
                 let display = self.settings.display.clone();
                 let tab = &mut self.tabs[self.active];
                 tab.editor.ui(ui, &display, &mut self.clipboard);
-            });
+            }).response.rect;
+            self.pills(ctx, area);
         }
         if dialogs {
             self.dialog_windows(ctx);
@@ -7957,6 +7984,8 @@ impl App {
             self.plugin_install_dialogs(ctx);
         }
         self.flow_dialogs(ctx);
+        self.shared_timer_dialogs(ctx);
+        self.pill_dialogs(ctx);
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
         self.handle_text_drops(ctx);

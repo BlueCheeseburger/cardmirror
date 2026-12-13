@@ -49,7 +49,7 @@ pub struct Sharing {
     pub link: Link,
     pub send_open: bool,
     pub receive_open: bool,
-    subject: Option<SubjectPrompt>,
+    pub(super) subject: Option<SubjectPrompt>,
     pub inbox_view: Option<InboxView>,
     /// Settings: a contact being added.
     new_name: String,
@@ -60,9 +60,9 @@ pub struct Sharing {
     block_code: String,
     /// The Receive pill's flash: until when it is lit, and (for "keep
     /// flashing") when it last pulsed.
-    flash_until: f64,
-    flash_repeat: bool,
-    last_pulse: f64,
+    pub(super) flash_until: f64,
+    pub(super) flash_repeat: bool,
+    pub(super) last_pulse: f64,
     /// The recent-senders ledger has been filled from the inbox as loaded.
     ledger_seeded: bool,
 }
@@ -118,7 +118,24 @@ fn when(ms: u64) -> String {
     chrono::Local.timestamp_millis_opt(ms as i64).single().map(|t| t.format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
 }
 
+impl SubjectPrompt {
+    /// A subject for the card at the cursor, going to these people.
+    pub(super) fn to(targets: Vec<(String, String)>, label: Option<String>, via: Option<String>) -> Self {
+        SubjectPrompt { targets, label, via, subject: String::new(), custom: false, code: String::new(), picks: Vec::new() }
+    }
+
+    /// Send custom: pick among `n` contacts, or paste a code.
+    pub(super) fn custom(n: usize) -> Self {
+        SubjectPrompt { targets: Vec::new(), label: None, via: None, subject: String::new(), custom: true, code: String::new(), picks: vec![false; n] }
+    }
+}
+
 impl InboxView {
+    /// The inbox window, opened on one message.
+    pub fn open_at(id: String) -> Self {
+        InboxView { selected: Some(id), ..Default::default() }
+    }
+
     /// The inbox window, opened on its Archive.
     pub fn open_archive() -> Self {
         InboxView { archive: true, ..Default::default() }
@@ -212,7 +229,7 @@ impl App {
 
     /// Send the card at the cursor; to a group, `label` names it in "Sent to …"
     /// and `via` is the group name stamped on the card for the recipients.
-    fn send_card_via(&mut self, targets: Vec<(String, String)>, label: Option<String>, via: Option<String>, subject: &str, ctx: &egui::Context) {
+    pub(super) fn send_card_via(&mut self, targets: Vec<(String, String)>, label: Option<String>, via: Option<String>, subject: &str, ctx: &egui::Context) {
         let Some((paras, item_label, kind)) = self.unit_to_send() else {
             return self.say("Put the cursor in a card (or select something) to send it.", ctx);
         };
@@ -244,25 +261,29 @@ impl App {
         self.dispatch_labelled(targets, None, inner, ctx);
     }
 
-    fn dispatch_labelled(&mut self, targets: Vec<(String, String)>, name: Option<String>, inner: serde_json::Value, ctx: &egui::Context) {
-        let label = name.unwrap_or_else(|| match targets.as_slice() {
-            [(n, _)] => if n.is_empty() { "that code".to_string() } else { n.clone() },
-            t => format!("{} recipients", t.len()),
-        });
+    /// Send in the background and say how it went in the caller's words.
+    pub(super) fn dispatch_as(&mut self, targets: Vec<(String, String)>, inner: serde_json::Value, say: impl Fn(pairing::SendResult) -> String + Send + 'static, ctx: &egui::Context) {
         let relay = self.relay(None);
         let codes: Vec<String> = targets.into_iter().map(|t| t.1).collect();
         let (tx, rx) = channel();
         let c = ctx.clone();
         std::thread::spawn(move || {
-            let r = pairing::send(&relay, &codes, &inner);
-            let _ = tx.send(pairing::outcome_text(&label, r));
+            let _ = tx.send(say(pairing::send(&relay, &codes, &inner)));
             c.request_repaint();
         });
         self.sharing.sends.push(rx);
     }
 
+    fn dispatch_labelled(&mut self, targets: Vec<(String, String)>, name: Option<String>, inner: serde_json::Value, ctx: &egui::Context) {
+        let label = name.unwrap_or_else(|| match targets.as_slice() {
+            [(n, _)] => if n.is_empty() { "that code".to_string() } else { n.clone() },
+            t => format!("{} recipients", t.len()),
+        });
+        self.dispatch_as(targets, inner, move |r| pairing::outcome_text(&label, r), ctx);
+    }
+
     /// The recipients as (name, code).
-    fn contact_pairs(&self) -> Vec<(String, String)> {
+    pub(super) fn contact_pairs(&self) -> Vec<(String, String)> {
         self.settings.contacts.iter().map(|c| (c.name.clone(), c.code.clone())).collect()
     }
 
@@ -288,18 +309,18 @@ impl App {
     }
 
     /// Whether a sender is blocked.
-    fn is_blocked(&self, it: &InboxItem) -> bool {
+    pub(super) fn is_blocked(&self, it: &InboxItem) -> bool {
         sh::is_blocked(&it.sender_code, &self.settings.blocked_codes)
     }
 
     /// Who a message is from: your name for them, else the name they gave, else
     /// the end of their code; with the group it came through (`resolveSender`).
-    fn sender_label(&self, it: &InboxItem) -> String {
+    pub(super) fn sender_label(&self, it: &InboxItem) -> String {
         sender_label_with(&self.settings.contacts, it)
     }
 
     /// A section dragged from the outline and dropped on a recipient or group.
-    fn send_section(&mut self, src: (usize, usize), t: sh::Target, ctx: &egui::Context) {
+    pub(super) fn send_section(&mut self, src: (usize, usize), t: sh::Target, ctx: &egui::Context) {
         let Some(tab) = self.tabs.get(src.0) else { return };
         let doc = &tab.editor.doc;
         if src.1 >= doc.paras.len() {
@@ -318,7 +339,7 @@ impl App {
         self.invite_to(vec![(c.name.clone(), c.code.clone())], view, ctx);
     }
 
-    fn invite_to(&mut self, to: Vec<(String, String)>, view: bool, ctx: &egui::Context) {
+    pub(super) fn invite_to(&mut self, to: Vec<(String, String)>, view: bool, ctx: &egui::Context) {
         let Some(h) = self.tabs[self.active].collab.as_ref() else { return };
         let view = view || h.spectator;
         let code = if view { h.view_code() } else { h.share_code.clone() };
@@ -354,11 +375,11 @@ impl App {
         }
     }
 
-    fn unread(&self) -> usize {
+    pub(super) fn unread(&self) -> usize {
         self.sharing.inbox.iter().filter(|i| !i.archived && !i.read && !self.is_blocked(i)).count()
     }
 
-    fn insert_item(&mut self, id: &str, at_end: bool) {
+    pub(super) fn insert_item(&mut self, id: &str, at_end: bool) {
         let Some(it) = self.sharing.inbox.iter_mut().find(|i| i.id == id) else { return };
         it.read = true;
         let paras = it.paras();
@@ -385,260 +406,6 @@ impl App {
         }
     }
 
-    /// The Send and Receive pills in the bottom bar.
-    pub(super) fn sharing_pills(&mut self, ui: &mut egui::Ui) {
-        if !self.sharing_on() {
-            return;
-        }
-        let ctx = ui.ctx().clone();
-        ui.separator();
-        let link_hint = match &self.sharing.link {
-            Link::Off => "Card sharing is off: set the relay in Settings → Collaboration".to_string(),
-            Link::Connecting => "Connecting to the relay…".into(),
-            Link::Live => "Connected: cards arrive as they're sent".into(),
-            Link::Polling => "Connected (checking every 30 seconds)".into(),
-            Link::Error(e) => format!("Not connected: {e}"),
-        };
-        let send = ui.button("Send ▴").on_hover_text("Send the card at the cursor to a recipient");
-        if send.clicked() {
-            self.sharing.send_open = !self.sharing.send_open;
-            self.sharing.receive_open = false;
-        }
-        let n = self.sharing.inbox.iter().filter(|i| !i.archived && !self.is_blocked(i)).count();
-        let new = self.unread();
-        let label = if new > 0 { format!("Receive · {n} · {new} new") } else { format!("Receive · {n}") };
-        let mut text = RichText::new(label);
-        if new > 0 {
-            text = text.strong().color(Color32::from_rgb(0x1A, 0x7F, 0x37));
-        }
-        // The flash: one green pulse when a card arrives, or (keep flashing) a
-        // pulse every 10 s until the pill is opened or nothing is unread.
-        let now = ui.input(|i| i.time);
-        if self.sharing.flash_repeat {
-            if new == 0 || self.sharing.receive_open || self.settings.receive_flash != "repeat" {
-                self.sharing.flash_repeat = false;
-            } else if now - self.sharing.last_pulse >= 10.0 {
-                self.sharing.last_pulse = now;
-                self.sharing.flash_until = now + 0.7;
-            }
-            if self.sharing.flash_repeat {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000));
-            }
-        }
-        let lit = now < self.sharing.flash_until;
-        let mut button = egui::Button::new(text);
-        if lit {
-            button = button.fill(Color32::from_rgba_unmultiplied(0x1A, 0x7F, 0x37, 110));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        let recv = ui.add(button).on_hover_text(link_hint);
-        if recv.clicked() {
-            self.sharing.receive_open = !self.sharing.receive_open;
-            self.sharing.send_open = false;
-            self.sharing.flash_repeat = false;
-        }
-        // Dragging a section out of the outline opens the Send list, and a drop
-        // on a recipient or group sends it.
-        let dragging = egui::DragAndDrop::has_payload_of_type::<(usize, usize)>(&ctx);
-        if self.sharing.send_open || dragging {
-            let mut close = false;
-            egui::Area::new(egui::Id::new("send-pill")).fixed_pos(send.rect.left_top() - egui::vec2(0.0, 8.0)).pivot(egui::Align2::LEFT_BOTTOM).show(&ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(300.0);
-                    ui.label(RichText::new(if dragging { "Drop the section on a recipient to send it" } else { "Send the card at the cursor to…" }).strong());
-                    let contacts: Vec<Contact> = self.settings.contacts.iter().filter(|c| !c.hidden).cloned().collect();
-                    let pairs = self.contact_pairs();
-                    let groups: Vec<(sh::Group, sh::Target)> = self.settings.groups.iter().map(|g| (g.clone(), sh::group_target(g, &pairs))).filter(|(_, t)| !t.recipients.is_empty()).collect();
-                    if contacts.is_empty() && groups.is_empty() {
-                        ui.weak("No recipients yet: add one with its pairing code.");
-                    }
-                    let mut dropped: Option<((usize, usize), sh::Target)> = None;
-                    let in_session = self.tabs[self.active].collab.is_some();
-                    let spectating = self.tabs[self.active].collab.as_ref().is_some_and(|h| h.spectator);
-                    for c in &contacts {
-                        ui.horizontal(|ui| {
-                            let name = format!("{}{}", if c.starred && self.settings.starred_group.is_none() { "★ " } else { "" }, c.name);
-                            let r = ui.button(name).on_hover_text("Send now");
-                            if r.clicked() {
-                                self.send_card(vec![(c.name.clone(), c.code.clone())], "", &ctx);
-                                close = true;
-                            }
-                            if let Some(src) = r.dnd_release_payload::<(usize, usize)>() {
-                                dropped = Some((*src, sh::Target { recipients: vec![(c.name.clone(), c.code.clone())], label: c.name.clone(), via: None }));
-                            }
-                            if ui.small_button("✏").on_hover_text("Send with a subject").clicked() {
-                                self.sharing.subject = Some(SubjectPrompt { targets: vec![(c.name.clone(), c.code.clone())], label: None, via: None, subject: String::new(), custom: false, code: String::new(), picks: Vec::new() });
-                                close = true;
-                            }
-                            if in_session && !spectating && ui.small_button("Invite").on_hover_text("Invite to collaborate on this document").clicked() {
-                                self.invite(c, false, &ctx);
-                                close = true;
-                            }
-                            if in_session && ui.small_button("Spectate").on_hover_text("Invite to spectate: they watch every edit live, without editing").clicked() {
-                                self.invite(c, true, &ctx);
-                                close = true;
-                            }
-                        });
-                    }
-                    if !groups.is_empty() {
-                        ui.separator();
-                        ui.label(RichText::new("Groups").small().weak());
-                        for (g, t) in &groups {
-                            ui.horizontal(|ui| {
-                                let starred = self.settings.starred_group.as_deref() == Some(g.id.as_str());
-                                let r = ui.button(format!("{}{}  ({})", if starred { "★ " } else { "" }, g.label, t.recipients.len())).on_hover_text(format!("Send now to {} recipient{}", t.recipients.len(), if t.recipients.len() == 1 { "" } else { "s" }));
-                                if r.clicked() {
-                                    self.send_card_via(t.recipients.clone(), Some(t.label.clone()), t.via.clone(), "", &ctx);
-                                    close = true;
-                                }
-                                if let Some(src) = r.dnd_release_payload::<(usize, usize)>() {
-                                    dropped = Some((*src, t.clone()));
-                                }
-                                if ui.small_button("✏").on_hover_text("Send with a subject").clicked() {
-                                    self.sharing.subject = Some(SubjectPrompt { targets: t.recipients.clone(), label: Some(t.label.clone()), via: t.via.clone(), subject: String::new(), custom: false, code: String::new(), picks: Vec::new() });
-                                    close = true;
-                                }
-                                if in_session && !spectating && ui.small_button("Invite").on_hover_text("Invite every member to collaborate on this document").clicked() {
-                                    for (name, code) in &t.recipients {
-                                        self.invite(&Contact { name: name.clone(), code: code.clone(), starred: false, hidden: false }, false, &ctx);
-                                    }
-                                    close = true;
-                                }
-                                if in_session && ui.small_button("Spectate").on_hover_text("Invite every member to spectate").clicked() {
-                                    for (name, code) in &t.recipients {
-                                        self.invite(&Contact { name: name.clone(), code: code.clone(), starred: false, hidden: false }, true, &ctx);
-                                    }
-                                    close = true;
-                                }
-                            });
-                        }
-                    }
-                    if let Some((src, target)) = dropped {
-                        self.send_section(src, target, &ctx);
-                        close = true;
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Send custom…").on_hover_text("Several contacts, or a pasted pairing code, with a subject").clicked() {
-                            let picks = vec![false; self.settings.contacts.len()];
-                            self.sharing.subject = Some(SubjectPrompt { targets: Vec::new(), label: None, via: None, subject: String::new(), custom: true, code: String::new(), picks });
-                            close = true;
-                        }
-                        if !in_session && ui.button("Start session").clicked() {
-                            self.start_session(&ctx);
-                            close = true;
-                        }
-                        if ui.button("Recipients…").clicked() {
-                            self.show_settings = true;
-                            self.settings_jump = Some("Collaboration");
-                            close = true;
-                        }
-                    });
-                });
-            });
-            if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.sharing.send_open = false;
-            }
-        }
-        if self.sharing.receive_open {
-            let mut action: Option<(String, u8)> = None; // 0 insert, 1 append, 2 preview, 3 archive, 4 delete, 5 join
-            let mut clear = false;
-            let mut open_inbox = false;
-            egui::Area::new(egui::Id::new("receive-pill")).fixed_pos(recv.rect.left_top() - egui::vec2(0.0, 8.0)).pivot(egui::Align2::LEFT_BOTTOM).show(&ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(380.0);
-                    let mut items: Vec<&InboxItem> = self.sharing.inbox.iter().filter(|i| !i.archived && !self.is_blocked(i)).collect();
-                    items.sort_by(|a, b| b.received_at.cmp(&a.received_at));
-                    if items.is_empty() {
-                        ui.weak("Nothing received yet. Cards sent to you arrive here.");
-                    }
-                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                        for it in items {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    if let Some(s) = &it.subject {
-                                        ui.label(RichText::new(s).strong());
-                                    }
-                                    let mut t = RichText::new(&it.label);
-                                    if !it.read {
-                                        t = t.strong();
-                                    }
-                                    if it.invite_code().is_some() {
-                                        ui.label(t);
-                                    } else {
-                                        let r = ui.add(egui::Label::new(t).sense(egui::Sense::click())).on_hover_text("Click: insert at the cursor · Alt+click: at the end");
-                                        if r.clicked() {
-                                            let alt = ui.input(|i| i.modifiers.alt);
-                                            action = Some((it.id.clone(), if alt { 1 } else { 0 }));
-                                        }
-                                    }
-                                    let tags = if it.tags.is_empty() { String::new() } else { format!(" · {}", it.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")) };
-                                    ui.weak(format!("{} · {}{tags}", self.sender_label(it), when(it.received_at)));
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("🗑").on_hover_text("Delete").clicked() {
-                                        action = Some((it.id.clone(), 4));
-                                    }
-                                    if ui.small_button("Archive").clicked() {
-                                        action = Some((it.id.clone(), 3));
-                                    }
-                                    if let Some(code) = it.invite_code() {
-                                        let label = if code.starts_with("cmview1.") { "Watch" } else { "Join" };
-                                        if ui.small_button(label).clicked() {
-                                            action = Some((it.id.clone(), 5));
-                                        }
-                                    } else if ui.small_button("Preview").clicked() {
-                                        action = Some((it.id.clone(), 2));
-                                    }
-                                });
-                            });
-                            ui.separator();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        clear = ui.button("Clear").on_hover_text("Empty the inbox (archived items stay)").clicked();
-                        open_inbox = ui.button("Inbox").clicked();
-                    });
-                });
-            });
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.sharing.receive_open = false;
-            }
-            if clear {
-                self.sharing.inbox.retain(|i| i.archived);
-                pairing::save_inbox(&self.sharing.inbox);
-            }
-            if open_inbox {
-                self.sharing.inbox_view = Some(InboxView::default());
-                self.sharing.receive_open = false;
-            }
-            if let Some((id, a)) = action {
-                match a {
-                    0 | 1 => self.insert_item(&id, a == 1),
-                    2 => {
-                        self.sharing.inbox_view = Some(InboxView { selected: Some(id), ..Default::default() });
-                        self.sharing.receive_open = false;
-                    }
-                    3 | 4 => {
-                        if a == 3 {
-                            if let Some(i) = self.sharing.inbox.iter_mut().find(|i| i.id == id) {
-                                i.archived = true;
-                            }
-                        } else {
-                            self.sharing.inbox.retain(|i| i.id != id);
-                        }
-                        pairing::save_inbox(&self.sharing.inbox);
-                    }
-                    _ => {
-                        if let Some(code) = self.sharing.inbox.iter().find(|i| i.id == id).and_then(|i| i.invite_code()) {
-                            self.sharing.receive_open = false;
-                            self.join_session(&code, &ctx);
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     fn subject_window(&mut self, ctx: &egui::Context) {
         let Some(p) = self.sharing.subject.as_mut() else { return };

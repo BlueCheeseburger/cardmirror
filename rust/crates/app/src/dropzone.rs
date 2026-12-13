@@ -127,41 +127,7 @@ impl Dropzone {
         pieces.len()
     }
 
-    /// The shelf, above the bottom bar. Returns an item to insert, or text to copy.
-    pub fn shelf_ui(&mut self, ui: &mut egui::Ui) -> Option<Vec<Para>> {
-        let mut insert = None;
-        let mut remove = None;
-        let mut preview = None;
-        if self.items.is_empty() {
-            ui.label(RichText::new("The dropzone is empty. Press Ctrl+` to park the card at the cursor here.").weak());
-        }
-        for it in self.items.iter().rev() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(badge(it.kind)).monospace().small().strong());
-                if ui.add(egui::Label::new(&it.label).truncate().sense(egui::Sense::click())).on_hover_text(format!("{}\nClick to insert at the cursor", it.label)).clicked() {
-                    insert = Some(it.paras.clone());
-                }
-                if ui.small_button("Preview").clicked() {
-                    preview = Some(it.id);
-                }
-                if ui.small_button("×").on_hover_text("Remove").clicked() {
-                    remove = Some(it.id);
-                }
-            });
-        }
-        if !self.items.is_empty() && ui.small_button("Clear").clicked() {
-            self.items.clear();
-        }
-        if let Some(id) = remove {
-            self.items.retain(|i| i.id != id);
-        }
-        if let Some(id) = preview {
-            self.open_preview(id);
-        }
-        insert
-    }
-
-    fn open_preview(&mut self, id: u64) {
+    pub fn open_preview(&mut self, id: u64) {
         let Some(it) = self.items.iter().find(|i| i.id == id) else { return };
         let mut e = Editor::new(Doc::new(it.paras.clone()), egui::Id::new(("dz-preview", id)));
         e.read_mode = self.preview_read_mode;

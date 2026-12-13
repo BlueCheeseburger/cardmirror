@@ -54,6 +54,14 @@ pub struct ReadingSettings {
     /// clock stops Auto-Scroll (`autoScrollWithTimer`).
     pub auto_scroll_with_timer: bool,
     pub timer: Timer,
+    /// The shared timer this app is in, and this install's id in it.
+    pub timer_link: Option<crate::sharedtimer::Link>,
+    pub timer_machine: String,
+    /// Its connection, for the icon under \u{21bb}; and a click on that icon.
+    #[serde(skip)]
+    pub timer_online: bool,
+    #[serde(skip)]
+    pub timer_menu: bool,
     #[serde(skip)]
     pub flash_text: Option<String>,
 }
@@ -83,6 +91,10 @@ impl Default for ReadingSettings {
             prep_label: "both".into(),
             auto_scroll_with_timer: false,
             timer: Timer::default(),
+            timer_link: None,
+            timer_machine: crate::sharedtimer::machine_id(),
+            timer_online: false,
+            timer_menu: false,
             flash_text: None,
         }
     }
@@ -181,7 +193,8 @@ impl ReadingSettings {
 
     /// The speech-clock pace input for the target document (`computeExpectedPos`).
     pub fn pace_for(&self, e: &Editor, now: i64) -> Option<(f64, Reader, bool)> {
-        if !self.pace_guides || !self.timer.speech_started(now) {
+        // Not during cross-ex (`paceBarSkipsClock`).
+        if !self.pace_guides || !self.timer.speech_started(now) || self.timer.is_cross_ex(&self.speech_presets) {
             return None;
         }
         let r = self.readers.first()?.clone();
@@ -199,7 +212,7 @@ pub fn pace_row(rs: &ReadingSettings, e: Option<&Editor>, now: i64) -> Option<(S
     let (e, r) = (e?, rs.readers.first()?);
     let need = read_seconds(e.remaining_counts(), r, e.lay);
     let left = format!("Left {}", need.map_or("—".into(), format_secs_round));
-    let mut tip = format!("{}'s read time for what's left in the speech document", r.name);
+    let mut tip = format!("{}'s read time for what's left in the document", r.name);
     let mut verdict = None;
     if let (true, Some(need)) = (rs.timer.speech_countdown_running(), need) {
         let total = read_seconds(e.read_table().whole(), r, e.lay);
@@ -219,114 +232,220 @@ fn format_secs_round(s: f64) -> String {
     format!("{}:{:02}", t / 60, t % 60)
 }
 
-/// HSL (s 70%, l 45%) → RGB, for the pace dot.
-fn hue_color(h: f64) -> Color32 {
-    let (s, l) = (0.7, 0.45);
-    let c = (1.0 - (2.0 * l - 1.0f64).abs()) * s;
-    let hp = h / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let f = |v: f64| ((v + m) * 255.0).round() as u8;
-    Color32::from_rgb(f(r), f(g), f(b))
-}
-
-/// The timer panel: reset, the big display (click to edit when paused),
-/// start / pause, the speech presets, Aff / Neg prep, pop out / in.
-pub fn timer_panel(ui: &mut egui::Ui, rs: &mut ReadingSettings, pace: Option<(String, Option<(timer::Verdict, f64, f64)>, String)>, popout: bool) {
+/// The timer panel (`#timer-panel`): reset over the pop-out button, the big
+/// display (click to edit when paused), start / pause and the speech presets,
+/// Aff / Neg prep. Drawn at `at`, its top left; returns its width.
+pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, pace: Option<(String, Option<(timer::Verdict, f64, f64)>, String)>, popout: bool) -> f32 {
+    use crate::chrome::{self, css_job};
+    use egui::{pos2, vec2, FontFamily, Rect, Sense, Stroke};
+    const ROW: f32 = 23.2;
+    const FULL: f32 = ROW * 2.0 + 2.0;
     let now = now_ms();
     rs.timer.check_expired(now);
     let t = rs.timer.clone();
+    let tk = chrome::tokens_ui(ui);
+    let dark = ui.visuals().dark_mode;
     let up = t.is_stopwatch();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        if ui.small_button("↻").on_hover_text("Reset all timers").clicked() {
-            rs.timer.reset((rs.prep_minutes * 60_000.0) as i64);
+    let p = ui.painter().clone();
+    let digits = || FontFamily::Name(crate::fonts::UI_HEAVY.into());
+    let semi = chrome::bold_family;
+    // A button of the panel: its face, and centered text.
+    let face = |ui: &egui::Ui, r: Rect, tip: &str, border: Color32, fill: Color32| {
+        let resp = ui.interact(r, egui::Id::new(("timer", popout, r.min.x as i32, r.min.y as i32)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        p.rect(r, 3.0, if resp.hovered() { tk.hover } else { fill }, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+        if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
+    };
+    let centered = |r: Rect, text: &str, size: f32, fam: FontFamily, color: Color32| {
+        let g = p.layout_job(css_job(text, size, fam, color, 0.0, f32::INFINITY));
+        p.galley(r.center() - g.size() / 2.0, g, color);
+    };
+    let mut x = at.x;
+    let y = at.y;
+
+    // Reset, with the pop-out under it.
+    let r = Rect::from_min_size(pos2(x, y), vec2(27.2, ROW));
+    let reset = face(ui, r, "Reset all timers", tk.border, tk.bg);
+    let mut on_sync = false;
+    if let Some(link) = &rs.timer_link {
+        // \u{21bb} moves up for the shared-timer icon.
+        centered(Rect::from_min_size(r.min, vec2(r.width(), 14.5)), "\u{21bb}", 9.92, FontFamily::Proportional, tk.text);
+        let s = Rect::from_center_size(pos2(r.center().x, r.min.y + 17.0), vec2(6.4, 6.4));
+        let col = if rs.timer_online { tk.text_secondary } else if dark { Color32::from_rgb(0xE0, 0xB0, 0x70) } else { Color32::from_rgb(0xB7, 0x79, 0x1F) };
+        sync_icon(&p, s, col, !rs.timer_online);
+        let whose = if link.host { "Your shared timer".to_string() } else { format!("{}'s shared timer", if link.host_name.is_empty() { "A partner" } else { &link.host_name }) };
+        let tip = if rs.timer_online {
+            format!("{whose}: everyone sees the same time. Click to leave{}.", if link.host { " or end it" } else { "" })
+        } else {
+            format!("{whose}, offline: your timer keeps counting, and changes sync when you reconnect. Click to leave.")
+        };
+        let sr = ui.interact(s.expand(3.0), egui::Id::new(("timer-sync", popout)), Sense::click()).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if sr.clicked() {
+            rs.timer_menu = true;
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // The big display, or the edit box while editing.
-            if let Some(text) = rs.flash_text.as_mut() {
-                let r = ui.add(egui::TextEdit::singleline(text).desired_width(70.0).font(egui::TextStyle::Heading));
-                r.request_focus();
-                let commit = ui.input(|i| i.key_pressed(egui::Key::Enter)) || r.lost_focus();
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    rs.flash_text = None;
-                } else if commit {
-                    if let Some(ms) = timer::parse_time(text) {
-                        rs.timer.set_active_ms(ms);
-                    }
-                    rs.flash_text = None;
+        on_sync = sr.hovered();
+    } else {
+        centered(r, "\u{21bb}", 16.0, FontFamily::Proportional, tk.text);
+    }
+    if reset.clicked() && !on_sync {
+        rs.timer.reset((rs.prep_minutes * 60_000.0) as i64);
+    }
+    let r = Rect::from_min_size(pos2(x, y + ROW + 2.0), vec2(27.2, ROW));
+    if face(ui, r, if popout { "Pop timer back into CardMirror" } else { "Pop timer out into a floating window" }, tk.border, tk.bg).clicked() {
+        rs.timer.popped_out = !popout;
+        rs.timer.visible = true;
+    }
+    centered(r, if popout { "\u{21f2}" } else { "\u{21f1}" }, 12.8, FontFamily::Proportional, tk.text_secondary);
+    x += 29.2;
+
+    let four = rs.show_fourth_preset;
+    let play = |ui: &egui::Ui, r: Rect, rs: &mut ReadingSettings| {
+        let (fill, col) = if t.running { (tk.accent, Color32::WHITE) } else { (tk.bg, tk.text) };
+        let resp = face(ui, r, "Start or pause", tk.border, fill);
+        if t.running && !resp.hovered() || !t.running {
+            let c = r.center();
+            if t.running {
+                for dx in [-3.2, 1.2] {
+                    p.rect_filled(Rect::from_min_size(pos2(c.x + dx, c.y - 4.0), vec2(2.2, 8.0)), 0.0, col);
                 }
             } else {
-                let mut label = timer::format_ms(t.visible_ms(now), up);
-                if up {
-                    label = format!("▲{label}");
-                }
-                let prep = matches!(t.mode, Mode::AffPrep | Mode::NegPrep);
-                if prep && rs.prep_label != "color" {
-                    label = format!("{}{label}", if t.mode == Mode::AffPrep { "A:" } else { "N:" });
-                }
-                let flashing = rs.flash && t.in_flash_window(now, &rs.flash_secs) && (now / 250) % 2 == 0;
-                let expired = t.expired.is_some() && t.expired == Some(t.mode);
-                let mut rt = RichText::new(label).size(22.0).strong().monospace();
-                if expired || flashing {
-                    rt = rt.color(Color32::WHITE).background_color(Color32::from_rgb(0xD0, 0x20, 0x20));
-                } else if prep && rs.prep_label != "text" {
-                    rt = rt.color(if t.mode == Mode::AffPrep { AFF } else { NEG });
-                }
-                let tip = if up { "Counting up — click to edit when paused" } else { "Click to edit when paused" };
-                let r = ui.add(egui::Label::new(rt).sense(egui::Sense::click())).on_hover_text(tip);
-                if r.clicked() && !t.running {
-                    rs.flash_text = Some(timer::format_ms(t.visible_ms(now), up));
-                }
+                p.add(egui::Shape::convex_polygon(vec![pos2(c.x - 3.6, c.y - 3.9), pos2(c.x + 4.2, c.y), pos2(c.x - 3.6, c.y + 3.9)], col, Stroke::NONE));
             }
-            if let Some((left, verdict, tip)) = &pace {
-                ui.horizontal(|ui| {
-                    if let Some((_, _, hue)) = verdict {
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 3.5, hue_color(*hue));
-                    }
-                    ui.label(RichText::new(left).small()).on_hover_text(tip);
-                });
+        } else {
+            let c = r.center();
+            for dx in [-3.2, 1.2] {
+                p.rect_filled(Rect::from_min_size(pos2(c.x + dx, c.y - 4.0), vec2(2.2, 8.0)), 0.0, tk.text);
             }
-        });
-        if ui.button(if t.running { "⏸" } else { "▶" }).on_hover_text("Start or pause").clicked() {
+        }
+        if resp.clicked() {
             rs.timer.toggle(now);
         }
-        let n = if rs.show_fourth_preset { 4 } else { 3 };
-        for k in 0..n {
-            let Some(&m) = rs.speech_presets.get(k) else { continue };
-            let label = if m.fract() == 0.0 { format!("{m:.0}") } else { format!("{m}") };
-            if ui.button(label).on_hover_text(format!("Load a {m}-minute speech")).clicked() {
-                rs.timer.load_preset(m, now);
+    };
+    if four {
+        play(ui, Rect::from_min_size(pos2(x, y), vec2(27.2, FULL)), rs);
+        x += 29.2;
+    }
+
+    // The big display, or the box to type a time in.
+    let mut label = timer::format_ms(t.visible_ms(now), up);
+    let prep = matches!(t.mode, Mode::AffPrep | Mode::NegPrep);
+    if prep && rs.prep_label != "color" {
+        label = format!("{}{label}", if t.mode == Mode::AffPrep { "A: " } else { "N: " });
+    }
+    let expired = t.expired.is_some() && t.expired == Some(t.mode);
+    let mut col = tk.text;
+    if prep && rs.prep_label != "text" {
+        col = if t.mode == Mode::AffPrep { AFF } else { NEG };
+    }
+    if expired {
+        col = Color32::WHITE;
+    }
+    let mut job = egui::text::LayoutJob::default();
+    let f = |size: f32| egui::TextFormat { font_id: egui::FontId::new(size, digits()), color: col, extra_letter_spacing: 0.03 * size, ..Default::default() };
+    if up {
+        job.append("\u{25b2}", 0.0, f(10.12));
+        job.append(&label, 2.5, f(18.4));
+    } else {
+        job.append(&label, 0.0, f(18.4));
+    }
+    let g = p.layout_job(job);
+    let w = (g.size().x + 13.2).max(51.2);
+    let r = Rect::from_min_size(pos2(x, y), vec2(w, FULL));
+    if let Some(text) = rs.flash_text.as_mut() {
+        p.rect(r, 3.0, tk.bg, Stroke::new(2.0_f32, tk.accent), egui::StrokeKind::Inside);
+        let e = ui.put(r.shrink2(vec2(5.0, 13.0)), egui::TextEdit::singleline(text).frame(false).margin(0).horizontal_align(egui::Align::Center).font(egui::FontId::new(18.4, digits())));
+        e.request_focus();
+        let commit = ui.input(|i| i.key_pressed(egui::Key::Enter) || (i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !r.contains(p))));
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            rs.flash_text = None;
+        } else if commit {
+            if let Some(ms) = timer::parse_time(text) {
+                rs.timer.set_active_ms(ms);
             }
+            rs.flash_text = None;
         }
-        for (aff, mode) in [(true, Mode::AffPrep), (false, Mode::NegPrep)] {
-            let time = timer::format_ms(t.prep_ms(aff, now), false);
-            let text = if rs.prep_label == "color" { time } else { format!("{}{time}", if aff { "A:" } else { "N:" }) };
-            let mut rt = RichText::new(text);
-            if rs.prep_label != "text" {
-                rt = rt.color(if aff { AFF } else { NEG });
-            }
-            let active = t.mode == mode;
-            if ui.selectable_label(active, rt).on_hover_text(if aff { "Affirmative prep" } else { "Negative prep" }).clicked() {
-                rs.timer.select(mode, now);
-            }
+    } else {
+        p.rect(r, 3.0, if expired { NEG } else { tk.bg }, Stroke::new(1.0_f32, tk.border), egui::StrokeKind::Inside);
+        // The alert: a red pulse behind the time, 0.6 s each.
+        if rs.flash && t.in_flash_window(now, &rs.flash_secs) && !expired {
+            let k = (now % 600) as f32 / 600.0;
+            p.rect_filled(r.shrink(1.0), 2.0, NEG.gamma_multiply((k * std::f32::consts::PI).sin().powi(2)));
         }
-        let (glyph, tip) = if popout { ("Pop in", "Pop timer back into CardMirror") } else { ("Pop out", "Pop timer out into a floating window") };
-        if ui.small_button(glyph).on_hover_text(tip).clicked() {
-            rs.timer.popped_out = !popout;
-            rs.timer.visible = true;
+        let mut tip = if up { "Counting up \u{2014} click to edit when paused".to_string() } else { "Click to edit when paused".to_string() };
+        let dy = if let Some((left, _, about)) = &pace {
+            tip = format!("{about}\n{tip}");
+            let l = p.layout_job(css_job(left, 8.0, semi(), tk.text_muted, 0.0, w - 4.8));
+            let lw = l.size().x;
+            p.galley(pos2(r.center().x - lw / 2.0, r.max.y - 3.2 - 8.0 - 1.0), l, tk.text_muted);
+            -4.0
+        } else {
+            0.0
+        };
+        p.galley(r.center() + vec2(0.0, dy) - g.size() / 2.0, g, col);
+        let resp = ui.interact(r, egui::Id::new(("timer-display", popout)), Sense::click()).on_hover_cursor(egui::CursorIcon::Text).on_hover_text(tip);
+        if resp.clicked() && !t.running {
+            rs.flash_text = Some(timer::format_ms(t.visible_ms(now), up));
         }
-    });
+    }
+    x += w + 2.0;
+
+    // Start, then the presets (four: a square of their own).
+    let cell = |c: usize, r: usize| Rect::from_min_size(pos2(x + c as f32 * 29.2, y + r as f32 * (ROW + 2.0)), vec2(27.2, ROW));
+    if !four {
+        play(ui, cell(0, 0), rs);
+    }
+    let places = if four { vec![(0, 0), (1, 0), (0, 1), (1, 1)] } else { vec![(1, 0), (0, 1), (1, 1)] };
+    for (k, (c, row)) in places.into_iter().enumerate() {
+        let Some(&m) = rs.speech_presets.get(k) else { continue };
+        let label = if m.fract() == 0.0 { format!("{m:.0}") } else { format!("{m}") };
+        let r = cell(c, row);
+        let resp = face(ui, r, timer::PRESET_NAMES[k], tk.border, tk.bg);
+        centered(r, &label, 10.88, semi(), tk.text);
+        if resp.clicked() {
+            rs.timer.load_preset(m, now);
+        }
+    }
+    x += 58.4;
+
+    // Prep.
+    let wide = if rs.prep_label == "color" { 42.6 } else { 56.4 };
+    for (row, aff, mode) in [(0, true, Mode::AffPrep), (1, false, Mode::NegPrep)] {
+        let r = Rect::from_min_size(pos2(x, y + row as f32 * (ROW + 2.0)), vec2(wide, ROW));
+        let col = if rs.prep_label == "text" { tk.text } else if aff { AFF } else { NEG };
+        let active = t.mode == mode;
+        let border = if rs.prep_label == "text" { tk.border } else { col };
+        let resp = face(ui, r, if aff { "Affirmative prep" } else { "Negative prep" }, border, if active { tk.surface } else { tk.bg });
+        if active {
+            p.rect_stroke(r.shrink(1.0), 2.0, Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
+        }
+        let time = timer::format_ms(t.prep_ms(aff, now), false);
+        let text = if rs.prep_label == "color" { time } else { format!("{} {time}", if aff { "A:" } else { "N:" }) };
+        centered(r, &text, 10.88, semi(), col);
+        if resp.clicked() {
+            rs.timer.select(mode, now);
+        }
+    }
+    x + wide - at.x
+}
+
+/// The timer's width before it is drawn (`timer_panel` draws at a point).
+pub fn timer_width(ui: &egui::Ui, rs: &ReadingSettings) -> f32 {
+    ui.data(|d| d.get_temp::<f32>(egui::Id::new("timer-width"))).unwrap_or(if rs.show_fourth_preset { 232.0 } else { 203.0 })
+}
+
+/// Two arrows chasing each other, crossed out while offline.
+fn sync_icon(p: &egui::Painter, r: egui::Rect, col: Color32, crossed: bool) {
+    let k = r.width() / 16.0;
+    let c = r.center();
+    let s = egui::Stroke::new(1.7 * k, col);
+    let arc = |from: f32, to: f32| -> Vec<egui::Pos2> { (0..=10).map(|i| c + 5.3 * k * egui::Vec2::angled((from + (to - from) * i as f32 / 10.0).to_radians())).collect() };
+    p.add(egui::Shape::line(arc(205.0, 360.0), s));
+    p.add(egui::Shape::line(arc(25.0, 180.0), s));
+    let q = |x: f32, y: f32| r.min + egui::vec2(x, y) * k;
+    p.add(egui::Shape::line(vec![q(3.0, 2.5), q(3.0, 5.0), q(5.5, 5.0)], s));
+    p.add(egui::Shape::line(vec![q(13.0, 13.5), q(13.0, 11.0), q(10.5, 11.0)], s));
+    if crossed {
+        p.line_segment([q(2.5, 2.5), q(13.5, 13.5)], s);
+    }
 }
 
 /// The Word Count dialog (Σ): every reader's flow and lay time for the
