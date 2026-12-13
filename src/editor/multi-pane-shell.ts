@@ -132,7 +132,7 @@ import {
 import { showToast } from './toast.js';
 import { clearAutosavePausedNotice, noteAutosavePausedByLinks } from './autosave-links-notice.js';
 import { jumpRevealNeeded, jumpRevealToast } from './jump-reveal.js';
-import { recordRecent } from './recents-store.js';
+import { recordRecent, recordRecentSave } from './recents-store.js';
 import { reportWindowWorkspace, type WorkspaceDoc } from './workspace-store.js';
 import { slotPlanForSpeech } from './arrange-plan.js';
 import { maybeDecryptForOpen, OpenCancelledError } from './open-encrypted.js';
@@ -5837,6 +5837,8 @@ function buildDocRecord(
               if (r.owner.visible === r) r.owner.flashChipSaveSuccess(r);
             }
             reportAutosaveSuccess();
+            // A saved file is a recent file (throttled: see recents-store).
+            recordRecentSave(anchor.record.host, { auto: true });
           },
           onAutosaveFailure: (err) => {
             anchor.record.autosaveError = true;

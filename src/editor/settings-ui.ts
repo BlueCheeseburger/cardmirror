@@ -75,6 +75,8 @@ import {
 } from './color-palette.js';
 import { TRANSLATION_LANGUAGES } from './translate.js';
 import { getHost, getElectronHost, isWindowsHost } from './host/index.js';
+import type { PairingMirrorStatusIpc } from './host/electron-host.js';
+import { PAIRING_MIRROR_ERRORS, pairingMirrorEndedText, pairingMirrorStatusText } from './pairing/mirror-text.js';
 import { pushOverlay, popOverlay } from './overlay-stack.js';
 import {
   installModalKeys,
@@ -1028,19 +1030,6 @@ class SettingsModal {
       row.appendChild(text);
       row.appendChild(buildMobileLayoutEditor());
       return row;
-    } else if (meta.kind === 'cardCutterReadTime') {
-      row.appendChild(text);
-      row.appendChild(buildCardCutterReadTimeRadio());
-      return row;
-    } else if (meta.kind === 'cardCutterDisable') {
-      row.appendChild(text);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pmd-settings-btn';
-      btn.textContent = 'Disable card cutter';
-      btn.addEventListener('click', () => settings.set('cardCutterEnabled', false));
-      row.appendChild(btn);
-      return row;
     } else if (meta.kind === 'number') {
       // Inline: the numeric input sits on the right of the label, like
       // toggles / text inputs. Falls through to `row.appendChild(label)`
@@ -1069,6 +1058,10 @@ class SettingsModal {
     } else if (meta.kind === 'voiceModel') {
       row.appendChild(text);
       row.appendChild(buildVoiceModelEditor());
+      return row;
+    } else if (meta.kind === 'citeModel') {
+      row.appendChild(text);
+      row.appendChild(buildCiteModelEditor());
       return row;
     } else if (meta.kind === 'voiceHoldKey') {
       row.appendChild(text);
@@ -1229,6 +1222,10 @@ class SettingsModal {
     } else if (meta.kind === 'timerFlashSeconds') {
       row.appendChild(text);
       row.appendChild(buildTimerFlashSecondsEditor());
+      return row;
+    } else if (meta.kind === 'navLongHeadings') {
+      row.appendChild(text);
+      row.appendChild(buildNavLongHeadingsEditor());
       return row;
     } else if (meta.kind === 'enterAfterStyle') {
       row.appendChild(text);
@@ -1551,47 +1548,6 @@ class SettingsModal {
       row.appendChild(text);
       row.appendChild(wrap);
       return row;
-    } else if (meta.kind === 'cardCutterEnginePath') {
-      // Like `folder`, but picks a FILE (the engine bundle) via the
-      // native file dialog. electronOnly, so the host is always present.
-      const wrap = document.createElement('div');
-      wrap.className = 'pmd-settings-folder';
-      const pathEl = document.createElement('span');
-      pathEl.className = 'pmd-settings-folder-path';
-      const refreshPath = (): void => {
-        const value = settings.get(meta.key) as string;
-        setPathCell(pathEl, value || '(default location)');
-        pathEl.classList.toggle('pmd-settings-folder-empty', !value);
-      };
-      refreshPath();
-      const browseBtn = document.createElement('button');
-      browseBtn.type = 'button';
-      browseBtn.className = 'pmd-settings-btn';
-      browseBtn.textContent = 'Browse…';
-      browseBtn.addEventListener('click', () => {
-        void (async (): Promise<void> => {
-          const electron = getElectronHost();
-          if (!electron?.cardCutterPickFile) return;
-          const picked = await electron.cardCutterPickFile();
-          if (picked == null) return;
-          settings.set(meta.key, picked as never);
-          refreshPath();
-        })();
-      });
-      const clearBtn = document.createElement('button');
-      clearBtn.type = 'button';
-      clearBtn.className = 'pmd-settings-btn';
-      clearBtn.textContent = 'Clear';
-      clearBtn.addEventListener('click', () => {
-        settings.set(meta.key, '' as never);
-        refreshPath();
-      });
-      wrap.appendChild(pathEl);
-      wrap.appendChild(browseBtn);
-      wrap.appendChild(clearBtn);
-      row.appendChild(text);
-      row.appendChild(wrap);
-      return row;
     } else if (meta.kind === 'text' || meta.kind === 'password') {
       // Plain string input. Used for comment author / initials,
       // Anthropic API key, etc. Password kind masks the value.
@@ -1617,6 +1573,10 @@ class SettingsModal {
     } else if (meta.kind === 'pairingAccount') {
       row.appendChild(text);
       row.appendChild(buildPairingAccountEditor(row));
+      return row;
+    } else if (meta.kind === 'pairingMirror') {
+      row.appendChild(text);
+      row.appendChild(buildPairingMirrorEditor(row));
       return row;
     } else if (meta.kind === 'pairingPartners') {
       row.appendChild(text);
@@ -3048,6 +3008,111 @@ function buildReadersEditor(): HTMLElement {
  *  the user back to the blog page. The row waits for the main process
  *  to report the flow available, so an older main (or the web edition,
  *  which has no pairing IPC at all) leaves it hidden. */
+/** The inbox-mirroring row: paste the other machine's code to link, or
+ *  see and end the current link. Desktop only (the link, its key and
+ *  every decision live in the main process). */
+function buildPairingMirrorEditor(row: HTMLElement): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-pairing-account';
+  const electron = getElectronHost();
+  if (!electron?.pairingMirrorAvailable()) {
+    row.style.display = 'none';
+    return wrap;
+  }
+
+  const controls = document.createElement('div');
+  controls.className = 'pmd-pairing-account-controls';
+  const chip = document.createElement('div');
+  chip.className = 'pmd-pairing-account-connected';
+  controls.appendChild(chip);
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'pmd-settings-text';
+  input.placeholder = 'paste the other machine\u2019s pairing code';
+  input.spellcheck = false;
+  controls.appendChild(input);
+  const linkBtn = document.createElement('button');
+  linkBtn.type = 'button';
+  linkBtn.className = 'pmd-settings-btn';
+  linkBtn.textContent = 'Link';
+  controls.appendChild(linkBtn);
+  const unlinkBtn = document.createElement('button');
+  unlinkBtn.type = 'button';
+  unlinkBtn.className = 'pmd-settings-btn';
+  controls.appendChild(unlinkBtn);
+  wrap.appendChild(controls);
+
+  const message = document.createElement('div');
+  message.className = 'pmd-pairing-account-message';
+  wrap.appendChild(message);
+
+  function render(st: PairingMirrorStatusIpc | null | undefined): void {
+    // A host that answers nothing (a shell older than the feature behind
+    // a newer page) has no mirroring to show.
+    if (!st || typeof st.state !== 'string') {
+      row.style.display = 'none';
+      return;
+    }
+    const linked = st.state !== 'none';
+    input.hidden = linked;
+    linkBtn.hidden = linked;
+    unlinkBtn.hidden = !linked;
+    unlinkBtn.textContent = st.state === 'pending' ? 'Cancel' : 'Unlink';
+    chip.replaceChildren();
+    chip.classList.toggle('pmd-pairing-account-notlinked', st.state !== 'active');
+    const glyph = document.createElement('span');
+    glyph.className =
+      st.state === 'active' ? 'pmd-pairing-account-check' : 'pmd-pairing-account-check pmd-pairing-account-cross';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = st.state === 'active' ? '\u2713' : st.state === 'pending' ? '\u2026' : '\u2715';
+    chip.append(glyph, document.createTextNode(pairingMirrorStatusText(st)));
+    const blocked = !linked && st.unavailable ? (PAIRING_MIRROR_ERRORS[st.unavailable] ?? '') : '';
+    input.disabled = blocked !== '';
+    linkBtn.disabled = blocked !== '';
+    if (blocked) message.textContent = blocked;
+    else if (Object.values(PAIRING_MIRROR_ERRORS).includes(message.textContent ?? '') && linked) message.textContent = '';
+  }
+
+  async function link(): Promise<void> {
+    const code = input.value.trim();
+    if (!code || !electron) return;
+    linkBtn.disabled = true;
+    message.textContent = 'Checking\u2026';
+    try {
+      const res = await electron.pairingMirrorLink(code);
+      if (res.ok) {
+        input.value = '';
+        message.textContent = '';
+      } else {
+        message.textContent = PAIRING_MIRROR_ERRORS[res.error ?? ''] ?? `Couldn\u2019t link (${res.error}).`;
+      }
+      render(await electron.pairingMirrorStatus());
+    } finally {
+      linkBtn.disabled = false;
+    }
+  }
+
+  linkBtn.addEventListener('click', () => void link());
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void link();
+  });
+  unlinkBtn.addEventListener('click', () => {
+    message.textContent = '';
+    void electron.pairingMirrorUnlink();
+  });
+
+  void electron.pairingMirrorStatus().then(render, () => {
+    row.style.display = 'none';
+  });
+  const off = electron.onPairingMirrorChanged(({ status, event }) => {
+    if (event?.type === 'ended' && event.reason !== 'user') message.textContent = pairingMirrorEndedText(event.reason);
+    else if (event?.type === 'linked') message.textContent = '';
+    render(status);
+  });
+  registerRowCleanup(wrap, off);
+  return wrap;
+}
+
 function buildPairingAccountEditor(row: HTMLElement): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'pmd-pairing-account';
@@ -4942,6 +5007,91 @@ function buildVoiceModelEditor(): HTMLElement {
   return wrap;
 }
 
+/** Download / delete row for the local cite model. Same shape as the
+ *  voice model row: status line, one action button, live progress. */
+function buildCiteModelEditor(): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-multi-doc-layout-mode-editor';
+  const api = (window as unknown as {
+    electronAPI?: {
+      citeModelInfo?(): Promise<{ supported: boolean; present: boolean; downloading: boolean; sizeMB: number }>;
+      citeModelDownload(): Promise<{ ok: boolean; error?: string }>;
+      citeModelDelete(): Promise<{ ok: boolean; error?: string }>;
+      onCiteModelDownloadProgress(
+        h: (p: { part: 'engine' | 'adapter' | 'model'; pct: number; receivedMB: number; totalMB: number; verifying: boolean }) => void,
+      ): () => void;
+    };
+  }).electronAPI;
+  const status = document.createElement('div');
+  status.className = 'pmd-voice-model-status';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'pmd-voice-model-download';
+  const deleteButton = document.createElement('button');
+  deleteButton.type = 'button';
+  deleteButton.className = 'pmd-voice-model-delete';
+  deleteButton.textContent = 'Delete model';
+  deleteButton.style.display = 'none';
+  wrap.append(status, button, deleteButton);
+  const refresh = async (): Promise<void> => {
+    if (!api?.citeModelInfo) {
+      status.textContent = 'Desktop only.';
+      button.style.display = 'none';
+      return;
+    }
+    const info = await api.citeModelInfo();
+    deleteButton.style.display = 'none';
+    if (!info.supported) {
+      status.textContent = 'Not available for this kind of computer.';
+      button.style.display = 'none';
+    } else if (info.present) {
+      status.textContent = 'Local cite model downloaded ✓';
+      button.style.display = 'none';
+      deleteButton.style.display = '';
+    } else {
+      status.textContent = info.downloading ? 'Downloading…' : 'Local cite model not downloaded.';
+      button.style.display = info.downloading ? 'none' : '';
+      const size = info.sizeMB >= 1000 ? `${(info.sizeMB / 1000).toFixed(1)} GB` : `${info.sizeMB} MB`;
+      button.textContent = `Download local cite model (~${size})`;
+    }
+  };
+  void refresh();
+  button.addEventListener('click', () => {
+    if (!api) return;
+    button.style.display = 'none';
+    status.textContent = 'Starting download…';
+    const unsub = api.onCiteModelDownloadProgress((p) => {
+      const what = p.part === 'engine' ? 'model engine' : p.part === 'adapter' ? 'cite tuning' : 'model';
+      status.textContent = p.verifying
+        ? `Checking ${what}…`
+        : `Downloading ${what}… ${p.pct}% (${p.receivedMB} of ${p.totalMB} MB)`;
+    });
+    void api.citeModelDownload().then((res) => {
+      unsub();
+      void refresh().then(() => {
+        if (!res.ok) status.textContent = `Download failed: ${res.error ?? 'unknown'} Click to resume.`;
+      });
+    });
+  });
+  deleteButton.addEventListener('click', () => {
+    if (!api) return;
+    void confirmDialog(
+      "Delete the local cite model? The cite tools will fail with \"Use a local model for cites\" on until you download it again.",
+      { okLabel: 'Delete' },
+    ).then((go) => {
+      if (!go) return;
+      deleteButton.style.display = 'none';
+      status.textContent = 'Deleting…';
+      void api.citeModelDelete().then((res) => {
+        void refresh().then(() => {
+          if (!res.ok) status.textContent = `Delete failed: ${res.error ?? 'unknown'}`;
+        });
+      });
+    });
+  });
+  return wrap;
+}
+
 /** Hold-to-dictate chord: a capture pill like the keybindings editor's. */
 function buildVoiceHoldKeyEditor(): HTMLElement {
   const wrap = document.createElement('div');
@@ -5736,6 +5886,37 @@ function buildArrangeSpeechSideEditor(): HTMLElement {
   }
   function refresh(): void {
     const cur = settings.get('arrangeSpeechSide');
+    for (const btn of wrap.querySelectorAll<HTMLButtonElement>('.pmd-theme-editor-btn')) {
+      btn.setAttribute('aria-pressed', btn.dataset['value'] === cur ? 'true' : 'false');
+    }
+  }
+  refresh();
+  const unsub = settings.subscribe(refresh);
+  registerRowCleanup(wrap, () => unsub());
+  return wrap;
+}
+
+/** Three-button segmented control for what a nav pane row does with a
+ *  heading too long for its width. */
+function buildNavLongHeadingsEditor(): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-theme-editor';
+  const options: { value: Settings['navLongHeadings']; label: string }[] = [
+    { value: 'end', label: 'Cut off the end' },
+    { value: 'middle', label: 'Cut off the middle' },
+    { value: 'wrap', label: 'Wrap' },
+  ];
+  for (const o of options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pmd-theme-editor-btn';
+    btn.textContent = o.label;
+    btn.dataset['value'] = o.value;
+    btn.addEventListener('click', () => settings.set('navLongHeadings', o.value));
+    wrap.appendChild(btn);
+  }
+  function refresh(): void {
+    const cur = settings.get('navLongHeadings');
     for (const btn of wrap.querySelectorAll<HTMLButtonElement>('.pmd-theme-editor-btn')) {
       btn.setAttribute('aria-pressed', btn.dataset['value'] === cur ? 'true' : 'false');
     }
@@ -6821,44 +7002,6 @@ function buildFileSearchTiebreakEditor(): HTMLElement {
     labelText.className = 'pmd-multi-doc-layout-mode-row-label';
     labelText.textContent = o.label;
     row.appendChild(labelText);
-    wrap.appendChild(row);
-  }
-  return wrap;
-}
-
-/** Radio for the default read length — the same five options as the
- *  cut panel's chips (0 = Efficient / no limit), with the word counts
- *  computed at the user's reader WPM so the labels match what the
- *  panel will show. */
-function buildCardCutterReadTimeRadio(): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = 'pmd-heading-mode-editor';
-  const readers = settings.get('readers');
-  const wpm = readers[0]?.wpm && readers[0].wpm > 0 ? readers[0].wpm : 350;
-  const options: [number, string][] = [
-    [0, 'Efficient — no limit (default)'],
-    ...[8, 12, 20, 30].map(
-      (sec): [number, string] => [sec, `\u2264 ${sec}s \u00b7 ~${Math.round((sec * wpm) / 60)} words`],
-    ),
-  ];
-  const groupName = `pmd-cardCutterReadTimeSec-${Math.random().toString(36).slice(2, 8)}`;
-  const current = settings.get('cardCutterReadTimeSec');
-  for (const [value, label] of options) {
-    const row = document.createElement('label');
-    row.className = 'pmd-heading-mode-row';
-    const input = document.createElement('input');
-    input.type = 'radio';
-    input.name = groupName;
-    input.value = String(value);
-    input.checked = current === value;
-    input.addEventListener('change', () => {
-      if (input.checked) settings.set('cardCutterReadTimeSec', value);
-    });
-    row.appendChild(input);
-    const span = document.createElement('span');
-    span.className = 'pmd-heading-mode-row-label';
-    span.textContent = label;
-    row.appendChild(span);
     wrap.appendChild(row);
   }
   return wrap;

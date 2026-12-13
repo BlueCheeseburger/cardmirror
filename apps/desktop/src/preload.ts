@@ -58,6 +58,23 @@ interface QuickCardIpc {
   updatedAt: number;
 }
 
+/** Inbox mirroring status (main's pairing-mirror.ts, through
+ *  pairing-ipc.ts). `unavailable` says why linking cannot be used. */
+interface PairingMirrorStatusIpc {
+  state: 'none' | 'pending' | 'active';
+  partnerCode: string;
+  partnerLabel: string;
+  paused: boolean;
+  unavailable: '' | 'off' | 'selfHosted' | 'noAccount';
+}
+interface PairingMirrorChangeIpc {
+  status: PairingMirrorStatusIpc;
+  event?:
+    | { type: 'linked'; partnerLabel: string }
+    | { type: 'ended'; reason: 'user' | 'partner' | 'account' | 'refusedBusy' | 'refusedAccount' | 'expired' }
+    | { type: 'status' };
+}
+
 interface PairingAccountStatusIpc {
   enabled: boolean;
   connected: boolean;
@@ -884,8 +901,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }>,
   pairingInboxList: () =>
     ipcRenderer.invoke('host:pairing-inbox-list') as Promise<PairingInboxItemIpc[]>,
-  pairingInboxRemove: (id: string) =>
-    ipcRenderer.invoke('host:pairing-inbox-remove', id),
+  pairingInboxRemove: (id: string, localOnly?: boolean) =>
+    ipcRenderer.invoke('host:pairing-inbox-remove', id, localOnly === true),
   pairingInboxClear: () => ipcRenderer.invoke('host:pairing-inbox-clear'),
   pairingInboxMarkAllRead: () => ipcRenderer.invoke('host:pairing-inbox-mark-read'),
   pairingInboxMarkRead: (id: string) => ipcRenderer.invoke('host:pairing-inbox-mark-read-one', id),
@@ -938,6 +955,43 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('host:pairing-account-status') as Promise<PairingAccountStatusIpc>,
   pairingDisconnectAccount: () =>
     ipcRenderer.invoke('host:pairing-disconnect-account') as Promise<PairingAccountStatusIpc>,
+  /** Inbox mirroring with the member's other machine (pairing-mirror.ts). */
+  pairingMirrorStatus: () => ipcRenderer.invoke('host:pairing-mirror-status') as Promise<PairingMirrorStatusIpc>,
+  pairingMirrorLink: (code: string) =>
+    ipcRenderer.invoke('host:pairing-mirror-link', code) as Promise<{ ok: boolean; error?: string }>,
+  pairingMirrorUnlink: () => ipcRenderer.invoke('host:pairing-mirror-unlink') as Promise<PairingMirrorStatusIpc>,
+  onPairingMirrorChanged(handler: (payload: PairingMirrorChangeIpc) => void): () => void {
+    const listener = (_evt: unknown, payload: PairingMirrorChangeIpc): void => handler(payload);
+    ipcRenderer.on('pairing:mirror-changed', listener);
+    return () => ipcRenderer.removeListener('pairing:mirror-changed', listener);
+  },
+  /** The local cite model (see cite-model/ipc.ts): a one-time download
+   *  into userData, then chat completions answered by a model server
+   *  main starts and stops on its own. */
+  citeModelInfo: () =>
+    ipcRenderer.invoke('host:cite-model-info') as Promise<{
+      supported: boolean;
+      present: boolean;
+      downloading: boolean;
+      sizeMB: number;
+    }>,
+  citeModelDownload: () =>
+    ipcRenderer.invoke('host:cite-model-download') as Promise<{ ok: boolean; error?: string }>,
+  citeModelDelete: () =>
+    ipcRenderer.invoke('host:cite-model-delete') as Promise<{ ok: boolean; error?: string }>,
+  citeModelUnload: () => ipcRenderer.invoke('host:cite-model-unload') as Promise<{ wasLoaded: boolean }>,
+  citeModelChat: (payload: { body: string; timeoutMs: number }) =>
+    ipcRenderer.invoke('host:cite-model-chat', payload) as Promise<unknown>,
+  onCiteModelDownloadProgress(
+    handler: (p: { part: 'engine' | 'adapter' | 'model'; pct: number; receivedMB: number; totalMB: number; verifying: boolean }) => void,
+  ): () => void {
+    const listener = (
+      _evt: unknown,
+      payload: { part: 'engine' | 'adapter' | 'model'; pct: number; receivedMB: number; totalMB: number; verifying: boolean },
+    ): void => handler(payload);
+    ipcRenderer.on('cite-model:download-progress', listener);
+    return () => ipcRenderer.removeListener('cite-model:download-progress', listener);
+  },
   onPairingEntitlementChanged(
     handler: (status: PairingAccountStatusIpc & { evicted?: boolean; lapsed?: boolean }) => void,
   ): () => void {
@@ -1266,34 +1320,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('external:insert-after-result', result);
   },
 
-  /** Card-cutter local plugin (experimental). `pick` opens the native
-   *  file dialog and returns the chosen path. `load` asks main for the
-   *  engine bundle's source (from the given path, the CARDCUTTER_ENGINE
-   *  env, or the default userData/plugins location) and runs it in the
-   *  renderer's MAIN world, where it self-registers via
-   *  window.__registerCardCutter. Never bundled in the release. */
-  cardCutterPickFile: (): Promise<string | null> =>
-    ipcRenderer.invoke('host:cardcutter-pick-file'),
-  cardCutterLoad: async (
-    enginePath?: string | null,
-  ): Promise<{ ok: boolean; path?: string; error?: string }> => {
-    const res = (await ipcRenderer.invoke('host:cardcutter-read', enginePath ?? null)) as
-      | { source: string; path: string }
-      | { error: string; path: string };
-    if (!('source' in res) || !res.source) {
-      return { ok: false, error: 'error' in res ? res.error : 'not found', path: res.path };
-    }
-    try {
-      await webFrame.executeJavaScript(res.source);
-      return { ok: true, path: res.path };
-    } catch (e) {
-      return { ok: false, error: String(e), path: res.path };
-    }
-  },
   /** Plugin manager (GitHub install; Obsidian model). Install/list/
    *  uninstall/update-check round-trip to main; `pluginLoad` /
    *  `pluginLoadFile` fetch a bundle's source from main and run it in
-   *  the renderer's MAIN world (same mechanism as cardCutterLoad),
+   *  the renderer's MAIN world,
    *  where it self-registers via window.__registerCardMirrorPlugin. */
   pluginInstallInspect: (ref: string): Promise<Record<string, unknown>> =>
     ipcRenderer.invoke('host:plugin-install-inspect', ref),

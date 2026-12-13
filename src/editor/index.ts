@@ -116,10 +116,7 @@ import type { SiblingNote } from './sibling-notes.js';
 import { askAlreadyOpen, resolveOpenElsewhere, SECOND_VIEW_COLLAB_REASON } from './already-open-prompt.js';
 import { resolveMobileLayout } from './mobile-layout.js';
 import { mobilePlugin, setMobileShellActive } from './mobile-plugin.js';
-import { installCardCutterGate, cardCutterActive } from './card-cutter-gate.js';
 import { installPluginCommunityGate } from './plugin-community-gate.js';
-import { openCutLaunchSheet } from './card-cutter-ui.js';
-import { setCutterDocIdProvider } from './card-cutter-port.js';
 import {
   quickCardsStore,
   buildQuickCard,
@@ -170,7 +167,7 @@ import { openClean, runCleanSingleFileWeb } from './clean-ui.js';
 import { openDocDiff } from './doc-diff-ui.js';
 import { homeScreen, type HomeScreenCallbacks } from './home-screen.js';
 import { currentTakeoverTitle, isTakenOver, onTakeoverChange } from './window-takeover.js';
-import { recordRecent, recordClosedDocs, removeRecent, listRecents, clearRecents, subscribeRecents, type RecentFile } from './recents-store.js';
+import { recordRecent, recordClosedDocs, recordRecentExport, recordRecentSave, removeRecent, listRecents, clearRecents, subscribeRecents, type RecentFile } from './recents-store.js';
 import { recordRecentWorkspace, type RecentWorkspace } from './recent-workspaces-store.js';
 import { buildMenuRecents } from './menu-recents.js';
 import {
@@ -255,6 +252,8 @@ import { rememberLinkedCopy, clearLinkedCopy } from './clipboard-link-cache.js';
 import { makeTransclusionDivergencePlugin, transclusionDivergenceKey } from './transclusion-divergence-plugin.js';
 import {
   setCollabSessionStarter,
+  setCollabSessionEnder,
+  setCollabSessionLeaver,
   setCollabSessionJoinPrompt,
   tagCollabTransaction,
   collabPluginSourceFor,
@@ -274,7 +273,6 @@ import { learnHighlightPlugin, flashcardRangeAt } from './learn-highlight-plugin
 import { repairHighlightPlugin } from './repair-highlight-plugin.js';
 import { aiWorkingPlugin } from './ai/ai-working-plugin.js';
 import { editCoordinatorPlugin, coordinatorBlocks, flashLockedLeases } from './ai/edit-coordinator.js';
-import { cardCutterPreviewPlugin, cardCutterFlagPlugin } from './card-cutter-preview-plugin.js';
 import { italicCaretPlugin } from './italic-caret-plugin.js';
 import { absorbPlugin } from './absorb-plugin.js';
 import { DocumentHost } from './document-host.js';
@@ -418,7 +416,7 @@ import {
 import { ctrlOrCmdWord, displayFilename, isMacPlatform } from './platform.js';
 import { openWordCount } from './word-count-ui.js';
 import { wireColorPanel } from './color-panel.js';
-import { AI_DISABLED_MESSAGE } from './ai/llm.js';
+import { AI_DISABLED_MESSAGE, unloadLocalCiteModel } from './ai/llm.js';
 import { postNotice, wireStatusNotices, type NoticeAction } from './status-notices.js';
 import {
   countReadAloudWords,
@@ -1894,6 +1892,16 @@ setCollabInviter((target) => {
 setCollabSessionStarter(() => {
   void loadCollabUi().then((m) => m.startSessionFlow(collabDeps));
 });
+// The Send pill's two small exit buttons on a live session: the same
+// flow as the End or Leave Collaboration Session command, and a host's
+// "leave but keep it running". collabDeps for the same reason as above:
+// they act on the FOCUSED doc's session.
+setCollabSessionEnder(() => {
+  void loadCollabUi().then((m) => m.endSessionFlow(collabDeps));
+});
+setCollabSessionLeaver(() => {
+  void loadCollabUi().then((m) => m.leaveSessionKeepRunningFlow(collabDeps));
+});
 // The Receive pill's Join button — same flow (and same deps choice) as
 // the Join or Rejoin Collaboration Session command: multi-pane joins into a
 // user-picked slot; single-pane in place.
@@ -2414,6 +2422,9 @@ const ribbonContext: RibbonContext = {
     if (!view) return;
     void runReformatAllCites(view);
   },
+  unloadLocalCiteModel: () => {
+    void unloadLocalCiteModel();
+  },
   translate: () => {
     if (!view) return;
     runTranslate(view);
@@ -2455,81 +2466,6 @@ const ribbonContext: RibbonContext = {
   calibrateVoice: () => {
     void openVoiceCalibration(getVoiceController());
   },
-  openCardCutter: () => {
-    if (view) void openCutLaunchSheet(view);
-  },
-  addCutterContext: () => {
-    if (!view || !commentsColumn) return;
-    const sel = view.state.selection;
-    if (sel.empty) {
-      showToast('Select the text the cutter should use as context.');
-      return;
-    }
-    // Same local-annotation plumbing as a private note (anchored by
-    // descriptor, green decoration, never serialized into the doc) —
-    // just carrying the cutter-section kind so the port ships the
-    // anchored text as context with every cut in this file.
-    const descriptor = buildDescriptor(view.state.doc, sel.from, sel.to);
-    const docId = ensureActiveDocId();
-    const noteId = crypto.randomUUID();
-    commentsColumn.placeLocalAnnotation(noteId, sel.from, sel.to, 'note');
-    learnStore.addNote({
-      noteId,
-      docId,
-      comments: [],
-      anchor: descriptor,
-      createdAt: new Date().toISOString(),
-      kind: 'cutter-section',
-    });
-    const f = activeFile();
-    learnStore.registerDoc({
-      docId,
-      path: typeof f.handle === 'string' ? f.handle : null,
-      name: f.filename ?? 'Untitled',
-      format: f.format,
-    });
-    void stampActiveFileDocId(docId);
-    if (commentsColumnEl?.hidden) {
-      commentsColumn.setVisible(true);
-      commentsToggleBtn?.setAttribute('aria-pressed', 'true');
-    }
-    commentsColumn.activateNote(noteId);
-  },
-  openCutterGuidance: () => {
-    if (!view || !commentsColumn) return;
-    const docId = ensureActiveDocId();
-    let note = learnStore.cutterGuidanceNote(docId);
-    if (!note) {
-      // The ONE anchorless guidance note per file: root = the user's
-      // "how this file works", replies = the cutter's accumulated
-      // card-neutral refinements. Anchorless by design — it's about
-      // the whole file, not a stretch of text.
-      const noteId = crypto.randomUUID();
-      learnStore.addNote({
-        noteId,
-        docId,
-        comments: [],
-        anchor: null,
-        createdAt: new Date().toISOString(),
-        kind: 'cutter-guidance',
-      });
-      const f = activeFile();
-      learnStore.registerDoc({
-        docId,
-        path: typeof f.handle === 'string' ? f.handle : null,
-        name: f.filename ?? 'Untitled',
-        format: f.format,
-      });
-      void stampActiveFileDocId(docId);
-      note = learnStore.getNote(noteId)!;
-    }
-    if (commentsColumnEl?.hidden) {
-      commentsColumn.setVisible(true);
-      commentsToggleBtn?.setAttribute('aria-pressed', 'true');
-    }
-    commentsColumn.activateNote(note.noteId);
-  },
-  cardCutterActive: () => cardCutterActive(),
   createFlashcard: () => {
     if (!view) return;
     const sel = view.state.selection;
@@ -3371,6 +3307,17 @@ function applyFormatNavPaneByType(on: boolean): void {
   document.documentElement.classList.toggle('pmd-nav-flat', !on);
 }
 applyFormatNavPaneByType(settings.get('formatNavPaneByType'));
+
+/** Apply the `navLongHeadings` setting as an `<html>` class
+ *  (`pmd-nav-long-middle` / `pmd-nav-long-wrap`; neither for the
+ *  default). The nav pane builds the split label the middle mode
+ *  needs; style.css does the rest. */
+function applyNavLongHeadings(mode: 'end' | 'middle' | 'wrap'): void {
+  const root = document.documentElement.classList;
+  root.toggle('pmd-nav-long-middle', mode === 'middle');
+  root.toggle('pmd-nav-long-wrap', mode === 'wrap');
+}
+applyNavLongHeadings(settings.get('navLongHeadings'));
 
 /** Apply the `navFontScalePct` setting: the nav-entry font sizes in
  *  `style.css` multiply by `--pmd-nav-font-scale`. */
@@ -4674,6 +4621,7 @@ settings.subscribe((s) => {
   }
   applyNavPaneVisible(s.navPaneVisible);
   applyFormatNavPaneByType(s.formatNavPaneByType);
+  applyNavLongHeadings(s.navLongHeadings);
   applyNavFontScale(s.navFontScalePct);
   // Body zoom is NOT re-applied on settings change — it's per-editor and
   // transient, and `defaultZoomPct` only governs what NEW editors open at,
@@ -6738,8 +6686,6 @@ export function buildEditorPlugins(
     // over the regions they're editing, remaps them through every
     // transaction, and blocks user edits inside an active lease.
     editCoordinatorPlugin,
-    cardCutterPreviewPlugin,
-    cardCutterFlagPlugin,
     italicCaretPlugin,
     transclusionSelectionGuard,
     transclusionEmptyZoneReaper,
@@ -7418,6 +7364,8 @@ const singleDocHost: DocumentHost = new DocumentHost(
       announceSavedToSiblingWindows();
       flashSaveSuccess();
       reportAutosaveSuccess();
+      // A saved file is a recent file (throttled: see recents-store).
+      recordRecentSave(singleDocHost, { auto: true });
     },
     onAutosaveFailure: (err) => reportAutosaveFailure(singleDocHost.displayName, err),
     onAutosavePaused: () => refreshAutosaveBtn(),
@@ -10261,12 +10209,10 @@ async function runSaveAsFlowInner(): Promise<boolean> {
       // Says where the file went, with a button to open its folder.
       const exportElectron = getElectronHost();
       showSavedNotice(result.name, result.handle, exportElectron?.showItemInFolder?.bind(exportElectron));
-      // Still surface the new file in recents so it's reachable.
-      recordRecent({
-        handle: typeof result.handle === 'string' ? result.handle : null,
-        filename: result.name,
-        format: choice.format,
-      });
+      // A copy, not the working document: it goes on the home screen's
+      // Recent exports list so it is reachable without taking a place
+      // among the files being worked on.
+      recordRecentExport({ handle: result.handle, filename: result.name, format: choice.format });
       flashSaveSuccess();
       markNonPristineStarter();
       return true;
@@ -10416,14 +10362,11 @@ async function runSilentExportFlow(spec: SilentExportSpec): Promise<boolean> {
       });
     }
     if (!result) return false;
-    // Surface the export in recents so it's reachable, but never touch
-    // the working doc's identity / dirty state (it's a derived copy).
     const savedHandle = typeof result.handle === 'string' ? result.handle : null;
-    recordRecent({
-      handle: savedHandle,
-      filename: result.name,
-      format,
-    });
+    // Surface the export (Recent exports on the home screen) so it's
+    // reachable, but never touch the working doc's identity / dirty
+    // state (it's a derived copy).
+    recordRecentExport({ handle: result.handle, filename: result.name, format });
     flashSaveSuccess();
     markNonPristineStarter();
     if (settings.get('exportSaveUndo') && created && savedHandle && electron?.trashExport) {
@@ -10600,11 +10543,8 @@ export async function runSaveMarkedCardsFlow(): Promise<boolean> {
       });
     }
     if (!result) return false;
-    recordRecent({
-      handle: typeof result.handle === 'string' ? result.handle : null,
-      filename: result.name,
-      format,
-    });
+    // An export of the working document: Recent exports, not Recent.
+    recordRecentExport({ handle: result.handle, filename: result.name, format });
     flashSaveSuccess();
     markNonPristineStarter();
     showPresetSavedNotice('Marked doc', result.name, result.handle, electron?.showItemInFolder?.bind(electron));
@@ -10885,6 +10825,7 @@ export async function saveActiveForcingDisk(): Promise<void> {
   if (outcome.kind !== 'saved') return;
   flashSaveSuccess();
   reportAutosaveSuccess();
+  recordRecentSave(activeFile(), { auto: false });
 }
 
 /** Pill action "Keep their changes": replace the in-memory document
@@ -11132,6 +11073,10 @@ async function runSaveFlowInner(): Promise<boolean> {
     flashSaveSuccess();
     markNonPristineStarter();
     reportAutosaveSuccess();
+    // Saving puts the file at the top of recents. (A save that landed on
+    // a conflicted copy already recorded the copy through adoptFile; this
+    // names the same file again, which is a no-op move.)
+    recordRecentSave(activeFile(), { auto: false });
     return true;
   }
   {
@@ -12510,14 +12455,6 @@ installPluginCommunityGate();
     );
   }
 }
-// Experimental, console-gated AI card cutter. Installs the
-// `__cardcutter('on')` console entry point; does nothing visible
-// until enabled.
-installCardCutterGate();
-// The port can't import index.ts (cycle) — inject the annotation docId
-// so cutter-context notes (file guidance + designated sections) resolve
-// for the active doc when the cutter assembles its context block.
-setCutterDocIdProvider(() => activeAnnotationDocId());
 // Start-on-launch: pre-warm the Verbatim Flow PowerShell host so the
 // first Send to Flow doesn't pay the cold start. No-ops off Windows and
 // when the setting is off; silent (no toast) on this automatic path.
