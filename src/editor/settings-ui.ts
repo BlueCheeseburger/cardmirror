@@ -90,7 +90,6 @@ import { resetTimer } from './timer-state.js';
 import { applyTimerProfile } from './timer-profile.js';
 import { showToast } from './toast.js';
 import { showWhatsNewNow } from './whats-new.js';
-import { revealDismissedUpdateChips } from './update-chip.js';
 import { setIcon, CUSTOM_BUTTON_ICONS, type IconName } from './icons';
 import { availableRibbonCommandIds } from './ribbon-availability.js';
 import { commandLabelFor, RIBBON_COMMAND_LABELS, type RibbonCommandId, ribbonKeyStringFor, formatKeyForDisplay } from './ribbon-commands.js';
@@ -106,6 +105,20 @@ import {
   renderSpeechFilename,
 } from './speech-filename.js';
 import { isBackdropClick } from './backdrop-click.js';
+import { HOME_TIPS_AUDIENCES } from './home-tips.js';
+import { checkForUpdatesNow } from './update-check.js';
+import {
+  PICKUP_CHORD_PRESETS,
+  explicitPickupChord,
+  isCustomPickupChord,
+  normalizePickupChord,
+  pickupChordKey,
+  pickupChordLabel,
+  pickupChordTokens,
+  pickupKeyLabel,
+  pickupTokenLabel,
+  type PickupChordToken,
+} from './pickup-chord.js';
 
 interface SeatCandidateUi {
   routingCode: string;
@@ -1239,6 +1252,14 @@ class SettingsModal {
       row.appendChild(text);
       row.appendChild(buildArrangeSpeechSideEditor());
       return row;
+    } else if (meta.kind === 'homeTips') {
+      row.appendChild(text);
+      row.appendChild(buildHomeTipsEditor());
+      return row;
+    } else if (meta.kind === 'pickupChord') {
+      row.appendChild(text);
+      row.appendChild(buildPickupChordEditor());
+      return row;
     } else if (meta.kind === 'colorOverrides') {
       row.appendChild(text);
       row.appendChild(buildColorOverridesEditor());
@@ -2111,31 +2132,8 @@ function buildInstallInfoSection(): HTMLElement {
         updatesBtn.disabled = false;
         updatesBtn.textContent = 'Check for updates';
       };
-      // .catch handles the case where the main process is older
-      // than the renderer (dev hot-reload of the renderer without
-      // restarting Electron leaves no IPC handler registered, so
-      // `invoke` rejects). Without it the button would stay in
-      // the disabled "Checking…" state forever.
-      // A chip the user hid with the × comes back: the toasts below point
-      // at it, and a dismissed chip was otherwise unreachable.
-      revealDismissedUpdateChips();
-      electronHost.checkForUpdates().then((result) => {
-        restore();
-        if (result.status === 'latest') {
-          showToast("You're on the latest version.");
-        } else if (result.status === 'updating') {
-          // All platforms stage in the background now (mac via the
-          // swap updater); the chip appears when it's ready.
-          showToast('Update available — downloading in the background; watch for the status-bar chip.');
-        } else if (result.status === 'dev') {
-          showToast('Update checks are only active in packaged builds.');
-        } else {
-          showToast(`Update check failed: ${result.message ?? 'unknown error'}`);
-        }
-      }).catch((err: unknown) => {
-        restore();
-        showToast(`Update check failed: ${err instanceof Error ? err.message : String(err)}`);
-      });
+      // The same check the Check for CardMirror Updates command runs.
+      void checkForUpdatesNow().then(restore);
     });
     actions.appendChild(updatesBtn);
 
@@ -5896,8 +5894,166 @@ function buildArrangeSpeechSideEditor(): HTMLElement {
   return wrap;
 }
 
-/** Three-button segmented control for what a nav pane row does with a
- *  heading too long for its width. */
+/** Who the home-screen tips are for (or off), and a way to bring back
+ *  the tips that were checked off. */
+function buildHomeTipsEditor(): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-home-tips-setting';
+  const choices = document.createElement('div');
+  choices.className = 'pmd-theme-editor';
+  for (const a of HOME_TIPS_AUDIENCES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pmd-theme-editor-btn';
+    btn.textContent = a.label;
+    btn.title = a.description;
+    btn.dataset['value'] = a.value;
+    btn.addEventListener('click', () => settings.set('homeTips', a.value));
+    choices.appendChild(btn);
+  }
+  const restore = document.createElement('button');
+  restore.type = 'button';
+  restore.className = 'pmd-home-tips-restore';
+  restore.addEventListener('click', () => settings.set('homeTipsDismissed', []));
+  wrap.append(choices, restore);
+  function refresh(): void {
+    const cur = settings.get('homeTips');
+    for (const btn of choices.querySelectorAll<HTMLButtonElement>('.pmd-theme-editor-btn')) {
+      btn.setAttribute('aria-pressed', btn.dataset['value'] === cur ? 'true' : 'false');
+    }
+    const n = settings.get('homeTipsDismissed').length;
+    restore.disabled = n === 0;
+    restore.textContent = n === 0 ? 'Bring back checked-off tips' : `Bring back checked-off tips (${n})`;
+    restore.title =
+      n === 0
+        ? 'No tips have been checked off.'
+        : 'Show the tips you checked off as known again.';
+  }
+  refresh();
+  const unsub = settings.subscribe(refresh);
+  registerRowCleanup(wrap, () => unsub());
+  return wrap;
+}
+
+/** The keys held to drag off the page: three named chords, or Custom,
+ *  which opens a checkbox per modifier key. */
+function buildPickupChordEditor(): HTMLElement {
+  const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform ?? '');
+  const wrap = document.createElement('div');
+  wrap.className = 'pmd-pickup-chord';
+  const choices = document.createElement('div');
+  choices.className = 'pmd-theme-editor';
+  wrap.appendChild(choices);
+  const CUSTOM = 'custom';
+  const addChoice = (value: string, label: string, pick: () => void): void => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pmd-theme-editor-btn';
+    btn.textContent = label;
+    btn.dataset['value'] = value;
+    btn.addEventListener('click', pick);
+    choices.appendChild(btn);
+  };
+  for (const chord of PICKUP_CHORD_PRESETS) {
+    addChoice(chord, pickupChordLabel(chord, mac), () => settings.set('editorPickupChord', chord));
+  }
+  addChoice(CUSTOM, 'Custom', () => {
+    const cur = settings.get('editorPickupChord');
+    if (!isCustomPickupChord(cur)) settings.set('editorPickupChord', explicitPickupChord(cur, mac));
+  });
+
+  const custom = document.createElement('div');
+  custom.className = 'pmd-pickup-chord-custom';
+  const keys = document.createElement('div');
+  keys.className = 'pmd-pickup-chord-keys';
+  const tokens: PickupChordToken[] = mac ? ['meta', 'shift', 'alt', 'ctrl'] : ['ctrl', 'shift', 'alt', 'meta'];
+  const boxes = new Map<PickupChordToken, HTMLInputElement>();
+  for (const token of tokens) {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.addEventListener('change', () => {
+      const held: string[] = tokens.filter((t) => boxes.get(t)!.checked);
+      // A chord needs a modifier; the last one stays ticked.
+      if (held.length === 0) {
+        box.checked = true;
+        return;
+      }
+      const key = pickupChordKey(settings.get('editorPickupChord'));
+      if (key) held.push(`key:${key}`);
+      settings.set('editorPickupChord', normalizePickupChord(held.join('+')));
+    });
+    boxes.set(token, box);
+    label.append(box, document.createTextNode(` ${pickupTokenLabel(token, mac)}`));
+    keys.appendChild(label);
+  }
+  // Optional extra key, recorded by pressing it.
+  const keyRow = document.createElement('div');
+  keyRow.className = 'pmd-pickup-chord-key';
+  const keyBtn = document.createElement('button');
+  keyBtn.type = 'button';
+  keyBtn.className = 'pmd-pickup-chord-key-btn';
+  const clearKey = document.createElement('button');
+  clearKey.type = 'button';
+  clearKey.className = 'pmd-pickup-chord-key-clear';
+  clearKey.textContent = 'Remove';
+  keyRow.append(document.createTextNode('Plus this key: '), keyBtn, clearKey);
+  const setKey = (code: string | null): void => {
+    const held: string[] = pickupChordTokens(settings.get('editorPickupChord'));
+    if (code) held.push(`key:${code}`);
+    settings.set('editorPickupChord', normalizePickupChord(held.join('+')));
+  };
+  let stopCapture: (() => void) | null = null;
+  keyBtn.addEventListener('click', () => {
+    if (stopCapture) return;
+    keyBtn.textContent = 'Press a key… (Esc cancels)';
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta') return;
+      e.preventDefault();
+      e.stopPropagation();
+      stopCapture?.();
+      if (e.key !== 'Escape') setKey(e.code);
+      refresh();
+    };
+    document.addEventListener('keydown', onKey, true);
+    stopCapture = () => {
+      document.removeEventListener('keydown', onKey, true);
+      stopCapture = null;
+    };
+  });
+  clearKey.addEventListener('click', () => setKey(null));
+  registerRowCleanup(keyRow, () => stopCapture?.());
+
+  const warning = document.createElement('p');
+  warning.className = 'pmd-pickup-chord-warning';
+  warning.textContent =
+    'Take care: while these keys are held, clicks on the page pick things up instead of doing what they normally do, and an extra key stops typing or running its shortcut while the checked keys are down. Some combinations already mean something else — Shift-click extends a selection, ' +
+    (mac
+      ? 'Cmd-click adds a selection or opens a link, Control-click opens the right-click menu.'
+      : 'Ctrl-click adds a selection or opens a link, Alt-click erases with a color brush.');
+  custom.append(keys, keyRow, warning);
+  wrap.appendChild(custom);
+
+  function refresh(): void {
+    const cur = settings.get('editorPickupChord');
+    const isCustom = isCustomPickupChord(cur);
+    for (const btn of choices.querySelectorAll<HTMLButtonElement>('.pmd-theme-editor-btn')) {
+      const on = isCustom ? btn.dataset['value'] === CUSTOM : btn.dataset['value'] === cur;
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    custom.hidden = !isCustom;
+    const held = new Set(pickupChordTokens(cur));
+    for (const [token, box] of boxes) box.checked = held.has(token);
+    const key = pickupChordKey(cur);
+    if (!stopCapture) keyBtn.textContent = key ? pickupKeyLabel(key) : 'None — click to set';
+    clearKey.hidden = !key;
+  }
+  refresh();
+  const unsub = settings.subscribe(refresh);
+  registerRowCleanup(wrap, () => unsub());
+  return wrap;
+}
+
 function buildNavLongHeadingsEditor(): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'pmd-theme-editor';

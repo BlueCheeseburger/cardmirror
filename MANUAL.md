@@ -119,6 +119,10 @@ press the shortcuts, and try things as you read. When you're done, turn
 it off in **Settings → Files → "Onboarding doc for new documents"** and
 new documents will open blank instead.
 
+CardMirror also asks, once, whether you want **tips on the Home screen**
+and which set suits you; see
+[Settings → General](#general) to change the answer later.
+
 ### A two-minute tour of the ribbon
 
 The ribbon across the top is grouped into panels, left to right:
@@ -227,6 +231,12 @@ fork's own additions; upstream CardMirror doesn't have them.
 - **[Send-to-speech with a dropzone](#send-to-speech-and-the-dropzone)** —
   send cards and headings into a speech doc, with a holding shelf for
   staging evidence before you place it.
+- **[Downfile](#downfile-bringing-a-canon-files-changes-into-your-copy)** —
+  compare your own copy of a file against the canon it came from and take
+  the differences you want, card by card. *(Desktop only.)*
+- **[Round Mode](#round-mode)** — for debates where outside help is not
+  allowed: blocks AI features such as Ask AI and Repair Text, and keeps a local,
+  exportable log of other people's edits in the sessions you have open.
 - **[Collaboration](#9-collaboration)** — send cards to other people's
   machines, or co-edit a document in real time; end-to-end encrypted.
   *(Desktop only.)*
@@ -802,17 +812,19 @@ by default) makes every highlight and background-color paint — F11,
 Mod-F11, the paintbrush, and the color pickers — land only on text that
 is underlined or emphasized, so you can sweep across a whole paragraph
 and have just the underlined parts light up. In a word that mixes
-emphasis and plain underline, only the emphasized part is painted when your
-selection includes some of the emphasis; select just the underlined rest
-(the `ceutical` of an emphasized `Biopharmaceutical`) and that is painted. A
-"word" here is the same thing a double-click selects — letters, digits
-and apostrophes — plus `%`, `°` and currency signs, so the `%` of `40%` and
-the `$` of `$180` paint with their figure; an em dash, hyphen or comma splits
-words rather than joining them: in `nuclear—armed` with only `nuclear` emphasized, `armed`
-keeps its own underline paint. A dash that joins two painted words with
-no space is painted with them; punctuation beside a space, and the space
-itself, fill in when "Bridge formatting across gaps automatically" is
-on. Only card body text is filtered this way:
+emphasis and plain underline, only the emphasized part is painted. A
+"word" here is letters and digits, with any apostrophe inside it, plus `%`,
+`°` and currency signs, so the `%` of `40%` and the `$` of `$180` paint with
+their figure; an em dash, hyphen or comma splits words rather than joining
+them: in `nuclear—armed` with only `nuclear` emphasized, `armed` keeps its own
+underline paint. Other punctuation and symbols — quotation marks, dashes,
+commas — belong to no word and are painted whenever they are underlined
+themselves, so a quoted phrase lights up quotes and all, and selecting just an
+underlined mark paints that mark. This holds even next to a word whose
+emphasis left the neighboring letter unpainted (the comma after `United` with
+only `U` emphasized). Spaces are never painted by the filter; they fill in
+between painted neighbors when "Bridge formatting across gaps automatically"
+is on. Only card body text is filtered this way:
 tags, cites, analytics, and the pocket / hat / block headings always
 paint whole, since a highlight there is deliberate emphasis rather than
 a reading pass. Toggling a highlight off and the "no color" pen still
@@ -1147,7 +1159,17 @@ create an invalid structure don't light up, and bad drops are refused):
   reorder; Ctrl/Alt-drag to copy.
 - **From the page** — hold **Mod-Shift-Alt** and drag a card or analytic
   directly. The cursor switches to a grab cursor and the card's boundary
-  highlights as you go.
+  highlights as you go. To hold different keys, see **Settings → General
+  → Editor behavior → Keys held to drag from the page** (fork; upstream has
+  it under Keyboard shortcuts): it offers Mod-Shift-Alt,
+  Mod-Alt and Mod-Shift, plus **Custom**, which takes any combination of
+  modifier keys and, if you like, one more key (a letter, say) held along
+  with them. Be careful with a custom combination: while the keys are
+  held, clicks on the page pick things up instead of doing what they
+  normally do, so a combination that already means something on a click
+  (Shift to extend a selection, for example) loses that meaning, and an
+  extra key no longer types or runs its shortcut while the modifiers are
+  down.
 
 In the [multi-doc workspace](#7-the-multi-doc-workspace), dragging across
 panes copies the content into the other document.
@@ -1724,6 +1746,86 @@ a second view goes into the pane you chose for the batch. Clicking the
 document behind the Home screen in Recents just takes you back to it.
 **Open a second view** is greyed out for a document in a co-editing
 session, and in a single-pane window on the web.
+
+### Downfile: bringing a canon file's changes into your copy
+
+**(Desktop only. Experimental.)** If you keep your own copy of a file that someone else
+maintains — a team's canon file you have recut, retagged and added to — Downfile
+shows what the canon has that your copy doesn't and lets you take the
+differences you want, one at a time.
+
+> **Experimental.** Downfile is new. Look over what it did before you rely
+> on the result, and keep a backup of your copy the first few times.
+>
+> **It works best when your copy still has mostly the same structure as the
+> canon.** Headings are how the two files are lined up. If you have renamed
+> many headings or reorganized the file heavily, Downfile will have trouble
+> matching them, and large parts of the file will show as new in the canon
+> and only in your copy instead of as the same material. Renamed headings
+> survive only when both files are `.cmir` and your copy was made from the
+> canon, because those carry permanent ids; a `.docx` on either side is
+> matched by its text alone.
+
+Run **Downfile…** from the command bar and choose two files:
+
+- **Downfile from** — the canon. It is only read, never changed.
+- **Downfile to** — your copy. Accepted differences are made here.
+
+Both can be `.cmir` or `.docx`. Neither may be open in any CardMirror
+window, and neither can be opened elsewhere while the Downfile window is up.
+
+The two open side by side in a **window of their own**, whatever your
+workspace setting: the canon on the left with its outline, read-only, and
+your copy on the right with its outline. Your copy is a full editor there —
+type, format, undo and save as you would anywhere.
+
+**What is compared.** Files are compared by structure, not line by line:
+each heading, card, analytic and loose paragraph is one item. Items are
+matched by their permanent ids when both files have them (a `.cmir` copy
+made from a `.cmir` canon does), and otherwise by tag and cite, then by
+cite and body, then by exact text. Nothing is matched on a guess, so a card
+that was both retagged and recut shows as one new card and one of your own.
+
+Each difference is tinted and gets a bar above it:
+
+| Tint | Meaning | What you can do |
+|------|---------|------------------|
+| Green | The canon has it and you don't | **Add to my copy** — inserted after the item that precedes it in the canon |
+| Amber | The same card, different words (the differing words are marked on both sides) | **Use the canon's**, or **Keep both** to leave yours and insert the canon's after it |
+| Blue | The same item, in a different place | **Move it** to where the canon has it |
+| Violet | The same words, different formatting — shown only with **Formatting** ticked | **Use the canon's** |
+| Red | Only in your copy | **Remove from my copy** |
+
+Both outlines carry the same colors: a row whose own card or heading
+differs has that color down its left edge, and a heading whose section
+holds differences shows a small count at its right with a dot for each kind
+inside, so a collapsed section still tells you there is something in it.
+
+**Dismiss** hides a difference until the window closes. Click a bar's text
+to bring the same spot into view in the other file.
+
+The bar under the ribbon counts the differences, steps through them
+(**Previous** / **Next**), and has an **Accept…** menu to take everything
+new, everything changed, everything moved, all of those, or all of those in
+the section at your cursor. **What is only in your copy is never removed in
+bulk**: those are your own additions, and each is one deliberate click. Every
+accepted difference is its own undo step. The two files scroll
+independently; clicking a bar's text, or **Previous** / **Next**, brings the
+same spot into view in both.
+
+Two things to know:
+
+- **Using the canon's version of a card replaces yours**, including your
+  highlighting on it. Use **Keep both** when you want to compare the cuts
+  yourself.
+- **Nothing is remembered between comparisons.** Downfile compares the two
+  files as they are, so a difference you left alone shows again next time,
+  and it cannot tell "the canon added this" from "you deleted it".
+
+A Downfile window is not an ordinary editor window: its document cannot be
+the speech document or receive sends, it cannot host or join a co-editing
+session, it has no dropzone or Send and Receive pills, and it does not open
+other files. Use a regular window for those.
 
 ### Moving content between panes
 
@@ -2433,6 +2535,89 @@ Everything finds them by name (CardMirror's own flows first).
   the first save over it asks first.
 - **Settings:** **Settings → Flow**.
 
+### Round Mode
+
+Round Mode is for debates where outside help is not allowed. It is a
+period you start and end yourself, and while it is on CardMirror does two
+things so that you can show, afterwards, what did and did not happen on
+your machine.
+
+**It blocks AI features.** Ask AI, Repair Text, AI translation, generating
+alt text or a table from an image, and drafting flashcards each answer with
+a message that Round Mode is on.
+
+**It keeps a log on your device** of outside contributions:
+
+- **Co-editing sessions you have open.** For each one: that it was open,
+  who its participants say they are, and each edit another person made —
+  who, when, in which file, under which heading, how many characters were
+  added and removed, and an excerpt of up to 200 characters. A burst of
+  typing by one person in one place is a single entry. Your own edits are
+  not logged. A session you belong to but do not have open contributes
+  nothing.
+- **Cards sent and received** through Send and Receive: the other person's
+  name and personal code, the item's title, and the time.
+- **When CardMirror was started** during the round.
+
+The log is never sent anywhere. Sharing it is your choice; a tournament may
+ask to see it.
+
+**Turning it on and off (Fork: Search Everything only).** Run **Toggle
+Round Mode** from Search Everything; this fork has no ribbon button or
+Settings section for it. Both directions ask first, and turning it off
+tells you when it was turned on and how long ago. While a round is on, a
+small red **Round Mode · 0:42** pill sits at the right of the status bar,
+showing how long it has been on; hover it for the start time, click it for
+the history. The start time survives
+restarts and crashes. **Turning Round Mode off deletes that round's log**,
+and the confirmation says so; only the round's start and end times are
+kept.
+
+**Exporting the log.** While Round Mode is on, **Export Round Mode Log**
+(Search Everything) saves a
+report as a text file wherever you choose. The confirmation for turning
+Round Mode off offers the export too. The report lists the people who
+edited your open sessions, the files that received their edits, a full
+timeline, a verification block, and, at the very end, the start and end
+times of past rounds on this device.
+
+**Round Mode History (Fork).** The **Round Mode History** command (Search
+Everything, or a click on the pill) shows whether a round is on and the start
+and end times of up to 15 recent past rounds, newest first. **Clear past
+rounds** deletes those times after asking. While a round is on it also offers
+**Export the log…** and **Turn off Round Mode…**.
+
+**Where it is kept.** In the desktop app, in CardMirror's data folder
+(`~/Library/Application Support/CardMirror` on macOS, `%APPDATA%\CardMirror` on
+Windows, `~/.config/CardMirror` on Linux): `round-mode.json` holds whether a
+round is on and the past rounds' times, and `round-mode-log.jsonl` holds the
+current round's log. On the web, both are in the browser's site storage. A
+round's log is deleted when the round ends; the past rounds' times stay until
+you clear them (the newest 1,000 are kept).
+
+**Who people are.** A co-editing session identifies each participant by
+the display name they typed and by a **machine id** their copy of
+CardMirror declares when they join (a one-way hash of their personal
+code; the code itself is not shared with the session). When that machine
+id belongs to one of your contacts, the report shows the contact's name
+and full personal code so it can be checked; otherwise it shows the
+declared name and the machine id. Participants on older versions declare
+nothing and appear by display name only. Names and machine ids are
+supplied by each participant and are not proof of identity; a declaration
+that changes mid-session is flagged in the report.
+
+**What the log can and cannot show.** Each record is chained to the one
+before it, and the report says whether the chain is intact, so a log that
+was cut short or edited after the fact shows as failed. That makes
+tampering evident, not impossible: the log and the app are on your own
+machine, the times come from your own clock, and nothing outside this copy
+of CardMirror (another browser, another app) is covered. In the web
+edition the log lives in the browser's site storage, so clearing the site's
+data erases the log and the fact that a round was on.
+
+Round Mode is not part of CardMirror Lite, which has no AI or
+collaboration to begin with.
+
 ---
 
 ## 9. Collaboration
@@ -2695,6 +2880,12 @@ window shows as a **faint dot with a dashed outline** instead of disappearing; h
 another document right now". Partners on CardMirror without this fork still
 work in the same sessions: they see you with their own colors, and you see
 them at full strength while they have the document open.
+
+When you join, your copy of CardMirror tells the session who you are: your
+display name and a **machine id**, a one-way hash of your personal code
+(the code itself is not shared). It travels inside the session's encrypted
+data, so the relay never sees it, and it is what lets another participant's
+[Round Mode](#round-mode) report say who made an edit.
 
 **Invite from your recipients:** click the **Send** pill and press the
 invite button on a recipient or group row. That starts a session on the
@@ -3423,7 +3614,9 @@ calibration, and the model download.
 
 ### Opening files
 
-Open a working file with **File → Open**, or from the Home screen's recents.
+Open a working file with **File → Open**, or from the Home screen's recents
+(the **✕** on a row there, or under Recent exports, takes that one file off the
+list without touching the file; **Clear** empties the list).
 **(fork)** If a recent file has moved or been deleted, CardMirror offers
 **Locate…** to find it or **Remove from Recents**, instead of dropping it.
 A recently closed three-pane workspace also appears in the Recent list (see
@@ -3837,7 +4030,11 @@ and whenever you switch back to it — and only speaks up when a new
 version is actually ready. **(fork)** Updates come from this fork's releases, not the
 upstream project's. You can turn this off with the **Check for updates
 automatically** toggle in Settings → General → About this install;
-**Help → Check for Updates…** always works either way.
+**Help → Check for Updates…** always works either way, as do the **Check
+for updates** button in the same place and the **Check for CardMirror
+Updates** command (command bar; unbound, so give it a key in Settings →
+Keyboard shortcuts if you want one). Linux users who
+installed via the AUR update with `yay -Syu`.
 
 **Going to a tournament?** The **Pause update checks for 1 week**
 button (next to the auto-check toggle in Settings → General → About
@@ -3957,6 +4154,16 @@ headers shown inside each tab.
   Right-click a flagged word for suggestions, Add to Dictionary, or
   Ignore. Off by default — debate evidence (author names, jargon) trips a
   lot of false positives.
+- **Tips on the home screen** — one tip at a time under the Home
+  screen's New and Open buttons. The arrows (or the left and right arrow keys) step through the tips, the
+  counter shows where you are, and the check button means "I know this
+  one": that tip never shows again. Choose who the tips are for — **New
+  to text editors** (every tip), **New to debate text editors** (cards,
+  cites, speech documents, and CardMirror's own features), **New to
+  CardMirror** (only what CardMirror adds to Verbatim) — or **Off**.
+  CardMirror asks this once, the first time it runs with tips; picking
+  "Ask me next time" there leaves the CardMirror set showing. **Bring
+  back checked-off tips**, beside the choices, shows them all again.
 - **Drag to rearrange** — the drag gestures that move content:
   navigation-pane row drags and the editor's pickup drag. On by
   default. Turn it off on touch devices (iPads) where scrolling with a
@@ -4441,9 +4648,10 @@ Typing helpers and the behavior of the cutting and condense commands
   color paints (F11, Mod-F11, the paintbrush, and the color pickers) only
   land on body text that is underlined or emphasized; in a word that
   mixes emphasis and plain underline, only the emphasized part is
-  painted (a word is what a double-click selects, so a dash or comma
-  splits words; a dash joining two painted words is painted with them,
-  and punctuation beside a space is left to the gap bridging). Tags,
+  painted (a word is letters and digits, so a dash or comma splits
+  words). Punctuation and symbols such as quotation marks and percent
+  signs are painted whenever they are underlined themselves, including
+  when you select just the mark; spaces are left to the gap bridging. Tags,
   cites, analytics and the pocket / hat / block headings
   always paint whole. Toggling off and the "no color" pen still clear
   the whole selection, and when nothing in the selection is underlined
@@ -4674,6 +4882,8 @@ everyone, apply direct formatting in the document itself).
 ## 19. Keyboard shortcuts
 
 All defaults; rebind any of them in **Settings → Keyboard shortcuts**.
+The same page sets the keys held to
+[drag a card off the page](#drag-and-drop) (Mod-Shift-Alt by default).
 **Mod** = Ctrl (Windows/Linux) or ⌘ (macOS).
 
 **(Fork) The keyboard map.** The **Keyboard shortcuts** screen (the keyboard

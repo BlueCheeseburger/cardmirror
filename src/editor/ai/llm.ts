@@ -25,6 +25,7 @@ import { getElectronHost } from '../host/index.js';
 import { ANTHROPIC_MESSAGES_URL, OPENROUTER_CHAT_URL, GEMINI_GENERATE_URL } from './llm-endpoints.js';
 import { showToast } from '../toast.js';
 import { postNotice } from '../status-notices.js';
+import { roundModeActive } from '../round-mode/round-mode.js';
 
 /** Anthropic multipart content blocks (vision support). A text-only
  *  message can be a plain string; messages with images use the
@@ -84,7 +85,19 @@ export interface LlmRequest {
   route?: LlmRoute;
 }
 
-export type LlmRoute = 'cite';
+export type LlmRoute = 'cite' | 'dictation' | 'repair-formatting';
+
+/** The routes Round Mode leaves open; a request on any other route is
+ *  refused while it is on. User-facing text never lists these: it names
+ *  the features that are blocked instead. */
+export const ROUND_MODE_OPEN_ROUTES = new Set<string>(['cite', 'dictation', 'repair-formatting']);
+
+export const ROUND_MODE_AI_MESSAGE = 'Round Mode is on, so this AI feature is blocked. Turn Round Mode off to use it.';
+
+/** Whether Round Mode refuses a request on this route right now. */
+export function roundModeBlocksAi(route: LlmRoute | undefined): boolean {
+  return roundModeActive() && !(route !== undefined && ROUND_MODE_OPEN_ROUTES.has(route));
+}
 
 export interface LlmReply {
   text: string;
@@ -167,6 +180,10 @@ export const AI_NO_KEY_MESSAGE = 'Set an API key in Settings to use AI features.
  *  no key for the active provider). The toast audit found this guard
  *  hand-copied at 17 call sites — copy edits now happen here once. */
 export function aiGateToast(route?: LlmRoute): boolean {
+  if (roundModeBlocksAi(route)) {
+    showToast(ROUND_MODE_AI_MESSAGE);
+    return false;
+  }
   if (!settings.get('aiFeaturesEnabled')) {
     showToast(AI_DISABLED_MESSAGE);
     return false;
@@ -230,7 +247,8 @@ export class LlmError extends Error {
       | 'network'
       | 'parse'
       | 'model'
-      | 'refusal',
+      | 'refusal'
+      | 'round-mode',
   ) {
     super(message);
     this.name = 'LlmError';
@@ -1098,6 +1116,9 @@ async function callLocal(req: LlmRequest): Promise<LlmReply> {
 }
 
 export async function callLlm(req: LlmRequest): Promise<LlmReply> {
+  // The one place every AI request passes through, so the Round Mode
+  // block cannot be stepped around by a caller that skips its own gate.
+  if (roundModeBlocksAi(req.route)) throw new LlmError(ROUND_MODE_AI_MESSAGE, null, 'round-mode');
   if (usesLocalModel(req.route)) return callLocal(req);
   if (!req.apiKey || !req.apiKey.trim()) {
     throw new LlmError('API key is not set - open Settings to add one.', null, 'no-key');

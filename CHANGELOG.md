@@ -19,6 +19,27 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.20.0-bcb.1 — 2026-12-13
+
+### From upstream
+
+This release takes in upstream CardMirror 1.20.0. The details are in [1.20.0](#1200--2026-12-13) under **Upstream Releases**.
+
+- **Downfile (desktop, experimental).** Keep your own copy of a canon file up to date: pick the canon and your copy, and they open side by side in a window of their own, with buttons to add, replace, keep or move each difference.
+- **Round Mode** for debates where outside help isn't allowed. Run **Toggle Round Mode** in Search Everything to turn it on: AI features are blocked and CardMirror keeps a log on your device of edits others make in your co-editing sessions and of cards you send and receive. **Export Round Mode Log** saves a report.
+- **Co-editing sessions say which machine each person is on**, so a Round Mode report can say who made an edit. Your colored dots and the shared timer work as before.
+- **Tips on the home screen**, one at a time with arrows (or the arrow keys) to step through them. Choose who they're for, or turn them off, in **Settings → General → Tips on the home screen**.
+- **An ✕ on each Recent row** takes that one file off the list.
+- **Check for CardMirror Updates** is now a command too, and the home screen greets you with a different line each time.
+- **Highlight underlined text only** now highlights underlined quotation marks, dashes and commas. `%`, `°` and currency signs still highlight along with the number beside them.
+
+### Changed
+
+- **Round Mode lives in Search Everything, with a small pill while it's on.** Upstream adds a shield button to the ribbon and a Round Mode section in Settings; this fork leaves both out. Use **Toggle Round Mode**, **Export Round Mode Log** and the new **Round Mode History** in Search Everything. While a round is on, a small red **Round Mode · 0:42** pill at the right of the status bar shows how long it has been on; click it for the history.
+- **Round Mode History** lists past rounds' start and end times on this device, with **Clear past rounds**. While a round is on it also offers to export the log or turn Round Mode off.
+- **Choose the keys held to drag from the page** in **Settings → General → Editor behavior → Keys held to drag from the page**. (Upstream puts it under Keyboard shortcuts; in this fork that tab opens the shortcuts pop-up, so the setting lives with the other editing behavior.)
+- **Check for CardMirror Updates also brings back an update chip you hid**, the same as the **Check for updates** button in Settings.
+
 ## 1.19.0-bcb.1 — 2026-12-12
 
 ### From upstream
@@ -1524,6 +1545,82 @@ user report, but each was a real race with a real bad outcome if hit:
 
 *The sections below are upstream CardMirror's own release notes, synced into
 this fork. This fork's own changes are the release sections above.*
+
+## 1.20.0 — 2026-12-13
+
+### Added
+
+- **Downfile (desktop, experimental).** Keep your own copy of a canon file up to date
+  without losing your work in it. Run **Downfile…**, pick the canon and
+  your copy, and they open side by side in a window of their own: new
+  cards, changed cards, moved sections and things only you have are each
+  marked, with buttons to add, replace, keep both, move or remove them
+  one at a time, or accept many at once. Your copy stays a full editor
+  while you do it. Works with `.cmir` and `.docx` files.
+
+  Two things to know. This is **experimental**: check the result before
+  you rely on it, and keep a backup of your copy. And it works best when
+  your copy still has **mostly the same structure as the canon**. If you
+  have renamed a lot of headings or reorganized the file heavily, Downfile
+  will have trouble lining the two up, and much of the file will show as
+  new on one side and yours-only on the other.
+- **Check for CardMirror Updates command (desktop).** Does what the
+  Check for updates button in Settings → General does, from the command
+  bar or any key you give it.
+- **Round Mode.** For debates where outside help is not allowed. Turn it
+  on from the new shield button in the ribbon (or Settings → General,
+  or the Toggle Round Mode command) and, until you turn it off:
+  - these AI features are blocked: Ask AI, Repair Text, AI translation,
+    generating alt text or a table from an image, and drafting flashcards;
+  - CardMirror keeps a log on your device of edits other people make in
+    the co-editing sessions you have open (who, what, and in which file),
+    and of cards you send and receive.
+
+  The button turns red while a round is on, and hovering it shows when it
+  started. The start time survives restarts and crashes. The log is never
+  sent anywhere: **Export Round Mode Log** saves a readable report
+  wherever you choose. Turning Round Mode off deletes that round's log and
+  keeps only its start and end times. Available on desktop and web; not
+  in Lite. See the manual for what the log can and cannot show.
+- **Co-editing sessions now say which machine each participant is on.**
+  When you join a session, CardMirror shares a machine id (a one-way hash
+  of your personal code, not the code itself) with the other participants,
+  inside the session's encryption. This is what lets a Round Mode report
+  attribute edits. The privacy policy is updated to match.
+- **Remove one file from Recent or Recent exports.** Each row on the
+  home screen now has an ✕ that takes just that file off the list. The
+  file itself is not touched.
+- **Tips on the home screen.** One tip at a time appears under the New
+  and Open buttons, with arrows to step through them (the left and right arrow keys work
+  too) and a check button
+  for "I know this one", which retires that tip for good. CardMirror asks
+  once who the tips are for: new to text editors, new to debate text
+  editors, new to CardMirror, or no tips. Change it any time in
+  Settings → General → Tips on the home screen.
+- **Choose the keys held to drag from the page.** Settings → Keyboard
+  shortcuts now has "Keys held to drag from the page", between the
+  shortcut list and the macros: keep
+  Mod-Shift-Alt, switch to Mod-Alt or Mod-Shift, or pick Custom and tick
+  any combination of modifier keys, optionally with one more key such as
+  a letter.
+
+### Changed
+
+- **The home screen says hello.** The line under the app's name is now
+  one of a handful of short greetings, a different one each time the
+  home screen appears.
+
+### Fixed
+
+- **"Highlight underlined text only" left punctuation out.** With the
+  setting on, quotation marks, percent signs, single ticks, dashes and
+  commas are highlighted whenever they are underlined themselves, both
+  when you sweep across them and when you select just the mark. Before,
+  most of them could not be highlighted at all without turning the
+  setting off.
+- **Select Speech Document could get stuck open.** Asking for it twice in
+  quick succession left a second copy on screen that the close button,
+  Escape and picking a document all ignored. It now opens once.
 
 ## 1.19.0 — 2026-12-12
 
