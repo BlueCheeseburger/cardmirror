@@ -1,10 +1,9 @@
 name: Rust release
 
-# Preview releases of the native Rust edition (Linux, and macOS on Apple
-# Silicon), cut from the `cardmirror-rust` branch. Raising `[workspace.package] version` in
+# Preview releases of the native Rust edition (macOS, Windows and Linux), cut from the `cardmirror-rust` branch. Raising `[workspace.package] version` in
 # rust/Cargo.toml and pushing to the branch is the whole release: when no
 # `native-vX.Y.Z` release exists for that version yet, this tests, builds the
-# AppImage, .deb and pacman package and an arm64 .dmg, writes SHA256SUMS
+# AppImage, .deb and pacman package, a universal .dmg and a Windows setup, writes SHA256SUMS
 # over all of them, and publishes a
 # GitHub *pre-release* (creating the tag on the pushed commit). It is never
 # marked "latest", so the Electron app's updater (which skips pre-releases)
@@ -122,14 +121,70 @@ jobs:
           if-no-files-found: error
 
   mac:
-    name: macOS (Apple Silicon) installer
+    name: macOS installer
     needs: check
     if: needs.check.outputs.release == 'true'
-    # macos-15 runners are arm64, so the build is native aarch64.
+    # macos-15 runners are arm64; the Intel half is cross-compiled there.
     runs-on: macos-15
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - shell: bash
+        working-directory: rust
+        run: rm -rf target/sherpa-onnx-prebuilt target/x86_64-apple-darwin/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
+      - name: Build the app bundle
+        working-directory: rust/crates/app
+        run: cargo packager --release -f app
+      - name: Build the Intel half
+        working-directory: rust
+        run: cargo build --release --locked -p cardmirror --target x86_64-apple-darwin
+      # No Developer ID: sign the bundle ad hoc so Apple Silicon will run it
+      # (an unsigned arm64 bundle reads as "damaged"), then make the .dmg
+      # ourselves so it holds the signed bundle and an Applications link.
+      - name: Sign ad hoc and build the .dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = arm64 ] || { echo "::error::not an arm64 runner"; exit 1; }
+          app=$(ls -d rust/target/installers/*.app | head -1)
+          exe="$app/Contents/MacOS/cardmirror-native"
+          lipo -create "$exe" rust/target/x86_64-apple-darwin/release/cardmirror-native -output universal
+          mv universal "$exe" && chmod 755 "$exe"
+          lipo "$exe" -verify_arch arm64 x86_64
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/"* 
+          stage=$(mktemp -d)
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          mkdir out
+          hdiutil create -volname "CardMirror Native" -srcfolder "$stage" -ov -format UDZO \
+            "out/CardMirror-Native_${VERSION}_universal.dmg"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-mac
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows installer
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -142,41 +197,33 @@ jobs:
       - shell: bash
         working-directory: rust
         run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
-      - name: Build the app bundle
+      - name: Test
+        working-directory: rust
+        run: cargo test --workspace --locked
+      - name: Build the installer
         working-directory: rust/crates/app
-        run: cargo packager --release -f app
-      # No Developer ID: sign the bundle ad hoc so Apple Silicon will run it
-      # (an unsigned arm64 bundle reads as "damaged"), then make the .dmg
-      # ourselves so it holds the signed bundle and an Applications link.
-      - name: Sign ad hoc and build the .dmg
+        run: cargo packager --release -f nsis
+      - name: Collect files
         shell: bash
         run: |
           set -euo pipefail
-          [ "$(uname -m)" = arm64 ] || { echo "::error::not an arm64 runner"; exit 1; }
-          app=$(ls -d rust/target/installers/*.app | head -1)
-          codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict "$app"
-          lipo -archs "$app/Contents/MacOS/"* 
-          stage=$(mktemp -d)
-          cp -R "$app" "$stage/"
-          ln -s /Applications "$stage/Applications"
           mkdir out
-          hdiutil create -volname "CardMirror Native" -srcfolder "$stage" -ov -format UDZO \
-            "out/CardMirror-Native_${VERSION}_aarch64.dmg"
+          for f in rust/target/installers/*.exe; do
+            n=$(basename "$f"); cp "$f" "out/${n// /-}"
+          done
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
-          name: release-mac
+          name: release-windows
           path: out/*
           if-no-files-found: error
 
   publish:
     name: Publish the pre-release
-    needs: [check, linux, mac]
-    # Linux must build; the Mac build is included when it ran. GitHub's macOS
-    # runners sometimes don't come at all, and a Linux fix shouldn't wait on
-    # them (the next release builds the Mac one again).
-    if: always() && needs.check.outputs.release == 'true' && needs.linux.result == 'success'
+    needs: [check, linux, mac, windows]
+    # Every platform or nothing, like the Electron app's releases. If a runner
+    # never came, re-run the failed jobs.
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -206,7 +253,8 @@ jobs:
             echo "---"
             echo "Preview of the native Rust edition, built from the \`cardmirror-rust\` branch. It installs beside the regular CardMirror app and updates itself from these pre-releases."
             echo
-            ls out/*.dmg >/dev/null 2>&1 && echo "- **Mac (Apple Silicon: M1 and later):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
+            echo "- **Mac (Apple Silicon and Intel):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
+            echo "- **Windows:** the **.exe**. It isn't signed, so Windows may warn you: choose **More info**, then **Run anyway**."
             echo "- **Linux:** the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch)."
           } >> notes.md
       - name: Checksums
@@ -214,8 +262,7 @@ jobs:
         run: |
           set -euo pipefail
           cd out
-          ls *.AppImage *.deb >/dev/null
-          ls *.dmg >/dev/null 2>&1 || echo "::warning::no Mac build in this release (the macOS job didn't finish)"
+          ls *.AppImage *.deb *.dmg *-setup.exe *.tar.gz PKGBUILD >/dev/null
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       - name: Publish
