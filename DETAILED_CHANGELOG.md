@@ -21,7 +21,23 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
-## Unreleased
+## 1.19.0-bcb.1 — 2026-12-12
+
+### From upstream
+
+Upstream 1.19.0 is merged; its own entry is [below](#1190--2026-12-12) under
+Upstream Releases. Choices made in the merge:
+
+- **Local cite model and Gemini** both stay. A cite request goes to the local
+  model when its switch is on; everything else goes to the selected provider,
+  Google Gemini included.
+- **Recent exports** takes upstream's list. An export no longer goes on Recent,
+  and this fork's Undo on the export notice still removes it (`removeRecent`
+  covers both lists). Recording a closing window's documents on Recent stays.
+- **The timer position setting stays hidden.** Upstream still shows it in
+  Settings; this fork had removed that row, and the merge does not bring it back.
+- **Not verified:** the local model download and a cite on it, inbox mirroring
+  and the Windows ARM build have not been tried by hand in this fork.
 
 ### Docs: three editions, named the same way everywhere
 
@@ -4281,6 +4297,313 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.19.0 — 2026-12-12
+
+### Added: downloadable local model for the cite tools (desktop)
+
+- **Routing.** `LlmRequest.route: 'cite'` marks cite calls;
+  `usesLocalModel(route)` sends them to the local model when
+  `aiLocalCites` is on and the desktop host has the channel. Every other
+  call, and cite calls on the web app, stay on the selected provider.
+  `aiGateToast('cite')` skips the API-key check on the local route.
+- **The model.** A 2B-parameter base model (Qwen3.5-2B, Apache-2.0,
+  8-bit GGUF) plus a 13 MB LoRA adapter fine-tuned on
+  pairs of the same article cited two ways, so it writes the built-in
+  style directly under one fixed instruction (`LOCAL_CITE_PROMPT`). A
+  custom cite prompt therefore does not apply on this path.
+- **Finishing (`ai/local-cite.ts`, pure).** `finishLocalCite` copies the
+  URL from the input instead of trusting a retyped one, drops honorifics
+  from the author lead, applies the month/day short date for something
+  published in the last month, derives the cite-mark tokens, and throws
+  (cite left unchanged) when the reply names an author or a year that is
+  not in the selected text or is not a cite in the expected form.
+- **Download (`apps/desktop/src/cite-model/`).** Three pinned files,
+  none in the installer: the base model into `userData/text-models`
+  (a folder meant to be shared by any local-model feature), the adapter
+  into `cite-adapter/<version>`, and llama.cpp's server for the host
+  platform into `cite-engine/<build>`. Each is SHA-256 pinned; downloads
+  write to `.part`, resume with a `Range` request, and are renamed into
+  place only after the checksum matches. Older adapter versions and
+  engine builds are swept.
+- **Server.** Main starts the server on a free loopback port on the
+  first request, waits for `/health`, forwards chat completions, and
+  stops it after ten idle minutes and on quit. The renderer never sees
+  an address. The unbound `unloadLocalCiteModel` command stops it on
+  demand (`host:cite-model-unload`) and toasts whether it was loaded.
+- **Settings.** `aiLocalCites` (toggle) and the **Local cite model**
+  download/delete row, both desktop-only and hidden in Lite, which
+  registers none of the IPC.
+- Tests: `tests/editor/local-cite.test.ts`,
+  `tests/editor/local-cite-model.test.ts`,
+  `tests/desktop/cite-model-runtime.test.ts`,
+  `tests/desktop/local-llm.test.ts`.
+
+### Added: choice of how the nav pane shows a long heading
+
+- **Setting.** `navLongHeadings: 'end' | 'middle' | 'wrap'` (default
+  `'end'`, the previous behavior), a three-button row under Appearance →
+  Nav pane & indicators. `index.ts` resolves it into
+  `html.pmd-nav-long-middle` / `html.pmd-nav-long-wrap`, so every nav
+  pane (single-pane and the multi-pane shell) follows it.
+- **Middle.** `fillNavLabel` (nav-panel.ts) lays the label out as a head
+  span and a tail span holding the last `NAV_LABEL_TAIL_CHARS` (7)
+  non-blank characters (`navLabelTailStart`; blanks inside and after
+  ride along uncounted). The head shrinks into an ellipsis and the tail never
+  shrinks, so CSS does the truncation: nothing is measured, the pane can
+  be resized freely, and a heading that fits shows whole. A find hit's
+  `<mark>` is split across the seam when it straddles it; the label's
+  `textContent` is unchanged.
+- **Wrap.** `white-space: normal` on the label; rows were already of
+  variable height (drag, scroll-follow and the rails all measure).
+- **Scope.** Pocket, hat and block rows only (`NAV_LONG_HEADING_TYPES`
+  for the split, the row's `pmd-nav-type-*` class for the wrap rule).
+  Tags and analytics always cut off at the end.
+- **Mobile.** Unaffected: the mobile outline keeps its three-line clamp
+  and the rules are scoped to `body:not(.pmd-mobile)`.
+- Tests: `tests/editor/nav-long-headings.test.ts`.
+
+### Added: inbox mirroring between a member's two machines (desktop)
+
+- **Shape.** `apps/desktop/src/pairing-mirror.ts` holds every decision
+  and touches no Electron, network or file API; `pairing-ipc.ts` gives
+  it a send function, a same-account check and the inbox. Two engines
+  and a pretend relay are the test rig.
+- **Linking.** The user pastes the other machine's pairing code. Each
+  machine asks the relay, independently, whether that code's machine is
+  bound to its own member (`POST /relay/mirror/check`, entitlement +
+  routing header; the relay answers about one routing code and lists
+  nothing). Then `hello` → `accept` → `ack`, each side contributing half
+  of a secret sealed to the other; the link key is the HKDF of both.
+  Pairing messages are sealed but anonymous, so the sender code in one
+  is only a claim: the handshake never trusts it (a hello "from" a
+  machine that did not send it is answered to the real machine, which
+  ignores it, and the half-made link expires after three hours). Every
+  later mirror message carries an HMAC under the link key. A machine
+  with an active mirror refuses a second.
+- **State, not events.** The relay keeps a message three hours, so
+  nothing depends on one arriving. Each machine sends a summary (every
+  item's state, tombstones, locally hidden ids) when the link comes up,
+  when its stream reconnects, and every 30 minutes; the receiver merges
+  it, answers with its own, asks for the items it lacks and sends the
+  ones the other lacks. Changes also go out as they happen. Merges are
+  idempotent, so duplicates and reordering are harmless.
+- **Merge rules.** Items keep the id the first machine gave them. Each
+  of archive, note, tags and subject carries a per-machine counter
+  (a two-entry version vector), so "changed apart" is decided by
+  counting: delete always wins (tombstones kept 180 days); archive wins
+  a tie; read wins; two notes are joined with a divider, in the same
+  order on both machines (one that already contains the other is kept
+  as is); tag lists are combined; the later subject wins (the only rule
+  that reads the clock). The note limit rises from 4,000 to 20,000
+  characters so two joined notes are not cut.
+- **Joined invites.** Joining a session removes its invite locally
+  (`inboxStore.remove(id, { localOnly: true })`): hidden on that
+  machine, not deleted, so the other keeps it.
+- **Account.** Mirror POSTs carry `X-CardMirror-Mirror`; the relay
+  refuses one whose recipient is not a live seat of the sender's member
+  (403 `mirrorNotSameAccount`) and the client ends the link. Disconnect
+  and Regenerate tell the partner first; an evicted machine drops its
+  link; a lapsed membership only pauses sending (the existing grace
+  applies) and the link catches up afterwards. Official relay only:
+  a self-hosted relay has no accounts, and `relay/server.py` is
+  unchanged.
+- **Compatibility.** A mirror message has no `item`, so a build without
+  mirroring drops it silently. An unmirrored inbox file is byte-for-byte
+  what it was (versions are written only once a link exists). The web
+  mailbox is untouched.
+- Tests: `tests/desktop/pairing-mirror.test.ts`,
+  `tests/editor/pairing-mirror-ui.test.ts`.
+
+### Added: Leave and End buttons in the Send pill
+
+- **Why.** Ending or leaving a session was reachable only through the
+  End or Leave Collaboration Session command.
+- **What.** A live session adds an exit column to the Send pill's
+  actions row, between the copy grid and the gear column
+  (`.pmd-send-actions-exit`): Leave beside Copy edit link, End beside
+  Copy view link. Click-open only, like the gear. Roles come from a new
+  hook (`collabActiveRole`): a host sees both; a participant or
+  spectator sees Leave alone (titled "Stop watching this session" for a
+  spectator), which fills the column.
+- **Host leave.** `leaveSessionKeepRunningFlow` (collab-ui.ts) is new as
+  a standalone action: confirm, then the same keep-resumable path that
+  closing a co-edited document takes (`closeKeepResumableSession`:
+  disconnect, verified persist of the record, teardown keeping it). The
+  room stays up; the host resumes from the Sessions list. For other
+  roles it defers to `endSessionFlow`. End is `endSessionFlow` unchanged.
+- Tests: `tests/editor/send-pill-actions.test.ts`.
+
+### Changed: saving moves a file to the top of recents
+
+- Recents were written on open, Save As and exports only
+  (`recordRecent`). An in-place save and an autosave never touched the
+  list, so it meant "recently opened".
+- `recordRecentSave(file, { auto })` (recents-store.ts): a manual save
+  always moves the file to the top; an autosave does at most once per
+  `AUTOSAVE_RECENT_INTERVAL_MS` (5 minutes) per file and writes nothing
+  when the file is already first. Called from the manual save and forced
+  overwrite paths (index.ts) and from both `onAutosaved` handlers
+  (single-doc and each three-pane record).
+- The cap stays at 10. `lastOpenedAt` keeps its name and now means the
+  last time the entry moved to the top.
+- **Exports.** The three derived-copy paths (custom Save As copy, the
+  silent send/read export, marked cards) called `recordRecent` "so the
+  file is reachable", spending places on the list of ten. They now call
+  `recordRecentExport`: a second list (`pmd-recent-exports`, cap
+  `MAX_RECENT_EXPORTS` = 5) with its own subscribers and storage-event
+  sync. The home screen shows it as **Recent exports** below Sessions
+  (hidden while empty, its own Clear), with the same rows and reopen
+  callback as Recent. `removeRecent` prunes a missing file from both.
+  Not added to the native Open Recent menu.
+- Tests: `tests/editor/recents-store.test.ts`,
+  `tests/editor/home-screen-exports.test.ts`.
+
+### Fixed: undo of a multi-move reorder in a session (PR #124, @Jaydewg)
+
+- **Cause.** Loro's UndoManager cannot undo a step holding two or more
+  moves on a MovableList: it loses items or panics, after which every
+  call on the doc fails. Alphabetize, then Ctrl+Z, hit it.
+- **Fix (the PR).** The binding commits one move per undo step
+  (`cardmirrorMove`) and tags a sync's steps as a group; undo and redo
+  pop the whole group in one keypress (`cardmirrorPopGroup`); the undo
+  guard keeps the manager from merging the steps back together.
+- **Freeze (added on top).** Undoing the move of a card a partner has
+  deleted leaves a hollow slot (next entry). While it is in the list
+  Loro's `undo()` answers true, changes nothing and stays on the stack,
+  so the group loop never ended. `cardmirrorRegisterUndoStepHook` runs
+  the guard's sweep BETWEEN the group's steps, and the loop gives up
+  after eight steps in a row that move no frontier.
+- **Ceiling.** One step per move means a reorder longer than the stack
+  can only be half undone, and undo costs more than linearly (test rig,
+  shuffled cards, Alphabetize then one undo: 100 in 0.3 s, 200 in
+  1.2 s, 300 in about 5 s, 400 in 14 s, 800 in over two minutes).
+  `SESSION_MAX_REORDER_MOVES = 300`; `SESSION_UNDO_STEPS = 400`, so a
+  full-size reorder survives the next hundred steps. A sync planning
+  more moves is written as one commit under an excluded origin (not
+  recorded for undo).
+- **Asking first.** `collab/reorder-moves.ts` computes the move count of
+  a pure top-level reorder from the two documents (span minus longest
+  increasing subsequence, the binding's own plan; a test compares the
+  two). The guard's `filterTransaction` holds an over-ceiling edit and
+  the app shows a confirm; confirmed, it is re-dispatched; declined, it
+  never happens; if the document moved on meanwhile, the user is told
+  to run it again. Reorders the estimate does not cover (mixed with
+  inserts or deletes, or nested) keep a notice after the fact.
+- **Aged-out groups.** A group whose oldest steps have left the stack is
+  detected on pop (fewer steps than it was pushed as), put back and
+  refused, instead of restoring only the tail of the reorder.
+- Not addressed: the per-step cost itself (unprofiled).
+- Tests: `tests/collab/move-undo-group.test.ts`,
+  `tests/collab/undo-chain.test.ts`.
+
+### Fixed: session invitation layout in the Inbox
+
+- The Join button carried `pmd-bulk-btn-primary`, which is
+  `width: 100%` (it is the bottom action of narrow dialogs), plus a
+  1.5rem left margin, so it overflowed the framed pane on the right. The
+  one-line summary also appeared in the header, the pane and the row.
+- The pane now holds one centered card (`.pmd-inbox-invite-card`): kind
+  (co-editing or view-only), the document's name, the sender, a line on
+  what joining means, and the button at its label's width. The header
+  line keeps the summary.
+- The Notes hint no longer says notes are saved "on this machine", which
+  inbox mirroring made untrue.
+- Tests: `tests/editor/inbox-modal.test.ts`.
+
+### Fixed: a hollow list slot after undoing a move in a session
+
+- **Cause (Loro 1.13.9, reproduced with the bare library).** Undoing a
+  MovableList move puts the item back at its old index. If a partner has
+  deleted that item meanwhile, the undo inserts an empty map there: no
+  node name, no attributes, no children. One drag is enough: A drags a
+  card, B deletes it, A presses undo.
+- **Why it lost data.** `createNodeFromLoroObj` threw `Invalid nodeName`
+  on the empty map, which failed the whole document build. Peers already
+  in the room kept a stale editor (the error went unhandled, and nothing
+  else in that import rendered either). A peer joining built nothing and
+  showed an empty document; its first edit, written back as the full
+  document state, deleted every other card on every peer. If a peer
+  already in the room edited first, its write removed the slot and the
+  room was fine, so the window was: undo, then a join and an edit before
+  anyone present typed.
+- **Fix, reader.** The binding patch skips a nameless non-root entry
+  (returns null, which every caller already drops) instead of throwing.
+  A joining peer sees every card and its writes clear the slot. A
+  nameless ROOT still throws.
+- **Fix, writer.** `collab/hollow-entries.ts` (`purgeHollowEntries`)
+  deletes such entries; the undo guard runs it synchronously after every
+  manager undo/redo, committing under `UNDO_SKIP_ORIGIN` so it is not an
+  undo step. The slot is gone before the step is exported, which also
+  protects partners on builds that still throw on it. Safe because the
+  binding names a map in the commit that creates it, so a nameless map
+  in a children list is never a node in progress.
+- Tests: `tests/collab/hollow-entry.test.ts` (includes a canary that
+  fails when a Loro upgrade stops producing the slot).
+
+### Fixed: a room this build cannot render is refused at join
+
+- **The general hazard.** The binding writes the editor's document to
+  Loro as the whole truth. If the initial build loses the room's content
+  for any reason, the next local transaction deletes the room for every
+  peer. Driving the real join flow against a room whose top-level nodes
+  carry an unknown type showed it needs no keystroke: a normalizer
+  transaction on the same tick wrote the empty document back, and
+  `CollabSession.stop()`'s final flush would then send it. An app-level
+  check after the fact is therefore too late.
+- **Guard, in the binding.** `init` samples the room's first non-empty
+  text (`cardmirrorTextProbe`, first 40 characters) and requires it in
+  the document it built. Otherwise it marks the Loro doc in
+  `globalThis.__CM_UNREADABLE_ROOMS__`, leaves the editor untouched,
+  drops its subscription, and `updateLoroToPmState` returns early for
+  that doc, so nothing local is ever recorded and there is nothing to
+  flush or persist.
+- **App.** `collab/room-readable.ts` reads the mark. The join and resume
+  flows check it one macrotask after `refreshPlugins()` (behind the
+  binding's own deferred init, still under the join veil), throw
+  `UnreadableRoomError`, tear the session down, take the binding out of
+  the editor, and show "Couldn't open the shared document…".
+- **Deliberately narrow.** It asks only whether the room's text arrived
+  at all. It does not compare counts or structure, because the binding
+  legitimately heals malformed content on load. A room with no text
+  passes. Content that becomes unreadable mid-session (after a
+  successful join) is not covered.
+- Tests: `tests/collab/collab-ui-flows.test.ts` ("a room this machine
+  cannot render is refused").
+
+### Fixed: Thinking pill pinned to the top when the dropzone shelf is hidden
+
+- **Cause.** The pill column keeps pills above the dropzone shelf by
+  reading the shelf's rectangle. A hidden shelf (`display: none`, the
+  default) reports all zeros, so the floor came out above the band and
+  every pill clamped to the top edge.
+- **Fix.** `pillFloor` ignores a shelf with a zero-size rectangle.
+
+### Changed: local cite model names a missing Visual C++ runtime (Windows)
+
+- The upstream Windows engine builds link Microsoft's Visual C++
+  runtime dynamically and do not ship it. On a machine without it the
+  engine exits with `STATUS_DLL_NOT_FOUND`; the start error now says
+  so and gives the installer for the machine's architecture, and the
+  CPU-only retry is skipped (`startFailure`).
+
+### Changed: Windows installer carries a native ARM64 build
+
+- `win.target` lists `x64` and `arm64`, so electron-builder makes one
+  NSIS installer holding both and picks by machine. One file name and
+  one `latest.yml` entry: an Intel build already running under
+  emulation on an ARM machine moves to the native build at its next
+  update.
+- `fetch-koffi-cross.sh` also fetches `koffi-win32-arm64`.
+- Voice: `sherpa-onnx-win-arm64` first exists at 1.13.8, so that host
+  alone downloads 1.13.8 (`sherpaVersion`); all others stay on 1.13.7.
+  The engine directory is per version, so the Intel engine left by an
+  earlier install is replaced, not reused.
+
+### Changed: koffi 3.1.1
+
+- First release with a Windows ARM64 prebuilt, so a native ARM64 build
+  can install.
 
 ## 1.18.2 — 2026-11-30
 

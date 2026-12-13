@@ -2473,6 +2473,35 @@ in the desktop app.
    - **Blocked senders** — cards and invites from these codes are dropped
      silently.
 
+#### One inbox on two computers
+
+If you use two computers, **Mirror your inbox on your other machine**
+(Settings → Collaboration, desktop only) keeps the same inbox on both.
+On one of them, paste the OTHER machine's pairing code into the row and
+press **Link**. Nothing needs doing on the second machine; it shows a
+notice once the link is up.
+
+- **What is shared.** Every received card and invite, still marked with
+  who sent it, plus your tags, notes, renamed subjects, read marks,
+  archiving and deletions. The inboxes the two machines already had are
+  combined when you link.
+- **Requirements.** Both machines must be linked to the same Debate
+  Decoded account, and both need a CardMirror version that has this
+  setting. A machine can have one mirror. It is not available with a
+  self-hosted relay, or in the web app.
+- **When a computer was off.** Whatever happened meanwhile catches up
+  when it is back online. If the two disagree, a delete always wins;
+  archiving wins over un-archiving; two different notes are both kept,
+  one under the other, for you to tidy; tag lists are combined; and for
+  a renamed subject the later edit wins.
+- **Session invites.** Joining a session removes its invite from the
+  computer you joined on only, so you can still join from the other.
+- **Ending it.** **Unlink** on either machine stops the mirror on both.
+  Each keeps the inbox it has. Unlinking a machine from the account, or
+  regenerating its pairing code, also ends the mirror. If your
+  membership lapses, mirroring pauses when sending does and resumes
+  when the membership does, without re-linking.
+
 **Debate Decoded account.** A linked paid membership is required for card sharing and co-editing on the official relay. To link: click **Open the connect page** in the settings row (or visit
 [debate-decoded.ghost.io/cardmirror-connect](https://debate-decoded.ghost.io/cardmirror-connect/)),
 sign in, and paste the code the page shows into the settings row. Codes are
@@ -2630,8 +2659,9 @@ first heading, with no subject), and its tags, note and content come
 along. The Inbox closes and Manage Quick Cards opens on the new card.
 
 **Notes.** The box under the view keeps a note about the message. Notes
-are yours alone, stay on this machine, and go when the message is
-deleted. A message with a note shows a small note icon in the list.
+are yours alone, are never sent to anyone else (they do appear on your
+own second computer if you [mirror your inbox](#one-inbox-on-two-computers)),
+and go when the message is deleted. A message with a note shows a small note icon in the list.
 
 The flash is configurable — **Flash the Receive pill on a new card**: once,
 every 10 seconds until you open the pill, or off.
@@ -2738,7 +2768,11 @@ each pane's footer shows its own session's collaborators.
 
 **Ending or leaving:** run **End or Leave Collaboration Session** — the
 host ends it for everyone, a guest just leaves; either way each person
-keeps their current copy. Closing a co-edited document asks whether to keep
+keeps their current copy. While a session is live, the Send pill also
+has small exit buttons beside its copy buttons: **Leave** (the door) and,
+for the host, **End** (the circled ✕). A host's **Leave** steps you out
+without ending anything: the session keeps running for the others and
+you rejoin from the Sessions list. Both ask before acting. Closing a co-edited document asks whether to keep
 the session (rejoin later from the Sessions list) or end/leave it now. The
 ✕ on a home-screen Sessions row: as host, asks whether to end for everyone
 or just forget your copy; as guest, forgets your copy.
@@ -3055,6 +3089,40 @@ and paste it into the **Gemini API key** field. CardMirror uses
 `gemini-2.5-pro`) in **Gemini model (advanced)**; a malformed entry is
 ignored. As with OpenRouter, CardMirror's prompts are tuned for Claude, so
 results from other models can differ.
+
+### A local model for cites (desktop)
+
+If you'd rather not send cites to a cloud provider, or have no API key,
+the two cite tools (**Format Cite** and **Reformat Every Cite**) can run
+on a small model on your own computer. Turn on **Use a local model for
+cites** in Settings → Comments & AI, then press **Download local cite
+model** in the row below it. Things to know:
+
+- It is a one-time download of about 2.1 GB, kept on your computer.
+  An interrupted download resumes where it stopped. **Delete model**
+  in the same row reclaims the space.
+- Only the cite tools use it. Every other AI feature keeps using the
+  provider you picked above, and still needs that provider's key.
+- CardMirror starts the model when a cite tool needs it, so the first
+  cite takes a few seconds longer. It shuts the model down again after
+  ten idle minutes; while loaded it uses about 2.5 GB of memory. To
+  free that memory right away, run **Unload Local Cite Model** from
+  Search Everything (unbound; assign a key in Settings → Keyboard). It
+  loads again the next time you format a cite.
+- It is less accurate than a cloud model. Check its cites, especially
+  co-authors and qualifications. When it can't produce a cite it
+  trusts (for example, it named an author who isn't in the text you
+  selected), it leaves your cite unchanged and tells you.
+- It was trained on the built-in cite style only. A custom cite prompt
+  does not apply while the switch is on, and other cite styles are
+  unlikely to come out well. If you want a different style from a
+  local model, the recommended route is to fine-tune a model of your
+  own on cites in that style.
+- On Windows the model needs Microsoft's Visual C++ runtime. Most
+  computers already have it; if yours doesn't, the first cite fails
+  with a message that links to Microsoft's installer. Install it and
+  format the cite again.
+- Desktop only: it is not in the web app or CardMirror Lite.
 
 ### Keys and privacy
 
@@ -4199,6 +4267,11 @@ How things look. None of these change the file — only your view (see
 - **Format nav pane entries by type** — style navigation entries by
   heading level and type (on), or as a uniform list where only
   indentation shows hierarchy (off).
+- **Long headings in the nav pane** — what a pocket, hat or block entry
+  does when its heading is too long to fit: cut off the end (the
+  default), cut off the middle so the last seven non-blank characters
+  stay visible, or wrap onto as many lines as the heading needs. Tags
+  and analytics always cut off at the end.
 - **Nav pane text size (%)** — make the text of navigation-pane entries
   larger or smaller, from 50 to 200 percent of the default size.
 - **Cite preview on hover** — show a card's cite-formatted text beside its

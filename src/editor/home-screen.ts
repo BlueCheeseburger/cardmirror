@@ -24,6 +24,9 @@ import { appVersion } from './install-info.js';
 import {
   listRecents,
   subscribeRecents,
+  listRecentExports,
+  clearRecentExports,
+  subscribeRecentExports,
   clearRecents,
   type RecentFile,
 } from './recents-store.js';
@@ -126,6 +129,10 @@ class HomeScreen {
   private layoutTicks: { ticked: Set<number>; for: number | null } = { ticked: new Set(), for: null };
   private sessionsSection!: HTMLElement;
   private sessionsEl!: HTMLDivElement;
+  /** Recent exports (send / read / marked / custom copies): their own
+   *  section below Sessions, hidden while empty. */
+  private exportsSection!: HTMLElement;
+  private exportsEl!: HTMLDivElement;
   private learnEl!: HTMLDivElement;
   private backBtn!: HTMLButtonElement;
   private callbacks: HomeScreenCallbacks | null = null;
@@ -386,6 +393,32 @@ class HomeScreen {
     this.sessionsSection.appendChild(this.sessionsEl);
     inner.appendChild(this.sessionsSection);
 
+    // Recent exports — below Sessions. Copies written from a working
+    // document (send, read, marked, custom) used to take places on the
+    // Recent list; here they stay reachable without displacing the
+    // files being worked on. Hidden entirely while there are none.
+    this.exportsSection = document.createElement('section');
+    this.exportsSection.className = 'pmd-home-exports-section';
+    this.exportsSection.hidden = true;
+    const exportsHeader = document.createElement('div');
+    exportsHeader.className = 'pmd-home-recents-header';
+    const exportsTitle = document.createElement('h2');
+    exportsTitle.className = 'pmd-home-section-title';
+    exportsTitle.textContent = 'Recent exports';
+    exportsHeader.appendChild(exportsTitle);
+    const clearExportsBtn = document.createElement('button');
+    clearExportsBtn.type = 'button';
+    clearExportsBtn.className = 'pmd-home-recents-clear';
+    clearExportsBtn.textContent = 'Clear';
+    clearExportsBtn.title = 'Clear the recent-exports list (the files themselves are not touched)';
+    clearExportsBtn.addEventListener('click', () => clearRecentExports());
+    exportsHeader.appendChild(clearExportsBtn);
+    this.exportsSection.appendChild(exportsHeader);
+    this.exportsEl = document.createElement('div');
+    this.exportsEl.className = 'pmd-home-recents pmd-home-exports';
+    this.exportsSection.appendChild(this.exportsEl);
+    inner.appendChild(this.exportsSection);
+
     // Utilities — below Recent. Each is its own labeled group (heading
     // + button) sitting side by side in a card-width grid. Order:
     // Clean, Convert, Compress (gated), Quick Cards, Learn — the same order
@@ -488,7 +521,9 @@ class HomeScreen {
     this.renderWorkspace();
     learnStore.subscribe(() => this.renderLearn());
     subscribeSessionRecords(() => void this.renderSessions());
+    subscribeRecentExports(() => this.renderExports());
     this.renderRecents();
+    this.renderExports();
     void this.renderFlows();
     void this.renderSessions();
     this.renderLearn();
@@ -574,6 +609,7 @@ class HomeScreen {
     // opened a file); re-read. Same for the learn counts (cards may
     // have been created while a doc was open).
     this.renderRecents();
+    this.renderExports();
     this.renderWorkspace();
     void this.renderSessions();
     this.renderLearn();
@@ -717,6 +753,17 @@ class HomeScreen {
     ];
     rows.sort((a, b) => b.ts - a.ts);
     for (const row of rows) this.recentsEl.appendChild(row.el);
+  }
+
+  /** Rebuild the Recent exports section. Rows are the same as Recent's
+   *  (click reopens the file); the section hides while the list is
+   *  empty. */
+  private renderExports(): void {
+    if (!this.exportsSection) return;
+    const exports = listRecentExports();
+    this.exportsSection.hidden = exports.length === 0;
+    this.exportsEl.innerHTML = '';
+    for (const r of exports) this.exportsEl.appendChild(this.recentRow(r));
   }
 
   /** Rebuild the Sessions section from the collab store. Hidden when

@@ -5102,6 +5102,7 @@ export type RibbonCommandId =
   | 'aiAskAboutSelection'
   | 'aiCreateCite'
   | 'reformatAllCites'
+  | 'unloadLocalCiteModel'
   | 'translate'
   | 'repairText'
   | 'repairFormatting'
@@ -5117,9 +5118,6 @@ export type RibbonCommandId =
   | 'startFlowHost'
   | 'toggleVoice'
   | 'calibrateVoice'
-  | 'openCardCutter'
-  | 'addCutterContext'
-  | 'openCutterGuidance'
   | 'createFlashcard'
   | 'manageFlashcards'
   | 'wordCountSelection'
@@ -5410,6 +5408,7 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'aiAskAboutSelection',
   'aiCreateCite',
   'reformatAllCites',
+  'unloadLocalCiteModel',
   'translate',
   'repairText',
   'repairFormatting',
@@ -5425,9 +5424,6 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'startFlowHost',
   'toggleVoice',
   'calibrateVoice',
-  'openCardCutter',
-  'addCutterContext',
-  'openCutterGuidance',
   'createFlashcard',
   'manageFlashcards',
   'wordCountSelection',
@@ -5661,6 +5657,7 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   aiAskAboutSelection: 'Ask AI About Selection',
   aiCreateCite: 'Format Cite From Selection (AI)',
   reformatAllCites: 'Reformat Every Cite in Document (AI)',
+  unloadLocalCiteModel: 'Unload Local Cite Model (Free Memory)',
   translate: 'Translate Selection to Clipboard (AI)',
   repairText: 'Repair OCR/PDF Text (AI)',
   repairFormatting: 'Repair Formatting (AI)',
@@ -5676,9 +5673,6 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   startFlowHost: 'Start Flow Connection',
   toggleVoice: 'Toggle voice control',
   calibrateVoice: 'Calibrate voice control…',
-  openCardCutter: 'Cut card with AI…',
-  addCutterContext: 'Use Selection as Cutter Context',
-  openCutterGuidance: 'Edit File Cutting Guidance',
   createFlashcard: 'Create Flashcard From Selection',
   manageFlashcards: 'Manage Flashcards',
   wordCountSelection: 'Word Count Selection',
@@ -5930,6 +5924,7 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   shrinkToSize: ['shrink to 4', 'shrink to 4 pt', 'tiny text', 'shrink card small', 'text condensed none omitted', 'condense and shrink to size'],
   aiAskAboutSelection: ['question'],
   reformatAllCites: ['reformat all cites', 'reformat cites', 'all cites', 'every cite', 'bulk cite'],
+  unloadLocalCiteModel: ['unload model', 'free memory', 'stop local model', 'local cite model', 'free ram'],
   pasteAsText: ['paste without formatting', 'paste unformatted', 'paste text'],
   pasteCondensed: ['paste condense', 'paste merge', 'paste flatten', 'paste no paragraphs', 'destructive paste'],
   removeHyperlinks: ['remove links', 'unlink'], // "delete …" via the delete/remove synonym group
@@ -6037,15 +6032,6 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   startFlowHost: ['warm flow', 'prewarm flow', 'flow connection', 'connect to flow', 'speed up flow'],
   toggleVoice: ['voice control', 'voice mode', 'dictation', 'speech', 'microphone', 'start voice', 'stop voice'],
   calibrateVoice: ['voice calibration', 'train voice', 'calibrate microphone', 'my voice'],
-  // The cutter shortcut serves double duty for its highlighting verbs, so
-  // those names resolve to it too.
-  openCardCutter: [
-    'cut card', 'card cutter', 'trim card', 'ai cut', 'auto highlight',
-    'highlight', 'add highlight', 'dehighlight', 'remove highlight', 'unhighlight',
-    'refine highlighting', 'refine highlight', 'rehighlight', 'fix highlighting',
-  ],
-  addCutterContext: ['cutter context', 'context section', 'designate context', 'cutting context'],
-  openCutterGuidance: ['file guidance', 'cutting guidance', 'cutter guidance', 'how this file works'],
   // Spelled-out slot numbers, so "one" / "two" / "three" surface the
   // slot focus (switch) + send-to-slot commands in the command bar.
   focusSlot1: ['one'],
@@ -6160,6 +6146,7 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   // far too expensive to sit behind a stray chord. Bind it in Settings →
   // Keyboard shortcuts if you want one.
   reformatAllCites: '',
+  unloadLocalCiteModel: '',
   translate: 'Mod-Shift-t',
   repairText: 'Mod-Shift-r',
   repairFormatting: 'Mod-Alt-r',
@@ -6176,9 +6163,6 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   startFlowHost: '',
   toggleVoice: 'Alt-Shift-V',
   calibrateVoice: '',
-  openCardCutter: 'Mod-Alt-c',
-  addCutterContext: '',
-  openCutterGuidance: '',
   createFlashcard: '',
   manageFlashcards: '',
   wordCountSelection: '',
@@ -6478,6 +6462,9 @@ export interface RibbonContext {
   /** Confirm, then run the cite creator over every cite paragraph in the
    *  document — one model request each. */
   reformatAllCites: () => void;
+  /** Stop the local cite model now instead of waiting for its idle
+   *  timeout, to give its memory back. It reloads on the next cite. */
+  unloadLocalCiteModel: () => void;
   /** Translate the selection and copy the result to the clipboard. */
   translate: () => void;
   /** Repair OCR / PDF text errors in the selection in place. */
@@ -6502,18 +6489,6 @@ export interface RibbonContext {
   /** Toggle the voice-control session on/off (desktop only). */
   toggleVoice: () => void;
   calibrateVoice: () => void;
-  /** Open the AI card-cutter launch sheet for the current card. Gated on
-   *  `cardCutterActive` — a no-op when the experiment is off. */
-  openCardCutter: () => void;
-  /** Create an anchored cutter-context note from the selection. Gated
-   *  on `cardCutterActive`. */
-  addCutterContext: () => void;
-  /** Open (creating if absent) the doc's single anchorless file-guidance
-   *  note for the cutter. Gated on `cardCutterActive`. */
-  openCutterGuidance: () => void;
-  /** Whether the card-cutter experiment is currently enabled. Lets the
-   *  keymap fall through when off so the binding isn't consumed. */
-  cardCutterActive: () => boolean;
   createFlashcard: () => void;
   manageFlashcards: () => void;
   /** File-level commands. These work regardless of whether the editor
@@ -6729,6 +6704,7 @@ const DEFAULT_RIBBON_CONTEXT: RibbonContext = {
   aiAskAboutSelection: () => {},
   aiCreateCite: () => {},
   reformatAllCites: () => {},
+  unloadLocalCiteModel: () => {},
   translate: () => {},
   repairText: () => {},
   repairFormatting: () => {},
@@ -6744,10 +6720,6 @@ const DEFAULT_RIBBON_CONTEXT: RibbonContext = {
   startFlowHost: () => {},
   toggleVoice: () => {},
   calibrateVoice: () => {},
-  openCardCutter: () => {},
-  addCutterContext: () => {},
-  openCutterGuidance: () => {},
-  cardCutterActive: () => false,
   createFlashcard: () => {},
   manageFlashcards: () => {},
   newDocument: () => {},
@@ -7133,6 +7105,12 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
         ctx.reformatAllCites();
         return true;
       };
+    case 'unloadLocalCiteModel':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        ctx.unloadLocalCiteModel();
+        return true;
+      };
     case 'translate':
       return (state, dispatch) => {
         if (state.selection.empty) return false;
@@ -7224,31 +7202,6 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
       return (_state, dispatch) => {
         if (!dispatch) return true;
         ctx.calibrateVoice();
-        return true;
-      };
-    case 'openCardCutter':
-      // Gated on the experiment being on. Returning false when off lets
-      // the keystroke fall through instead of being silently swallowed.
-      return (_state, dispatch) => {
-        if (!ctx.cardCutterActive()) return false;
-        if (!dispatch) return true;
-        ctx.openCardCutter();
-        return true;
-      };
-    case 'addCutterContext':
-      // Same gate as openCardCutter, plus a selection to anchor to.
-      return (state, dispatch) => {
-        if (!ctx.cardCutterActive()) return false;
-        if (state.selection.empty) return false;
-        if (!dispatch) return true;
-        ctx.addCutterContext();
-        return true;
-      };
-    case 'openCutterGuidance':
-      return (_state, dispatch) => {
-        if (!ctx.cardCutterActive()) return false;
-        if (!dispatch) return true;
-        ctx.openCutterGuidance();
         return true;
       };
     case 'createFlashcard':

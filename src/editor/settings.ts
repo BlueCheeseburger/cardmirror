@@ -855,6 +855,14 @@ export interface Settings {
    *  hierarchy. Display-only; doesn't touch the underlying doc.
    *  Symmetric in single-doc and multi-pane layouts. */
   formatNavPaneByType: boolean;
+  /** What a nav pane row does with a heading too long for its width:
+   *  'end' cuts off the end (the long-standing behavior), 'middle'
+   *  keeps the last few characters and cuts out the middle, 'wrap'
+   *  shows the whole heading on as many lines as it needs. Pocket, hat
+   *  and block rows only; tags and analytics always cut off at the end. Resolved
+   *  into an `html.pmd-nav-long-*` class; the desktop layouts only (the
+   *  mobile outline has its own three-line clamp). */
+  navLongHeadings: 'end' | 'middle' | 'wrap';
   /** Text size of nav pane entries, as a percentage of the built-in
    *  size (50-200). Scales the entry text only; indentation and the
    *  pane header are unchanged. Applied as the `--pmd-nav-font-scale`
@@ -1797,6 +1805,14 @@ export interface Settings {
    *  malformed) falls back to the app's built-in default, mirroring
    *  `aiModelOverride` for Anthropic. */
   geminiModel: string;
+  /** Route the cite features (create cite, reformat all cites) to the
+   *  downloadable local model in place of the cloud provider. Every
+   *  other AI feature keeps using `aiProvider`. No API key is involved.
+   *  Desktop only. */
+  aiLocalCites: boolean;
+  /** Anchor for the "Local cite model" download row; the value itself
+   *  is never read (the row shows what is on disk). */
+  aiLocalCiteModel: 'cite-1';
   /** Max output tokens for AI calls that don't set their own ceiling
    *  (cite, explain, flashcards, image alt text). Applies to both
    *  providers. Reasoning models count hidden thinking tokens against
@@ -1911,29 +1927,6 @@ export interface Settings {
    *  Untagged cards are always in scope. Stored normalized
    *  (lowercased). Global + persisted. */
   quickCardActiveTags: string[];
-  /** Master switch for the experimental AI card-cutter. Hidden and
-   *  OFF by default; flipped on only via the console command
-   *  `window.__cardcutter('on')`. When on, the card-cutter ribbon
-   *  commands + shortcuts activate and the Card Cutter settings tab
-   *  appears (with a Disable button that flips this back off). The
-   *  cutting logic itself lives in the separately-versioned
-   *  @cardmirror/card-cutter package, loaded dev-only. */
-  cardCutterEnabled: boolean;
-  /** Card-cutter: absolute path to the engine bundle to load (packaged
-   *  builds only). Empty = use CARDCUTTER_ENGINE env or the default
-   *  userData/plugins/cardcutter.global.js location. */
-  cardCutterEnginePath: string;
-  /** Card-cutter: emphasis style. FIXED at 'voice' — the setting has no
-   *  UI anymore (the other variants tested worse, and we only present
-   *  options with multiple valid choices). The key survives because the
-   *  port ships it to the engine and the engine keeps the variants; if
-   *  a better variant ever emerges, re-add the UI, not a new key. */
-  cardCutterEmphasisStyle: 'voice' | 'independent' | 'minimal';
-  /** Card-cutter: which read-length chip the cut panel opens with.
-   *  0 = Efficient (no limit) — today's behaviour; otherwise one of the
-   *  panel's presets (8/12/20/30s at the user's reader WPM). A legacy
-   *  free-number value snaps to the nearest preset at panel open. */
-  cardCutterReadTimeSec: number;
 
   /** Plugins: master switch for the plugin system (the registry, boot
    *  loading of enabled plugins, and the manage-plugins UI). Off by
@@ -1964,6 +1957,12 @@ export interface Settings {
    *  Electron main; this mirror only drives the settings row's status
    *  line. Linking gates nothing while the relay runs ungated. */
   pairingConnectedUntil: number;
+  /** Display mirror of the inbox-mirroring link: the other machine's
+   *  name while one is linked (or its code, when it gave no name), ''
+   *  otherwise. The link itself lives in the main process
+   *  (pairing-mirror.ts); this only lets the settings row and search
+   *  show it. Desktop only. */
+  pairingMirrorPartner: string;
   /** Pairing: this machine's own shareable code — its relay address.
    *  Generated once (lazily on first enable) and shown in settings with
    *  Copy / Regenerate. Share it with a partner so they can send to you. */
@@ -2139,6 +2138,7 @@ const DEFAULTS: Settings = {
   customColorOverrides: {},
   navPaneVisible: true,
   formatNavPaneByType: true,
+  navLongHeadings: 'end',
   navFontScalePct: 100,
   timerProfile: 'college',
   timerProfiles: {
@@ -2346,6 +2346,8 @@ const DEFAULTS: Settings = {
   openrouterModel: '',
   geminiApiKey: '',
   geminiModel: '',
+  aiLocalCites: false,
+  aiLocalCiteModel: 'cite-1',
   aiMaxTokens: 4096,
   aiFeaturesEnabled: false,
   clodEnabled: false,
@@ -2378,10 +2380,6 @@ const DEFAULTS: Settings = {
   multiDocLayoutMode: 'compact',
   openReplacesUntitled: false,
   quickCardActiveTags: [],
-  cardCutterEnabled: false,
-  cardCutterEnginePath: '',
-  cardCutterEmphasisStyle: 'voice',
-  cardCutterReadTimeSec: 0,
   pluginsEnabled: false,
   pluginCommunityInstalls: false,
   pairingEnabled: false,
@@ -2389,6 +2387,7 @@ const DEFAULTS: Settings = {
   pairingRelayUrl: '',
   pairingRelayToken: '',
   pairingConnectedUntil: 0,
+  pairingMirrorPartner: '',
   pairingOwnCode: '',
   pairingDisplayName: '',
   collabShowCursors: true,
@@ -2567,6 +2566,7 @@ export interface SettingMeta {
     | 'timerProfileDurations'
     | 'timerFlashSeconds'
     | 'timerPrepLabel'
+    | 'navLongHeadings'
     | 'enterAfterStyle'
     | 'wordCountOrder'
     | 'arrangeSpeechSide'
@@ -2574,6 +2574,7 @@ export interface SettingMeta {
     | 'voiceInputDevice'
     | 'voiceDashStyle'
     | 'voiceModel'
+    | 'citeModel'
     | 'voiceHoldKey'
     | 'voiceCalibrate'
     | 'clod'
@@ -2583,11 +2584,9 @@ export interface SettingMeta {
     | 'translationConfig'
     | 'multiDocLayoutMode'
     | 'mobileLayout'
-    | 'cardCutterReadTime'
-    | 'cardCutterEnginePath'
-    | 'cardCutterDisable'
     | 'pairingOwnCode'
     | 'pairingAccount'
+    | 'pairingMirror'
     | 'pairingPartners'
     | 'pairingGroups'
     | 'pairingBlocked'
@@ -2622,8 +2621,7 @@ export interface SettingMeta {
    *  layout choice) that would be noise next to real commands. The
    *  settings dialog still shows it. */
   searchHidden?: boolean;
-  /** When set, the row only renders while this boolean setting is on.
-   *  Used to hide the console-gated card-cutter rows until enabled. */
+  /** When set, the row only renders while this boolean setting is on. */
   revealWhen?: keyof Settings;
   /** Floor for `kind: 'number'` editors — the input's `min` and the
    *  clamp applied on change. Defaults to 0 when unset. */
@@ -3926,6 +3924,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     section: 'Nav pane & indicators',
   },
   {
+    key: 'navLongHeadings',
+    label: 'Long headings in the nav pane',
+    description:
+      'What a pocket, hat or block entry in the nav pane does when its heading is too long to fit. Cut off the end shows the start of the heading. Cut off the middle also keeps the last seven non-blank characters, so headings that differ only at the end stay distinguishable. Wrap shows the whole heading on as many lines as it needs. Tags and analytics always cut off at the end.',
+    kind: 'navLongHeadings',
+    category: 'appearance',
+    section: 'Nav pane & indicators',
+    aliases: ['truncate headings', 'nav wrap', 'wrap headings', 'middle truncation', 'ellipsis', 'long tags'],
+  },
+  {
     key: 'navFontScalePct',
     label: 'Nav pane text size (%)',
     description:
@@ -4781,6 +4789,41 @@ export const SETTING_METADATA: SettingMeta[] = [
     aliases: ['gemini model', 'model override'],
   },
   {
+    key: 'aiLocalCites',
+    label: 'Use a local model for cites',
+    description:
+      'Run the cite tools (create cite, reformat all cites) on a small model on ' +
+      'this computer instead of the provider above. No API key needed, and the ' +
+      'cite text never leaves your machine. Every other AI feature keeps using ' +
+      'the provider above. It is less accurate than a cloud model - check its ' +
+      'cites - and it leaves a cite unchanged when it is not confident. The model ' +
+      'was trained on the built-in cite style only: a custom cite prompt does not ' +
+      'apply while this is on, and other cite styles are unlikely to come out ' +
+      'well. If you want a different style from a local model, the recommended ' +
+      'route is to fine-tune a model of your own on cites in that style. Needs ' +
+      'the one-time download below.',
+    kind: 'toggle',
+    category: 'comments-ai',
+    dependsOn: 'aiFeaturesEnabled',
+    electronOnly: true,
+    aliases: ['local model', 'offline ai', 'local ai', 'on-device', 'private cites'],
+  },
+  {
+    key: 'aiLocalCiteModel',
+    label: 'Local cite model',
+    description:
+      'A one-time download of about 2.1 GB, kept on this computer. CardMirror ' +
+      'starts the model when a cite tool needs it (the first cite takes a few ' +
+      'seconds longer) and shuts it down again after ten idle minutes; while ' +
+      'loaded it uses about 2.5 GB of memory (the Unload Local Cite Model ' +
+      'command frees it right away). Delete it to reclaim the space.',
+    kind: 'citeModel',
+    category: 'comments-ai',
+    dependsOn: ['aiFeaturesEnabled', 'aiLocalCites'],
+    electronOnly: true,
+    aliases: ['local model', 'download model', 'offline ai', 'cite model'],
+  },
+  {
     key: 'aiMaxTokens',
     label: 'Max output tokens',
     description:
@@ -4825,38 +4868,6 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'comments-ai',
     dependsOn: 'aiFeaturesEnabled',
   },
-  // ─── Card Cutter (experimental; console-gated, hidden until on) ──
-  {
-    key: 'cardCutterReadTimeSec',
-    label: 'Default read length',
-    description:
-      'Which read-length option the cut panel opens with. Efficient cuts as tight as the content allows with no fixed cap; a seconds cap trims the read to fit at your reader words-per-minute. Every cut can still override this in the panel.',
-    kind: 'cardCutterReadTime',
-    category: 'comments-ai',
-    searchHidden: true,
-    revealWhen: 'cardCutterEnabled',
-  },
-  {
-    key: 'cardCutterEnginePath',
-    label: 'Engine file',
-    description:
-      'Path to the card-cutter engine bundle this build loads (packaged installs only — the engine is never shipped with the app). Leave empty to use the CARDCUTTER_ENGINE environment variable, or the default plugins location in the app data folder. Reload after changing.',
-    kind: 'cardCutterEnginePath',
-    category: 'comments-ai',
-    electronOnly: true,
-    searchHidden: true,
-    revealWhen: 'cardCutterEnabled',
-  },
-  {
-    key: 'cardCutterEnabled',
-    label: 'Disable the card cutter',
-    description:
-      'Turns the experimental card cutter back off, hides its ribbon commands and shortcuts, and removes this settings tab. Re-enable with the console command.',
-    kind: 'cardCutterDisable',
-    category: 'comments-ai',
-    searchHidden: true,
-    revealWhen: 'cardCutterEnabled',
-  },
   {
     key: 'pairingEnabled',
     label: 'Enable collaboration',
@@ -4888,6 +4899,20 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'pairing',
     dependsOn: 'pairingEnabled',
     aliases: ['account', 'auth', 'authorize', 'debate decoded', 'connect code', 'membership'],
+  },
+  {
+    key: 'pairingMirrorPartner',
+    label: 'Mirror your inbox on your other machine',
+    description:
+      'Keeps the same inbox on two of your own computers. Whatever either one receives appears on both, ' +
+      'and so do your tags, notes, renamed subjects, read marks, archiving and deletions. To link, paste ' +
+      'the OTHER machine\u2019s pairing code here. Both machines must be linked to the same Debate ' +
+      'Decoded account, and both need a version of CardMirror that has this setting. One mirror per machine.',
+    kind: 'pairingMirror',
+    category: 'pairing',
+    dependsOn: 'pairingEnabled',
+    electronOnly: true,
+    aliases: ['mirror inbox', 'sync inbox', 'second computer', 'two machines', 'laptop and desktop', 'link machines'],
   },
   {
     key: 'pairingDisplayName',
@@ -5136,6 +5161,14 @@ export const CYCLABLE_SETTINGS: readonly CyclableSetting[] = [
       { value: 'auto', label: 'Auto' },
       { value: 'on', label: 'On' },
       { value: 'off', label: 'Off' },
+    ],
+  },
+  {
+    key: 'navLongHeadings',
+    values: [
+      { value: 'end', label: 'Cut off the end' },
+      { value: 'middle', label: 'Cut off the middle' },
+      { value: 'wrap', label: 'Wrap' },
     ],
   },
   {
@@ -5592,6 +5625,8 @@ function sanitize(s: Settings): Settings {
     navPaneVisible: s.navPaneVisible === false ? false : true,
     // Default-on: only an explicit `false` disables it.
     formatNavPaneByType: s.formatNavPaneByType === false ? false : true,
+    navLongHeadings:
+      s.navLongHeadings === 'middle' || s.navLongHeadings === 'wrap' ? s.navLongHeadings : 'end',
     navFontScalePct:
       typeof s.navFontScalePct === 'number' ? clamp(Math.round(s.navFontScalePct), 50, 200) : 100,
     timerProfile:
@@ -6017,6 +6052,8 @@ function sanitize(s: Settings): Settings {
     openrouterModel: typeof s.openrouterModel === 'string' ? s.openrouterModel.trim() : '',
     geminiApiKey: typeof s.geminiApiKey === 'string' ? s.geminiApiKey : DEFAULTS.geminiApiKey,
     geminiModel: typeof s.geminiModel === 'string' ? s.geminiModel.trim() : '',
+    aiLocalCites: !!s.aiLocalCites,
+    aiLocalCiteModel: 'cite-1',
     aiMaxTokens:
       typeof s.aiMaxTokens === 'number' && Number.isFinite(s.aiMaxTokens)
         ? Math.max(1024, Math.round(s.aiMaxTokens))
@@ -6064,20 +6101,11 @@ function sanitize(s: Settings): Settings {
     quickCardActiveTags: Array.isArray(s.quickCardActiveTags)
       ? s.quickCardActiveTags.filter((t): t is string => typeof t === 'string')
       : [],
-    cardCutterEnabled: s.cardCutterEnabled === true,
-    cardCutterEnginePath:
-      typeof s.cardCutterEnginePath === 'string' ? s.cardCutterEnginePath : '',
-    // Fixed at 'voice' regardless of any persisted legacy choice — the
-    // variant UI is gone; see the model comment.
-    cardCutterEmphasisStyle: 'voice',
-    cardCutterReadTimeSec:
-      typeof s.cardCutterReadTimeSec === 'number' && s.cardCutterReadTimeSec > 0
-        ? Math.min(120, Math.max(3, Math.round(s.cardCutterReadTimeSec)))
-        : DEFAULTS.cardCutterReadTimeSec,
 
     pluginsEnabled: !isLiteBuild() && s.pluginsEnabled === true,
     pluginCommunityInstalls: s.pluginCommunityInstalls === true,
     pairingEnabled: !isLiteBuild() && s.pairingEnabled === true,
+    pairingMirrorPartner: typeof s.pairingMirrorPartner === 'string' ? s.pairingMirrorPartner.slice(0, 200) : '',
     pairingConnectedUntil: Number.isFinite(Number(s.pairingConnectedUntil))
       ? Math.max(0, Number(s.pairingConnectedUntil))
       : DEFAULTS.pairingConnectedUntil,

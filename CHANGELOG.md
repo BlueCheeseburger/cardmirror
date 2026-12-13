@@ -19,7 +19,19 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
-## Unreleased
+## 1.19.0-bcb.1 — 2026-12-12
+
+### From upstream
+
+This release takes in upstream CardMirror 1.19.0. The details are in [1.19.0](#1190--2026-12-12) under **Upstream Releases**.
+
+- **A local model for cites.** **Settings → Comments & AI → Use a local model for cites** runs the cite tools on your own computer after a one-time download, with no API key.
+- **One inbox across your two computers**, set up under **Settings → Collaboration → Mirror your inbox on your other machine**.
+- **Leave** and **End** buttons on the Send pill during a co-editing session.
+- **Recent files follow what you save**, and exports have their own **Recent exports** list on the home screen.
+- **Long headings in the nav pane** can be cut off at the end, cut off in the middle, or wrapped.
+- **Windows on ARM runs natively.**
+- **Co-editing undo** is fixed for Alphabetize and section drags, and goes back further.
 
 ### Added
 
@@ -1512,6 +1524,114 @@ user report, but each was a real race with a real bad outcome if hit:
 
 *The sections below are upstream CardMirror's own release notes, synced into
 this fork. This fork's own changes are the release sections above.*
+
+## 1.19.0 — 2026-12-12
+
+### Added
+
+- **A local model for the cite tools (desktop).** Settings → Comments &
+  AI has a new **Use a local model for cites** switch. With it on,
+  Format Cite and Reformat Every Cite run on a small model on your own
+  computer: no API key, and the cite text never leaves your machine.
+  Every other AI feature keeps using the provider you picked. The model
+  is a one-time download of about 2.1 GB from the **Local cite model**
+  row just below the switch; CardMirror starts it when a cite tool
+  needs it and shuts it down again after ten idle minutes; the
+  **Unload Local Cite Model** command frees its memory right away. It is less
+  accurate than a cloud model, so check its cites; when it can't
+  produce a cite it trusts, it leaves yours unchanged and says so. It
+  was trained on the built-in cite style only: a custom cite prompt
+  does not apply while the switch is on, and other cite styles are
+  unlikely to come out well. Not in the web app or CardMirror Lite.
+- **Long headings in the nav pane.** Settings → Appearance → Nav pane &
+  indicators has a new **Long headings in the nav pane** choice for
+  pocket, hat and block entries. A heading too long for the pane can
+  now be cut off in the middle, which keeps its last seven non-blank
+  characters visible so headings that differ only at the end can be
+  told apart, or wrapped onto as many lines as it needs. Cutting off
+  the end stays the default, and tags and analytics always cut off at
+  the end.
+- **One inbox across your two computers (desktop).** Settings →
+  Collaboration has a new **Mirror your inbox on your other machine**
+  row. Paste your other computer's pairing code into it and the two
+  keep the same inbox from then on: whatever either one receives shows
+  up on both, still marked with who sent it, and so do your tags, notes,
+  renamed subjects, read marks, archiving and deletions. It works only
+  between two machines linked to the same Debate Decoded account, one
+  mirror per machine, and both need a CardMirror version that has the
+  setting. Things done while one computer was off catch up when it
+  comes back. If the two disagree: a delete always wins, archiving
+  wins over un-archiving, two different notes are both kept, tag lists
+  are combined, and the later subject wins. A session invite you join
+  on one computer stays in the other's inbox. Unlinking either machine
+  from the account ends the mirror. Not available on a self-hosted
+  relay or in the web app.
+
+- **Leave and End buttons for a co-editing session.** While a session is
+  live, the Send pill has two small buttons beside its copy buttons, so
+  you no longer need the command palette to get out: **Leave**, and for
+  the host, **End** for everyone. A host can now also leave without
+  ending: the session keeps running for the others, and you rejoin from
+  the Sessions list. Guests and spectators see only Leave.
+
+### Changed
+
+- **Recent files follow what you save, not only what you open.** Saving
+  a file now moves it to the top of the Recent list on the home screen
+  (and File → Open Recent on a Mac). Autosave does the same, at most
+  once every five minutes per file. Before, only opening a file or using
+  Save As moved it, so a file you had been editing all day could slide
+  down or off the list.
+- **Exports get their own list.** Send, read, marked and custom copies
+  used to be added to Recent, where each one pushed a working file off
+  the list. They now appear under **Recent exports** on the home screen,
+  below Sessions, showing the five newest. Opening one from there works
+  as before.
+- **Co-editing: a very large reorder asks first.** In a session, a
+  reorder that moves more than 300 items at once (alphabetizing or
+  dragging several hundred headings) can't be undone, so CardMirror now
+  says so and asks before doing it. Smaller reorders are unaffected.
+  Undoing a reorder of a few hundred items takes several seconds.
+- **Co-editing: undo goes back further.** A session now keeps 400 undo
+  steps, up from 100.
+- **Windows on ARM runs CardMirror natively.** The Windows installer
+  now carries a build for ARM computers (Snapdragon laptops and the
+  like) alongside the Intel/AMD one and installs whichever matches
+  your machine. If you already have CardMirror on an ARM computer, the
+  next update switches you over. Voice control asks to download its
+  speech engine again after the switch. The installer is about twice
+  the size it was.
+
+### Fixed
+
+- **Co-editing: undoing Alphabetize or a section drag could lose cards
+  or end the session.** In a session, undoing a reorder that moved two
+  or more items could drop cards from the document or make every later
+  edit fail. One undo now restores the previous order exactly, and one
+  redo re-applies it. It also no longer freezes when a partner has
+  deleted one of the moved cards in the meantime. Thanks to @Jaydewg!
+- **Co-editing: undoing a drag could leave the session unreadable to
+  someone joining.** If you dragged a card, a partner deleted that card,
+  and you then pressed undo, the session was left holding an empty,
+  invisible entry. Everyone already in the session saw the right
+  document, but a person joining at that moment got an empty one, and
+  their first edit could replace the document for everyone. The entry
+  is now removed the moment the undo happens, and a session that
+  already contains one loads normally.
+- **Inbox: a session invitation is laid out properly.** The Join button
+  stretched past the edge of the window and the invitation's text
+  appeared three times. An invitation now shows as one centered card
+  with the document's name, who sent it, and a normal-sized **Join
+  session** (or **Watch session**) button.
+- **Co-editing: a session CardMirror cannot display is refused, not
+  joined.** If the shared document can't be shown on your machine (for
+  example because it holds something this version doesn't understand),
+  the join now stops with a message and changes nothing. Before, your
+  copy could open empty and then overwrite the session for everyone.
+- **The "Thinking…" pill sat at the top of the editor.** With the
+  dropzone shelf hidden, which is the default, the pill for a running
+  AI request appeared at the top of the editor instead of above the
+  text it was working on. It now follows the selection.
 
 ## 1.18.2 — 2026-11-30
 

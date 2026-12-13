@@ -305,6 +305,7 @@ export const RIBBON_GROUPS: RibbonGroup[] = [
       'aiAskAboutSelection',
       'aiCreateCite',
       'reformatAllCites',
+      'unloadLocalCiteModel',
       'translate',
       'repairText',
       'repairFormatting',
@@ -327,10 +328,6 @@ export const RIBBON_GROUPS: RibbonGroup[] = [
   {
     title: 'Voice',
     commands: ['toggleVoice', 'calibrateVoice'],
-  },
-  {
-    title: 'Card cutter',
-    commands: ['openCardCutter', 'addCutterContext', 'openCutterGuidance'],
   },
   {
     title: 'Reading',
