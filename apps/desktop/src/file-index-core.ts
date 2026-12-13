@@ -33,6 +33,7 @@
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { pruneIndexRoots } from './cmir-index-prune.js';
+import { classifyFlowBytes } from './flow-classify.js';
 import {
   makeFileEntry,
   searchFiles,
@@ -48,6 +49,8 @@ import type {
   FileIndexQueryResult,
   FileIndexRefreshResult,
   FileIndexRow,
+  FlowQueryParams,
+  FlowQueryResult,
   LocateCurrentFileResult,
 } from '../../../src/editor/file-index-protocol.js';
 import {
@@ -66,6 +69,18 @@ export interface StoredEntry {
   relPath: string;
   mtimeMs: number;
   size: number;
+  /** .xlsx only (fork, 2026-12-10): 2 = a CardMirror flow, 1 = looks like a
+   *  flow, 0 = another spreadsheet, -1 = not read yet (a cloud placeholder).
+   *  Spreadsheets never join the document listing; flows are searched on
+   *  their own (`queryFlows`). */
+  flowColumns?: number;
+}
+
+/** Flows bigger than this aren't read to classify them. */
+const FLOW_MAX_BYTES = 16 * 1024 * 1024;
+
+function isSpreadsheet(p: string): boolean {
+  return /\.xlsx$/i.test(p);
 }
 
 /** A macOS Finder alias's data starts with a bookmark: `book` + 4 zero
@@ -115,6 +130,9 @@ export interface FileIndexCore {
     exclusions: string[];
     formats: 'both' | 'cmir' | 'docx';
   }): Array<{ path: string; relPath: string; name: string; mtimeMs: number }>;
+  /** Flows in the search folders (fork): .xlsx files that look like flows,
+   *  CardMirror's own first, then ranked like file search. */
+  queryFlows(q: FlowQueryParams): Promise<FlowQueryResult>;
   /** Settle all in-flight scans/revalidations/writes (tests). */
   idle(): Promise<void>;
 }
@@ -135,6 +153,10 @@ export function createFileIndexCore(opts: {
   /** Per-root search entries derived from `mem` (lowercase match fields
    *  precomputed once per listing, not per query). */
   const derived = new Map<string, FileEntry[]>();
+  /** Per-root flows (search entries + kind), kept apart from documents. */
+  const derivedFlows = new Map<string, { entry: FileEntry; kind: number }[]>();
+  /** Flow verdicts by path + mtime + size, so a rescan reads nothing new. */
+  const flowMemo = new Map<string, { mtimeMs: number; size: number; kind: number }>();
   let loadPromise: Promise<void> | null = null;
   // In-flight revalidation walks by root. A Map (not a Set) so `refresh`
   // can await one instead of racing it.
@@ -168,8 +190,37 @@ export function createFileIndexCore(opts: {
     mem.set(root, entries);
     derived.set(
       root,
-      entries.map((e) => makeFileEntry(e.path, e.relPath, e.mtimeMs)),
+      entries.filter((e) => !isSpreadsheet(e.path)).map((e) => makeFileEntry(e.path, e.relPath, e.mtimeMs)),
     );
+    derivedFlows.set(
+      root,
+      entries
+        .filter((e) => isSpreadsheet(e.path) && (e.flowColumns ?? 0) >= 1)
+        .map((e) => ({ entry: makeFileEntry(e.path, e.relPath, e.mtimeMs), kind: e.flowColumns ?? 0 })),
+    );
+    for (const e of entries) {
+      if (isSpreadsheet(e.path) && typeof e.flowColumns === 'number' && e.flowColumns >= 0) {
+        flowMemo.set(e.path, { mtimeMs: e.mtimeMs, size: e.size, kind: e.flowColumns });
+      }
+    }
+  }
+
+  /** Read an .xlsx just enough to say whether it's a flow (see flow-classify).
+   *  Cloud placeholders that hold no data yet aren't read (that would
+   *  download them): -1, asked again on the next scan. */
+  async function flowKind(full: string, st: { mtimeMs: number; size: number; blocks?: number }): Promise<number> {
+    const hit = flowMemo.get(full);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.kind;
+    if (st.size > FLOW_MAX_BYTES) return 0;
+    if (process.platform !== 'win32' && st.blocks === 0 && st.size > 0) return -1;
+    let kind = 0;
+    try {
+      kind = classifyFlowBytes(new Uint8Array(await fsp.readFile(full)));
+    } catch {
+      return -1;
+    }
+    flowMemo.set(full, { mtimeMs: st.mtimeMs, size: st.size, kind });
+    return kind;
   }
 
   function persist(): Promise<void> {
@@ -224,7 +275,7 @@ export function createFileIndexCore(opts: {
       // Skip Word's `~$…docx` owner/lock files — not real documents.
       if (name.startsWith('~$')) return false;
       const lower = name.toLowerCase();
-      return lower.endsWith('.cmir') || lower.endsWith('.docx');
+      return lower.endsWith('.cmir') || lower.endsWith('.docx') || lower.endsWith('.xlsx');
     };
     async function walk(cur: string): Promise<void> {
       let entries;
@@ -245,6 +296,7 @@ export function createFileIndexCore(opts: {
               relPath: path.relative(root, full),
               mtimeMs: st.mtimeMs,
               size: st.size,
+              ...(isSpreadsheet(full) ? { flowColumns: await flowKind(full, st) } : {}),
             });
           } catch {
             /* vanished between readdir and stat — skip */
@@ -497,6 +549,36 @@ export function createFileIndexCore(opts: {
         name: f.name,
         mtimeMs: f.mtimeMs,
       }));
+    },
+
+    async queryFlows(q: FlowQueryParams): Promise<FlowQueryResult> {
+      await ensureLoaded();
+      const kinds = new Map<string, number>();
+      const byPath = new Map<string, FileEntry>();
+      for (const root of q.roots) {
+        for (const f of derivedFlows.get(root) ?? []) {
+          if (byPath.has(f.entry.path)) continue;
+          if (q.exclusions.length > 0 && isPathExcluded(f.entry.path, q.exclusions, q.roots)) continue;
+          byPath.set(f.entry.path, f.entry);
+          kinds.set(f.entry.path, f.kind);
+        }
+      }
+      const ranked = searchFiles([...byPath.values()], q.query, 'recency');
+      // CardMirror's own flows first, keeping rank inside each group.
+      const ordered = [
+        ...ranked.filter((f) => kinds.get(f.path) === 2),
+        ...ranked.filter((f) => kinds.get(f.path) !== 2),
+      ];
+      return {
+        rows: ordered.slice(0, Math.max(0, q.limit)).map((f) => ({
+          path: f.path,
+          relPath: f.relPath,
+          name: f.name,
+          mtimeMs: f.mtimeMs,
+          cardmirror: kinds.get(f.path) === 2,
+        })),
+        total: ordered.length,
+      };
     },
 
     async idle(): Promise<void> {

@@ -128,6 +128,7 @@ import {
   type FileBrowseLocation,
   type FileBrowseRow,
   type FileIndexRow,
+  type FlowIndexRow,
   type TaglineQueryResult,
   type AuthorQueryResult,
 } from './file-search-client.js';
@@ -516,7 +517,8 @@ interface PaletteResult {
     | 'window'
     | 'excludedtoggle'
     | 'logossearch'
-    | 'authorgroup';
+    | 'authorgroup'
+    | 'flow';
   name: string;
   /** Right-aligned secondary text: card tags / command keybinding /
    *  the settings tab / the file's subfolder / a cite's owning tag. */
@@ -1191,6 +1193,21 @@ export function searchSettingsSource(query: string): PaletteResult[] {
   return results;
 }
 
+/** A flow (.xlsx) in the search folders: opens in the flow dock. CardMirror's
+ *  own flows are badged FLOW, other spreadsheets that look like flows XLSX. */
+function flowResult(f: FlowIndexRow, sectionTitle?: string): PaletteResult {
+  return {
+    source: 'flow',
+    name: f.name.replace(/\.xlsx$/i, ''),
+    meta: dirName(f.relPath),
+    matchedName: true,
+    snippet: null,
+    filePath: f.path,
+    badge: f.cardmirror ? 'FLOW' : 'XLSX',
+    ...(sectionTitle ? { sectionTitle } : {}),
+  };
+}
+
 function fileResult(f: FileIndexRow, excluded = false): PaletteResult {
   return {
     source: 'file',
@@ -1381,6 +1398,8 @@ function badgeText(r: PaletteResult): string {
       return 'CYC';
     case 'settings':
       return 'SET';
+    case 'flow':
+      return r.badge ?? 'FLOW';
     case 'file':
       // Badge the file's format so .cmir and .docx results are distinct.
       return fileFormat(r.filePath ?? r.name).toUpperCase();
@@ -1450,6 +1469,7 @@ function enterVerb(source: PaletteResult['source']): string {
     case 'settings':
       return 'open';
     case 'file':
+    case 'flow':
       return 'open';
     case 'folder':
       return 'enter';
@@ -1644,6 +1664,10 @@ class QuickCardSearchUI {
   private suggestFor: string | null = null;
   private suggestPending: string | null = null;
   private suggestRows: FileIndexRow[] = [];
+  /** Flows for the everything search: the query they answer, and the rows. */
+  private flowFor: string | null = null;
+  private flowPending: string | null = null;
+  private flowRows: FlowIndexRow[] = [];
   /** Last file-bearing query params — lets showMore refetch a bigger
    *  window without re-deriving the mode. */
   private lastFileParams: { query: string; partitionPins: boolean } | null = null;
@@ -2167,6 +2191,7 @@ class QuickCardSearchUI {
         ...searchSettingToggleSource(query),
         ...searchSettingCycleSource(query),
         ...searchSettingsSource(query),
+        ...this.flowResults(query),
       ];
       this.emptyText = 'No matches.';
       // Files join as the lazy tail — the service ranks in full and
@@ -3271,6 +3296,45 @@ class QuickCardSearchUI {
     }));
   }
 
+  /** Flows matching `query` (fork): their own group, CardMirror's first. */
+  private flowResults(query: string): PaletteResult[] {
+    if (query.trim() === '' || this.browseActive || this.inFile) return [];
+    const key = JSON.stringify([query, settings.get('fileSearchRoots'), settings.get('fileSearchExclusions')]);
+    if (this.flowFor !== key) {
+      this.ensureFlowQuery(key, query);
+      return [];
+    }
+    return this.flowRows.map((f, i) => flowResult(f, i === 0 ? 'Flows' : undefined));
+  }
+
+  private ensureFlowQuery(key: string, query: string): void {
+    if (this.flowPending === key) return;
+    this.flowPending = key;
+    const token = this.asyncToken;
+    void (async () => {
+      let rows: FlowIndexRow[] = [];
+      try {
+        const client = await getFileIndexClient();
+        if (client?.flowQuery) {
+          const res = await client.flowQuery({
+            query,
+            roots: settings.get('fileSearchRoots'),
+            exclusions: settings.get('fileSearchExclusions'),
+            limit: 8,
+          });
+          rows = res.rows;
+        }
+      } catch {
+        /* service down: no flows */
+      }
+      if (token !== this.asyncToken || !this.root || this.flowPending !== key) return;
+      this.flowPending = null;
+      this.flowFor = key;
+      this.flowRows = rows;
+      if (rows.length > 0) this.rerunPreservingView();
+    })();
+  }
+
   private ensureSuggestQuery(key: string, query: string): void {
     if (this.suggestPending === key) return;
     this.suggestPending = key;
@@ -4234,6 +4298,13 @@ class QuickCardSearchUI {
       return;
     }
     if (this.pickHeader) return; // nothing else can be picked
+    // Flow: close the palette and open it in the flow dock.
+    if (result.source === 'flow') {
+      const path = result.filePath;
+      this.close();
+      if (path) void import('./flow/flow-dock.js').then((m) => m.openFlowFromPath(path));
+      return;
+    }
     // File: close the palette, then open the document. atEnd irrelevant.
     if (result.source === 'file') {
       const path = result.filePath;

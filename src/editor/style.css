@@ -1401,6 +1401,10 @@ html {
    guards every referenced icon class against this. */
 .pmd-icon-github { --pmd-icon: url("data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2016%2016%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20fill%3D%22%23000%22%20d%3D%22M8%200C3.58%200%200%203.58%200%208c0%203.54%202.29%206.53%205.47%207.59.4.07.55-.17.55-.38%200-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01%201.08.58%201.23.82.72%201.21%201.87.87%202.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95%200-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12%200%200%20.67-.21%202.2.82.64-.18%201.32-.27%202-.27s1.36.09%202%20.27c1.53-1.04%202.2-.82%202.2-.82.44%201.1.16%201.92.08%202.12.51.56.82%201.27.82%202.15%200%203.07-1.87%203.75-3.65%203.95.29.25.54.73.54%201.48%200%201.07-.01%201.93-.01%202.2%200%20.21.15.46.55.38A8.012%208.012%200%200%200%2016%208c0-4.42-3.58-8-8-8Z%22%2F%3E%3C%2Fsvg%3E"); }
 :root[data-icons="classic"] .pmd-icon-github::before { content: "\1F419 "; }
+/* Flow dock toggle (flow/flow-dock.ts). Here, not in the generated
+   icons.css, for the octocat's reason above. */
+.pmd-icon-flow { --pmd-icon: url("data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20x%3D%223%22%20y%3D%224%22%20width%3D%2218%22%20height%3D%2216%22%20rx%3D%222%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22M3%209h18M9%209v11M15%209v11%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E"); }
+:root[data-icons="classic"] .pmd-icon-flow::before { content: "\25A6 "; }
 #ribbon .ribbon-right-grid button {
   width: 1.6rem;
   height: 1.45rem;
@@ -1667,6 +1671,9 @@ body:not(.pmd-inplace-save) #doc-header .pmd-pane-chip-autosave { display: none;
      — every save is a download / Save-As), the button can never go from
      "inert" to "effective", so hide it. */
 body.pmd-host-electron #plain-paste-toggle-btn { display: none; }
+/* Paragraph integrity sits with the extra formatting buttons now, so on the
+   desktop this panel holds nothing: no stray divider. */
+body.pmd-host-electron #doc-ops-panel { display: none; }
 body:not(.pmd-inplace-save) #autosave-btn { display: none; }
 /* Multi-pane mode: Save and Autosave move into each pane's own chip
    (.pmd-pane-chip-save / .pmd-pane-chip-autosave) — the shared ribbon
@@ -6293,6 +6300,52 @@ html.pmd-nav-flat .pmd-nav-type-analytic:hover .pmd-nav-label {
    decoration span vs. the mark span. */
 .pmd-unread,
 .pmd-unread * { color: var(--pmd-color-reading-marker) !important; }
+
+/* Fork: a reading-position marker drawn as a pill (settings.markerPill,
+   marker-pill-plugin.ts). The marker's red "Marked 2:15" text stays in the
+   document but is drawn at zero size; the pill is a widget in its place.
+   It takes the reading-marker Style color. */
+.pmd-marker-hidden,
+.pmd-marker-hidden * {
+  font-size: 0 !important;
+  letter-spacing: 0 !important;
+  color: transparent !important;
+  text-decoration: none !important;
+}
+.pmd-marker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.04em 0.5em 0.04em 0.4em;
+  margin: 0 0.25em 0 0.1em;
+  border: 1.5px solid var(--pmd-color-reading-marker);
+  background: color-mix(in srgb, var(--pmd-color-reading-marker) 10%, transparent);
+  color: var(--pmd-color-reading-marker);
+  border-radius: 999px;
+  font: 600 0.66em/1.35 var(--pmd-ui-font, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.18em;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+  /* Not part of the card's text: no underline, highlight or strike reaches it. */
+  text-decoration: none;
+  text-indent: 0;
+}
+.pmd-marker-pill svg {
+  width: 0.95em;
+  height: 0.95em;
+  flex: none;
+}
+/* The rest of the marked card, faded: what was left unread. The fade sits
+   inside a highlight's element, so a highlight around faded text fades as a
+   whole (its color too) and the text inside it is not faded twice. */
+.pmd-marker-faded { opacity: 0.36; }
+[data-highlight]:has(.pmd-marker-faded),
+[data-shading]:has(.pmd-marker-faded) { opacity: 0.36; }
+[data-highlight] .pmd-marker-faded,
+[data-shading] .pmd-marker-faded { opacity: 1; }
+[data-highlight] [data-shading]:has(.pmd-marker-faded) { opacity: 1; }
 
 /* Images are never read-aloud content — hide them in read mode. */
 .pmd-read-mode img[data-pmd-image],
@@ -17121,6 +17174,12 @@ body.pmd-multi-doc .pmd-cardcutter-trim {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--pmd-c-text-muted);
+}
+/* "Send <file> to:" keeps the file name's own capitals. */
+.pmd-send-section.pmd-send-section-doc {
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 /* Send pill bottom actions row: two equal buttons on a click-open, and
    the SAME two footprints as drop zones during a drag (send-by-code /

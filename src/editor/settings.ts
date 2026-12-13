@@ -894,6 +894,23 @@ export interface Settings {
    *  display. For events whose speeches come in four distinct
    *  lengths. */
   timerShowFourthPreset: boolean;
+  /** Flow (Settings → Flow). Which tabs a new flow starts with. */
+  flowDefaultLayout: 'advantage' | 'stockIssues';
+  /** Text color of the aff speech columns (1AC, 2AC, 1AR, 2AR). */
+  flowAffColor: string;
+  /** Text color of the neg speech columns (1NC, 2NC/1NR, 2NR). */
+  flowNegColor: string;
+  /** Flow cell text size, px. */
+  flowFontSize: number;
+  /** Minimum flow row height, px. */
+  flowRowHeight: number;
+  flowTypeface: 'sans' | 'mono';
+  /** Spreadsheet-style row numbers down the side of the flow. */
+  flowRowNumbers: boolean;
+  /** Sending a pocket, hat or block to the flow writes its title as a row. */
+  flowSendSectionTitles: boolean;
+  /** A flow that has a file saves itself a moment after each change. */
+  flowAutosave: boolean;
   /** Per-side prep total in minutes. Reset refills both prep
    *  clocks to this value. */
   timerPrepMinutes: number;
@@ -1209,6 +1226,10 @@ export interface Settings {
    *  in a round. Bounded per-card; display-only (a decoration, never a doc
    *  edit). See `mark-unread-plugin.ts`. */
   markUnreadAfterMarker: boolean;
+  /** Fork: draw a reading-position marker as a small pill (a flag and the
+   *  time) and fade the rest of its card. Display-only: the file keeps the
+   *  red "Marked 2:15" text. See `marker-pill-plugin.ts`. On by default. */
+  markerPill: boolean;
   /** The body-text zoom (50–300%, step 10) any editor OPENS at. The live
    *  per-editor zoom is NOT a setting — it's transient per window / per pane and
    *  resets to this default on reload, so different documents can sit at
@@ -2127,6 +2148,15 @@ const DEFAULTS: Settings = {
   },
   timerSpeechPresets: [3, 6, 9, 12],
   timerShowFourthPreset: false,
+  flowDefaultLayout: 'advantage',
+  flowAffColor: '#2563eb',
+  flowNegColor: '#16a34a',
+  flowFontSize: 13,
+  flowRowHeight: 26,
+  flowTypeface: 'sans',
+  flowRowNumbers: true,
+  flowSendSectionTitles: true,
+  flowAutosave: true,
   timerPrepMinutes: 10,
   timerFlashEnabled: true,
   timerFlashSeconds: [5, 3, 1],
@@ -2202,6 +2232,7 @@ const DEFAULTS: Settings = {
   repeatWithModY: false,
   dragSelectsWholeWords: true,
   markUnreadAfterMarker: false,
+  markerPill: true,
   defaultZoomPct: 100,
   chromeScalePct: 100,
   gestureZoom: true,
@@ -2418,6 +2449,7 @@ export type SettingsCategory =
   | 'accessibility'
   | 'editing'
   | 'shortcuts'
+  | 'flow'
   | 'comments-ai'
   | 'pairing'
   | 'plugins';
@@ -2559,7 +2591,10 @@ export interface SettingMeta {
     | 'pairingPartners'
     | 'pairingGroups'
     | 'pairingBlocked'
-    | 'pairingReceiveFlash';
+    | 'pairingReceiveFlash'
+    | 'choice';
+  /** Options for `kind: 'choice'` (a segmented button row). */
+  choices?: readonly { value: string; label: string }[];
   /** Which tab this setting lives under in the settings dialog. */
   category: SettingsCategory;
   /** When set, this row is greyed out and its controls disabled unless
@@ -2961,6 +2996,95 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'general',
     section: 'Timer',
     aliases: ['fourth preset', 'four presets', 'preset 4'],
+  },
+  {
+    key: 'flowDefaultLayout',
+    label: 'New flow tabs',
+    description: 'Which tabs a new flow starts with: Adv 1–3 or the stock issues, then Off 1–4.',
+    kind: 'choice',
+    choices: [
+      { value: 'advantage', label: 'Advantages' },
+      { value: 'stockIssues', label: 'Stock issues' },
+    ],
+    category: 'flow',
+    section: 'New flows',
+    aliases: ['flow layout', 'stock issues', 'advantage'],
+  },
+  {
+    key: 'flowAffColor',
+    label: 'Aff column color',
+    description: 'Text color of the 1AC, 2AC, 1AR and 2AR columns, here and in the saved spreadsheet.',
+    kind: 'color',
+    category: 'flow',
+    section: 'Look',
+    aliases: ['flow colors', 'side colors'],
+  },
+  {
+    key: 'flowNegColor',
+    label: 'Neg column color',
+    description: 'Text color of the 1NC, 2NC/1NR and 2NR columns.',
+    kind: 'color',
+    category: 'flow',
+    section: 'Look',
+    aliases: ['flow colors', 'side colors'],
+  },
+  {
+    key: 'flowFontSize',
+    label: 'Flow text size (px)',
+    kind: 'number',
+    min: 10,
+    max: 20,
+    step: 1,
+    category: 'flow',
+    section: 'Look',
+  },
+  {
+    key: 'flowRowHeight',
+    label: 'Flow row height (px)',
+    description: 'The smallest a row gets. Rows with more text grow to fit.',
+    kind: 'number',
+    min: 20,
+    max: 64,
+    step: 1,
+    category: 'flow',
+    section: 'Look',
+  },
+  {
+    key: 'flowTypeface',
+    label: 'Flow typeface',
+    kind: 'choice',
+    choices: [
+      { value: 'sans', label: 'Sans' },
+      { value: 'mono', label: 'Mono' },
+    ],
+    category: 'flow',
+    section: 'Look',
+  },
+  {
+    key: 'flowRowNumbers',
+    label: 'Row numbers',
+    description: 'Spreadsheet-style numbers down the side of the flow.',
+    kind: 'toggle',
+    category: 'flow',
+    section: 'Look',
+  },
+  {
+    key: 'flowSendSectionTitles',
+    label: 'Send section titles',
+    description:
+      'When the flow is the speech doc, sending a pocket, hat or block (`) writes its title as a row: hats double underlined with a blank row on each side, blocks underlined. Off: only the cards come over. A pocket still picks the tab either way.',
+    kind: 'toggle',
+    category: 'flow',
+    section: 'Sending cards',
+    aliases: ['flow send', 'hat', 'block titles'],
+  },
+  {
+    key: 'flowAutosave',
+    label: 'Autosave flows',
+    description: 'New flows start with autosave on: once saved to a file, a flow saves itself a couple of seconds after each change. Each flow\'s bar has its own autosave button. Spreadsheets made by another app always open with it off.',
+    kind: 'toggle',
+    category: 'flow',
+    section: 'Files',
   },
   {
     key: 'showOnboardingStarter',
@@ -3734,6 +3858,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'appearance',
     section: 'Document typography',
     aliases: ['dot grid', 'shading cue', 'background color cue', 'dotted background'],
+  },
+  {
+    key: 'markerPill',
+    label: 'Show marks as a flag pill',
+    description:
+      'When on, a reading-position mark shows as a small red pill with a flag and the time (like 2:15) instead of the red text "Marked at 2:15", and the rest of the card after it fades so you can see what was left unread. Display-only: the file, Word exports and other apps still get the red "Marked" text. On by default.',
+    kind: 'toggle',
+    category: 'appearance',
+    section: 'Document typography',
+    aliases: ['reading marker', 'mark', 'marked', 'pill', 'flag', 'fade', 'unread'],
   },
   {
     key: 'markUnreadAfterMarker',
@@ -5467,6 +5601,15 @@ function sanitize(s: Settings): Settings {
     timerProfiles: sanitizeTimerProfiles(s.timerProfiles),
     timerSpeechPresets: sanitizeSpeechPresets(s.timerSpeechPresets, [3, 6, 9, 12]),
     timerShowFourthPreset: !!s.timerShowFourthPreset,
+    flowDefaultLayout: s.flowDefaultLayout === 'stockIssues' ? 'stockIssues' : 'advantage',
+    flowAffColor: /^#[0-9a-f]{6}$/i.test(String(s.flowAffColor)) ? s.flowAffColor : '#2563eb',
+    flowNegColor: /^#[0-9a-f]{6}$/i.test(String(s.flowNegColor)) ? s.flowNegColor : '#16a34a',
+    flowFontSize: typeof s.flowFontSize === 'number' ? clamp(Math.round(s.flowFontSize), 10, 20) : 13,
+    flowRowHeight: typeof s.flowRowHeight === 'number' ? clamp(Math.round(s.flowRowHeight), 20, 64) : 26,
+    flowTypeface: s.flowTypeface === 'mono' ? 'mono' : 'sans',
+    flowRowNumbers: s.flowRowNumbers !== false,
+    flowSendSectionTitles: s.flowSendSectionTitles !== false,
+    flowAutosave: s.flowAutosave !== false,
     timerPrepMinutes:
       typeof s.timerPrepMinutes === 'number' && s.timerPrepMinutes > 0 && s.timerPrepMinutes <= 99
         ? Math.floor(s.timerPrepMinutes)
@@ -5588,6 +5731,7 @@ function sanitize(s: Settings): Settings {
     repeatWithModY: !!s.repeatWithModY,
     dragSelectsWholeWords: s.dragSelectsWholeWords === false ? false : true,
     markUnreadAfterMarker: !!s.markUnreadAfterMarker,
+    markerPill: s.markerPill !== false,
     // A legacy persisted `zoomPct` is deliberately ignored — live body
     // zoom is transient; documents open at this default.
     defaultZoomPct: clamp(Math.round(s.defaultZoomPct / 10) * 10, ZOOM_MIN_PCT, ZOOM_MAX_PCT),

@@ -18,6 +18,8 @@
  * load-in-place logic.
  */
 
+import { getFileIndexClient } from './file-search-client.js';
+import { settings } from './settings.js';
 import { appVersion } from './install-info.js';
 import {
   listRecents,
@@ -110,6 +112,7 @@ export interface HomeScreenCallbacks {
 class HomeScreen {
   private root!: HTMLDivElement;
   private recentsEl!: HTMLDivElement;
+  private flowsEl: HTMLDivElement | null = null;
   private workspaceSection!: HTMLElement;
   private workspaceHeader!: HTMLElement;
   private workspaceEl!: HTMLDivElement;
@@ -330,6 +333,41 @@ class HomeScreen {
     recentsSection.appendChild(this.recentsEl);
     inner.appendChild(recentsSection);
 
+    // Flows (fork, 2026-12-10): flows this computer opened or saved, then
+    // the flows Search Everything finds in the search folders (CardMirror's
+    // own first). Each opens in the flow dock along the bottom.
+    const flowsSection = document.createElement('section');
+    flowsSection.className = 'pmd-home-recents-section pmd-home-flows-section';
+    const flowsHeader = document.createElement('div');
+    flowsHeader.className = 'pmd-home-recents-header';
+    const flowsTitle = document.createElement('h2');
+    flowsTitle.className = 'pmd-home-section-title';
+    flowsTitle.textContent = 'Flows';
+    flowsHeader.appendChild(flowsTitle);
+    const flowActions = document.createElement('span');
+    flowActions.className = 'pmd-home-flows-actions';
+    for (const [label, title, run] of [
+      ['New flow', 'Start a new flow along the bottom of the window', 'newFlow'],
+      ['Open flow…', 'Open a flow saved as .xlsx', 'openFlow'],
+    ] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pmd-home-recents-clear';
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener('click', () => {
+        this.hide();
+        void import('./flow/flow-dock.js').then((m) => m[run]());
+      });
+      flowActions.appendChild(b);
+    }
+    flowsHeader.appendChild(flowActions);
+    flowsSection.appendChild(flowsHeader);
+    this.flowsEl = document.createElement('div');
+    this.flowsEl.className = 'pmd-home-recents';
+    flowsSection.appendChild(this.flowsEl);
+    inner.appendChild(flowsSection);
+
     // Collaboration sessions — a DEDICATED section right below Recent,
     // deliberately NOT merged into the recents list: normal doc churn
     // caps recents at 6 and would displace a shared session, and a
@@ -451,8 +489,67 @@ class HomeScreen {
     learnStore.subscribe(() => this.renderLearn());
     subscribeSessionRecords(() => void this.renderSessions());
     this.renderRecents();
+    void this.renderFlows();
     void this.renderSessions();
     this.renderLearn();
+  }
+
+  /** Recent flows, then flows found in the search folders. */
+  private async renderFlows(): Promise<void> {
+    if (!this.flowsEl) return;
+    const { recentFlows } = await import('./flow/flow-dock.js');
+    const rows: { path: string; name: string; cardmirror: boolean | null; at: number }[] = recentFlows()
+      .slice(0, 6)
+      .map((r) => ({ path: r.path, name: r.name, cardmirror: null, at: r.at }));
+    try {
+      const client = await getFileIndexClient();
+      if (client?.flowQuery) {
+        const res = await client.flowQuery({
+          query: '',
+          roots: settings.get('fileSearchRoots'),
+          exclusions: settings.get('fileSearchExclusions'),
+          limit: 12,
+        });
+        for (const f of res.rows) {
+          const known = rows.find((r) => r.path === f.path);
+          if (known) known.cardmirror = f.cardmirror;
+          else if (rows.length < 12) rows.push({ path: f.path, name: f.name, cardmirror: f.cardmirror, at: f.mtimeMs });
+        }
+      }
+    } catch {
+      /* no index: recents only */
+    }
+    this.flowsEl.innerHTML = '';
+    if (rows.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'pmd-home-recents-empty';
+      empty.textContent = 'No flows yet. Flows saved in your search folders show up here.';
+      this.flowsEl.appendChild(empty);
+      return;
+    }
+    for (const r of rows) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'pmd-home-recent';
+      row.title = r.path;
+      const fmt = document.createElement('span');
+      fmt.className = 'pmd-home-recent-format pmd-home-recent-format-flow';
+      fmt.textContent = r.cardmirror === false ? 'XLSX' : 'FLOW';
+      row.appendChild(fmt);
+      const name = document.createElement('span');
+      name.className = 'pmd-home-recent-name';
+      name.textContent = r.name.replace(/\.xlsx$/i, '');
+      row.appendChild(name);
+      const path = document.createElement('span');
+      path.className = 'pmd-home-recent-path';
+      path.textContent = `\u{200e}${r.path}\u{200e}`;
+      row.appendChild(path);
+      row.addEventListener('click', () => {
+        this.hide();
+        void import('./flow/flow-dock.js').then((m) => m.openFlowFromPath(r.path));
+      });
+      this.flowsEl.appendChild(row);
+    }
   }
 
   /** Show the home screen. `canReturnToDoc` (default false) is set
@@ -472,6 +569,7 @@ class HomeScreen {
     this.root.hidden = false;
     document.documentElement.classList.add('pmd-home-active');
     document.addEventListener('keydown', this.onKeyDown);
+    void this.renderFlows();
     // Recents may have changed since last shown (another window
     // opened a file); re-read. Same for the learn counts (cards may
     // have been created while a doc was open).

@@ -10,6 +10,7 @@
     <title>CardMirror</title>
     <link rel="stylesheet" href="/src/editor/style.css" />
     <link rel="stylesheet" href="/src/editor/icons.css" />
+    <link rel="stylesheet" href="/src/editor/flow/flow.css" />
   </head>
   <body>
     <header id="ribbon">
@@ -157,6 +158,8 @@
                   title="Table operations" aria-haspopup="true" aria-expanded="false">Table <span class="ribbon-doc-menu-arrow pmd-icon pmd-icon-chevron-down" aria-hidden="true"></span></button>
           <button id="insert-image-btn" class="ribbon-format-inline-btn ribbon-format-image-btn" type="button"
                   title="Insert image at cursor" aria-label="Insert image"><span class="pmd-icon pmd-icon-image" aria-hidden="true"></span></button>
+          <button id="paragraph-integrity-btn" class="ribbon-doc-ops-btn" type="button"
+                  aria-pressed="true" title="Paragraph Integrity"><span class="pmd-icon pmd-icon-paragraph-integrity" aria-hidden="true"></span></button>
         </div>
         <div id="numbering-panel" class="ribbon-numbering-panel" role="group" aria-label="Card numbering">
           <!-- 2×2: number-role / sub-role on top, restart / show-hide below.
@@ -174,8 +177,6 @@
           <!-- Doc-level toggles, stacked vertically. ¶ on top drives
                F3's default condense behavior; T below arms F2's plain-
                paste mode (next Ctrl/Cmd+V strips formatting). -->
-          <button id="paragraph-integrity-btn" class="ribbon-doc-ops-btn" type="button"
-                  aria-pressed="true" title="Paragraph Integrity"><span class="pmd-icon pmd-icon-paragraph-integrity" aria-hidden="true"></span></button>
           <button id="plain-paste-toggle-btn" class="ribbon-doc-ops-btn" type="button"
                   aria-pressed="false" title="Paste Text (F2) — paste the clipboard as unformatted text">T</button>
         </div>
@@ -207,6 +208,8 @@
           <button id="three-pane-toggle-btn" type="button" aria-pressed="false"
                   title="Three-pane workspace — this window only"
                   aria-label="Toggle three-pane workspace"><span class="pmd-icon pmd-icon-three-pane" aria-hidden="true"></span></button>
+          <button id="flow-toggle-btn" type="button"
+                  title="New flow" aria-label="New flow"><span class="pmd-icon pmd-icon-flow" aria-hidden="true"></span></button>
         </div>
         <div id="comments-ops-panel" class="ribbon-doc-ops-panel ribbon-doc-ops-panel-3col" role="group" aria-label="Comments">
           <!-- 2-row × 3-col grid (row-major):
@@ -253,7 +256,7 @@
            the stack instead. -->
       <section id="timer-panel" class="ribbon-section pmd-timer-panel" hidden></section>
       <div class="ribbon-section ribbon-right">
-        <!-- 2×2 grid (row-major):
+        <!-- 2-column grid (row-major):
                 shortcuts   settings
                 timer       home
              Home is single-doc only — CSS hides it in multi-doc,

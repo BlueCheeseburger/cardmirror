@@ -14,6 +14,7 @@ import type { Plugin } from 'prosemirror-state';
 import { bootApp, type App } from './_harness.js';
 import { buildDocumentPlugins } from '../../src/editor/document-plugins.js';
 import { transclusionSelectionGuard } from '../../src/editor/transclusion-selection-guard.js';
+import { markerPillPlugin } from '../../src/editor/marker-pill-plugin.js';
 
 let app: App;
 let full: Plugin[];
@@ -36,7 +37,11 @@ function sameKind(a: Plugin, b: Plugin): boolean {
 
 /** Plugins that append transactions but never change the document
  *  (they only move the selection), so they belong to the window. */
-const WINDOW_SIDE_APPENDERS: Plugin[] = [transclusionSelectionGuard];
+const WINDOW_SIDE_APPENDERS: Plugin[] = [
+  transclusionSelectionGuard,
+  // Fork: moves a caret that landed inside a hidden marker to its end.
+  markerPillPlugin,
+];
 /** The same, named by key, for plugins built fresh per editor. Fork: the
  *  card-highlight stash only records the undo depth in its own state
  *  (a meta, no steps), so it never changes the document either. */

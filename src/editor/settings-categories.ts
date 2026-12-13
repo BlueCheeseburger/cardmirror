@@ -27,6 +27,7 @@ export const CATEGORY_TABS: {
   { id: 'appearance', label: 'Appearance' },
   { id: 'editing', label: 'Editing' },
   { id: 'shortcuts', label: 'Keyboard' },
+  { id: 'flow', label: 'Flow' },
   { id: 'comments-ai', label: 'Comments & AI' },
   // Collaboration (card sharing + co-editing) is desktop-only — the relay
   // send/receive and co-editing sessions run in the Electron main process — so

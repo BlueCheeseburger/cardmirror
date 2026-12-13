@@ -371,3 +371,47 @@ describe('file-index core', () => {
     });
   });
 });
+
+// Flows (fork, 2026-12-10): .xlsx flows are found and searched on their own,
+// CardMirror's first; other spreadsheets never show up; documents unchanged.
+describe('flows in the index', () => {
+  it('lists flows apart from documents, CardMirror flows first', async () => {
+    const { flowToXlsx } = await import('../../src/editor/flow/flow-xlsx.js');
+    const { newFlowDoc, setCellText } = await import('../../src/editor/flow/flow-model.js');
+    const { strFromU8, unzipSync, zipSync } = await import('fflate');
+    const colors = { aff: '#2563eb', neg: '#16a34a' };
+    const flow = newFlowDoc();
+    setCellText(flow.sheets[0]!, 0, 0, 'Warming');
+    const cmBytes = flowToXlsx(flow, colors);
+    // The same flow saved by another app: no hidden CardMirror sheet.
+    const z = unzipSync(cmBytes);
+    z['xl/workbook.xml'] = new TextEncoder().encode(
+      strFromU8(z['xl/workbook.xml']!).replace(/<sheet name="_cardmirror"[^>]*\/>/, ''),
+    );
+    const otherBytes = zipSync(z);
+    fs.mkdirSync(path.join(rootA, 'Flows'), { recursive: true });
+    fs.writeFileSync(path.join(rootA, 'Flows', 'A Round 1 Warming.xlsx'), otherBytes);
+    fs.writeFileSync(path.join(rootA, 'Flows', 'Z Round 2 Warming.xlsx'), cmBytes);
+    write(path.join(rootA, 'Budget Warming.xlsx'), 'not a zip');
+
+    const core = makeCore();
+    await core.configure([rootA]);
+    await core.idle();
+
+    const docs = await core.query(q({ query: 'warming' }));
+    expect(docs.rows.every((r) => !r.path.endsWith('.xlsx'))).toBe(true);
+
+    const flows = await core.queryFlows({ query: 'warming', roots: [rootA], exclusions: [], limit: 10 });
+    expect(flows.rows.map((r) => [r.name, r.cardmirror])).toEqual([
+      ['Z Round 2 Warming.xlsx', true],
+      ['A Round 1 Warming.xlsx', false],
+    ]);
+    const excluded = await core.queryFlows({
+      query: '',
+      roots: [rootA],
+      exclusions: [path.join(rootA, 'Flows')],
+      limit: 10,
+    });
+    expect(excluded.total).toBe(0);
+  });
+});

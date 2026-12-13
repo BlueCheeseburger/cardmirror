@@ -26,20 +26,23 @@
 >    document at your actual reading pace, slowing for dense highlighted
 >    text and speeding through everything else. It works in read mode and
 >    Reading view and follows the lay-speaking toggle.
-> 4. **Compare and merge documents** — the home screen's top row has a
+> 4. **A debate flow built in** — a flow docks along the bottom of the window.
+>    The same `` ` `` key that sends to the speech doc sends cards into it, and it
+>    saves as `.xlsx`. **New flow** button, or **Settings → Flow**.
+> 5. **Compare and merge documents** — the home screen's top row has a
 >    "Compare documents" card: pick two `.cmir`/`.docx` files and see a
 >    side-by-side line diff of their text, with the changed words
 >    in an edited line struck through or underlined, and an outline on each
 >    side (green for added, red for removed, yellow for partly changed) to
 >    jump to a heading. From the same view you can merge the two into one
 >    new document, choosing a side for each conflicting line.
-> 5. **Autosave for `.docx` files**, not just `.cmir` — plus a ribbon button that
+> 6. **Autosave for `.docx` files**, not just `.cmir` — plus a ribbon button that
 >    shows when it's saving.
-> 6. **One prefix for cards in Search Everything** — type `e ` to search
+> 7. **One prefix for cards in Search Everything** — type `e ` to search
 >    your own cards and Logos's index of open-source round-doc cards (from
 >    opencaselist) together; add `q` (my cards), `g` (Logos) or `a` (author
 >    search, with responses to that author) to narrow it. Cards insert in full.
-> 7. **Easier to use, especially for newcomers** — small changes that make
+> 8. **Easier to use, especially for newcomers** — small changes that make
 >    CardMirror discoverable without a manual:
 >    - a. **A visible Search button** (a magnifying glass at the bottom left)
 >      for Search Everything, plus a hint on how to use it.

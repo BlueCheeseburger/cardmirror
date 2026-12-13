@@ -1656,8 +1656,12 @@ to snap to it.
 ### A second view of the same document (New Window)
 
 **New Window** (command palette; no default shortcut) opens another view
-of the document you are in. In the three-pane workspace it opens in a
-pane you pick; in single-pane on desktop it opens a second window.
+of the document you are in. It asks where, the way opening a document
+does **(Fork)**: which window, when several three-pane windows are open
+(the window you asked from is marked **This window**), then which pane,
+with **New window** as a choice too. With one three-pane window it goes
+straight to the pane picker. From a single-pane window with no
+three-pane windows open, it opens a second window.
 Both views show the same document: type in either and the other
 follows, with each view keeping its own scroll position, cursor, zoom,
 read mode and outline. Use it to read one part of a long file while
@@ -1687,6 +1691,13 @@ writing in another.
   second view yet, and a session cannot be started (by command or by
   invite) on a document that has one. Close the extra views first.
 
+- **Views in different windows (Fork).** The first window to have the
+  document does its saving, autosave and crash recovery; Save in any other
+  window asks it to. Closing a pane, or a whole window, while another
+  window still shows the document asks nothing: the document, unsaved
+  changes included, stays open there, and the next window takes the saving
+  over. A document with two views in one window can't also get one in
+  another window: close the extra view first.
 - **Separate windows (single-pane).** Save works from any of the
   document's windows, and Save As shows its dialog in the window where
   you asked. The cloud badge shows in every window, and a "changed on
@@ -1700,9 +1711,10 @@ want instead of opening a second copy:
 
 - **Go to it** (Enter) takes you to the open copy: its pane gets focus and
   the document comes to the top of its stack, or its window comes forward.
-- **Open a second view** does what New Window does: in three-pane you pick
-  the pane; in single-pane it opens a window of its own. If the copy is in
-  another window, that window comes forward and opens the view there.
+- **Open a second view** does what New Window does: it asks which window
+  and which pane, as above. If the copy is in another window, that window
+  comes forward and asks; the window you asked from is marked **This
+  window**.
 - **Cancel** (Esc) does nothing.
 
 Picking several files at once asks about each one that is already open;
@@ -1783,6 +1795,17 @@ deleted stops counting the next time the file opens.
 
 You can also drop a marker while editing — **Mod-Shift-D** works any time
 (Space and Enter only stand in for it inside read mode).
+
+**(Fork) How a marker looks.** In the editor a marker shows as a small red
+pill with a flag and the time (**⚑ 2:15**) instead of the red "Marked" text,
+and the rest of its card fades, showing what was left unread. Hover the pill to
+see what the time means. The arrow keys step over the pill, Backspace right after
+it (or Delete right before it) removes it in one go, and text typed after it is
+ordinary text. It's display only: the file still holds the red "Marked 2:15"
+text, so `.cmir` and Word files, copies, and partners on Verbatim or upstream
+CardMirror see the mark exactly as before. Turn it off under **Settings →
+Appearance → Document typography → Show marks as a flag pill** to see the red
+text again.
 
 **(Fork)** While the **speech timer is running**, the marker says how far into
 the speech you are ("Marked at 2:15") instead of the clock time, so you can
@@ -2321,6 +2344,92 @@ multi-doc workspace it prints the focused pane's document. In a browser the
 browser's own print dialog opens, and its File → Print menu prints the same way.
 (Mod-P itself is Insert Received Card, and Insert Received Card at End of doc
 moved to **Mod-Alt-Shift-P** to make room.)
+
+### The flow **(Fork)**
+
+The **New flow** button under the three-pane button opens a debate flow along the bottom of the
+window, under your documents. The home screen's **Flows** section starts a new
+one, opens one, or lists flows found in your search folders, and Search
+Everything finds them by name (CardMirror's own flows first).
+
+- **What counts as a flow** in Search Everything and the home screen: a
+  spreadsheet with two or more tabs, one of them with columns headed 1AC, 1NC,
+  2AC, 1AR, 2NR and 2AR (the neg block column doesn't matter). CardMirror's own
+  flows are listed first.
+- **Size:** drag the flow's blue bar, anywhere but its buttons and name.
+  The grip at the top of the bar shows the resize pointer. The
+  bar's expand button fills the window with the flow; Alt-click it to shrink.
+- **The bar** works like a document's: the microphone makes the flow the
+  speech doc, double-click the name or an empty part of the bar to rename it, then save, autosave, expand,
+  outline (whether the outline shows the flow's tabs) and close. **‹ ›** next
+  to the name step through tabs.
+- **One flow, every window:** only one flow is open at a time, and every
+  CardMirror window shows it. A change in one window shows in the others as
+  you type, and **Mod-Z** undoes it from any of them. Each window keeps its own
+  tab, size and zoom; a new window shows the flow shrunk to its bar. Opening or
+  starting a flow replaces it everywhere.
+- **New flow and presets:** starting a flow (**New flow** in the ribbon, or
+  **New flow** on the home screen) shows a pop-up: **Blank flow** (key **1**),
+  then **Presets**, with **Make a preset** and your presets (keys **2–9**).
+  **Make a preset** opens an empty flow with a bar at the bottom: set up tabs
+  and cells, then **Save preset** and name it, or **Cancel**. The pencil edits
+  a preset and the red trash deletes it, after asking. Eight is the most.
+  Presets stay on this computer, and the open flow is left as it was while you
+  make one.
+- **Closing:** the bar's **×** closes the flow like a document. It stays in the
+  file you saved it to; unsaved changes ask **Save**, **Save As**, **Discard**
+  or **Cancel**. It closes in every window. Starting or opening another flow
+  does the same with the open one.
+- **Look:** each column is tinted aff or neg and rows are numbered. While the
+  flow has focus, the status bar's **−** and **+** zoom the flow, and in one
+  pane the read time is hidden.
+- **Columns** are 1AC, 1NC, 2AC, 2NC/1NR, 1AR, 2NR and 2AR. **Tabs** are one
+  per position; while the flow has focus they replace the outline on the left,
+  whose edge still drags to resize. A filled dot means the tab has writing on
+  it. Drag a tab to reorder it; double-click it to rename it in place;
+  right-click it to rename, switch its side or delete it.
+- **Rows:** a new tab has 100. **Add** under the last row adds more, up to
+  999.
+- **Hats:** what you write under a hat (a double-underlined cell) is indented.
+  **Backspace** at the start of a cell takes the indent off and **Tab** there
+  puts it back. **F5** makes a hat (bold, double underlined) and **F6** a block
+  (bold, underlined).
+- **Typing:** type on a selected cell to add to it, **Enter** moves down,
+  **Tab** moves right, **F2** edits, **Delete** clears.
+- **Cells:** point at one for **▲ ▼** buttons that move it, and a **+** on its
+  bottom edge that inserts a cell below. **Mod-Enter** inserts a cell and pushes that column down,
+  **Mod-Delete** removes one and pulls it up, **Mod-↑/↓** moves a cell past its
+  neighbour, **Mod-J** goes to the card a sent cell came from (or right-click
+  it and choose **Jump to the card**), **Mod-Shift-Enter** / **Mod-Shift-Delete** insert or delete a whole
+  row, **Mod-[** and **Mod-]** switch tabs, **Mod-Alt-[** / **Mod-Alt-]** indent.
+- **Co-flowing:** the link button on the flow's bar shares it over the same
+  relay document co-editing uses (**Settings → Collaboration**) and copies a
+  share code. Anyone with the code joins from **New flow → Join a shared
+  flow**. Everyone edits at once; each person's cell is outlined in their
+  color. The code is encrypted end to end, so the relay can't read the flow.
+  Two people writing the same cell at the same moment keep one version, while
+  different cells never clash. **Mod-Z** takes back only your own change. The
+  button's menu copies the code, or leaves the flow (**Stop sharing for
+  everyone** if you started it). Closing the flow just leaves it; the others
+  carry on. Ten people at most; the room is dropped after seven days idle.
+- **Find:** **Mod-F** in the flow opens the same Find bar a document has: match
+  case, whole word, previous / next and the matches listed in context. It
+  searches every tab. **Enter** / **Shift-Enter** step through, **Esc** closes.
+- **Styles:** while the flow has focus, the styles panel becomes the flow's:
+  Bold (Mod-B), Italic (Mod-I), Underline (Mod-U), Double underline
+  (Mod-Shift-U), Strikethrough (Mod-Shift-X), **→ Arrow** (Mod-L: click where the arrow starts, then where it
+  ends; hover an arrow for its ×) and Clear. A style covers the whole cell.
+- **As the speech doc:** then **`** in a document sends the card, hat or block
+  at the cursor into the column you last selected; **Alt-`** puts it after
+  what's already there. Hats come bold and double underlined, blocks bold and
+  underlined. A
+  pocket opens the tab it names. Each window makes the flow its own speech doc
+  separately, and sends from that window's documents.
+- **Saving:** **Mod-S** while in the flow saves an `.xlsx`. Excel and Google
+  Sheets open it; styles, arrows and jump-backs are only guaranteed in
+  CardMirror. A spreadsheet made by another app opens with autosave off, and
+  the first save over it asks first.
+- **Settings:** **Settings → Flow**.
 
 ---
 
