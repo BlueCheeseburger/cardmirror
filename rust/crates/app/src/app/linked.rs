@@ -71,27 +71,42 @@ impl App {
 
     /// Another window holds a view of this document, so closing this one loses nothing.
     pub(super) fn has_peer_elsewhere(&self, t: &Tab) -> bool {
-        t.link.is_some() && self.others.iter().flat_map(|w| w.tabs.iter()).any(|o| o.uid != t.uid && o.link == t.link)
+        t.link.is_some() && self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter())).any(|o| o.uid != t.uid && o.link == t.link)
     }
 
-    /// New Window: another window with a live view of the active document.
+    /// New Window: another live view of the active document. In three panes
+    /// it asks which pane, or a window of its own.
     pub(super) fn new_window_view(&mut self, ctx: &egui::Context) {
-        let a = self.active;
-        if self.tabs[a].collab.is_some() {
-            self.say("New Window is not available for a document in a co-editing session yet.", ctx);
-            return;
+        let uid = self.tabs[self.active].uid;
+        self.ask_view(uid, ctx);
+    }
+
+    fn ask_view(&mut self, uid: u64, ctx: &egui::Context) {
+        let Some(t) = self.any_tab(uid) else { return };
+        if t.collab.is_some() {
+            return self.say("A document in a co-editing session can\u{2019}t have a second view yet.", ctx);
         }
-        let link = match self.tabs[a].link {
-            Some(l) => l,
-            None => {
-                self.next_id += 1;
-                self.tabs[a].link = Some(self.next_id);
-                self.next_id
-            }
-        };
+        if self.settings.workspace {
+            self.view_ask = Some(uid);
+        } else {
+            self.open_view(uid, None);
+        }
+    }
+
+    /// A document's tab, in whichever window holds it.
+    fn any_tab(&self, uid: u64) -> Option<&Tab> {
+        self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter())).find(|t| t.uid == uid)
+    }
+
+    /// Open a second view of a document: in a pane of this window, or (None)
+    /// in a window of its own.
+    fn open_view(&mut self, of: u64, slot: Option<usize>) {
+        self.next_id += 1;
+        let new_link = self.next_id;
         let id = self.fresh_id();
         let uid = self.next_id;
-        let src = &mut self.tabs[a];
+        let Some(src) = self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut())).find(|t| t.uid == of) else { return };
+        let link = *src.link.get_or_insert(new_link);
         let mut ed = Editor::new(src.editor.doc.clone(), id);
         ed.dirty = src.editor.dirty;
         let mut tab = Tab::new(ed, src.path.clone(), src.format, src.title.clone(), uid, src.autosave);
@@ -99,10 +114,133 @@ impl App {
         tab.follower = true;
         tab.link_seen = seen_of(&tab);
         src.link_seen = seen_of(src);
-        self.next_id += 1;
-        let mut w = Win::new(self.next_id, vec![tab]);
-        w.refocus_editor = true;
-        self.others.push(w);
+        match slot {
+            Some(s) => {
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.slot_of.insert(uid, s);
+                self.slot_active[s] = Some(uid);
+                self.slot_hidden[s] = false;
+                self.focused_slot = s;
+                self.home_open = false;
+            }
+            None => {
+                self.next_id += 1;
+                let mut w = Win::new(self.next_id, vec![tab]);
+                w.refocus_editor = true;
+                self.others.push(w);
+            }
+        }
+    }
+
+    /// Open a file the user picked. One that is already open, here or in
+    /// another window, asks first: go to it, or a second view
+    /// (`already-open-prompt.ts`).
+    pub(super) fn open_picked(&mut self, path: &std::path::Path) {
+        let same = |t: &&Tab| t.path.as_deref() == Some(path);
+        let here = self.tabs.iter().find(same).map(|t| (t.uid, None));
+        let there = || self.others.iter().find_map(|w| w.tabs.iter().find(same).map(|t| (t.uid, Some(w.id))));
+        match here.or_else(there) {
+            Some((uid, win)) => {
+                if !self.already.iter().any(|a| a.0 == uid) {
+                    self.already.push_back((uid, win));
+                }
+            }
+            None => self.open_path(path),
+        }
+    }
+
+    /// The "already open" question and the pane chooser for a second view.
+    pub(super) fn view_dialogs(&mut self, ctx: &egui::Context) {
+        use crate::chrome;
+        if let Some((uid, win)) = self.already.front().copied() {
+            let Some((title, shared)) = self.any_tab(uid).map(|t| (t.title.clone(), t.collab.is_some())) else {
+                self.already.pop_front();
+                return;
+            };
+            let pick = chrome::route_dialog(ctx, "already-open", 460.0, |ui| {
+                chrome::route_header(ui, &format!("\"{title}\" is already open{}.", if win.is_some() { " in another window" } else { "" }));
+                ui.add(egui::Label::new(egui::RichText::new("A second view is the same document, not a copy: type in either and both change.").size(13.6).color(chrome::tokens_ui(ui).text_muted)).wrap());
+                let t = chrome::tokens_ui(ui);
+                let mut pick = None;
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 27.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
+                    let word = |s: &str, c| egui::RichText::new(s).size(13.6).color(c);
+                    if ui.add(egui::Button::new(word("Go to it", egui::Color32::WHITE)).fill(t.accent).stroke(egui::Stroke::new(1.0_f32, t.accent)).corner_radius(4)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        pick = Some(1);
+                    }
+                    let r = ui.add_enabled(!shared, egui::Button::new(word("Open a second view", t.text)).corner_radius(4));
+                    if r.on_disabled_hover_text("A document in a co-editing session can\u{2019}t have a second view yet.").clicked() {
+                        pick = Some(2);
+                    }
+                    if ui.add(egui::Button::new(word("Cancel", t.text)).corner_radius(4)).clicked() {
+                        pick = Some(0);
+                    }
+                });
+                pick
+            })
+            .unwrap_or(Some(0));
+            if let Some(p) = pick {
+                self.already.pop_front();
+                match (p, win) {
+                    (1, Some(w)) => {
+                        if let Some(o) = self.others.iter_mut().find(|o| o.id == w) {
+                            o.show_uid(uid);
+                        }
+                        self.focus_window(w, ctx);
+                    }
+                    (1, None) => {
+                        self.home_open = false;
+                        self.focus_uid(uid);
+                    }
+                    (2, _) => self.ask_view(uid, ctx),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if let Some(uid) = self.view_ask {
+            let Some(title) = self.any_tab(uid).map(|t| t.title.clone()) else {
+                self.view_ask = None;
+                return;
+            };
+            let names: Vec<String> = (0..3).map(|s| self.slot_active[s].and_then(|u| self.any_tab(u)).map_or_else(|| "Empty".into(), |t| t.title.clone())).collect();
+            let pick = chrome::route_dialog(ctx, "view-where", 470.0, |ui| {
+                chrome::route_header(ui, &format!("Open a second view of \"{title}\" in\u{2026}"));
+                let w = ui.available_width();
+                let mut pick = None;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (s, side) in ["Left", "Middle", "Right"].into_iter().enumerate() {
+                        let key = (s + 1).to_string();
+                        if chrome::route_card(ui, egui::vec2((w - 16.0) / 3.0, 88.0), side, &names[s], Some(&key), true, false, true).clicked() {
+                            pick = Some(Some(Some(s)));
+                        }
+                    }
+                });
+                if chrome::route_card(ui, egui::vec2(w, 53.3), "New window", "The view gets a window of its own", Some("4"), true, false, true).clicked() {
+                    pick = Some(Some(None));
+                }
+                for (s, k) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].into_iter().enumerate() {
+                    if ui.input(|i| i.key_pressed(k)) {
+                        pick = Some(Some((s < 3).then_some(s)));
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        pick = Some(None);
+                    }
+                });
+                pick
+            })
+            .unwrap_or(Some(None));
+            if let Some(p) = pick {
+                self.view_ask = None;
+                if let Some(dest) = p {
+                    self.open_view(uid, dest);
+                }
+            }
+        }
     }
 }
 

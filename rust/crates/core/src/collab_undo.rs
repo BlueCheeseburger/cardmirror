@@ -22,14 +22,24 @@
 //! (it writes it back and keeps the undo); here that case is skipped too,
 //! which loses nothing.
 
-use crate::collab::{read_doc, update_doc};
-use loro::{LoroDoc, UndoManager};
+use crate::collab::{move_child, purge_hollow, read_doc, reorder_moves, update_doc};
+use loro::{undo::UndoItemMeta, LoroDoc, LoroValue, UndoManager};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
 
 pub const SKIP_ORIGIN: &str = "cm-undo-skip";
 pub const MAX_SKIPS: usize = 25;
 const MERGE_INTERVAL_MS: i64 = 1000;
+/// Undo steps a session keeps (`SESSION_MAX_UNDO_STEPS`).
+const MAX_STEPS: usize = 400;
+/// The most moves one reorder may make and still be undoable.
+pub const MAX_REORDER_MOVES: usize = 300;
+
+pub fn reorder_too_large(moves: usize) -> String {
+    format!("That reorder moved {moves} items, more than a session can undo at once ({MAX_REORDER_MOVES}). It was applied, but Undo won\u{2019}t reverse it.")
+}
 
 pub const UNDO_BLOCKED: &str = "Can't undo that here \u{2014} a partner has edited the card it would remove.";
 pub const REDO_BLOCKED: &str = "Can't redo that here \u{2014} a partner has edited the card it would remove.";
@@ -95,15 +105,27 @@ pub struct CollabUndo {
     touched: HashSet<String>,
     /// The next local edit starts its own step too (it follows an isolated one).
     isolate_next: bool,
+    /// The group the steps being recorded belong to; 0 = none. A reorder is one
+    /// step per move (Loro can't undo a step holding two), undone together.
+    group: Arc<AtomicI64>,
+    groups: i64,
 }
 
 impl CollabUndo {
     pub fn new(doc: &LoroDoc) -> Self {
         let mut um = UndoManager::new(doc);
         um.set_merge_interval(MERGE_INTERVAL_MS);
+        um.set_max_undo_steps(MAX_STEPS);
         um.add_exclude_origin_prefix(SKIP_ORIGIN);
+        let group = Arc::new(AtomicI64::new(0));
+        let g = group.clone();
+        um.set_on_push(Some(Box::new(move |_, _, _| {
+            let mut m = UndoItemMeta::new();
+            m.set_value(LoroValue::I64(g.load(Ordering::SeqCst)));
+            m
+        })));
         let prev = read_doc(doc).map(|v| fingerprints(&v)).unwrap_or_default();
-        CollabUndo { um, prev, touched: HashSet::new(), isolate_next: false }
+        CollabUndo { um, prev, touched: HashSet::new(), isolate_next: false, group, groups: 0 }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -129,8 +151,33 @@ impl CollabUndo {
 
     /// Write one of OUR edits (`pm` is the whole new document) and record it.
     /// An edit that creates or deletes a container is its own undo step, and
-    /// so is the one right after it.
-    pub fn local_edit(&mut self, doc: &LoroDoc, pm: &Value) {
+    /// so is the one right after it. Says so when it was a reorder too large
+    /// to undo.
+    pub fn local_edit(&mut self, doc: &LoroDoc, pm: &Value) -> Option<String> {
+        let moves = reorder_moves(doc, pm);
+        if !moves.is_empty() {
+            let big = moves.len() > MAX_REORDER_MOVES;
+            self.groups += 1;
+            self.group.store(self.groups, Ordering::SeqCst);
+            self.um.set_merge_interval(0);
+            for &(from, to) in &moves {
+                if big {
+                    doc.set_next_commit_origin(SKIP_ORIGIN);
+                }
+                move_child(doc, from, to);
+                doc.commit();
+            }
+            self.group.store(0, Ordering::SeqCst);
+            self.um.set_merge_interval(MERGE_INTERVAL_MS);
+            self.isolate_next = true;
+            self.write(doc, pm);
+            return big.then(|| reorder_too_large(moves.len()));
+        }
+        self.write(doc, pm);
+        None
+    }
+
+    fn write(&mut self, doc: &LoroDoc, pm: &Value) {
         let want = fingerprints(pm);
         let structural = want.len() != self.prev.len() || want.keys().any(|k| !self.prev.contains_key(k));
         let isolate = structural || self.isolate_next;
@@ -159,6 +206,32 @@ impl CollabUndo {
         self.step(doc, true)
     }
 
+    /// Undo or redo one thing the user did: a step, or every step of a reorder.
+    fn pop(&mut self, doc: &LoroDoc, redo: bool) -> bool {
+        let top = |um: &UndoManager| match if redo { um.top_redo_value() } else { um.top_undo_value() } {
+            Some(LoroValue::I64(g)) => g,
+            _ => 0,
+        };
+        let g = top(&self.um);
+        // The steps it leaves on the other stack belong together too.
+        self.group.store(g, Ordering::SeqCst);
+        let mut ran = false;
+        loop {
+            let ok = if redo { self.um.redo() } else { self.um.undo() };
+            if !matches!(ok, Ok(true)) {
+                break;
+            }
+            ran = true;
+            purge_hollow(doc, SKIP_ORIGIN);
+            let more = if redo { self.um.can_redo() } else { self.um.can_undo() };
+            if g == 0 || !more || top(&self.um) != g {
+                break;
+            }
+        }
+        self.group.store(0, Ordering::SeqCst);
+        ran
+    }
+
     fn step(&mut self, doc: &LoroDoc, redo: bool) -> Outcome {
         let mut skipped = 0usize;
         loop {
@@ -167,8 +240,7 @@ impl CollabUndo {
                 return if skipped > 0 { Outcome::Done { skipped } } else { Outcome::Nothing };
             }
             let before_pm = read_doc(doc);
-            let ok = if redo { self.um.redo() } else { self.um.undo() };
-            if !matches!(ok, Ok(true)) {
+            if !self.pop(doc, redo) {
                 return if skipped > 0 { Outcome::Done { skipped } } else { Outcome::Nothing };
             }
             let Some(after_pm) = read_doc(doc) else { return Outcome::Nothing };
@@ -183,7 +255,7 @@ impl CollabUndo {
             }
             if redo {
                 // Reverse it (an undo of the redo); the step stays on the redo stack.
-                let _ = self.um.undo();
+                self.pop(doc, false);
                 self.prev = read_doc(doc).map(|v| fingerprints(&v)).unwrap_or_default();
                 return Outcome::Blocked;
             }
@@ -276,6 +348,53 @@ mod tests {
         assert!(texts(&a).iter().any(|t| t.contains("B was here")), "{:?}", texts(&a));
         sync(&a, &b);
         assert!(texts(&b).iter().any(|t| t.contains("B was here")));
+    }
+
+    /// A reorder is one step that undoes exactly, even when a partner has
+    /// deleted one of the cards meanwhile; nobody is left an unreadable room.
+    #[test]
+    fn undoing_a_reorder_loses_no_cards() {
+        let card = |n: &str| {
+            let mut t = Para::text_para(Kind::Tag, n);
+            t.id = Some(format!("id-{n}"));
+            [t, Para::text_para(Kind::Normal, &format!("body {n}"))]
+        };
+        let order = |l: &[&str]| Doc::new(l.iter().flat_map(|n| card(n)).collect());
+        let tags = |d: &LoroDoc| texts(d).into_iter().filter(|t| !t.starts_with("body")).collect::<Vec<_>>();
+        let names = ["m", "c", "z", "a", "k", "b", "y"];
+        let a = LoroDoc::new();
+        a.set_peer_id(1).unwrap();
+        config_text_style(&a);
+        update_doc(&a, &pm_doc_json(&order(&names)));
+        a.commit();
+        let b = LoroDoc::new();
+        b.set_peer_id(2).unwrap();
+        config_text_style(&b);
+        sync(&a, &b);
+        let mut ua = CollabUndo::new(&a);
+        let mut sorted = names;
+        sorted.sort();
+        ua.local_edit(&a, &pm_doc_json(&order(&sorted)));
+        assert_eq!(tags(&a), sorted);
+        assert_eq!(ua.undo(&a), Outcome::Done { skipped: 0 });
+        assert_eq!(tags(&a), names);
+        assert_eq!(ua.redo(&a), Outcome::Done { skipped: 0 });
+        assert_eq!(tags(&a), sorted);
+        // A partner deletes one of the moved cards, then the undo.
+        sync(&a, &b);
+        let left: Vec<&str> = sorted.iter().copied().filter(|n| *n != "k").collect();
+        update_doc(&b, &pm_doc_json(&order(&left)));
+        b.commit();
+        sync(&a, &b);
+        ua.remote_applied(&a);
+        ua.undo(&a);
+        sync(&a, &b);
+        let (mut x, y) = (tags(&a), tags(&b));
+        assert_eq!(x, y);
+        x.sort();
+        for n in left {
+            assert!(x.iter().any(|t| t == n), "{n} is gone: {x:?}");
+        }
     }
 
     #[test]

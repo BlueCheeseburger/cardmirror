@@ -412,6 +412,8 @@ mod tests {
         // Shrink All with a caret covers every card.
         let mut f = card();
         assert!(f.shrink_all(Pos::new(0, 0), Pos::new(0, 0), 11.0, None));
-        assert_eq!(f.paras[3].runs[0].marks.size, Some(10));
+        // Plain Shrink: 8 pt everywhere, never Smart Shrink's 5; done again it changes nothing.
+        assert_eq!(f.paras[3].runs[0].marks.size, Some(16));
+        assert!(!f.shrink_all(Pos::new(0, 0), Pos::new(0, 0), 11.0, None));
     }
 }

@@ -17,6 +17,10 @@ pub const MAX_DOCS: usize = 120;
 /// A window that closed this long (ms) or less before the session ended still
 /// belongs to its last workspace.
 pub const CLOSE_GRACE_MS: u64 = 3 * 60 * 1000;
+pub const MAX_RECENT_EXPORTS: usize = 5;
+/// How often an autosave may move its file back to the top.
+const AUTOSAVE_RECENT_MS: u64 = 5 * 60 * 1000;
+
 /// A live entry not updated for this long is stale.
 const LIVE_MAX_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -90,6 +94,8 @@ pub struct LiveEntry {
 #[serde(rename_all = "camelCase", default)]
 pub struct HomeData {
     pub recents: Vec<RecentFile>,
+    /// Send, read, marked and custom copies: their own short list.
+    pub recent_exports: Vec<RecentFile>,
     pub recent_workspaces: Vec<RecentWorkspace>,
     pub live: BTreeMap<String, LiveEntry>,
     pub quit_at: Option<u64>,
@@ -127,7 +133,29 @@ impl HomeData {
         }
     }
 
+    /// A file was saved in place: to the top. An autosave moves it at most
+    /// once every five minutes (`recordRecentSave`). False when nothing moved.
+    pub fn record_save(&mut self, path: &str, filename: &str, format: Option<&str>, auto: bool, now: u64) -> bool {
+        if auto {
+            match self.recents.iter().position(|r| r.path == path) {
+                Some(0) => return false,
+                Some(i) if now.saturating_sub(self.recents[i].last_opened_at) < AUTOSAVE_RECENT_MS => return false,
+                _ => {}
+            }
+        }
+        self.record_recent(path, filename, format, now);
+        true
+    }
+
+    /// `recordRecentExport`: a copy written from the working document.
+    pub fn record_export(&mut self, path: &str, filename: &str, format: Option<&str>, now: u64) {
+        self.recent_exports.retain(|r| r.path != path);
+        self.recent_exports.insert(0, RecentFile { path: path.into(), filename: filename.into(), format: format.map(str::to_string), last_opened_at: now });
+        self.recent_exports.truncate(MAX_RECENT_EXPORTS);
+    }
+
     pub fn remove_recent(&mut self, path: &str) {
+        self.recent_exports.retain(|r| r.path != path);
         self.recents.retain(|r| r.path != path);
     }
 
@@ -363,6 +391,25 @@ pub fn relative_time(now: u64, ts: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_move_a_file_up_and_exports_have_their_own_list() {
+        let mut h = HomeData::default();
+        h.record_recent("/a", "a", None, 0);
+        h.record_recent("/b", "b", None, 1_000);
+        assert!(!h.record_save("/a", "a", None, true, 2_000), "an autosave this soon doesn't count");
+        assert!(h.record_save("/a", "a", None, false, 3_000));
+        assert_eq!(h.recents[0].path, "/a");
+        assert!(h.record_save("/b", "b", None, true, 400_000));
+        assert!(!h.record_save("/b", "b", None, true, 900_000), "already on top");
+        for i in 0..7 {
+            h.record_export(&format!("/x{i}"), "x", None, i);
+        }
+        assert_eq!((h.recent_exports.len(), h.recents.len()), (5, 2));
+        h.remove_recent("/x6");
+        assert_eq!(h.recent_exports[0].path, "/x5");
+    }
+
 
     const NOW: u64 = 1_800_000_000_000;
 

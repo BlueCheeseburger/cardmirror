@@ -72,6 +72,10 @@ enum Act {
     OpenRecentWorkspace(Vec<RecentWorkspaceDoc>),
     ForgetRecentWorkspace(String),
     ClearRecents,
+    ClearExports,
+    NewFlow,
+    OpenFlow,
+    OpenFlowPath(String),
     ReopenWindows(Vec<WorkspaceWindow>),
     ForgetLast,
     ForgetLayout,
@@ -165,6 +169,21 @@ impl App {
             self.home_data.record_recent_workspace(&docs, t);
         }
         self.save_home();
+    }
+
+    /// A file saved in place moves to the top of Recent.
+    pub(super) fn record_saved(&mut self, path: &std::path::Path, title: &str, format: Format, auto: bool) {
+        if self.home_data.record_save(&path.to_string_lossy(), title, Some(format_word(format)), auto, now()) {
+            self.settings.recent.retain(|p| p != path);
+            self.settings.recent.insert(0, path.to_path_buf());
+            self.settings.recent.truncate(12);
+        }
+    }
+
+    /// A copy written from the document goes on the Recent exports list.
+    pub(super) fn record_export(&mut self, path: &std::path::Path) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.home_data.record_export(&path.to_string_lossy(), &name, Some(format_word(Format::of(path))), now());
     }
 
     pub(super) fn record_opened(&mut self, path: &std::path::Path, title: &str, format: Format) {
@@ -311,6 +330,21 @@ impl App {
         let layout = self.home_data.saved_layout(enabled).cloned();
         let recents = self.home_data.recents.clone();
         let workspaces = self.home_data.recent_workspaces.clone();
+        let exports = self.home_data.recent_exports.clone();
+        // Flows opened or saved here, then the ones in the search folders.
+        let scope = self.settings.file_search.clone();
+        self.file_index.ensure(&scope, time, false, ctx);
+        let mut flows: Vec<(String, String, bool)> = self.flows.recents.iter().take(6).map(|r| (r.path.to_string_lossy().into_owned(), r.name.clone(), true)).collect();
+        if let Ok(d) = self.file_index.data.lock() {
+            for f in cardmirror_core::search::search_flows(&d.flows, "", 12) {
+                let path = f.file.path.to_string_lossy().into_owned();
+                if let Some(r) = flows.iter_mut().find(|r| r.0 == path) {
+                    r.2 = f.cardmirror;
+                } else if flows.len() < 12 {
+                    flows.push((path, f.file.name.clone(), f.cardmirror));
+                }
+            }
+        }
         let sessions = self.home_sessions.clone();
         let asking = self.forget_ask.clone();
         let total_cards = self.learn.store.total_count(&cardmirror_core::learn::Scope::All);
@@ -432,6 +466,32 @@ impl App {
                             }
                         }
 
+                        // Flows, between Recent and Sessions.
+                        ui.spacing_mut().item_spacing.y = spacing;
+                        ui.add_space(18.0);
+                        ui.horizontal(|ui| {
+                            crate::chrome::section_label(ui, "Flows");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                if crate::chrome::text_button(ui, "Open flow\u{2026}").on_hover_text("Open a flow saved as .xlsx").clicked() {
+                                    acts.push(Act::OpenFlow);
+                                }
+                                if crate::chrome::text_button(ui, "New flow").on_hover_text("Start a new flow along the bottom of the window").clicked() {
+                                    acts.push(Act::NewFlow);
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if flows.is_empty() {
+                            ui.label(RichText::new("No flows yet. Flows saved in your search folders show up here.").size(13.5).color(tk.text_secondary));
+                        }
+                        for (path, name, own) in &flows {
+                            let name = name.strip_suffix(".xlsx").unwrap_or(name);
+                            if recent_row(ui, if *own { "FLOW" } else { "XLSX" }, name, path, None).on_hover_text(path).clicked() {
+                                acts.push(Act::OpenFlowPath(path.clone()));
+                            }
+                        }
                         ui.spacing_mut().item_spacing.y = spacing;
                         // Saved collaboration sessions.
                         if !sessions.is_empty() {
@@ -458,6 +518,20 @@ impl App {
                                     }
                                 });
                             }
+                        }
+
+                        // Copies written from a document, apart from the files worked on.
+                        if !exports.is_empty() {
+                            ui.add_space(18.0);
+                            section_head(ui, "Recent exports", Some("Clear"), || acts.push(Act::ClearExports));
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for r in &exports {
+                                let fmt = r.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
+                                if recent_row(ui, &fmt, &cardmirror_core::learn::strip_known_ext(&r.filename), &r.path, None).on_hover_text(&r.path).clicked() {
+                                    acts.push(Act::OpenRecent(r.path.clone()));
+                                }
+                            }
+                            ui.spacing_mut().item_spacing.y = spacing;
                         }
 
                         // Utilities (4 and up), in the desktop's order: each a
@@ -641,7 +715,7 @@ impl App {
             Act::Settings => self.show_settings = true,
             Act::OpenRecent(p) => {
                 let path = PathBuf::from(&p);
-                self.open_path(&path);
+                self.open_picked(&path);
                 // A file that is gone is dropped from the list.
                 if !path.exists() {
                     self.home_data.remove_recent(&p);
@@ -653,6 +727,16 @@ impl App {
             }
             Act::ForgetRecentWorkspace(id) => self.home_data.remove_recent_workspace(&id),
             Act::ClearRecents => self.home_data.clear_recents(),
+            Act::ClearExports => self.home_data.recent_exports.clear(),
+            Act::NewFlow => {
+                self.home_open = false;
+                self.new_flow();
+            }
+            Act::OpenFlow => self.open_flow(),
+            Act::OpenFlowPath(p) => {
+                self.home_open = false;
+                self.open_flow_path(std::path::Path::new(&p));
+            }
             Act::ReopenWindows(wins) => {
                 for w in &wins {
                     self.restore_window(w, ctx);

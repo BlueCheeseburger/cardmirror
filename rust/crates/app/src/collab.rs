@@ -342,7 +342,7 @@ pub enum ToWorker {
     /// The local selection (anchor, head), for partners' cursor overlay.
     Cursor(Pos, Pos),
     /// Show / broadcast cursors, and the name partners see.
-    Presence { show: bool, name: String },
+    Presence { show: bool, name: String, hue: Option<u32>, away: bool },
     /// The ranges AI calls hold here (re-sent every couple of seconds; empty clears), for partners' "AI is editing here" tags.
     Lease(Vec<(Pos, Pos, String)>),
     /// Get the room's view pass (for a view link).
@@ -406,6 +406,8 @@ pub struct Peer {
     pub name: String,
     /// `peerColor`'s hue (`hsl(hue, 70%, 45%)`).
     pub hue: u32,
+    /// Working in another document right now.
+    pub away: bool,
     pub anchor: Option<Pos>,
     pub head: Option<Pos>,
 }
@@ -449,7 +451,7 @@ pub struct Handle {
     /// Last selection sent, so an unchanged caret isn't re-sent.
     pub sent_sel: Option<(Pos, Pos)>,
     /// What the worker was last told about presence.
-    pub presence_cfg: Option<(bool, String)>,
+    pub presence_cfg: Option<(bool, String, Option<u32>, bool)>,
     /// What partners' AI calls are holding.
     pub lease_ads: Vec<LeaseAd>,
     /// When our own leases were last advertised.
@@ -530,6 +532,10 @@ pub fn join(relay: Relay, code: &Decoded, own_token: &str, title: &str, ctx: efr
         }
     }
     let pm = read_doc(&doc).ok_or("the session has no document yet")?;
+    // Never join what can't be shown: the first edit would empty it for everyone.
+    if cardmirror_core::collab::unreadable(&doc, &doc_from_pm_json(&pm)) {
+        return Err("This copy of CardMirror could not read the shared document. Nothing in the session was changed. Update CardMirror and try again.".into());
+    }
     let threads = cardmirror_core::collab::read_threads(&doc);
     // The saved record's name: the caller's, else the document's first line.
     let title = if title.is_empty() {
@@ -605,7 +611,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let (tx, wrx) = channel::<ToWorker>();
     let (wtx, rx) = channel::<FromWorker>();
     let me = doc.peer_id().to_string();
-    let hue = cardmirror_core::collab::peer_hue(&me);
+    let hue = cardmirror_core::usercolor::peer_hue(&me);
     let stream_tx = tx.clone();
     let wroom = room.clone();
     std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, host, rec, posted, wrx, stream_tx, wtx, ctx));
@@ -748,6 +754,12 @@ struct Presence {
     /// A spectator: sees cursors, never sends one.
     silent: bool,
     name: String,
+    /// The color from this machine's pairing code.
+    hue: Option<u32>,
+    /// In the session, but working in another document or window.
+    away: bool,
+    /// Where the caret last was, for coming back.
+    at: Option<(Pos, Pos)>,
     /// Bytes of the store's latest local update (what goes on the wire).
     outbox: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     _sub: loro::Subscription,
@@ -770,11 +782,11 @@ impl Presence {
             }
             true
         }));
-        Presence { store, me, show: true, silent: false, name: "Partner".into(), outbox, _sub: sub, send_at: None, last_sent: None, last_keepalive: Instant::now(), last_value: None, peers_sent: Vec::new(), last_expire: Instant::now() }
+        Presence { store, me, show: true, silent: false, name: "Partner".into(), hue: None, away: false, at: None, outbox, _sub: sub, send_at: None, last_sent: None, last_keepalive: Instant::now(), last_value: None, peers_sent: Vec::new(), last_expire: Instant::now() }
     }
 
     fn color(&self) -> String {
-        format!("hsl({}, 70%, 45%)", cardmirror_core::collab::peer_hue(&self.me))
+        format!("hsl({}, 70%, 45%)", self.hue.unwrap_or_else(|| cardmirror_core::usercolor::peer_hue(&self.me)))
     }
 
     /// Our caret moved: set the store entry and schedule a (throttled) send.
@@ -784,7 +796,9 @@ impl Presence {
         }
         let a = ix.cursor_at(anchor.para, anchor.offset);
         let f = if head == anchor { a.clone() } else { ix.cursor_at(head.para, head.offset) };
-        let v = cardmirror_core::collab::presence_value(a.as_ref(), f.as_ref(), &self.name, &self.color());
+        let v = cardmirror_core::collab::presence_value(a.as_ref(), f.as_ref(), &self.name, &self.color(), true);
+        self.at = Some((anchor, head));
+        let v = if self.away { cardmirror_core::collab::presence_value(None, None, &self.name, &self.color(), false) } else { v };
         if self.last_value.as_ref() == Some(&v) {
             return;
         }
@@ -863,12 +877,13 @@ impl Presence {
             .into_iter()
             .filter(|(k, _)| *k != self.me)
             .map(|(k, v)| {
-                let (a, f, name, _color) = cardmirror_core::collab::read_presence(&v);
+                let (a, f, name, color) = cardmirror_core::collab::read_presence(&v);
                 let loc = |c: Option<loro::cursor::Cursor>| c.and_then(|c| ix.locate(doc, &c)).map(|(p, o)| Pos::new(p, o));
                 let anchor = loc(a);
                 let head = loc(f).or(anchor);
                 Peer {
-                    hue: cardmirror_core::collab::peer_hue(&k),
+                    hue: cardmirror_core::usercolor::display_hue(color.as_deref(), &k),
+                    away: cardmirror_core::collab::presence_away(&v),
                     name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Partner".into()),
                     peer: k,
                     anchor,
@@ -1039,7 +1054,8 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     let _ = relay.post_presence(&room, &sid, &seal(&key, &lease_frame(&pres.me, &pres.name, &ranges)));
                 }
             }
-            Ok(ToWorker::Presence { show, name }) => {
+            Ok(ToWorker::Presence { show, name, hue, away }) => {
+                (pres.hue, pres.away) = (hue, away);
                 if !show && pres.show {
                     if let Some(f) = pres.farewell() {
                         let _ = relay.post_presence(&room, &sid, &seal(&key, &f));
@@ -1053,8 +1069,11 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                     send(FromWorker::Peers(Vec::new()));
                     pres.peers_sent.clear();
                 } else {
-                    // A new name goes out with the next caret move.
+                    // Said at once, so partners see you in the room (and
+                    // faintly while you work in another document).
                     pres.last_value = None;
+                    let (a, h) = pres.at.unwrap_or_default();
+                    pres.set_cursor(&ix, a, h);
                     peers_dirty = true;
                 }
             }
@@ -1473,8 +1492,8 @@ mod e2e {
         let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
         let code = decode(&host_h.share_code).unwrap();
         let (guest_h, _, _) = join(Relay::new(&url, &token), &code, &token, "", ctx.clone()).unwrap();
-        host_h.tx.send(ToWorker::Presence { show: true, name: "Host".into() }).unwrap();
-        guest_h.tx.send(ToWorker::Presence { show: true, name: "Guest".into() }).unwrap();
+        host_h.tx.send(ToWorker::Presence { show: true, name: "Host".into(), hue: Some(210), away: false }).unwrap();
+        guest_h.tx.send(ToWorker::Presence { show: true, name: "Guest".into(), hue: None, away: false }).unwrap();
         std::thread::sleep(Duration::from_millis(1500)); // both streams up
         // The guest selects "body"; the host sees it, named and colored.
         guest_h.tx.send(ToWorker::Cursor(Pos::new(1, 7), Pos::new(1, 11))).unwrap();
@@ -1493,7 +1512,7 @@ mod e2e {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].name, "Guest");
         assert_eq!((p[0].anchor, p[0].head), (Some(Pos::new(1, 7)), Some(Pos::new(1, 11))));
-        assert_eq!(p[0].hue, cardmirror_core::collab::peer_hue(&guest_h.me.0));
+        assert_eq!(p[0].hue, cardmirror_core::usercolor::peer_hue(&guest_h.me.0));
         // Leaving says goodbye: the host's list empties well before expiry.
         guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
         wait_peers(&host_h, &|p| p.is_empty()).expect("guest's cursor gone after farewell");

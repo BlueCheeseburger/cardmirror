@@ -112,6 +112,17 @@ pub(super) fn window_title(name: Option<&str>, active_label: &str) -> String {
 }
 
 impl Win {
+    /// Bring a document to the top of its pane.
+    pub(super) fn show_uid(&mut self, uid: u64) {
+        if let Some(i) = self.tabs.iter().position(|t| t.uid == uid) {
+            self.active = i;
+            let s = self.slot_of.get(&uid).copied().unwrap_or(self.focused_slot);
+            self.focused_slot = s;
+            self.slot_active[s] = Some(uid);
+            self.refocus_editor = true;
+        }
+    }
+
     pub(super) fn new(id: u64, tabs: Vec<Tab>) -> Self {
         Win {
             id,

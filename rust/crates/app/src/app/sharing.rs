@@ -130,6 +130,14 @@ impl SubjectPrompt {
     }
 }
 
+/// A person's color, from their pairing code (`.pmd-pairing-swatch`).
+fn swatch(ui: &mut egui::Ui, code: &str, tip: &str) {
+    let Some(hue) = cardmirror_core::usercolor::hue_for_code(code) else { return };
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 6.0, crate::editor::hsl(hue, 0.7, 0.45));
+    resp.on_hover_text(tip);
+}
+
 impl InboxView {
     /// The inbox window, opened on one message.
     pub fn open_at(id: String) -> Self {
@@ -755,6 +763,7 @@ impl App {
         row::below(ui, "pairingOwnCode", |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut code.as_str()).desired_width(330.0));
+                swatch(ui, &code, "Your color in co-editing: your caret, your dot, and beside your name for others");
                 if ui.button("Copy").clicked() {
                     ui.ctx().copy_text(code.clone());
                 }
@@ -776,6 +785,8 @@ impl App {
                 if ui.selectable_label(on, if on { "★" } else { "☆" }).on_hover_text("Send to Starred goes here").clicked() {
                     star = Some(k);
                 }
+                let whose = if c.name.trim().is_empty() { "Their color in co-editing".to_string() } else { format!("{}'s color in co-editing", c.name.trim()) };
+                swatch(ui, &c.code, &whose);
                 ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(140.0));
                 ui.weak(format!("{}…", c.code.chars().take(14).collect::<String>()));
                 ui.checkbox(&mut c.hidden, "Hidden").on_hover_text("Leave out of the Send pill (still a recipient)");

@@ -169,7 +169,7 @@ pub struct KeyboardMap {
 
 impl Default for KeyboardMap {
     fn default() -> Self {
-        KeyboardMap { modk: true, ctrl: false, alt: false, shift: false, sel: Key::Num8, note: String::new() }
+        KeyboardMap { modk: false, ctrl: false, alt: false, shift: false, sel: Key::Num8, note: String::new() }
     }
 }
 

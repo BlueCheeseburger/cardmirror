@@ -156,6 +156,140 @@ pub fn read_doc(doc: &LoroDoc) -> Option<Value> {
     map_to_json(&root).into_iter().next()
 }
 
+/// What tells a top-level node apart across an edit: its heading's id, else
+/// what it holds.
+fn node_key(n: &Value) -> String {
+    let head = |n: &Value| n["attrs"]["id"].as_str().filter(|i| !i.is_empty()).map(str::to_string);
+    let first = n["content"].as_array().and_then(|c| c.first());
+    match n["type"].as_str() {
+        Some("pocket" | "hat" | "block" | "tag" | "analytic") => head(n),
+        Some("card" | "analytic_unit") => first.and_then(head),
+        _ => None,
+    }
+    .unwrap_or_else(|| n.to_string())
+}
+
+/// When `pm` only puts the document's top-level nodes in another order: the
+/// list moves that do it (from, to), as few as possible. Written as anything
+/// else, a reorder changes which text each shared container holds, and
+/// undoing it after a partner deletes a card loses a different one.
+pub fn reorder_moves(doc: &LoroDoc, pm: &Value) -> Vec<(usize, usize)> {
+    let Some(now) = read_doc(doc) else { return Vec::new() };
+    let keys = |v: &Value| v["content"].as_array().into_iter().flatten().map(node_key).collect::<Vec<_>>();
+    let (a, b) = (keys(&now), keys(pm));
+    let Kids::Mov(list) = kids_of(&doc.get_map(ROOT_DOC_KEY), true) else { return Vec::new() };
+    if a.len() != b.len() || a == b || list.len() != a.len() {
+        return Vec::new();
+    }
+    // Each wanted node's place now (equal ones keep their order).
+    let mut at: std::collections::HashMap<&str, std::collections::VecDeque<usize>> = Default::default();
+    for (i, k) in a.iter().enumerate() {
+        at.entry(k).or_default().push_back(i);
+    }
+    let mut order = Vec::with_capacity(b.len());
+    for k in &b {
+        let Some(i) = at.get_mut(k.as_str()).and_then(|q| q.pop_front()) else { return Vec::new() };
+        order.push(i);
+    }
+    // The longest run already in order stays put.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut prev = vec![usize::MAX; order.len()];
+    for j in 0..order.len() {
+        let t = tails.partition_point(|&x| order[x] < order[j]);
+        prev[j] = if t > 0 { tails[t - 1] } else { usize::MAX };
+        if t == tails.len() { tails.push(j) } else { tails[t] = j }
+    }
+    let mut keep = vec![false; order.len()];
+    let mut j = tails.last().copied().unwrap_or(usize::MAX);
+    while j != usize::MAX {
+        keep[j] = true;
+        j = prev[j];
+    }
+    let mut cur: Vec<usize> = (0..order.len()).collect();
+    let mut out = Vec::new();
+    for j in 0..order.len() {
+        if keep[j] {
+            continue;
+        }
+        let from = cur.iter().position(|x| *x == order[j]).unwrap();
+        let after = if j == 0 { None } else { cur.iter().position(|x| *x == order[j - 1]) };
+        let to = match after {
+            None => 0,
+            Some(p) if from < p => p,
+            Some(p) => p + 1,
+        };
+        let it = cur.remove(from);
+        cur.insert(to, it);
+        if from != to {
+            out.push((from, to));
+        }
+    }
+    out
+}
+
+/// Make one of [`reorder_moves`]' moves.
+pub fn move_child(doc: &LoroDoc, from: usize, to: usize) {
+    if let Kids::Mov(l) = kids_of(&doc.get_map(ROOT_DOC_KEY), true) {
+        let _ = l.mov(from, to);
+    }
+}
+
+/// Delete list entries that are no node at all (`purgeHollowEntries`): undoing
+/// a move puts one back where a partner has deleted the moved card. Returns
+/// how many there were.
+pub fn purge_hollow(doc: &LoroDoc, origin: &str) -> usize {
+    fn sweep(map: &LoroMap, remove: bool) -> usize {
+        let kids = match map.get("children") {
+            Some(ValueOrContainer::Container(Container::MovableList(l))) => Kids::Mov(l),
+            Some(ValueOrContainer::Container(Container::List(l))) => Kids::List(l),
+            _ => return 0,
+        };
+        let mut n = 0;
+        for i in (0..kids.len()).rev() {
+            let Some(Container::Map(m)) = kids.container(i) else { continue };
+            if matches!(m.get("nodeName"), Some(ValueOrContainer::Value(LoroValue::String(_)))) {
+                n += sweep(&m, remove);
+            } else {
+                n += 1;
+                if remove {
+                    kids.delete(i, 1);
+                }
+            }
+        }
+        n
+    }
+    let root = doc.get_map(ROOT_DOC_KEY);
+    if sweep(&root, false) == 0 {
+        return 0;
+    }
+    doc.commit();
+    let n = sweep(&root, true);
+    doc.set_next_commit_origin(origin);
+    doc.commit();
+    n
+}
+
+/// Whether a room's text never reached the document read from it
+/// (`roomUnreadable`): joining would then write that loss back to everyone.
+/// Only a sample of the first text is looked for; a room with none passes.
+pub fn unreadable(doc: &LoroDoc, read: &Doc) -> bool {
+    fn first_text(map: &LoroMap) -> Option<String> {
+        let kids = match map.get("children") {
+            Some(ValueOrContainer::Container(Container::MovableList(l))) => Kids::Mov(l),
+            Some(ValueOrContainer::Container(Container::List(l))) => Kids::List(l),
+            _ => return None,
+        };
+        (0..kids.len()).find_map(|i| match kids.container(i) {
+            Some(Container::Map(m)) => first_text(&m),
+            Some(Container::Text(t)) => Some(t.to_string()).filter(|t| !t.trim().is_empty()),
+            _ => None,
+        })
+    }
+    let Some(t) = first_text(&doc.get_map(ROOT_DOC_KEY)) else { return false };
+    let sample: String = t.trim().chars().take(40).collect();
+    !read.paras.iter().any(|p| p.text().contains(&sample) || p.raw_label.contains(&sample) || p.table.iter().flatten().any(|c| c.contains(&sample)))
+}
+
 fn map_to_json(map: &LoroMap) -> Vec<Value> {
     let name = match map.get("nodeName") {
         Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(),
@@ -804,23 +938,27 @@ fn kids_id(k: &Kids) -> loro::ContainerID {
     }
 }
 
-/// `peerColor` (collab-cursors.ts): a hue from the peer id, `hsl(h, 70%, 45%)`.
-pub fn peer_hue(peer: &str) -> u32 {
-    peer.encode_utf16().fold(0u32, |h, c| (h * 31 + c as u32) % 360)
-}
-
 /// The cursor store entry (`CursorEphemeralStore.setLocal`):
 /// `{anchor, focus, user: {name, color}}`, cursors as encoded bytes.
-pub fn presence_value(anchor: Option<&loro::cursor::Cursor>, focus: Option<&loro::cursor::Cursor>, name: &str, color: &str) -> LoroValue {
+pub fn presence_value(anchor: Option<&loro::cursor::Cursor>, focus: Option<&loro::cursor::Cursor>, name: &str, color: &str, focused: bool) -> LoroValue {
     let enc = |c: Option<&loro::cursor::Cursor>| c.map_or(LoroValue::Null, |c| LoroValue::Binary(c.encode().into()));
     let mut user = std::collections::HashMap::new();
     user.insert("name".to_string(), LoroValue::String(name.to_string().into()));
     user.insert("color".to_string(), LoroValue::String(color.to_string().into()));
+    // Whether this document is the one being worked in; older apps ignore it.
+    user.insert("focused".to_string(), LoroValue::Bool(focused));
     let mut m = std::collections::HashMap::new();
     m.insert("anchor".to_string(), enc(anchor));
     m.insert("focus".to_string(), enc(focus));
     m.insert("user".to_string(), LoroValue::Map(user.into()));
     LoroValue::Map(m.into())
+}
+
+/// Whether a partner says they are working in another document (upstream
+/// clients never say, and leave the room instead).
+pub fn presence_away(v: &LoroValue) -> bool {
+    let LoroValue::Map(m) = v else { return false };
+    matches!(m.get("user"), Some(LoroValue::Map(u)) if matches!(u.get("focused"), Some(LoroValue::Bool(false))))
 }
 
 /// A partner's entry read back: (anchor, focus, name, color).
@@ -928,12 +1066,12 @@ mod tests {
         let ix = BlockIndex::build(&a);
         assert_eq!(ix.locate(&a, &c), Some((4, 11)));
         // The store entry round-trips.
-        let v = presence_value(Some(&c), None, "Sam", "hsl(1, 70%, 45%)");
+        let v = presence_value(Some(&c), None, "Sam", "hsl(1, 70%, 45%)", false);
         let (an, fo, name, color) = read_presence(&v);
         assert_eq!(an.map(|x| x.encode()), Some(c.encode()));
         assert!(fo.is_none());
         assert_eq!((name.as_deref(), color.as_deref()), (Some("Sam"), Some("hsl(1, 70%, 45%)")));
-        assert_eq!(peer_hue("12345"), "12345".chars().fold(0u32, |h, ch| (h * 31 + ch as u32) % 360));
+        assert!(presence_away(&v));
     }
 
     #[test]

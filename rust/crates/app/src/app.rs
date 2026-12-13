@@ -469,6 +469,12 @@ pub struct App {
     settings_jump: Option<&'static str>,
     timer_share: timershare::TimerShare,
     pills: pills::Pills,
+    /// A quick card about to be unlinked from its file: its id and the question.
+    qc_unlink: Option<(String, String)>,
+    /// Files picked that are already open: (the document, its window when not this one).
+    already: std::collections::VecDeque<(u64, Option<u64>)>,
+    /// Which document's second view is waiting for a pane.
+    view_ask: Option<u64>,
     /// The Settings section at the top of the view (lit in its sidebar).
     settings_section: &'static str,
     settings_tab: usize,
@@ -858,6 +864,9 @@ impl App {
             settings_jump: None,
             timer_share: Default::default(),
             pills: Default::default(),
+            qc_unlink: None,
+            already: Default::default(),
+            view_ask: None,
             settings_section: "Appearance",
             settings_tab: 0,
             settings_query: String::new(),
@@ -1177,7 +1186,7 @@ impl App {
         }
         if let Some(files) = d.pick_files() {
             for f in files {
-                self.open_path(&f);
+                self.open_picked(&f);
             }
         }
     }
@@ -1312,6 +1321,7 @@ impl App {
             }
         }
         self.settings.save_locations.record(&folder.to_string_lossy());
+        self.record_export(&folder.join(&file_name));
         self.last_copy_folder = Some(folder);
         self.say(format!("Saved to {folder_name}: {file_name}"), ctx);
     }
@@ -1377,8 +1387,7 @@ impl App {
                 tab.editor.dirty = false;
                 crate::persist::clear_recovery(tab.uid);
                 let title = tab.title.clone();
-                self.settings.recent.retain(|p| p != &path);
-                self.settings.recent.insert(0, path);
+                self.record_saved(&path, &title, format, false);
                 self.say(format!("Saved {title}"), ctx);
                 true
             }
@@ -1709,6 +1718,7 @@ impl App {
         self.file_index.ensure(&scope, now, false, ctx);
         while let Ok(r) = self.jobs.rx.try_recv() {
             let mut failed = None;
+            let mut saved = None;
             let Some(tab) = self.tab_by_uid_mut(r.tab_uid) else { continue };
             if let Some((p, base, copy)) = r.saved {
                 tab.disk_base = base;
@@ -1724,6 +1734,7 @@ impl App {
             match (r.kind, r.result) {
                 (crate::persist::JobKind::Autosave, Ok(())) => {
                     tab.saving = false;
+                    saved = tab.path.clone().map(|p| (p, tab.title.clone(), tab.format));
                     if tab.editor.changes == r.changes {
                         tab.editor.dirty = false;
                         crate::persist::clear_recovery(tab.uid);
@@ -1735,6 +1746,9 @@ impl App {
                     failed = Some(format!("Autosave failed for {}, so it's off for this document: {e}", tab.title));
                 }
                 (crate::persist::JobKind::Recovery, _) => {}
+            }
+            if let Some((p, title, format)) = saved {
+                self.record_saved(&p, &title, format, true);
             }
             if let Some(msg) = failed {
                 self.status = Some((msg, f64::MAX));
@@ -2068,6 +2082,7 @@ impl App {
             let mut open = true;
             let mut delete: Option<String> = None;
             let mut save_edit = false;
+            let mut unlink: Option<String> = None;
             let mut start_edit: Option<String> = None;
             egui::Window::new("Manage Quick Cards").default_width(520.0).open(&mut open).show(ctx, |ui| {
                 if let Some(e) = &self.qc.error {
@@ -2108,6 +2123,9 @@ impl App {
                                         if ui.small_button("Edit").clicked() {
                                             start_edit = Some(c.id.clone());
                                         }
+                                        if c.link_file().is_some() && ui.small_button("Unlink").on_hover_text("Keep what the file holds now as this card's own, and stop following the file").clicked() {
+                                            unlink = Some(c.id.clone());
+                                        }
                                     });
                                 });
                                 let preview: String = c.text_lower.chars().take(160).collect();
@@ -2120,6 +2138,33 @@ impl App {
                     }
                 });
             });
+            if let Some(c) = unlink.and_then(|id| self.qc.cards.iter().find(|c| c.id == id)) {
+                if let Some(l) = c.link() {
+                    // Read the file first, so the question can say what is kept.
+                    let keeping = match crate::quick_cards::resolve(c).problem {
+                        Some(p) => format!("{} The card will keep the last copy it has, which may be out of date.", p.message(&l)),
+                        None => "The card will keep the content the file has right now.".into(),
+                    };
+                    self.qc_unlink = Some((c.id.clone(), format!("Unlink \u{201C}{}\u{201D} from \u{201C}{}\u{201D} in {}?\n\n{keeping} After that it no longer follows the file: you edit it here, and changes to the file do not reach it. The file itself is not changed. This cannot be undone.", c.name, l.heading_text, l.file_name)));
+                }
+            }
+            if let Some((id, msg)) = self.qc_unlink.clone() {
+                if let Some(yes) = crate::chrome::confirm(ctx, "qc-unlink", "Unlink this quick card?", &msg, "Unlink", "Cancel") {
+                    self.qc_unlink = None;
+                    if let (true, Some(c)) = (yes, self.qc.cards.iter().find(|c| c.id == id)) {
+                        let mut kept = crate::quick_cards::resolve(c).refreshed.unwrap_or_else(|| c.clone());
+                        kept.extra.remove("link");
+                        let name = kept.name.clone();
+                        self.qc.update(|cards| {
+                            if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
+                                kept.updated_at = crate::reading::now_ms() as f64;
+                                *c = kept;
+                            }
+                        });
+                        self.say(format!("Unlinked \u{201C}{name}\u{201D}. It now keeps its own copy."), ctx);
+                    }
+                }
+            }
             if let Some(id) = start_edit {
                 if let Some(c) = self.qc.cards.iter().find(|c| c.id == id) {
                     self.qc_edit = Some((id, c.name.clone(), c.tags.join(", "), c.note.clone()));
@@ -2899,9 +2944,12 @@ impl App {
     fn collab_sync(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let mut notices = Vec::new();
-        let presence = (!self.settings.hide_partner_cursors, self.settings.pairing_name.trim().to_string());
+        let hue = cardmirror_core::usercolor::hue_for_code(&self.sharing.keys.own_code());
+        let front = ctx.input(|i| i.focused);
+        let active = self.active;
         let mut offer = None;
-        for t in &mut self.tabs {
+        for (k, t) in self.tabs.iter_mut().enumerate() {
+            let presence = (!self.settings.hide_partner_cursors, self.settings.pairing_name.trim().to_string(), hue, !(front && k == active));
             let Some(h) = t.collab.as_mut() else { continue };
             if !h.doc_id_noted {
                 if let Some(id) = &t.editor.doc.doc_id {
@@ -2914,7 +2962,7 @@ impl App {
             if h.presence_cfg.as_ref() != Some(&presence) {
                 h.presence_cfg = Some(presence.clone());
                 h.sent_sel = None;
-                let _ = h.tx.send(crate::collab::ToWorker::Presence { show: presence.0, name: presence.1.clone() });
+                let _ = h.tx.send(crate::collab::ToWorker::Presence { show: presence.0, name: presence.1.clone(), hue: presence.2, away: presence.3 });
             }
             while let Ok(m) = h.rx.try_recv() {
                 match m {
@@ -4526,7 +4574,7 @@ impl App {
                 for p in recent {
                     if ui.button(p.display().to_string()).clicked() {
                         ui.close();
-                        self.open_path(&p);
+                        self.open_picked(&p);
                     }
                 }
             });
@@ -6175,6 +6223,7 @@ impl App {
             Ok(()) => {
                 let folder_name = dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
                 self.last_copy_folder = Some(dir.clone());
+                self.record_export(&path);
                 self.say(format!("{} saved: {name} in {folder_name}", p.name()), ctx);
             }
             Err(e) => self.say(format!("Couldn't save the {}: {e}", p.name().to_lowercase()), ctx),
@@ -7103,10 +7152,26 @@ impl App {
                 if !self.settings.hide_partner_cursors {
                     let me = self.settings.pairing_name.trim();
                     let me = if me.is_empty() { "Partner" } else { me };
-                    let dots = std::iter::once((format!("{me} (you)"), h.me.1)).chain(h.peers.iter().map(|p| (p.name.clone(), p.hue)));
-                    for (name, hue) in dots {
+                    let own = cardmirror_core::usercolor::hue_for_code(&self.sharing.keys.own_code()).unwrap_or(h.me.1);
+                    let dots = std::iter::once((format!("{me} (you)"), own, 0)).chain(h.peers.iter().map(|p| (if p.away { format!("{} (in another document)", p.name) } else { p.name.clone() }, p.hue, if p.away { 2 } else { 1 })));
+                    for (name, hue, kind) in dots {
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                        ui.painter().circle_filled(r.center(), 5.0, crate::editor::hsl(hue, 0.7, 0.45));
+                        let col = crate::editor::hsl(hue, 0.7, 0.45);
+                        let (p, t) = (ui.painter(), crate::chrome::tokens_ui(ui));
+                        match kind {
+                            // Away: a faint fill inside a dashed ring.
+                            2 => {
+                                p.circle_filled(r.center(), 3.4, col.gamma_multiply(0.35));
+                                let ring: Vec<egui::Pos2> = (0..=24).map(|i| r.center() + 3.4 * egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 24.0)).collect();
+                                p.extend(egui::Shape::dashed_line(&ring, egui::Stroke::new(1.3_f32, col), 2.0, 1.4));
+                            }
+                            _ => {
+                                p.circle_filled(r.center(), 4.0, col);
+                                if kind == 0 {
+                                    p.circle_stroke(r.center(), 5.5, egui::Stroke::new(1.0_f32, t.border));
+                                }
+                            }
+                        }
                         resp.on_hover_text(name);
                     }
                 }
@@ -7249,7 +7314,7 @@ impl App {
             match act {
                 MenuAction::Command(id) => self.exec(id, ctx),
                 MenuAction::Url(u) => ctx.open_url(egui::OpenUrl::new_tab(u)),
-                MenuAction::OpenRecent(p) => self.open_path(&p),
+                MenuAction::OpenRecent(p) => self.open_picked(&p),
                 MenuAction::Edit(ev) => ctx.input_mut(|i| i.events.push(ev)),
                 MenuAction::CheckForUpdates => self.updater.check(true, ctx),
                 MenuAction::CrashDumps => {
@@ -7686,7 +7751,7 @@ impl App {
             if cardmirror_core::Image::content_type_for(&p.to_string_lossy()).is_some() {
                 self.insert_image_file(&p, ctx);
             } else {
-                self.open_path(&p);
+                self.open_picked(&p);
             }
         }
         // Co-edited tabs don't hold up quitting: their sessions stay saved.
@@ -7986,6 +8051,7 @@ impl App {
         self.flow_dialogs(ctx);
         self.shared_timer_dialogs(ctx);
         self.pill_dialogs(ctx);
+        self.view_dialogs(ctx);
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
         self.handle_text_drops(ctx);
@@ -8187,7 +8253,7 @@ impl App {
                 };
                 self.say(format!("{title}: {v}"), ctx);
             }
-            Action::OpenFile(p) => self.open_path(&p),
+            Action::OpenFile(p) => self.open_picked(&p),
             Action::OpenFlow(p) => self.open_flow_path(&p),
             Action::TogglePin(p) => {
                 let p = p.to_string_lossy().into_owned();
