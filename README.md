@@ -79,7 +79,7 @@ libraries (`libxkbcommon-x11`, `libGL`).
   are shown dimmed in Settings, marked **Not in CardMirror Native yet**.
 - **Voice control** runs on your computer; the recognition model is a one-time
   download from Settings → Accessibility.
-- **Known bugs** are in [rust/KNOWN_BUGS.md](./rust/KNOWN_BUGS.md).
+- **Known bugs and missing settings** are in [rust/KNOWN_BUGS.md](./rust/KNOWN_BUGS.md).
 - What changed in each release is in [rust/CHANGELOG.md](./rust/CHANGELOG.md);
   how the code is laid out, and everything that works so far, is in
   [rust/README.md](./rust/README.md).
