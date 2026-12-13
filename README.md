@@ -10,9 +10,7 @@
 > [!TIP]
 > **New: CardMirror Native, a Rust edition.** The same CardMirror, rebuilt as
 > a native app without Electron: it opens a big `.docx` about **3× faster**
-> (0.5 s instead of 1.5 s) and uses about **a quarter of the memory**
-> (180 MB instead of 690 MB at idle). Get it for
-> Apple Silicon Macs and Linux from the
+> and uses about **a quarter of the memory**. See the performance boosts at and download it from
 > **[`cardmirror-rust` branch](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust)**.
 
 > **This is a fork** ([`BlueCheeseburger/cardmirror`](https://github.com/BlueCheeseburger/cardmirror))
