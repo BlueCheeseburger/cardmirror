@@ -53,11 +53,12 @@ Word's New > Word Document).
 To build locally: `cargo install cargo-packager --locked`, then
 `cd rust/crates/app && cargo packager --release`.
 
-**Preview releases (Linux and Apple Silicon Macs).** Tagged
+**Preview releases (macOS, Windows and Linux).** Tagged
 `native-vX.Y.Z` on this branch and published as GitHub **pre-releases**
 (never "latest", so the Electron app's updater never sees them) with the
-AppImage, .deb, pacman package, an ad-hoc-signed arm64 `.dmg` (not
-notarized: right-click → Open the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
+AppImage, .deb, pacman package, the Windows `-setup.exe`, an ad-hoc-signed
+universal `.dmg` (Apple Silicon and Intel; not notarized: right-click → Open
+the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
 `[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z`
 section to `rust/CHANGELOG.md` and push; the **Rust release** workflow
 (`rust-release.yml`) sees a version with no release yet, then tests, builds,
@@ -160,6 +161,15 @@ Once the Rust edition is done testing, its releases move to `main`.
   Enter; **File → Manage Quick Cards…** renames, retags, notes and deletes.
   The library is the Electron app's own `quick-cards.json`, so both apps
   share it. Cards from a file insert their last stored copy.
+- **The flow**, docked under the document: aff and neg columns, flow tabs in
+  the outline's place, arrows, find, undo, links back to cards, presets and
+  **Settings → Flow**. It is the Electron app's flow and the same .xlsx.
+- **Shared timer** and the **Send and Receive pills**, and one inbox mirrored on
+  two of your own computers.
+- **Second views** of one document, in another pane or window.
+- **Local cites**: the Electron app's downloadable cite model
+  (**Settings → Comments & AI → Local cite model**), run on this computer with
+  llama.cpp. Both apps share the download.
 - Card cutter: turn it on in **Settings → Card cutter**, choose the engine
   file (`cardcutter.global.js`, the same file the Electron app uses; by
   default it's looked for in the Electron app's `plugins` folder) and an
@@ -186,11 +196,12 @@ Once the Rust edition is done testing, its releases move to `main`.
   correctly. In .docx they're saved as plain content.
 
 - Three-pane workspace (**Panes** on the ribbon): up to three documents
-  side by side, each pane holding a stack of documents with title chips to
-  switch between them, a footer with its word count and an **Open…** button.
-  The pane you click is the one the ribbon, status bar and Save act on.
-  **<** / **>** (or right-click a chip) move a document between panes. The
-  outline shows one section per pane; dragging a heading onto another pane's
+  side by side. Each pane has the Electron app's title bar (speech mark, the
+  stack of documents, slot number, Save, Autosave, Expand, outline, Close) and
+  a footer with its read times, **+ New** and **+ Open file**. The pane you
+  click is the one the ribbon acts on. Right-click a title bar to move a
+  document to another slot. New and Open ask which slot, or a new window. The
+  outline shows one section per pane, each with its own folds; dragging a heading onto another pane's
   outline copies that section there.
 
 - Several windows: right-click a tab (or a pane's title chip) for **Open in a

@@ -38,8 +38,7 @@ Found 2026-12-12, in the Rust against Electron comparison.
 
 The Electron app's settings that CardMirror Native doesn't have, as of
 2026-12-12: 63 that show dimmed in Settings as **Not in CardMirror Native yet**,
-plus the **Run benchmark** button, plus 10 newer ones that don't show at all. The
-name in brackets is the setting's key in `src/editor/settings.ts` on `main`; in
+plus the **Run benchmark** button. The name in brackets is the setting's key in `src/editor/settings.ts` on `main`; in
 Native the dimmed rows are the `row::missing` calls in
 `crates/app/src/app/settings_page.rs` (and `sharing.rs`). When one is ported,
 replace that call with a working row and take it off this list.
@@ -122,23 +121,14 @@ The feature works, usually with the Electron app's default; only the choice is m
 - [ ] Fallback poll every (seconds) (`pairingPollSeconds`): only for relays without live push
 - [ ] Run benchmark (a button, not a setting): it times the Electron app's own editor
 
-### Newer on `main`, not shown in Native at all (10)
-
-Native's list of names and descriptions (`crates/app/src/settings_meta.rs`) was
-copied before these were added.
-
-- [ ] New flow tabs (`flowDefaultLayout`)
-- [ ] Aff column color (`flowAffColor`)
-- [ ] Neg column color (`flowNegColor`)
-- [ ] Flow text size (px) (`flowFontSize`)
-- [ ] Flow row height (px) (`flowRowHeight`)
-- [ ] Flow typeface (`flowTypeface`)
-- [ ] Row numbers (`flowRowNumbers`)
-- [ ] Send section titles (`flowSendSectionTitles`)
-- [ ] Autosave flows (`flowAutosave`)
-- [ ] Show marks as a flag pill (`markerPill`)
-
-The nine flow settings need the Electron app's built-in flow ported first.
-
 **Layout on this device** (`mobileLayout`) is left out on purpose: it only applies
 to the web version.
+
+## Color emoji are drawn as outlines
+
+- **What happens:** an emoji in a document shows as a one-color outline, and some
+  are followed by a small empty box. The file itself is unchanged.
+- **Cause:** egui's text drawing has no color glyphs, and the invisible
+  "show as emoji" character has no glyph in the fallback fonts.
+
+Found 2026-12-13, in the Rust against Electron comparison.

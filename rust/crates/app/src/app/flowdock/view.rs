@@ -684,9 +684,9 @@ impl FlowDock {
         let mut head = egui::text::LayoutJob::default();
         head.append("FLOW TABS", 0.0, egui::TextFormat { font_id: FontId::new(12.0, chrome::heavy_family()), extra_letter_spacing: 0.48, color: tk.text_secondary, ..Default::default() });
         p.galley(pos2(full.min.x + 10.0, full.min.y + 8.5), p.layout_job(head), tk.text_secondary);
-        rule(full.min.y + 28.5);
+        rule(full.min.y + 29.5);
 
-        let list = Rect::from_min_max(pos2(full.min.x, full.min.y + 29.0), pos2(full.max.x, full.max.y - 36.0));
+        let list = Rect::from_min_max(pos2(full.min.x, full.min.y + 30.0), pos2(full.max.x, full.max.y - 36.0));
         let mut act: Option<Box<dyn FnOnce(&mut FlowDock)>> = None;
         let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("flow-tab-list").layout(egui::Layout::top_down(egui::Align::Min)));
         lui.set_clip_rect(list);

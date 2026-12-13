@@ -2705,6 +2705,7 @@ impl App {
 
     fn workspace_panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let slots = self.active_slots();
+        let now = ui.input(|i| i.time);
         let n = slots.len().max(1);
         let display = self.settings.display.clone();
         let total_w = ui.available_width();
@@ -2782,6 +2783,13 @@ impl App {
             if resp.on_hover_text("Word Count Selection").clicked() {
                 focus = Some(self.tabs[i].uid);
                 self.word_count_open = true;
+            }
+            if self.tabs[i].path.is_some() {
+                // A little room more for its words when the file changed on disk.
+                let w = if matches!(self.tabs[i].disk, crate::disk::State::Local) { 26.0 } else { 96.0 };
+                let mut b_ui = child.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(x - w, foot.min.y + 1.0), egui::pos2(x, foot.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("pane-badge", slot)));
+                self.file_badge(&mut b_ui, now, i);
+                x -= w + 6.4;
             }
             let text = egui::Rect::from_min_max(egui::pos2(b.max.x + 6.4, foot.min.y + 1.0), egui::pos2(x, foot.max.y));
             if text.width() > 10.0 {
@@ -7277,8 +7285,9 @@ impl App {
                     }
                 }
             }
-            if !flowing {
-                self.file_badge(ui, now);
+            // With panes, each pane's footer has its own.
+            if !self.settings.workspace {
+                self.file_badge(ui, now, self.active);
             }
             {
                 // The desktop's icon-only search pill.
@@ -7347,12 +7356,12 @@ impl App {
 
     /// Where the document's file is (`createPaneDiskBadge`): a computer, or
     /// its sync service's mark; amber with a time when it changed on disk.
-    fn file_badge(&mut self, ui: &mut egui::Ui, now: f64) {
+    fn file_badge(&mut self, ui: &mut egui::Ui, now: f64, i: usize) {
         use cardmirror_core::cloud::Provider;
-        let Some(path) = self.tabs[self.active].path.clone() else { return };
+        let Some(path) = self.tabs[i].path.clone() else { return };
         let cloud = self.cloud_for(&path);
         let t = crate::chrome::tokens_ui(ui);
-        let (uid, disk) = (self.tabs[self.active].uid, &self.tabs[self.active].disk);
+        let (uid, disk) = (self.tabs[i].uid, &self.tabs[i].disk);
         const HINT: &str = "Click to show it in its folder; right-click to copy its path.";
         let (label, tip, changed) = match disk {
             crate::disk::State::Changed { since, .. } => {

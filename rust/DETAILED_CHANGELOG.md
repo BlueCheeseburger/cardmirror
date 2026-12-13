@@ -10,6 +10,66 @@ Electron app.
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-13
+
+### Parity with the Electron app at 1.19.0-bcb.1
+
+Ported from `main` at `98188f6f`, each from its TypeScript source: the flow
+(`src/editor/flow`), Search Everything, mark pills and fade, the shared timer,
+the Send and Receive pills, inbox mirroring, second views, the home screen's
+flows and exports, quick card Unlink, plain Shrink All, partner colors, undo
+across a reorder, the local cite model, and the three-pane chrome.
+
+**How it was compared.** Both apps were pictured at the same size and laid over
+each other. With a sample flow open at 1400 by 740, pixels that differ by more
+than 40 of 255: flow 1.35% (light) and 1.36% (dark), flow tab list 0.70%
+(light), document area about 6%. Most of the last is a different file
+name, the emoji, and letters drawn by a different text engine.
+
+**Different from the Electron app on purpose**
+- The ribbon keeps two rows. On `main` the paragraph-mark button pushes the
+  Table group to a third row, which looks like a mistake there.
+- The card cutter stays. Upstream removed it.
+- Clicking a person's name in the Send list still sends right away.
+- A reorder of more than 300 moves in a shared session is applied, then
+  reported; the Electron app asks first.
+
+**Still looks different.** Color emoji are drawn as plain outlines.
+
+**Not verified**
+- The local cite model has not been run with the real 2.1 GB download. The
+  resumable download and its checksum test run against a local server, and the
+  checks on the model's answer use the Electron app's own test cases.
+- The shared timer ran between two sessions over a local in-memory relay, not
+  the real relay, and not against the Electron app. Inbox mirroring is covered
+  by tests (its link key and signature equal the Electron app's output), not a
+  live pair.
+- The Windows and Linux builds are tested and packaged by GitHub; nobody has
+  looked at the app on either. The Intel half of the Mac app is built, not run.
+
+### Local cite model
+
+`core/src/localcite.rs` (the checks) and `app/src/citemodel.rs` (download and
+server). Files are pinned by SHA-256, resume from a partial file, and are only
+renamed into place once the checksum matches. llama.cpp's server listens on
+this computer only, falls back to the processor if it can't start on the
+graphics card, and stops after ten idle minutes or on quit. The folders are the
+Electron app's, so one download serves both.
+
+### Three-pane chrome
+
+One `title_bar` draws both the single-document bar and each pane's. Folds and
+selection in the outline are now kept per document (`OutlineFolds`): the old
+single set was cleared every time another pane's section was drawn.
+
+### Releases for every platform
+
+`rust-release.yml` now also builds the Windows installer and a universal Mac
+app (both halves compiled on one Apple Silicon runner and joined with `lipo`).
+It publishes only when all three platforms built: before, a missing Mac runner
+meant a release without a Mac file. The installers in `rust.yml` failed on a
+stale sherpa-onnx cache; they now clear it first, as the test job did.
+
 ### One settings page, in the Electron app's order
 
 The Electron app's setting names and descriptions were dumped from its
