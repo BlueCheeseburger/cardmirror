@@ -11,6 +11,7 @@ are the user's standing rules; follow them without being asked again.
 | 2 | **CardMirror (this fork)**, "the Electron app" next to Native | `main` | `vX.Y.Z-bcb.N` | the same two files, under `## Fork Releases` |
 | 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
 
+- **Never push anything to upstream** (`ant981228/cardmirror`): no branches, commits, tags, PRs, issues or comments. Only read from it, to sync. Everything goes to `BlueCheeseburger/cardmirror`; pass `-R BlueCheeseburger/cardmirror` to `gh`, which can default to the parent repo in a fork.
 - **One change, one tier.** Never log a Native change in the top-level changelogs, `FORK_FEATURES.md` or `MANUAL.md`, or a fork change in `rust/`. The same feature landing in both editions gets an entry in each.
 - **Say which edition you mean.** Don't write "the desktop app" to tell tiers 2 and 3 apart: both are desktop apps. Don't call the fork "upstream" or Native "the fork".
 - **Native bugs put off for later** go in `rust/KNOWN_BUGS.md` on `cardmirror-rust`. Don't fix one until the user asks for it.
