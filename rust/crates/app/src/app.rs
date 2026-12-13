@@ -474,7 +474,7 @@ pub struct App {
     /// Files picked that are already open: (the document, its window when not this one).
     already: std::collections::VecDeque<(u64, Option<u64>)>,
     /// Which document's second view is waiting for a pane.
-    view_ask: Option<u64>,
+    slot_ask: Option<linked::SlotAsk>,
     /// The Settings section at the top of the view (lit in its sidebar).
     settings_section: &'static str,
     settings_tab: usize,
@@ -551,6 +551,10 @@ pub struct App {
     /// (tab uid), and the last one clicked (the Shift-click anchor).
     outline_sel: Vec<usize>,
     outline_sel_uid: u64,
+    /// The other documents' selections and folds in the outline, by document.
+    outline_stash: std::collections::HashMap<u64, OutlineFolds>,
+    /// Panes whose outline section is closed.
+    slot_nav_hidden: [bool; 3],
     outline_anchor: Option<usize>,
     /// Join dialog text (code or link), and whether the share dialog is open.
     collab_join: Option<String>,
@@ -578,6 +582,16 @@ pub struct App {
     last_recovery_tick: f64,
     /// Recovery copies are due this frame (every window's tabs).
     recovery_due: bool,
+}
+
+/// One document's selection and folds in the outline.
+#[derive(Default)]
+struct OutlineFolds {
+    sel: Vec<usize>,
+    anchor: Option<usize>,
+    folded: std::collections::HashSet<usize>,
+    opened: std::collections::HashSet<usize>,
+    of: (u64, usize),
 }
 
 enum OutlineAct {
@@ -866,7 +880,7 @@ impl App {
             pills: Default::default(),
             qc_unlink: None,
             already: Default::default(),
-            view_ask: None,
+            slot_ask: None,
             settings_section: "Appearance",
             settings_tab: 0,
             settings_query: String::new(),
@@ -922,6 +936,8 @@ impl App {
             wide_first: 0,
             outline_sel: Vec::new(),
             outline_sel_uid: 0,
+            outline_stash: Default::default(),
+            slot_nav_hidden: [false; 3],
             outline_anchor: None,
             collab_join: None,
             collab_share_open: false,
@@ -1179,14 +1195,18 @@ impl App {
         };
     }
 
-    fn open_dialog(&mut self) {
+    /// `into`: the pane whose Open was used, which is not asked about.
+    fn open_dialog(&mut self, into: Option<usize>) {
         let mut d = rfd::FileDialog::new().add_filter("Documents", &["docx", "cmir"]).add_filter("Word", &["docx"]).add_filter("CardMirror", &["cmir"]);
         if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.as_ref()).and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
         if let Some(files) = d.pick_files() {
             for f in files {
-                self.open_picked(&f);
+                match into {
+                    Some(_) => self.open_path(&f),
+                    None => self.open_picked(&f),
+                }
             }
         }
     }
@@ -2689,7 +2709,7 @@ impl App {
         let display = self.settings.display.clone();
         let total_w = ui.available_width();
         let h = ui.available_height();
-        let gap = 6.0;
+        let gap = 0.0;
         let wide = n == 3 && self.settings.wide_layout;
         // Wide-scroll: two full panes, and a sliver of the third at one edge.
         let peek = 48.0_f32.min(total_w * 0.1);
@@ -2706,12 +2726,8 @@ impl App {
         let left = ui.min_rect().left();
         let view = ui.max_rect();
         let mut focus: Option<u64> = None;
-        let mut move_to: Option<(u64, usize)> = None;
-        let mut close: Option<u64> = None;
-        let mut open_in: Option<usize> = None;
-        let mut move_win: Option<(u64, Option<u64>)> = None;
-        let targets = self.window_targets();
-        let many = self.tabs.len() > 1;
+        let (mut open_in, mut new_in): (Option<usize>, Option<usize>) = (None, None);
+        let tk = crate::chrome::tokens_ui(ui);
         for (k, &slot) in slots.iter().enumerate() {
             let x = if wide {
                 // The panes slide so the two full ones are wide_first and the next; the other peeks in at an edge.
@@ -2723,95 +2739,75 @@ impl App {
             let rect = egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(pane_w, h));
             let focused = slot == self.focused_slot;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", slot)));
-            if wide {
-                child.set_clip_rect(rect.intersect(view));
+            child.set_clip_rect(rect.intersect(view));
+            // A hairline after every pane but the last.
+            let inner = if k + 1 < n {
+                child.painter().vline(rect.max.x - 0.5, rect.y_range(), egui::Stroke::new(1.0_f32, tk.border_soft));
+                rect.with_max_x(rect.max.x - 1.0)
+            } else {
+                rect
+            };
+            let Some(i) = self.slot_active[slot].and_then(|u| self.tab_index(u)) else { continue };
+            let ed_rect = egui::Rect::from_min_max(inner.min + egui::vec2(0.0, 26.0), inner.max - egui::vec2(0.0, 22.8));
+            child.painter().rect_filled(ed_rect, 0.0, display.palette().page);
+            let mut ed_ui = child.new_child(egui::UiBuilder::new().max_rect(ed_rect).id_salt(("pane-ed", slot)));
+            ed_ui.set_clip_rect(ed_rect.intersect(view));
+            let tab = &mut self.tabs[i];
+            tab.editor.show_comments = !self.settings.hide_comments;
+            tab.editor.ui(&mut ed_ui, &display, &mut self.clipboard);
+            if ed_ui.memory(|m| m.has_focus(tab.editor.id)) && !focused {
+                focus = Some(tab.uid);
             }
-            let stroke = if focused { egui::Stroke::new(2.0_f32, child.visuals().selection.bg_fill) } else { egui::Stroke::new(1.0_f32, child.visuals().widgets.noninteractive.bg_stroke.color) };
-            child.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
-            // Title chips: the slot's stack of documents.
-            let stack: Vec<u64> = self.tabs.iter().filter(|t| self.slot_of.get(&t.uid) == Some(&slot)).map(|t| t.uid).collect();
-            child.horizontal_wrapped(|ui| {
-                ui.add_space(4.0);
-                for uid in &stack {
-                    let Some(i) = self.tab_index(*uid) else { continue };
-                    let on = self.slot_active[slot] == Some(*uid);
-                    let r = ui.selectable_label(on, self.tabs[i].label());
-                    if r.clicked() {
-                        focus = Some(*uid);
-                    }
-                    crate::chrome::context_menu(&r, |ui| {
-                        for (s2, name) in [(0usize, "pane 1"), (1, "pane 2"), (2, "pane 3")] {
-                            if s2 != slot && ui.button(format!("Move to {name}")).clicked() {
-                                move_to = Some((*uid, s2));
-                                ui.close();
-                            }
-                        }
-                        let u = *uid;
-                        window_menu_items(ui, many, &targets, |to| move_win = Some((u, to)));
-                        if ui.button("Close").clicked() {
-                            close = Some(*uid);
-                            ui.close();
-                        }
-                    });
+            // The footer: word count, read times, + New and + Open file.
+            let foot = egui::Rect::from_min_max(egui::pos2(inner.min.x, ed_rect.max.y), inner.max);
+            child.painter().rect_filled(foot, 0.0, tk.surface);
+            child.painter().hline(foot.x_range(), foot.min.y + 0.5, egui::Stroke::new(1.0_f32, tk.border_soft));
+            let small = egui::FontId::new(11.52, egui::FontFamily::Name(fonts::UI_DIGITS.into()));
+            let mid = foot.center().y + 0.5;
+            let mut x = foot.max.x - 6.4;
+            for (label, tip, w) in [("+ Open file", "Open a file into this slot", 70.8), ("+ New", "New blank doc into this slot", 47.8)] {
+                let b = egui::Rect::from_min_max(egui::pos2(x - w, mid - 7.8), egui::pos2(x, mid + 7.8));
+                let resp = child.interact(b, egui::Id::new(("pane-foot", self.win_id, slot, label)), egui::Sense::click());
+                child.painter().rect(b, 3.0, if resp.hovered() { tk.hover } else { Color32::TRANSPARENT }, egui::Stroke::new(1.0_f32, tk.border_soft), egui::StrokeKind::Inside);
+                child.painter().text(b.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.52), tk.text);
+                if resp.on_hover_text(tip).clicked() {
+                    *(if label == "+ New" { &mut new_in } else { &mut open_in }) = Some(slot);
                 }
-                if let Some(uid) = self.slot_active[slot] {
-                    if slot > 0 && ui.small_button("<").on_hover_text("Move this document to the pane on the left").clicked() {
-                        move_to = Some((uid, slot - 1));
-                    }
-                    if slot < 2 && ui.small_button(">").on_hover_text("Move this document to the pane on the right").clicked() {
-                        move_to = Some((uid, slot + 1));
-                    }
-                }
-            });
-            // Editor, then a footer with the word count and an Open button.
-            let footer_h = 22.0;
-            let avail = child.available_rect_before_wrap();
-            let ed_rect = egui::Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - footer_h));
-            if let Some(i) = self.slot_active[slot].and_then(|u| self.tab_index(u)) {
-                let page = display.palette().page;
-                child.painter().rect_filled(ed_rect, 0.0, page);
-                let mut ed_ui = child.new_child(egui::UiBuilder::new().max_rect(ed_rect).id_salt(("pane-ed", slot)));
-                ed_ui.set_clip_rect(ed_rect.intersect(view));
-                let tab = &mut self.tabs[i];
-                tab.editor.show_comments = !self.settings.hide_comments;
-                tab.editor.ui(&mut ed_ui, &display, &mut self.clipboard);
-                if ed_ui.memory(|m| m.has_focus(tab.editor.id)) && !focused {
-                    focus = Some(tab.uid);
-                }
-                let fr = egui::Rect::from_min_max(egui::pos2(avail.min.x, avail.max.y - footer_h), avail.max);
-                let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(fr.intersect(view)).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                f_ui.add_space(6.0);
-                f_ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                x -= w + 6.4;
+            }
+            let b = egui::Rect::from_min_size(egui::pos2(foot.min.x + 6.4, mid - 8.4), egui::vec2(16.8, 16.8));
+            let resp = child.interact(b, egui::Id::new(("pane-wc", self.win_id, slot)), egui::Sense::click());
+            child.painter().rect(b, 3.0, if resp.hovered() { tk.hover } else { tk.bg }, egui::Stroke::new(1.0_f32, tk.border), egui::StrokeKind::Inside);
+            child.painter().text(b.center(), egui::Align2::CENTER_CENTER, "Σ", egui::FontId::proportional(11.52), tk.text);
+            if resp.on_hover_text("Word Count Selection").clicked() {
+                focus = Some(self.tabs[i].uid);
+                self.word_count_open = true;
+            }
+            let text = egui::Rect::from_min_max(egui::pos2(b.max.x + 6.4, foot.min.y + 1.0), egui::pos2(x, foot.max.y));
+            if text.width() > 10.0 {
+                let mut f_ui = child.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                f_ui.style_mut().override_font_id = Some(small);
+                f_ui.visuals_mut().widgets.noninteractive.fg_stroke.color = tk.text_muted;
                 let rs = self.settings.reading.clone();
-                rs.readout_ui(&mut f_ui, &mut tab.editor, "Sel");
-                f_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Open…").on_hover_text("Open a file in this pane").clicked() {
-                        open_in = Some(slot);
-                    }
-                });
+                rs.readout_ui(&mut f_ui, &mut self.tabs[i].editor, "Selection");
             }
+            // Last: a button in it can close the document.
+            self.title_bar(&mut child, inner.with_max_y(inner.min.y + 26.0), i, Some(slot));
         }
         if let Some(uid) = focus {
             self.focus_uid(uid);
         }
-        if let Some((uid, to)) = move_to {
-            self.slot_of.insert(uid, to);
-            self.slot_active[to] = Some(uid);
+        if let Some(slot) = new_in {
+            self.focused_slot = slot;
+            self.new_tab();
+            let uid = self.tabs[self.active].uid;
+            self.slot_of.insert(uid, slot);
             self.focus_uid(uid);
-            self.sync_slots();
-        }
-        if let Some(uid) = close {
-            if let Some(i) = self.tab_index(uid) {
-                self.request_close_tab(i);
-            }
-        }
-        if let Some(m) = move_win {
-            self.pending_move = Some(m);
         }
         if let Some(slot) = open_in {
             self.focused_slot = slot;
             let before = self.tabs.len();
-            self.open_dialog();
+            self.open_dialog(Some(slot));
             // New tabs land in the pane whose Open was used.
             for t in &self.tabs[before..] {
                 self.slot_of.insert(t.uid, slot);
@@ -4136,6 +4132,7 @@ impl App {
                 say = self.tabs[a].editor.shrink(mode, normal, protect).map(Into::into);
             }
             "sharedTimerLeave" => self.timer_share_menu(ctx),
+            "unloadLocalCiteModel" => say = Some(if crate::citemodel::unload() { "Unloaded the local cite model." } else { "The local cite model isn\u{2019}t loaded." }.into()),
             "toggleLink" => say = self.tabs[a].editor.toggle_link().map(Into::into),
             "pasteAsText" => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -4564,7 +4561,7 @@ impl App {
             }
             if ui.button(&hint["openFile"]).clicked() {
                 ui.close();
-                self.open_dialog();
+                self.open_dialog(None);
             }
             ui.menu_button("Open recent", |ui| {
                 let recent = self.settings.recent.clone();
@@ -4848,6 +4845,10 @@ impl App {
                             run = Some("newDocument");
                         }
                     });
+                    // With panes, each has its own pair in its title bar.
+                    if self.settings.workspace {
+                        return;
+                    }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = crate::chrome::ROW_GAP;
                         if icon_btn(ui, "save", ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&t_save).clicked() {
@@ -6303,138 +6304,218 @@ impl App {
         self.settings.reading = rs;
     }
 
-    /// The single-document window's blue title bar (the desktop's
-    /// `#doc-header`): speech mark at the left, the name in the middle
-    /// (click it to switch documents), Save, Autosave, hide-outline and
-    /// Close at the right.
-    fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let t = crate::chrome::tokens_ui(ui);
-        let mut close = None;
-        let mut make_speech = None;
-        let mut move_win: Option<(usize, Option<u64>)> = None;
-        let mut switch_to = None;
-        let mut new_doc = false;
-        let mut save = false;
-        let mut toggle_auto = false;
-        let mut toggle_nav = false;
-        let targets = self.window_targets();
-        let i = self.active;
+    /// A document's title bar (the desktop's `.pmd-pane-chip`): the speech mark
+    /// at the left (a ghost until the pointer is over the bar), the name, then
+    /// Save, Autosave, the outline and Close. A pane's also has its stack of
+    /// documents, its number and Expand. `slot` is the pane, if any.
+    fn title_bar(&mut self, ui: &mut egui::Ui, full: egui::Rect, i: usize, slot: Option<usize>) {
         let uid = self.tabs[i].uid;
         let speech = self.speech == Some(uid);
-        let has_path = self.tabs[i].path.is_some();
-        let auto = self.tabs[i].autosave;
-        let n = self.tabs.len();
-        let full = ui.max_rect();
-        let bar = if speech { egui::Color32::from_rgb(0xB4, 0x53, 0x09) } else { t.accent };
-        ui.painter().rect_filled(full, 0.0, bar);
-        let mut label = self.tabs[i].label();
-        if speech {
-            label = format!("Speech \u{b7} {label}");
+        let look = crate::chrome::chip_look(ui, slot.is_none_or(|s| s == self.focused_slot), speech);
+        let tk = crate::chrome::tokens_ui(ui);
+        let ctx = ui.ctx().clone();
+        ui.painter().rect_filled(full, 0.0, look.fill);
+        ui.painter().hline(full.x_range(), full.max.y - 0.5, egui::Stroke::new(1.0_f32, look.line));
+        // In a pane the documents listed are the pane's own.
+        let listed: Vec<u64> = self.tabs.iter().filter(|t| slot.is_none_or(|s| self.slot_of.get(&t.uid) == Some(&s))).map(|t| t.uid).collect();
+        let targets = self.window_targets();
+        let many = self.tabs.len() > 1;
+        let (has_path, auto) = (self.tabs[i].path.is_some(), self.tabs[i].autosave);
+        let nav = match slot {
+            Some(s) => self.settings.show_outline && !self.slot_nav_hidden[s],
+            None => self.settings.show_outline,
+        };
+        let (mut show, mut close, mut mark, mut new_doc, mut run) = (None, None, false, false, None);
+        let mut move_win: Option<(u64, Option<u64>)> = None;
+        let mut move_slot = None;
+        let row = egui::Rect::from_min_max(full.min + egui::vec2(6.4, 3.5), egui::pos2(full.max.x - 6.4, full.min.y + 21.5));
+        let menu = |ui: &mut egui::Ui, show: &mut Option<u64>, close: &mut Option<u64>, app: &App| {
+            ui.set_min_width(180.0);
+            for u in &listed {
+                let Some(k) = app.tab_index(*u) else { continue };
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(k == i, app.tabs[k].label()).clicked() {
+                        *show = Some(*u);
+                        ui.close();
+                    }
+                    if slot.is_some() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("\u{d7}").on_hover_text("Close this document").clicked() {
+                                *close = Some(*u);
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+            }
+        };
+        // Right cluster, laid from the right edge.
+        let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Min)).id_salt(("chip-right", uid)));
+        r.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+        if crate::chrome::chip_btn(&mut r, "close", false, &look).on_hover_text("Close this document").clicked() {
+            close = Some(uid);
         }
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-        let row = egui::Rect::from_min_max(egui::pos2(full.min.x + 6.0, full.min.y + 4.0), egui::pos2(full.max.x - 6.0, full.min.y + 22.0));
-        // Right cluster.
-        let right_w = 18.0 * 3.0 + 4.0 * 2.0 + if has_path { 22.0 } else { 0.0 };
-        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(row.max.x - right_w, row.min.y), row.max)).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        rui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-        if crate::chrome::chip_btn(&mut rui, "save", false).on_hover_text("Save").clicked() {
-            save = true;
+        if crate::chrome::chip_btn(&mut r, "nav-toggle", nav, &look).on_hover_text(if nav { "Hide this document\u{2019}s outline" } else { "Show this document\u{2019}s outline" }).clicked() {
+            run = Some("nav");
         }
-        if has_path && crate::chrome::chip_btn(&mut rui, "autosave", auto).on_hover_text(if auto { "Autosave is on \u{2014} click to turn off" } else { "Autosave is off \u{2014} click to turn on" }).clicked() {
-            toggle_auto = true;
+        if slot.is_some() {
+            let tip = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+            if crate::chrome::chip_btn(&mut r, "expand", self.slot_expanded.is_some(), &look).on_hover_text(format!("Expand this pane to fill the workspace ({tip}+Shift+F). Hold Alt to minimize it instead.")).clicked() {
+                run = Some(if ctx.input(|i| i.modifiers.alt) { "hide" } else { "expand" });
+            }
         }
-        if crate::chrome::chip_btn(&mut rui, "nav-toggle", self.settings.show_outline).on_hover_text("Hide the outline").clicked() {
-            toggle_nav = true;
+        if (has_path || slot.is_some()) && crate::chrome::chip_btn(&mut r, "autosave", auto, &look).on_hover_text(if auto { "Autosave is on \u{2014} click to turn off" } else { "Autosave is off \u{2014} click to turn on" }).clicked() {
+            run = Some("autosave");
         }
-        if crate::chrome::chip_btn(&mut rui, "close", false).on_hover_text("Close this document").clicked() {
-            close = Some(i);
+        if crate::chrome::chip_btn(&mut r, "save", false, &look).on_hover_text(format!("Save \u{201c}{}\u{201d}", self.tabs[i].title)).clicked() {
+            run = Some("save");
         }
-        // Left: the speech mark.
-        let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(row.min, egui::vec2(18.0, 18.0))).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        if crate::chrome::chip_btn(&mut lui, "mic", speech).on_hover_text(if speech { "This is the speech document \u{2014} click to unmark" } else { "Make this the speech document" }).clicked() {
-            make_speech = Some(i);
+        if let Some(s) = slot {
+            let (b, resp) = r.allocate_exact_size(egui::vec2(14.4, 18.0), egui::Sense::hover());
+            r.painter().text(b.center(), egui::Align2::CENTER_CENTER, (s + 1).to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), crate::chrome::mix(look.glyph, look.fill, if s == self.focused_slot { 0.85 } else { 0.7 }));
+            resp.on_hover_text(format!("Slot {}", s + 1));
+            if listed.len() > 1 {
+                let (b, resp) = r.allocate_exact_size(egui::vec2(34.0, 18.0), egui::Sense::click());
+                // The speech document somewhere in the stack turns it cream.
+                let has = self.speech.is_some_and(|u| listed.contains(&u));
+                let (fill, line, fg) = if has { (tk.speech_bg, tk.speech_border, tk.speech_text) } else if resp.hovered() { (look.pressed, tk.border_soft, look.glyph) } else { (Color32::TRANSPARENT, tk.border_soft, look.glyph) };
+                r.painter().rect(b, 3.0, fill, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Inside);
+                crate::chrome::paint_icon(&r, b.left_center() + egui::vec2(11.0, 0.0), 11.2, "chevron-down", fg);
+                r.painter().text(b.left_center() + egui::vec2(19.0, 0.0), egui::Align2::LEFT_CENTER, listed.len().to_string(), egui::FontId::proportional(11.2), fg);
+                let resp = resp.on_hover_text("Switch document in this slot");
+                egui::Popup::menu(&resp).show(|ui| menu(ui, &mut show, &mut close, self));
+            }
         }
-        // The name, centered; a click lists the open documents.
-        let name_rect = egui::Rect::from_min_max(egui::pos2(row.min.x + 18.0 + 4.0, full.min.y), egui::pos2(row.max.x - right_w - 4.0, full.max.y));
-        let resp = ui.interact(name_rect, egui::Id::new("chip-name"), egui::Sense::click());
-        // Left-aligned after the mic button, as the desktop's `.pmd-pane-chip-name`.
-        ui.painter().with_clip_rect(name_rect).text(egui::pos2(name_rect.min.x, name_rect.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(12.48), egui::Color32::WHITE);
-        egui::Popup::menu(&resp).show(|ui| {
-            ui.set_min_width(220.0);
-            for k in 0..n {
-                let lab = self.tabs[k].label();
-                if ui.selectable_label(k == i, lab).clicked() {
-                    switch_to = Some(k);
+        let right = r.min_rect().min.x;
+        // The speech mark.
+        let over = ui.rect_contains_pointer(full);
+        let mut l = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(row.min, egui::vec2(18.0, 18.0))).id_salt(("chip-left", uid)));
+        let (b, resp) = l.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+        let shown = if speech { 1.0 } else if resp.hovered() { 0.85 } else if over { 0.4 } else { 0.0 };
+        if shown > 0.0 {
+            let fg = if speech { look.name } else if resp.hovered() { look.hover } else { look.glyph };
+            crate::chrome::paint_icon(&l, b.center(), 14.4, "mic", crate::chrome::mix(fg, look.fill, shown));
+        }
+        if resp.on_hover_text(if speech { "This is the speech document \u{2014} click to unmark" } else { "Make this the speech document" }).clicked() {
+            mark = true;
+        }
+        // The name. In a single-document window a click lists the open ones.
+        let name_rect = egui::Rect::from_min_max(egui::pos2(row.min.x + 22.0, full.min.y), egui::pos2(right - 4.0, full.max.y));
+        let resp = ui.interact(name_rect, egui::Id::new(("chip-name", self.win_id, slot)), egui::Sense::click());
+        let mut job = egui::text::LayoutJob::simple_singleline(self.tabs[i].label(), egui::FontId::proportional(12.48), look.name);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(name_rect.width().max(0.0));
+        let g = ui.ctx().fonts(|f| f.layout_job(job));
+        ui.painter().galley(egui::pos2(name_rect.min.x, name_rect.center().y - 0.5 - g.size().y / 2.0), g, look.name);
+        if slot.is_none() {
+            egui::Popup::menu(&resp).show(|ui| {
+                menu(ui, &mut show, &mut close, self);
+                ui.separator();
+                if ui.button("New document").clicked() {
+                    new_doc = true;
+                    ui.close();
+                }
+            });
+        } else if resp.clicked() {
+            show = Some(uid);
+        }
+        crate::chrome::context_menu(&resp, |ui| {
+            if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
+                mark = true;
+                ui.close();
+            }
+            for to in (0..3usize).filter(|t| slot.is_some_and(|s| s != *t)) {
+                if ui.button(format!("Move to slot {}", to + 1)).clicked() {
+                    move_slot = Some(to);
                     ui.close();
                 }
             }
-            ui.separator();
-            if ui.button("New document").clicked() {
-                new_doc = true;
-                ui.close();
-            }
-        });
-        crate::chrome::context_menu(&resp, |ui| {
-            if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
-                make_speech = Some(i);
-                ui.close();
-            }
-            window_menu_items(ui, n > 1, &targets, |to| move_win = Some((i, to)));
+            window_menu_items(ui, many, &targets, |to| move_win = Some((uid, to)));
             if ui.button("Close").clicked() {
-                close = Some(i);
+                close = Some(uid);
                 ui.close();
             }
         });
-        if let Some(k) = switch_to {
-            self.active = k;
-            self.tabs[k].editor.request_focus = true;
+        // A button in a pane's bar acts on that pane's document.
+        if run.is_some() || new_doc {
+            self.focus_uid(uid);
+        }
+        match run {
+            Some("save") => self.exec("save", &ctx),
+            Some("autosave") => self.tabs[i].autosave = !auto,
+            Some("expand") => self.toggle_slot_expand(),
+            Some("hide") => self.hide_focused_slot(&ctx),
+            Some("nav") => match slot {
+                Some(s) => {
+                    self.slot_nav_hidden[s] = nav;
+                    if !nav {
+                        self.settings.show_outline = true;
+                    }
+                }
+                None => self.settings.show_outline = !nav,
+            },
+            _ => {}
+        }
+        if let Some(u) = show {
+            self.focus_uid(u);
+            let a = self.active;
+            self.tabs[a].editor.request_focus = true;
         }
         if new_doc {
             self.new_tab();
         }
-        if save {
-            self.exec("save", &ui.ctx().clone());
+        if let Some(to) = move_slot {
+            self.slot_of.insert(uid, to);
+            self.slot_active[to] = Some(uid);
+            self.focus_uid(uid);
+            self.sync_slots();
         }
-        if toggle_auto {
-            self.tabs[i].autosave = !self.tabs[i].autosave;
+        if let Some(m) = move_win {
+            self.pending_move = Some(m);
         }
-        if toggle_nav {
-            self.settings.show_outline = !self.settings.show_outline;
+        if mark {
+            self.speech = if speech { None } else { Some(uid) };
         }
-        if let Some((i, to)) = move_win {
-            self.pending_move = Some((self.tabs[i].uid, to));
-        }
-        if let Some(i) = make_speech {
-            let uid = self.tabs[i].uid;
-            self.speech = if self.speech == Some(uid) { None } else { Some(uid) };
-        }
-        if let Some(i) = close {
-            self.request_close_tab(i);
+        if let Some(k) = close.and_then(|u| self.tab_index(u)) {
+            self.request_close_tab(k);
         }
     }
 
-    fn outline(&mut self, ui: &mut egui::Ui) {
-        if self.flows.shows_tabs(self.win_id) {
-            let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
-            let st = self.settings.flow.clone();
-            self.flows.tabs(ui, full, self.win_id, &st);
+    /// Bring a document's own selection and folds into the outline, putting
+    /// the last one's away.
+    fn outline_state_for(&mut self, uid: u64) {
+        if self.outline_sel_uid == uid {
             return;
         }
+        let new = self.outline_stash.remove(&uid).unwrap_or_default();
+        let old = OutlineFolds {
+            sel: std::mem::replace(&mut self.outline_sel, new.sel),
+            anchor: std::mem::replace(&mut self.outline_anchor, new.anchor),
+            folded: std::mem::replace(&mut self.outline_folded, new.folded),
+            opened: std::mem::replace(&mut self.outline_opened, new.opened),
+            of: std::mem::replace(&mut self.outline_folded_for, new.of),
+        };
+        let was = std::mem::replace(&mut self.outline_sel_uid, uid);
+        if self.tab_index(was).is_some() {
+            self.outline_stash.insert(was, old);
+        }
+    }
+
+    /// A section's header band: depth buttons, search and close.
+    fn outline_head(&mut self, ui: &mut egui::Ui, full: egui::Rect, slot: Option<usize>) {
         let max = self.settings.outline_max_level;
         let tk = crate::chrome::tokens_ui(ui);
         // The header band (`.pmd-nav-header`): 42.6 px, its own fill, a rule
         // along its bottom; the depth buttons left, search and close right.
-        let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
         {
             let band = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 42.6));
-            let fill = if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) };
+            let fill = if slot.is_some() { tk.surface } else if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) };
             ui.painter().rect_filled(band, 0.0, fill);
             ui.painter().hline(band.x_range(), band.max.y - 0.5, egui::Stroke::new(1.0_f32, tk.divider));
             // The depth buttons: show headings down to this level.
             for (lvl, name) in [(1u8, "Pocket"), (2, "Hat"), (3, "Block"), (4, "Tag")] {
                 let on = max == lvl;
                 let rect = egui::Rect::from_min_size(full.min + egui::vec2(16.0 + 28.6 * (lvl - 1) as f32, 8.0), egui::vec2(25.6, 25.6));
-                let r = ui.interact(rect, egui::Id::new(("nav-depth", self.win_id, lvl)), egui::Sense::click());
+                let r = ui.interact(rect, egui::Id::new(("nav-depth", self.win_id, slot, lvl)), egui::Sense::click());
                 let (fill, stroke, fg) = if on { (tk.accent, tk.accent, Color32::WHITE) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
                 ui.painter().rect(rect, 3.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lvl.to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), fg);
@@ -6446,7 +6527,7 @@ impl App {
             }
             let icon = |ui: &mut egui::Ui, from_right: f32, name: &str, on: bool, tip: &str| {
                 let at = egui::Rect::from_min_size(egui::pos2(full.max.x - from_right, full.min.y + 9.6), egui::vec2(22.4, 22.4));
-                let r = ui.interact(at, egui::Id::new(("nav-icon", self.win_id, egui::Id::new(name))), egui::Sense::click());
+                let r = ui.interact(at, egui::Id::new(("nav-icon", self.win_id, slot, egui::Id::new(name))), egui::Sense::click());
                 if on || r.hovered() {
                     ui.painter().rect_filled(at, 3.0, if on { tk.hover_strong } else { tk.hover });
                 }
@@ -6456,7 +6537,10 @@ impl App {
             let find = icon(ui, 61.8, "search", self.outline_search, "Search headings");
             let close = icon(ui, 35.4, "close", false, "Hide the navigation pane");
             if close {
-                self.settings.show_outline = false;
+                match slot {
+                    Some(s) => self.slot_nav_hidden[s] = true,
+                    None => self.settings.show_outline = false,
+                }
             }
             if find {
                 self.outline_search = !self.outline_search;
@@ -6472,7 +6556,11 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 4.0;
             }
         }
-        if self.outline_search {
+    }
+
+    /// The outline's search box and its choices.
+    fn outline_search_bar(&mut self, ui: &mut egui::Ui) {
+        {
             // Up / Down walk the matches, Enter jumps to the lit one: taken before the box sees them.
             let box_id = egui::Id::new("outline-search-box");
             if ui.memory(|m| m.has_focus(box_id)) {
@@ -6520,34 +6608,50 @@ impl App {
             }
             ui.separator();
         }
+    }
+
+    fn outline(&mut self, ui: &mut egui::Ui) {
+        if self.flows.shows_tabs(self.win_id) {
+            let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
+            let st = self.settings.flow.clone();
+            self.flows.tabs(ui, full, self.win_id, &st);
+            return;
+        }
+        let full = ui.max_rect().expand2(egui::vec2(8.0, 2.0));
         // One section per pane in the workspace; drag between sections copies.
-        let sections: Vec<usize> = if self.settings.workspace {
-            self.active_slots().iter().filter_map(|s| self.slot_active[*s].and_then(|u| self.tab_index(u))).collect()
-        } else {
-            vec![self.active]
-        };
-        let n = sections.len().max(1);
-        let each_h = (ui.available_height() / n as f32).max(80.0);
+        let slots: Vec<usize> = if self.settings.workspace { self.active_slots().into_iter().filter(|s| !self.slot_nav_hidden[*s]).collect() } else { vec![] };
+        let sections: Vec<(Option<usize>, usize)> = if self.settings.workspace { slots.iter().filter_map(|s| Some((Some(*s), self.tab_index(self.slot_active[*s]?)?))).collect() } else { vec![(None, self.active)] };
+        let each = full.height() / sections.len().max(1) as f32;
         let mut act: Option<OutlineAct> = None;
-        for &ti in &sections {
-            if n > 1 {
-                let focused = ti == self.active;
-                let t = RichText::new(self.tabs[ti].label()).small().strong();
-                if ui.selectable_label(focused, t).clicked() {
-                    let uid = self.tabs[ti].uid;
-                    self.focus_uid(uid);
-                }
+        let tk = crate::chrome::tokens_ui(ui);
+        for (k, &(slot, ti)) in sections.iter().enumerate() {
+            let uid = self.tabs[ti].uid;
+            self.outline_state_for(uid);
+            let top = full.min.y + each * k as f32;
+            let mut area = egui::Rect::from_min_max(egui::pos2(full.min.x, top), egui::pos2(full.max.x, top + each));
+            if k > 0 {
+                ui.painter().hline(area.x_range(), top + 0.5, egui::Stroke::new(1.0_f32, tk.border_soft));
+                area.min.y += 1.0;
             }
-            let h = if n > 1 { each_h - 26.0 } else { ui.available_height() };
-            ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
-                if let Some(a) = self.outline_section(ui, ti, max) {
-                    act = Some(a);
-                }
-            });
-            if n > 1 {
-                ui.separator();
+            let mut sec = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(egui::vec2(8.0, 2.0))).id_salt(("nav-section", slot)));
+            sec.set_clip_rect(area.intersect(ui.clip_rect()));
+            self.outline_head(&mut sec, area, slot);
+            if self.outline_search && ti == self.active {
+                self.outline_search_bar(&mut sec);
+            }
+            let max = self.settings.outline_max_level;
+            if let Some(a) = self.outline_section(&mut sec, ti, max) {
+                act = Some(a);
             }
         }
+        // What follows acts on the section that was used.
+        let at = match &act {
+            Some(OutlineAct::Star(ti, _) | OutlineAct::Edit(ti, ..) | OutlineAct::Run(ti, ..) | OutlineAct::Export(ti, _) | OutlineAct::Jump(ti, _)) => *ti,
+            Some(OutlineAct::Move { src_tab, .. }) => *src_tab,
+            None => self.active,
+        };
+        let uid = self.tabs[at].uid;
+        self.outline_state_for(uid);
         match act {
             Some(OutlineAct::Star(ti, p)) => {
                 self.tabs[ti].editor.toggle_star(p);
@@ -6650,11 +6754,7 @@ impl App {
     /// One document's outline (virtualized rows).
     fn outline_section(&mut self, ui: &mut egui::Ui, ti: usize, max: u8) -> Option<OutlineAct> {
         let uid = self.tabs[ti].uid;
-        if self.outline_sel_uid != uid {
-            self.outline_sel.clear();
-            self.outline_anchor = None;
-            self.outline_sel_uid = uid;
-        }
+        self.outline_state_for(uid);
         let ed = &self.tabs[ti].editor;
         let nparas = ed.doc.paras.len();
         self.outline_sel.retain(|p| *p < nparas);
@@ -7121,7 +7221,8 @@ impl App {
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = muted;
             // The document's read time isn't the flow's.
             let flowing = self.flows.focused(self.win_id) && !self.settings.workspace;
-            if !flowing {
+            // With panes, each has its own in its footer.
+            if !flowing && !self.settings.workspace {
                 let t = crate::chrome::tokens_ui(ui);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(18.4, 18.4), egui::Sense::click());
                 crate::chrome::button_face(ui, r, &resp, false, true);
@@ -7663,6 +7764,7 @@ impl App {
 }
 
 impl eframe::App for App {
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.testdrive.feed(ctx, raw);
         if let Some((verb, what)) = self.testdrive.ask.take() {
@@ -7734,6 +7836,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.home_on_exit();
+        // A child process outlives the app unless it is stopped.
+        crate::citemodel::unload();
         self.flows.store();
         // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
         for t in self.all_tabs() {
@@ -7998,7 +8102,12 @@ impl App {
         let has_notes = self.tabs[self.active].editor.doc.doc_id.as_deref().is_some_and(|d| !self.learn.store.notes_for_doc(d).is_empty());
         let has_comments = !self.tabs[self.active].editor.doc.threads.is_empty() || self.editing_comment.is_some() || has_notes;
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
-        if !home && self.settings.show_outline {
+        // With panes the status bar runs the full width.
+        if !home && self.settings.workspace {
+            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| self.status_bar(ui));
+        }
+        let nav = self.settings.show_outline && (!self.settings.workspace || self.active_slots().iter().any(|s| !self.slot_nav_hidden[*s]));
+        if !home && nav {
             egui::SidePanel::left("outline").default_width(300.0).resizable(true).show(ctx, |ui| {
                 // Fill the panel, or it shrinks to its longest heading.
                 ui.set_min_width(ui.available_width());
@@ -8008,7 +8117,7 @@ impl App {
         // The status bar and the blue document title sit beside the outline,
         // under the ribbon, as on the desktop (the outline runs full height).
         // The flow and the comments are above the status bar.
-        if !home {
+        if !home && !self.settings.workspace {
             egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| self.status_bar(ui));
         }
         // Expanded, the flow covers the documents and their title bar.
@@ -8020,7 +8129,10 @@ impl App {
             egui::SidePanel::right("comments").default_width(300.0).resizable(true).show(ctx, |ui| self.comments_panel(ui));
         }
         if !home && !covered && !self.settings.workspace {
-            egui::TopBottomPanel::top("tabs").exact_height(26.0).frame(egui::Frame::new()).show_separator_line(false).show(ctx, |ui| self.tab_bar(ui));
+            egui::TopBottomPanel::top("tabs").exact_height(26.0).frame(egui::Frame::new()).show_separator_line(false).show(ctx, |ui| {
+                let (full, i) = (ui.max_rect(), self.active);
+                self.title_bar(ui, full, i, None);
+            });
         }
         if let Some(q) = self.tabs[self.active].editor.search_request.take() {
             self.open_palette(ctx);
@@ -8032,7 +8144,7 @@ impl App {
         } else if covered {
             // Nothing of the documents shows.
         } else if self.settings.workspace {
-            let area = egui::CentralPanel::default().show(ctx, |ui| self.workspace_panes(ui, ctx)).response.rect;
+            let area = egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| self.workspace_panes(ui, ctx)).response.rect;
             self.pills(ctx, area.with_max_y(area.max.y - 26.0));
         } else {
             let area = egui::CentralPanel::default().frame(egui::Frame::new().fill(page)).show(ctx, |ui| {
@@ -8284,8 +8396,8 @@ impl App {
         let a = self.active;
         let mut say: Option<String> = None;
         match c {
-            New => self.new_tab(),
-            Open => self.open_dialog(),
+            New => self.new_asked(),
+            Open => self.open_dialog(None),
             Save => self.request_save(a, false, ctx),
             SaveAs => self.request_save(a, true, ctx),
             SaveSend => self.save_preset(Preset::Send, ctx),

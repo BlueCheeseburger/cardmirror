@@ -256,6 +256,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     ctx.set_visuals_of(egui::Theme::Light, visuals(&LIGHT, false));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&DARK, true));
     ctx.all_styles_mut(|s| {
+        // Pop-ups and questions appear at once, as the desktop's do.
+        s.animation_time = 0.0;
         s.text_styles = [
             (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
             (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
@@ -642,15 +644,38 @@ pub fn flat_icon(ui: &mut egui::Ui, name: &str, size: f32, on: bool) -> egui::Re
     resp
 }
 
-/// A button on the blue document chip (`.pmd-pane-chip button`): 18 px, no
-/// border, white icon; `on` (or hover) lays a faint white wash behind it.
-pub fn chip_btn(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
+/// A document title bar's colors: the document in use is blue, the speech
+/// document cream, any other the ribbon's gray.
+#[derive(Clone, Copy)]
+pub struct ChipLook {
+    pub fill: Color32,
+    pub line: Color32,
+    pub name: Color32,
+    pub glyph: Color32,
+    pub hover: Color32,
+    pub pressed: Color32,
+}
+
+pub fn chip_look(ui: &egui::Ui, focused: bool, speech: bool) -> ChipLook {
+    let t = tokens_ui(ui);
+    if speech {
+        ChipLook { fill: t.speech_bg, line: t.speech_border, name: t.speech_text, glyph: t.text_muted, hover: t.text, pressed: t.speech_border }
+    } else if focused {
+        ChipLook { fill: t.accent, line: t.border_soft, name: Color32::WHITE, glyph: Color32::WHITE, hover: Color32::BLACK, pressed: Color32::from_white_alpha(46) }
+    } else {
+        ChipLook { fill: t.surface, line: t.border_soft, name: t.text, glyph: t.text_muted, hover: t.text, pressed: t.hover_strong }
+    }
+}
+
+/// An 18 px button in a document title bar.
+pub fn chip_btn(ui: &mut egui::Ui, name: &str, on: bool, look: &ChipLook) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        if on || resp.hovered() {
-            ui.painter().rect_filled(rect, 3.0, Color32::from_white_alpha(if on { 46 } else { 36 }));
+        if on {
+            ui.painter().rect_filled(rect, 3.0, look.pressed);
         }
-        paint_icon(ui, rect.center(), if name == "close" { 15.2 } else { 14.4 }, name, Color32::WHITE);
+        let fg = if !resp.hovered() { look.glyph } else if name == "close" { tokens_ui(ui).danger } else { look.hover };
+        paint_icon(ui, rect.center(), if name == "close" { 15.2 } else { 14.4 }, name, fg);
     }
     resp
 }

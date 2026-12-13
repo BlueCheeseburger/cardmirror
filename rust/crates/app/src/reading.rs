@@ -184,7 +184,7 @@ impl ReadingSettings {
         }
         let rt = if e.lay { RichText::new(text).color(Color32::from_rgb(0x2F, 0x6F, 0xEB)) } else { RichText::new(text) };
         let can = e.lay || self.has_lay();
-        let r = ui.add(egui::Label::new(rt).sense(if can { egui::Sense::click() } else { egui::Sense::hover() }));
+        let r = ui.add(egui::Label::new(rt).truncate().sense(if can { egui::Sense::click() } else { egui::Sense::hover() }));
         let r = if can { r.on_hover_text(if e.lay { "Lay-speaking times — click for flow" } else { "Click for lay-speaking times" }) } else { r };
         if r.clicked() && can {
             e.lay = !e.lay;

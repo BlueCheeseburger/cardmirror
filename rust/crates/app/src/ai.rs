@@ -142,6 +142,20 @@ impl AiHub {
     }
 }
 
+impl AiHub {
+    /// The same for something done on this computer.
+    pub fn run(&mut self, work: impl FnOnce() -> Result<Reply, LlmError> + Send + 'static, ctx: &eframe::egui::Context) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        let (tx, c) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(AiEvent::Done(id, work()));
+            c.request_repaint();
+        });
+        id
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

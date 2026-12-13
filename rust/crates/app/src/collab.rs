@@ -206,6 +206,37 @@ impl Relay {
         }
     }
 
+    /// Post an inbox-mirroring message: the relay takes it only for a machine
+    /// on the sender's own account.
+    pub fn post_mirror(&self, body: &Value) -> crate::mirror::Sent {
+        use crate::mirror::Sent;
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let Some(bytes) = gz.write_all(body.to_string().as_bytes()).ok().and_then(|_| gz.finish().ok()) else { return Sent::Fail };
+        match self.req("POST", "/messages").set("Content-Type", "application/json").set("Content-Encoding", "gzip").set("X-CardMirror-Mirror", "1").send_bytes(&bytes) {
+            Ok(_) => Sent::Ok,
+            Err(ureq::Error::Status(403, r)) => {
+                if r.into_string().unwrap_or_default().contains("mirrorNotSameAccount") { Sent::NotSameAccount } else { Sent::Auth }
+            }
+            Err(ureq::Error::Status(401, _)) => Sent::Auth,
+            Err(_) => Sent::Fail,
+        }
+    }
+
+    /// Whether the machine behind a routing id is on this one's account.
+    pub fn mirror_check(&self, routing: &str) -> crate::mirror::Account {
+        use crate::mirror::Account;
+        match self.req("POST", "/mirror/check").send_json(serde_json::json!({ "routingCode": routing })) {
+            Ok(r) => match r.into_json::<Value>().ok().and_then(|v| v["sameAccount"].as_bool()) {
+                Some(true) => Account::Same,
+                Some(false) => Account::Different,
+                None => Account::Error,
+            },
+            Err(ureq::Error::Status(401 | 403, _)) => Account::Unauthorized,
+            Err(_) => Account::Error,
+        }
+    }
+
     /// The messages waiting for a routing id.
     pub fn get_messages(&self, recipient: &str) -> Result<Vec<Value>, String> {
         let v: Value = self
@@ -1032,7 +1063,9 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
             }
             Ok(ToWorker::Local(n, pm)) => {
                 local_n = n;
-                undo.local_edit(&doc, &pm);
+                if let Some(m) = undo.local_edit(&doc, &pm) {
+                    send(FromWorker::Undone { n, pm: pm.clone(), notice: Some(m) });
+                }
                 let vv = doc.oplog_vv();
                 if vv != sent_vv {
                     if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {

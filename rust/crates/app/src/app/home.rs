@@ -674,7 +674,7 @@ impl App {
                     self.new_tab();
                 }
             }
-            Act::Open => self.open_dialog(),
+            Act::Open => self.open_dialog(None),
             Act::Compare => self.compare.open = true,
             Act::Clean => self.clean.open = true,
             Act::Convert => {

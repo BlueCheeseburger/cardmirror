@@ -179,7 +179,7 @@ impl App {
         let now = ctx.input(|i| i.time);
 
         let mut toggled = None;
-        let row = egui::Area::new(egui::Id::new(("pill-tray", win))).order(egui::Order::Middle).fixed_pos(pos2(left, row_top)).constrain(false).show(ctx, |ui| {
+        let row = egui::Area::new(egui::Id::new(("pill-tray", win))).order(egui::Order::Middle).fixed_pos(pos2(left, row_top)).constrain(false).fade_in(false).show(ctx, |ui| {
             let p = ui.painter().clone();
             let mut x = left;
             let total = self.sharing.inbox.iter().filter(|i| !i.archived && !self.is_blocked(i)).count();
@@ -245,7 +245,10 @@ impl App {
                 }
                 x += w + 6.0;
             }
-            Rect::from_min_max(pos2(left, row_top), pos2(x - 6.0, row_top + 30.0))
+            // The area's size: clicks on it are its own, not the document's.
+            let all = Rect::from_min_max(pos2(left, row_top), pos2(x - 6.0, row_top + 30.0));
+            ui.allocate_rect(all, Sense::hover());
+            all
         });
         if let Some(k) = toggled {
             self.pills.open = if self.pills.open == Some(k) { None } else { Some(k) };
@@ -289,9 +292,9 @@ impl App {
         let dark = ctx.style().visuals.dark_mode;
         let h = (list_h + foot_h + 2.0 * PAD).min(340.0).min(ctx.screen_rect().height() * 0.6).min(max.height());
         let r = Rect::from_min_max(pos2(max.min.x, max.max.y - h), max.max);
-        egui::Area::new(egui::Id::new(("pill-popup", self.win_id))).order(egui::Order::Foreground).fixed_pos(r.min).constrain(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new(("pill-popup", self.win_id))).order(egui::Order::Foreground).fixed_pos(r.min).constrain(false).fade_in(false).show(ctx, |ui| {
             let p = ui.painter().clone();
-            ui.interact(r, ui.id().with("card"), Sense::click());
+            ui.allocate_rect(r, Sense::click());
             p.add(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if dark { 90 } else { 26 }) }.as_shape(r, 10.0));
             p.rect(r, 10.0, t.bg, Stroke::new(1.0_f32, t.border), StrokeKind::Inside);
             let view = Rect::from_min_max(r.min + vec2(PAD, PAD), pos2(r.max.x - PAD, r.max.y - PAD - foot_h));
@@ -669,6 +672,10 @@ impl App {
             Some(Do::Join(id)) => {
                 if let Some(code) = self.sharing.inbox.iter().find(|i| i.id == id).and_then(|i| i.invite_code()) {
                     self.join_session(&code, ctx);
+                    // Used up here; a mirrored inbox keeps it on the other machine.
+                    self.sharing.mirror_hidden.push(id.clone());
+                    self.sharing.inbox.retain(|i| i.id != id);
+                    pairing::save_inbox(&self.sharing.inbox);
                 }
                 close = true;
             }

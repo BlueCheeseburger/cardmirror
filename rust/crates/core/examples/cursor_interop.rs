@@ -42,7 +42,7 @@ fn main() {
         for (i, &(p, o)) in CASES.iter().enumerate() {
             let c = ix.cursor_at(p, o);
             let located = c.as_ref().and_then(|c| ix.locate(&ldoc, c));
-            store.set(&i.to_string(), presence_value(c.as_ref(), c.as_ref(), "Rust", "hsl(0, 70%, 45%)"));
+            store.set(&i.to_string(), presence_value(c.as_ref(), c.as_ref(), "Rust", "hsl(0, 70%, 45%)", true));
             cases.push(serde_json::json!({ "para": p, "offset": o, "rust": located.map(|(p, o)| [p, o]) }));
         }
         std::fs::write(dir.join("rust-store.bin"), store.encode_all()).unwrap();

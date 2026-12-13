@@ -370,6 +370,8 @@ impl Palette {
         }
         match out.picked.map(|k| (k, false)).or(selected.filter(|_| enter).map(|k| (k, alt))) {
             Some((k, at_end)) => {
+                // This Enter is spent: a question it raises must not take it too.
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::Enter, .. })));
                 self.selected = k;
                 let row = self.found.items[k].row.clone();
                 self.activate(row, at_end, src)
@@ -539,7 +541,7 @@ impl Palette {
         let total = 2.0 + browse_h + results_h + INPUT_H + hints_h;
         let rect = Rect::from_min_size(pos2((screen.center().x - width / 2.0).round(), screen.max.y - 96.0 - total), vec2(width, total));
 
-        let area = egui::Area::new(egui::Id::new("search-everything")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::new("search-everything")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).fade_in(false).show(ctx, |ui| {
             let p = ui.painter().clone();
             p.add(egui::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(if dark { 204 } else { 64 }) }.as_shape(rect, 10.0));
             // A blue ring flashes as it opens.
@@ -550,7 +552,7 @@ impl Palette {
                 ctx.request_repaint();
             }
             p.rect(rect, 10.0, t.bg, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
-            ui.interact(rect, ui.id().with("card"), egui::Sense::click());
+            ui.allocate_rect(rect, egui::Sense::click());
             let x0 = rect.min.x + 1.0;
             let mut y = rect.min.y + 1.0;
             let rule = |y: f32| p.rect_filled(Rect::from_min_size(pos2(x0, y), vec2(inner, 1.0)), 0.0, t.divider_faint);

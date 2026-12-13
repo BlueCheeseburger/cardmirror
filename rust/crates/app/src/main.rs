@@ -27,6 +27,7 @@ mod keymap;
 mod keymap_table;
 mod learn;
 mod logos;
+mod mirror;
 #[cfg(target_os = "macos")]
 mod menu;
 mod pairing;
@@ -37,6 +38,7 @@ mod plugin_install;
 mod plugins;
 mod print;
 mod cutter;
+mod citemodel;
 mod quick_cards;
 mod reading;
 mod save_as;

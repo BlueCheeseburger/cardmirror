@@ -206,6 +206,9 @@ pub struct InboxItem {
     #[serde(rename = "receivedAt")]
     pub received_at: u64,
     pub read: bool,
+    /// Per-field versions, once the inbox is mirrored (`crate::mirror`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync: Option<crate::mirror::ItemSync>,
 }
 
 impl InboxItem {
@@ -331,7 +334,9 @@ fn process(relay: &crate::collab::Relay, keys: &Keystore, msgs: &[Value], seen: 
             // edition reads the current card format, so only a newer floor
             // than the desktop version it follows is refused.
             let item = &inner["item"];
-            if item.is_object() {
+            if inner["mirror"].is_object() {
+                let _ = tx.send(Event::Mirror(inner["senderCode"].as_str().unwrap_or("").to_string(), inner["mirror"].clone()));
+            } else if item.is_object() {
                 let subject = clean_subject(inner["subject"].as_str().unwrap_or(""));
                 let _ = tx.send(Event::Item(InboxItem {
                     id: format!("rx-{id}"),
@@ -364,6 +369,8 @@ pub enum Link {
 }
 
 pub enum Event {
+    /// From this person's other machine: who it says it is from, and the message.
+    Mirror(String, Value),
     Item(InboxItem),
     Link(Link),
 }

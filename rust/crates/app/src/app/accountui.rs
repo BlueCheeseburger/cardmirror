@@ -57,7 +57,7 @@ fn file_path() -> Option<std::path::PathBuf> {
 }
 
 /// Machine name for the relay's seat picker: "host (platform)".
-fn device_label() -> String {
+pub(super) fn device_label() -> String {
     let host = std::env::var("HOSTNAME").or_else(|_| std::env::var("COMPUTERNAME")).or_else(|_| std::fs::read_to_string("/etc/hostname")).unwrap_or_default();
     let host = host.trim().trim_end_matches(".local");
     let plat = if cfg!(target_os = "macos") { "macOS" } else if cfg!(windows) { "Windows" } else { "Linux" };
@@ -97,7 +97,7 @@ impl Account {
 }
 
 impl App {
-    fn official_relay(&self) -> bool {
+    pub(super) fn official_relay(&self) -> bool {
         let u = self.settings.relay_url.trim().trim_end_matches('/');
         u.is_empty() || u == OFFICIAL_RELAY
     }
@@ -156,6 +156,8 @@ impl App {
     }
 
     fn account_disconnect(&mut self, ctx: &egui::Context) {
+        // The mirror goes first, while this machine can still say so.
+        self.end_mirror("account");
         self.account.load();
         let ent = self.account.state.take().map(|s| s.entitlement);
         self.account.lapsed = false;

@@ -778,6 +778,38 @@ impl App {
             if row::num(ui, "aiMaxTokens", egui::DragValue::new(&mut n).range(MIN_MAX_TOKENS..=64000).speed(256.0)).changed() {
                 a.max_tokens = n;
             }
+            if crate::citemodel::supported() {
+                row::chk(ui, "aiLocalCites", &mut a.local_cites);
+                let job = &mut self.ai.cite_download;
+                row::below(ui, "aiLocalCiteModel", |ui| {
+                    ui.horizontal(|ui| {
+                        let now = job.as_ref().map(|j| j.lock().unwrap().clone());
+                        match now {
+                            Some(p) if p.done.is_none() => {
+                                let what = if p.verifying { "Checking the download\u{2026}".to_string() } else if p.total_mb == 0 { "Starting\u{2026}".into() } else { format!("Downloading the {}: {} of {} MB", p.part, p.got_mb, p.total_mb) };
+                                ui.label(what);
+                                ui.add(egui::ProgressBar::new(p.got_mb as f32 / p.total_mb.max(1) as f32).desired_width(180.0));
+                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+                            }
+                            _ if crate::citemodel::ready() => {
+                                ui.label("Downloaded.");
+                                if ui.button("Delete").on_hover_text("Give the disk space back").clicked() {
+                                    crate::citemodel::delete();
+                                    *job = None;
+                                }
+                            }
+                            p => {
+                                if ui.button(format!("Download ({:.1} GB)", crate::citemodel::pending_mb() as f32 / 1000.0)).clicked() {
+                                    *job = Some(crate::citemodel::download(ui.ctx()));
+                                }
+                                if let Some(Err(e)) = p.and_then(|p| p.done) {
+                                    ui.label(e);
+                                }
+                            }
+                        }
+                    });
+                });
+            }
             row::chk(ui, "clodEnabled", &mut a.clod_enabled);
             let clod = a.clod_enabled;
             ui.add_enabled_ui(clod, |ui| {

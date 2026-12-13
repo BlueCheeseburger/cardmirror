@@ -41,6 +41,7 @@ pub mod history;
 pub mod home;
 pub mod html_paste;
 pub mod learn;
+pub mod localcite;
 pub mod model;
 pub mod native;
 pub mod authorsearch;

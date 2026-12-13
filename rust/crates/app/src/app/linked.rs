@@ -87,7 +87,7 @@ impl App {
             return self.say("A document in a co-editing session can\u{2019}t have a second view yet.", ctx);
         }
         if self.settings.workspace {
-            self.view_ask = Some(uid);
+            self.slot_ask = Some(SlotAsk::View(uid));
         } else {
             self.open_view(uid, None);
         }
@@ -146,7 +146,51 @@ impl App {
                     self.already.push_back((uid, win));
                 }
             }
+            None if self.settings.workspace && !self.blank_window() => match &mut self.slot_ask {
+                Some(SlotAsk::Open(files)) => files.push(path.to_path_buf()),
+                _ => self.slot_ask = Some(SlotAsk::Open(vec![path.to_path_buf()])),
+            },
             None => self.open_path(path),
+        }
+    }
+
+    /// Nothing here but an untouched new document: nothing to choose between.
+    fn blank_window(&self) -> bool {
+        self.tabs.iter().all(|t| t.path.is_none() && !t.editor.dirty && t.editor.doc.plain_text().trim().is_empty())
+    }
+
+    /// New: in three panes it asks which slot, or a new window.
+    pub(super) fn new_asked(&mut self) {
+        if self.settings.workspace {
+            self.slot_ask = Some(SlotAsk::New);
+        } else {
+            self.new_tab();
+        }
+    }
+
+    /// Put what was asked about in a slot, or (None) in a new window.
+    fn place(&mut self, what: SlotAsk, slot: Option<usize>) {
+        if let SlotAsk::View(uid) = what {
+            return self.open_view(uid, slot);
+        }
+        if let Some(s) = slot {
+            self.focused_slot = s;
+            self.slot_hidden[s] = false;
+        }
+        let had: Vec<u64> = self.tabs.iter().map(|t| t.uid).collect();
+        match what {
+            SlotAsk::New => self.new_tab(),
+            SlotAsk::Open(files) => files.iter().for_each(|f| self.open_path(f)),
+            SlotAsk::View(_) => {}
+        }
+        self.home_open = false;
+        let new: Vec<u64> = self.tabs.iter().map(|t| t.uid).filter(|u| !had.contains(u)).collect();
+        match slot {
+            Some(s) => new.iter().for_each(|u| {
+                self.slot_of.insert(*u, s);
+                self.focus_uid(*u);
+            }),
+            None => self.pending_move = new.last().map(|u| (*u, None)),
         }
     }
 
@@ -199,49 +243,74 @@ impl App {
             }
             return;
         }
-        if let Some(uid) = self.view_ask {
-            let Some(title) = self.any_tab(uid).map(|t| t.title.clone()) else {
-                self.view_ask = None;
-                return;
-            };
-            let names: Vec<String> = (0..3).map(|s| self.slot_active[s].and_then(|u| self.any_tab(u)).map_or_else(|| "Empty".into(), |t| t.title.clone())).collect();
-            let pick = chrome::route_dialog(ctx, "view-where", 470.0, |ui| {
-                chrome::route_header(ui, &format!("Open a second view of \"{title}\" in\u{2026}"));
-                let w = ui.available_width();
-                let mut pick = None;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for (s, side) in ["Left", "Middle", "Right"].into_iter().enumerate() {
-                        let key = (s + 1).to_string();
-                        if chrome::route_card(ui, egui::vec2((w - 16.0) / 3.0, 88.0), side, &names[s], Some(&key), true, false, true).clicked() {
-                            pick = Some(Some(Some(s)));
-                        }
-                    }
-                });
-                if chrome::route_card(ui, egui::vec2(w, 53.3), "New window", "The view gets a window of its own", Some("4"), true, false, true).clicked() {
-                    pick = Some(Some(None));
+        let Some(ask) = &self.slot_ask else { return };
+        let heading = match ask {
+            SlotAsk::New => "New document in\u{2026}".to_string(),
+            SlotAsk::Open(f) if f.len() > 1 => format!("Open {} files into\u{2026}", f.len()),
+            SlotAsk::Open(f) => format!("Open {} into\u{2026}", f[0].file_name().unwrap_or_default().to_string_lossy()),
+            SlotAsk::View(uid) => match self.any_tab(*uid) {
+                Some(t) => format!("Open a new view of {} into\u{2026}", t.title),
+                None => {
+                    self.slot_ask = None;
+                    return;
                 }
-                for (s, k) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].into_iter().enumerate() {
-                    if ui.input(|i| i.key_pressed(k)) {
-                        pick = Some(Some((s < 3).then_some(s)));
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Cancel").clicked() {
-                        pick = Some(None);
-                    }
-                });
-                pick
+            },
+        };
+        // Several files go into one slot's stack.
+        let window = !matches!(ask, SlotAsk::Open(f) if f.len() > 1);
+        let names: Vec<String> = (0..3)
+            .map(|s| {
+                let n = self.tabs.iter().filter(|t| self.slot_of.get(&t.uid) == Some(&s)).count();
+                let more = if n > 1 { format!(" (+{})", n - 1) } else { String::new() };
+                self.slot_active[s].and_then(|u| self.any_tab(u)).map_or_else(|| "(empty)".into(), |t| format!("{}{more}", t.title))
             })
-            .unwrap_or(Some(None));
-            if let Some(p) = pick {
-                self.view_ask = None;
-                if let Some(dest) = p {
-                    self.open_view(uid, dest);
+            .collect();
+        // The outer Option closes the question; the inner is slot or window.
+        let pick = chrome::route_dialog(ctx, "slot-ask", 360.0, |ui| {
+            chrome::route_header(ui, &heading);
+            let w = ui.available_width();
+            let mut pick = None;
+            if window && chrome::route_card(ui, egui::vec2(w, 53.3), "New window", "Open in a fresh three-pane workspace", Some("0"), true, false, true).clicked() {
+                pick = Some(Some(None));
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (s, name) in names.iter().enumerate() {
+                    if chrome::route_card(ui, egui::vec2((w - 16.0) / 3.0, 53.3), &format!("Slot {}", s + 1), name, Some(&(s + 1).to_string()), true, false, true).clicked() {
+                        pick = Some(Some(Some(s)));
+                    }
                 }
+            });
+            for (k, dest) in [(egui::Key::Num1, Some(0)), (egui::Key::Num2, Some(1)), (egui::Key::Num3, Some(2)), (egui::Key::Num0, None)] {
+                // Taken, or the document under the question gets the digit.
+                if (dest.is_some() || window) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k)) {
+                    ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+                    pick = Some(Some(dest));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Cancel").clicked() {
+                    pick = Some(None);
+                }
+            });
+            pick
+        })
+        .unwrap_or(Some(None));
+        if let Some(p) = pick {
+            let ask = self.slot_ask.take();
+            if let (Some(dest), Some(ask)) = (p, ask) {
+                self.place(ask, dest);
             }
         }
     }
+}
+
+/// What the "which slot?" question is about.
+pub(super) enum SlotAsk {
+    New,
+    Open(Vec<std::path::PathBuf>),
+    /// A second view of this document.
+    View(u64),
 }
 
 #[cfg(test)]

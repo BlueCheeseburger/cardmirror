@@ -46,6 +46,18 @@ pub struct Sharing {
     pub keys: Keystore,
     pub mailbox: Mailbox,
     pub inbox: Vec<InboxItem>,
+    /// The inbox kept on this person's other machine too (`crate::mirror`):
+    /// the engine, what it holds and is remembered, and the relay sign-in it uses.
+    mirror: Option<crate::mirror::Mirror>,
+    mirror_saved: crate::mirror::Saved,
+    mirror_paused: bool,
+    mirror_for: Option<(String, String)>,
+    mirror_base: Vec<InboxItem>,
+    /// Taken off this machine only (a session invite that was joined).
+    pub(super) mirror_hidden: Vec<String>,
+    mirror_code: String,
+    mirror_error: Option<&'static str>,
+    was_live: bool,
     pub link: Link,
     pub send_open: bool,
     pub receive_open: bool,
@@ -73,6 +85,15 @@ impl Default for Sharing {
             keys: Keystore::load_or_create(pairing::keys_path()),
             mailbox: Mailbox::default(),
             inbox: pairing::load_inbox(),
+            mirror: None,
+            mirror_saved: crate::mirror::saved_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+            mirror_paused: false,
+            mirror_for: None,
+            mirror_base: Vec::new(),
+            mirror_hidden: Vec::new(),
+            mirror_code: String::new(),
+            mirror_error: None,
+            was_live: false,
             link: Link::Off,
             send_open: false,
             receive_open: false,
@@ -170,6 +191,11 @@ impl App {
         if let Some(rx) = &self.sharing.mailbox.rx {
             while let Ok(ev) = rx.try_recv() {
                 match ev {
+                    pairing::Event::Mirror(from, env) => {
+                        if let Some(m) = &self.sharing.mirror {
+                            let _ = m.tx.send(crate::mirror::Ask::Receive(from, env));
+                        }
+                    }
                     pairing::Event::Item(it) => {
                         if !self.sharing.inbox.iter().any(|x| x.id == it.id) {
                             arrived.push(it.clone());
@@ -204,6 +230,7 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(750));
             }
         }
+        self.mirror_frame(on, ctx);
         let mut msgs = Vec::new();
         self.sharing.sends.retain(|rx| match rx.try_recv() {
             Ok(m) => {
@@ -218,6 +245,137 @@ impl App {
         }
         self.subject_window(ctx);
         self.inbox_window(ctx);
+    }
+
+    /// Why the inbox can't be mirrored right now.
+    fn mirror_unavailable(&mut self) -> Option<&'static str> {
+        if !self.sharing_on() {
+            Some("off")
+        } else if !self.official_relay() {
+            Some("selfHosted")
+        } else if self.relay_creds().2.is_none() {
+            Some("noAccount")
+        } else {
+            None
+        }
+    }
+
+    /// Keep this machine's inbox and its mirror in step.
+    fn mirror_frame(&mut self, on: bool, ctx: &egui::Context) {
+        use crate::mirror::{local_changes, Ask, Event, Mirror};
+        let usable = on && self.mirror_unavailable().is_none();
+        let (url, token, routing) = self.relay_creds();
+        let want = usable.then(|| (token.clone(), self.sharing.keys.own_code()));
+        let s = &mut self.sharing;
+        if s.mirror_for != want {
+            s.mirror_for = want;
+            s.mirror = None;
+            if usable {
+                let relay = crate::collab::Relay::new(&url, &token).with_routing(routing);
+                let label = crate::app::accountui::device_label();
+                s.mirror_base = s.inbox.clone();
+                s.mirror = Some(Mirror::start(relay, &s.keys.own_code(), &label, s.mirror_saved.clone(), s.inbox.clone(), ctx.clone()));
+            }
+        }
+        // Back online: level the two.
+        let live = matches!(s.link, Link::Live | Link::Polling);
+        if live && !s.was_live {
+            if let Some(m) = &s.mirror {
+                let _ = m.tx.send(Ask::CatchUp);
+            }
+        }
+        s.was_live = live;
+        let Some(m) = &s.mirror else { return };
+        // What was done here since the last look.
+        let me = s.keys.own_routing_id();
+        let (put, mut gone) = local_changes(&s.mirror_base, &mut s.inbox, &me, crate::reading::now_ms() as f64);
+        let hidden = std::mem::take(&mut s.mirror_hidden);
+        gone.retain(|g| !hidden.contains(g));
+        let mut save = false;
+        if !put.is_empty() || !gone.is_empty() || !hidden.is_empty() {
+            let _ = m.tx.send(Ask::Local { put, gone, hidden });
+            s.mirror_base = s.inbox.clone();
+            save = true;
+        }
+        let mut say = Vec::new();
+        while let Ok(e) = m.rx.try_recv() {
+            match e {
+                Event::Status(saved, paused) => {
+                    s.mirror_paused = paused;
+                    if saved != s.mirror_saved {
+                        s.mirror_saved = saved;
+                        if let (Some(p), Ok(b)) = (crate::mirror::saved_path(), serde_json::to_vec(&s.mirror_saved)) {
+                            let _ = crate::persist::write_atomic(&p, &b);
+                        }
+                    }
+                    s.mirror_error = None;
+                }
+                Event::Say(m) => say.push(m),
+                Event::Refused(why) => s.mirror_error = Some(crate::mirror::error_text(why)),
+                Event::Inbox { put, gone } => {
+                    s.inbox.retain(|i| !gone.contains(&i.id));
+                    for p in put {
+                        match s.inbox.iter_mut().find(|i| i.id == p.id) {
+                            Some(i) => *i = p,
+                            None => s.inbox.push(p),
+                        }
+                    }
+                    s.mirror_base = s.inbox.clone();
+                    save = true;
+                }
+            }
+        }
+        if save {
+            pairing::save_inbox(&s.inbox);
+        }
+        for m in say {
+            self.say(m, ctx);
+        }
+    }
+
+    /// Turn mirroring off before this machine stops being who it was (a new
+    /// pairing code, or leaving the account).
+    pub(super) fn end_mirror(&mut self, why: &'static str) {
+        if let Some(m) = &self.sharing.mirror {
+            if self.sharing.mirror_saved.link.is_some() {
+                let _ = m.tx.send(crate::mirror::Ask::Unlink(why));
+                self.sharing.mirror_saved = Default::default();
+                if let Some(p) = crate::mirror::saved_path() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+
+    /// Settings → Collaboration → Mirror your inbox on your other machine.
+    fn mirror_settings(&mut self, ui: &mut egui::Ui) {
+        use crate::mirror::{error_text, status_text, Ask};
+        let off = self.mirror_unavailable();
+        let s = &mut self.sharing;
+        crate::settings_rows::below(ui, "pairingMirrorPartner", |ui| {
+            let link = s.mirror_saved.link.clone();
+            ui.horizontal(|ui| {
+                if link.is_some() {
+                    ui.label(status_text(link.as_ref(), s.mirror_paused));
+                    if ui.button("Unlink").clicked() {
+                        if let Some(m) = &s.mirror {
+                            let _ = m.tx.send(Ask::Unlink("user"));
+                        }
+                    }
+                } else {
+                    ui.add_enabled(off.is_none(), egui::TextEdit::singleline(&mut s.mirror_code).hint_text("Your other machine's pairing code").desired_width(330.0));
+                    if ui.add_enabled(off.is_none() && !s.mirror_code.trim().is_empty(), egui::Button::new("Mirror")).clicked() {
+                        s.mirror_error = None;
+                        if let Some(m) = &s.mirror {
+                            let _ = m.tx.send(Ask::Link(std::mem::take(&mut s.mirror_code)));
+                        }
+                    }
+                }
+            });
+            if let Some(e) = off.filter(|_| link.is_none()).map(error_text).or(s.mirror_error) {
+                ui.label(RichText::new(e).color(crate::chrome::tokens_ui(ui).text_muted));
+            }
+        });
     }
 
     /// The card, section or selection at the cursor, with its label and kind.
@@ -771,9 +929,11 @@ impl App {
             });
         });
         if regen {
+            self.end_mirror("user");
             self.sharing.keys.regenerate();
         }
         row::below(ui, "pairingConnectedUntil", |ui| self.account_settings_ui(ui, ctx));
+        self.mirror_settings(ui);
         row::text(ui, "pairingDisplayName", &mut self.settings.pairing_name, "shown on cards you send");
         row::below(ui, "pairingPartners", |ui| {
         let mut remove = None;

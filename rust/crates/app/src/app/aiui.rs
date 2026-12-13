@@ -35,6 +35,9 @@ pub struct AiSettings {
     pub gemini_model: String,
     pub model_override: String,
     pub max_tokens: u32,
+    /// The cite tools run on the model on this computer (`aiLocalCites`).
+    #[serde(default)]
+    pub local_cites: bool,
     /// Your own cite-creator prompt (empty = the built-in one).
     pub cite_prompt: String,
     /// Named prompts to switch between (`aiCitePromptPresets`, up to 12).
@@ -139,6 +142,8 @@ pub struct AiState {
     pub clean: super::voiceclean::CleanState,
     pub image: super::imageai::ImageState,
     pub clod: super::clodui::ClodState,
+    /// The local cite model's download, while it runs.
+    pub cite_download: Option<std::sync::Arc<std::sync::Mutex<crate::citemodel::Progress>>>,
 }
 
 /// A cite paragraph with something in it.
@@ -246,6 +251,32 @@ impl App {
         self.ai.tasks.push(Task { call, tab, lease, label, work, streamed: 0 });
     }
 
+    /// Whether a cite tool may run: on the local model no key is needed.
+    fn cite_gate(&mut self, ctx: &egui::Context) -> bool {
+        if !self.settings.ai.local_cites {
+            return self.ai_gate(ctx);
+        }
+        if !self.settings.ai.enabled {
+            return self.ai_gate(ctx);
+        }
+        if !crate::citemodel::ready() {
+            self.say("The local cite model isn\u{2019}t downloaded yet. Get it under Settings \u{2192} Comments & AI \u{2192} Local cite model.", ctx);
+            return false;
+        }
+        true
+    }
+
+    /// Ask for one cite, from the provider or the model on this computer.
+    fn cite_start(&mut self, ti: usize, raw: String, all: bool, lease: u64, label: &'static str, ctx: &egui::Context) {
+        if !self.settings.ai.local_cites {
+            let req = Request { system: Some(self.cite_prompt_in_use()), messages: vec![Message::user(raw)], ..Default::default() };
+            return self.ai_start(ti, Work::Cite { all }, lease, label, req, None, ctx);
+        }
+        let call = self.ai.hub.run(move || crate::citemodel::cite(&raw), ctx);
+        let tab = self.tabs[ti].uid;
+        self.ai.tasks.push(Task { call, tab, lease, label, work: Work::Cite { all }, streamed: 0 });
+    }
+
     fn selection_range(&self) -> (Pos, Pos) {
         let s = &self.tabs[self.active].editor.sel;
         (s.anchor.min(s.head), s.anchor.max(s.head))
@@ -255,7 +286,7 @@ impl App {
 
     /// `aiCreateCite`.
     pub fn ai_create_cite(&mut self, ctx: &egui::Context) {
-        if !self.ai_gate(ctx) {
+        if !self.cite_gate(ctx) {
             return;
         }
         let (from, to) = self.selection_range();
@@ -269,8 +300,7 @@ impl App {
             return;
         }
         let Some(lease) = self.ai_claim(self.active, from, to, "cite", ctx) else { return };
-        let req = Request { system: Some(self.cite_prompt_in_use()), messages: vec![Message::user(raw)], ..Default::default() };
-        self.ai_start(self.active, Work::Cite { all: false }, lease, "Formatting the cite", req, None, ctx);
+        self.cite_start(self.active, raw, false, lease, "Formatting the cite", ctx);
     }
 
     /// `repairText`.
@@ -631,7 +661,7 @@ impl App {
             self.say("A cite reformat pass is already running.", ctx);
             return;
         }
-        if !self.ai_gate(ctx) {
+        if !self.cite_gate(ctx) {
             return;
         }
         let tab = &self.tabs[self.active];
@@ -703,8 +733,7 @@ impl App {
             let text = doc.paras[i].text().trim().to_string();
             match self.ai_claim(ti, from, to, "cite", ctx) {
                 Some(lease) => {
-                    let req = Request { system: Some(self.cite_prompt_in_use()), messages: vec![Message::user(text)], ..Default::default() };
-                    self.ai_start(ti, Work::Cite { all: true }, lease, "Reformatting cites", req, None, ctx);
+                    self.cite_start(ti, text, true, lease, "Reformatting cites", ctx);
                     return;
                 }
                 None => {
