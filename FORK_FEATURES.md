@@ -5,6 +5,11 @@ of CardMirror does that the original ([`ant981228/cardmirror`](https://github.co
 doesn't. Each section says what the feature is, how to use it, and which
 setting turns it on or off.
 
+It covers the Electron app only, the second of the
+[three editions](./README.md#three-editions). CardMirror Native, the Rust edition,
+is catching up with it; what Native has so far is in
+[its own README](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/README.md).
+
 Settings are written as **Settings → Tab → Section** (open Settings with
 **Ctrl+,** or **⌘,**, and use its search box to find any setting by name). A
 setting marked "on by default" needs nothing from you. The full day-by-day list

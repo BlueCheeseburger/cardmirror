@@ -15,6 +15,21 @@
 > Apple Silicon Macs and Linux from the
 > **[`cardmirror-rust` branch](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust)**.
 
+## Three editions
+
+| Edition | What it is | Where | Releases |
+|---|---|---|---|
+| **Upstream CardMirror** | The original, by `ant981228` | [`ant981228/cardmirror`](https://github.com/ant981228/cardmirror) | `vX.Y.Z` |
+| **CardMirror (this fork)** (you are here) | Upstream plus this fork's features, on Electron | [`main`](https://github.com/BlueCheeseburger/cardmirror/tree/main) here | `vX.Y.Z-bcb.N` |
+| **CardMirror Native** | This fork rewritten in Rust, without Electron | [`cardmirror-rust`](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust) here | `native-vX.Y.Z` |
+
+Each one builds on the one above it, and each has its own version numbers and
+changelog: [this fork's and upstream's](./CHANGELOG.md) are separate parts of one
+file, and [Native's](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/CHANGELOG.md)
+is on its own branch. The rest of this page is about this fork.
+
+## What this fork adds
+
 > **This is a fork** ([`BlueCheeseburger/cardmirror`](https://github.com/BlueCheeseburger/cardmirror))
 > of [`ant981228/cardmirror`](https://github.com/ant981228/cardmirror). Every
 > change this fork makes, with how to use it and which setting turns it on, is
@@ -75,6 +90,8 @@
 >      - **Plain-language status.** The file badge’s cloud or computer icon, the
 >        amber Changed on disk pill with See what changed, and a red notice when
 >        Reload From Disk can’t find the file.
+
+## What CardMirror is
 
 CardMirror is a debate text editor focused on high school and college
 policy debate. It's a standalone

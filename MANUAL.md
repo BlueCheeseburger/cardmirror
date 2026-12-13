@@ -15,7 +15,9 @@ This is the manual for the
 [`BlueCheeseburger/cardmirror`](https://github.com/BlueCheeseburger/cardmirror)
 fork of CardMirror. Features this fork adds on top of the upstream project
 are marked **(fork)** in [New in CardMirror](#new-in-cardmirror) and where
-they're described.
+they're described; everything else comes from upstream. CardMirror Native, the
+Rust edition, looks and works the same but doesn't have every feature yet (see
+[the three editions](./README.md#three-editions)).
 
 > Throughout this manual, **Mod** means the platform's main modifier key:
 > **Ctrl** on Windows and Linux, **⌘ Cmd** on macOS. Every keyboard

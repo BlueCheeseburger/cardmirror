@@ -10,7 +10,26 @@ For a user-friendly guide to this fork's own features, see
 Upstream release details are in the sections below under
 [Upstream Releases](#upstream-releases).
 
+This file covers two of the [three editions](./README.md#three-editions), kept
+apart: this fork's own releases first, then
+[upstream CardMirror's](#upstream-releases). CardMirror Native, the Rust edition,
+has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/DETAILED_CHANGELOG.md).
+
+## Fork Releases
+
+*The sections below are this fork's own releases (`X.Y.Z-bcb.N`), each built on
+upstream X.Y.Z. What a release took from upstream is under its **From upstream**
+heading.*
+
 ## Unreleased
+
+### Docs: three editions, named the same way everywhere
+
+The docs now tell apart upstream CardMirror, this fork (the Electron app) and
+CardMirror Native (the Rust edition). The README has the table, the changelogs
+have a **Fork Releases** heading to match **Upstream Releases**, and `CLAUDE.md`
+says which file each edition's changes go in. Upstream's own headings and text
+were left alone, so later syncs still merge cleanly.
 
 ### A flow built into the editor (flow dock)
 

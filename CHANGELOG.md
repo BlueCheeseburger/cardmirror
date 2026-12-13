@@ -8,6 +8,17 @@ this fork has added and how to use them, see [FORK_FEATURES.md](./FORK_FEATURES.
 For a shorter summary of upstream releases, each upstream section
 below links to `DETAILED_CHANGELOG.md`'s own detailed entry.
 
+This file covers two of the [three editions](./README.md#three-editions), kept
+apart: this fork's own releases first, then
+[upstream CardMirror's](#upstream-releases). CardMirror Native, the Rust edition,
+has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/CHANGELOG.md).
+
+## Fork Releases
+
+*The sections below are this fork's own releases (`X.Y.Z-bcb.N`), each built on
+upstream X.Y.Z. What a release took from upstream is under its **From upstream**
+heading.*
+
 ## Unreleased
 
 ### Added

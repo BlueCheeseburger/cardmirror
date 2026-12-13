@@ -3,7 +3,22 @@
 This is a fork (`BlueCheeseburger/cardmirror`) of `ant981228/cardmirror`. These
 are the user's standing rules; follow them without being asked again.
 
+## Three editions: keep them apart
+
+| Tier | Call it | Lives on | Releases | Its changes go in |
+|---|---|---|---|---|
+| 1 | **Upstream CardMirror** | `ant981228/cardmirror` | `vX.Y.Z` | `CHANGELOG.md` and `DETAILED_CHANGELOG.md`, under `## Upstream Releases` (synced text, don't rewrite it) |
+| 2 | **CardMirror (this fork)**, "the Electron app" next to Native | `main` | `vX.Y.Z-bcb.N` | the same two files, under `## Fork Releases` |
+| 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
+
+- **One change, one tier.** Never log a Native change in the top-level changelogs, `FORK_FEATURES.md` or `MANUAL.md`, or a fork change in `rust/`. The same feature landing in both editions gets an entry in each.
+- **Say which edition you mean.** Don't write "the desktop app" to tell tiers 2 and 3 apart: both are desktop apps. Don't call the fork "upstream" or Native "the fork".
+- **Native bugs put off for later** go in `rust/KNOWN_BUGS.md` on `cardmirror-rust`. Don't fix one until the user asks for it.
+- **Native work goes straight to `cardmirror-rust`,** with no PR. It is the one exception to the two-places rule under Git and PRs.
+
 ## Docs to keep updated with every change
+
+This list is for the Electron app (tier 2). For Native, see the table above.
 
 When a change lands, update these in the same commit:
 
