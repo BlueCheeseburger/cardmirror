@@ -218,3 +218,63 @@ describe('the session log', () => {
     s.log.dispose();
   });
 });
+
+describe('fork: the status-bar pill and Round Mode History', () => {
+  const statusBar = (): void => {
+    document.body.innerHTML =
+      '<div id="status-bar"><div class="status-spacer"></div><button id="notice-chip" hidden></button></div>';
+  };
+  const clickButton = async (label: string): Promise<void> => {
+    await tick(20);
+    const b = [...document.querySelectorAll<HTMLButtonElement>('button')].find((x) => x.textContent?.trim() === label);
+    if (!b) throw new Error(`no "${label}" button: ${[...document.querySelectorAll('button')].map((x) => x.textContent).join(' | ')}`);
+    b.click();
+    await tick(20);
+  };
+
+  // An earlier test's last writes can land after the reset: start from off.
+  beforeEach(async () => {
+    await tick(150);
+    localStorage.clear();
+    __resetRoundModeForTests();
+    await loadRoundMode();
+  });
+
+  it('the pill shows only while a round is on, with how long it has been on', async () => {
+    const ui = await import('../../src/editor/round-mode/round-mode-ui.js');
+    statusBar();
+    ui.installRoundModePill();
+    const pill = document.getElementById('round-mode-pill') as HTMLButtonElement;
+    expect(pill.nextElementSibling?.id).toBe('notice-chip');
+    expect(pill.hidden).toBe(true);
+    await startRoundMode();
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toBe('Round Mode · 0:00');
+    expect(pill.title).toMatch(/^Round Mode is on for less than a minute, since .* Click for Round Mode History\.$/);
+    expect(document.documentElement.classList.contains('pmd-round-mode-active')).toBe(true);
+    await stopRoundMode();
+    expect(pill.hidden).toBe(true);
+    expect(ui.roundPillElapsed(65 * 60000)).toBe('1:05');
+    expect(ui.roundPillElapsed(42 * 60000)).toBe('0:42');
+  });
+
+  it('History lists past rounds and clears them after asking', async () => {
+    const ui = await import('../../src/editor/round-mode/round-mode-ui.js');
+    await startRoundMode();
+    await stopRoundMode();
+    expect(roundModeState().past).toHaveLength(1);
+    void ui.showRoundModeHistory();
+    await tick(20);
+    expect(document.body.textContent).toContain('Round Mode is off.');
+    expect(document.body.textContent).toContain('Past rounds on this device (1), newest first:');
+    await clickButton('Clear past rounds');
+    expect(document.body.textContent).toContain('Clear past rounds?');
+    await clickButton('Clear past rounds');
+    await tick(20);
+    expect(roundModeState().past).toHaveLength(0);
+  });
+
+  it('is in Search Everything everywhere but Lite', () => {
+    expect(isRibbonCommandAvailable('roundModeHistory')).toBe(true);
+  });
+});

@@ -2565,7 +2565,10 @@ ask to see it.
 **Turning it on and off (Fork: Search Everything only).** Run **Toggle
 Round Mode** from Search Everything; this fork has no ribbon button or
 Settings section for it. Both directions ask first, and turning it off
-tells you when it was turned on and how long ago. The start time survives
+tells you when it was turned on and how long ago. While a round is on, a
+small red **Round Mode · 0:42** pill sits at the right of the status bar,
+showing how long it has been on; hover it for the start time, click it for
+the history. The start time survives
 restarts and crashes. **Turning Round Mode off deletes that round's log**,
 and the confirmation says so; only the round's start and end times are
 kept.
@@ -2577,6 +2580,20 @@ Round Mode off offers the export too. The report lists the people who
 edited your open sessions, the files that received their edits, a full
 timeline, a verification block, and, at the very end, the start and end
 times of past rounds on this device.
+
+**Round Mode History (Fork).** The **Round Mode History** command (Search
+Everything, or a click on the pill) shows whether a round is on and the start
+and end times of up to 15 recent past rounds, newest first. **Clear past
+rounds** deletes those times after asking. While a round is on it also offers
+**Export the log…** and **Turn off Round Mode…**.
+
+**Where it is kept.** In the desktop app, in CardMirror's data folder
+(`~/Library/Application Support/CardMirror` on macOS, `%APPDATA%\CardMirror` on
+Windows, `~/.config/CardMirror` on Linux): `round-mode.json` holds whether a
+round is on and the past rounds' times, and `round-mode-log.jsonl` holds the
+current round's log. On the web, both are in the browser's site storage. A
+round's log is deleted when the round ends; the past rounds' times stay until
+you clear them (the newest 1,000 are kept).
 
 **Who people are.** A co-editing session identifies each participant by
 the display name they typed and by a **machine id** their copy of

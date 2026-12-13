@@ -243,6 +243,7 @@ export const RIBBON_GROUPS: RibbonGroup[] = [
       'openDownfile',
       'checkForUpdates',
       'toggleRoundMode',
+      'roundModeHistory',
       'exportRoundModeLog',
     ],
   },

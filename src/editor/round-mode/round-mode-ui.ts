@@ -16,6 +16,8 @@ import {
   roundModeState,
   startRoundMode,
   stopRoundMode,
+  clearPastRounds,
+  subscribeRoundMode,
 } from './round-mode.js';
 import { formatElapsed } from './round-store.js';
 import { formatRoundTime, renderRoundReport, type RoundContact } from './round-report.js';
@@ -131,4 +133,111 @@ export async function toggleRoundMode(): Promise<void> {
   } finally {
     asking = false;
   }
+}
+
+/** How many past rounds the history dialog lists (newest first). */
+const HISTORY_SHOWN = 15;
+
+/** Round Mode History (fork; Search Everything, or a click on the pill):
+ *  whether a round is on, the past rounds' start and end times, and the
+ *  way to clear them. Turning a round off and exporting its log are offered
+ *  here too while one is on. */
+export async function showRoundModeHistory(): Promise<void> {
+  if (!roundModeAvailable()) return;
+  await loadRoundMode();
+  const { active, past } = roundModeState();
+  const lines: string[] = [];
+  lines.push(active ? `Round Mode is ${onSince()}. ${active.count} log ${active.count === 1 ? 'record' : 'records'} so far.` : 'Round Mode is off.');
+  lines.push('');
+  if (past.length === 0) {
+    lines.push('No past rounds on this device.');
+  } else {
+    lines.push(`Past rounds on this device (${past.length}), newest first:`);
+    for (const p of [...past].reverse().slice(0, HISTORY_SHOWN)) {
+      lines.push(`• ${formatRoundTime(p.startedAt)}  to  ${formatRoundTime(p.endedAt)}  (${formatElapsed(p.endedAt - p.startedAt)})`);
+    }
+    if (past.length > HISTORY_SHOWN) lines.push(`…and ${past.length - HISTORY_SHOWN} earlier (all of them are in an exported report).`);
+  }
+  lines.push('');
+  lines.push("Only each round's start and end times are kept, on this device. A round's log is deleted when the round ends.");
+  type Pick = 'off' | 'export' | 'clear';
+  const choices: Array<{ value: Pick; label: string; primary?: boolean }> = [];
+  if (active) {
+    choices.push({ value: 'export', label: 'Export the log…' });
+    choices.push({ value: 'off', label: 'Turn off Round Mode…' });
+  }
+  if (past.length > 0) choices.push({ value: 'clear', label: 'Clear past rounds' });
+  const { promptForChoice } = await import('../text-prompt.js');
+  const choice = await promptForChoice<Pick>({
+    message: 'Round Mode History',
+    detail: lines.join('\n'),
+    detailInline: true,
+    buttonsFromLeft: true,
+    choices,
+    cancelLabel: 'Close',
+  });
+  if (choice === 'export') await exportRoundLog();
+  else if (choice === 'off') await toggleRoundMode();
+  else if (choice === 'clear') {
+    const sure = await promptForChoice<'yes'>({
+      message: 'Clear past rounds?',
+      detail: `The start and end times of ${past.length} past ${past.length === 1 ? 'round' : 'rounds'} are deleted from this device. This cannot be undone.`,
+      detailInline: true,
+      buttonsFromLeft: true,
+      choices: [{ value: 'yes', label: 'Clear past rounds', primary: true }],
+      cancelLabel: 'Cancel',
+    });
+    if (sure === 'yes') {
+      await clearPastRounds();
+      showToast('Past rounds cleared');
+    }
+  }
+}
+
+/** "1:05" for an hour and five minutes, "0:42" for 42 minutes. */
+export function roundPillElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 60000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/** The small pill at the right of the status bar while a round is on
+ *  (fork): a red dot, "Round Mode" and how long it has been on. Hover for
+ *  when it started; click for Round Mode History. Hidden while off. */
+export function installRoundModePill(): void {
+  if (!roundModeAvailable()) return;
+  const bar = document.getElementById('status-bar');
+  if (!bar || document.getElementById('round-mode-pill')) return;
+  const pill = document.createElement('button');
+  pill.id = 'round-mode-pill';
+  pill.type = 'button';
+  pill.className = 'status-segment pmd-round-pill';
+  pill.hidden = true;
+  const dot = document.createElement('span');
+  dot.className = 'pmd-round-pill-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const label = document.createElement('span');
+  label.className = 'pmd-round-pill-text';
+  pill.append(dot, label);
+  pill.addEventListener('click', () => void showRoundModeHistory());
+  // On the right, before the notice and update chips.
+  bar.insertBefore(pill, document.getElementById('notice-chip') ?? null);
+  let timer: number | null = null;
+  const refresh = (): void => {
+    const a = roundModeState().active;
+    pill.hidden = !a;
+    document.documentElement.classList.toggle('pmd-round-mode-active', !!a);
+    if (!a) {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+      return;
+    }
+    label.textContent = `Round Mode · ${roundPillElapsed(Date.now() - a.startedAt)}`;
+    pill.title = `Round Mode is ${onSince()}. Click for Round Mode History.`;
+    pill.setAttribute('aria-label', `Round Mode is ${onSince()}`);
+    // The elapsed time ticks once a minute while a round is on.
+    timer ??= window.setInterval(refresh, 30000);
+  };
+  refresh();
+  subscribeRoundMode(refresh);
+  void loadRoundMode().then(refresh);
 }

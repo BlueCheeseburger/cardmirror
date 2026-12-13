@@ -1340,6 +1340,34 @@ html {
 .ribbon-center { flex: 1 1 auto; justify-content: center; }
 .ribbon-right { flex: 0 0 auto; }
 
+/* Fork: the Round Mode pill at the right of the status bar while a round
+   is on (round-mode-ui.ts installRoundModePill). */
+#status-bar .pmd-round-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  height: 1.35rem;
+  padding: 0 0.55rem;
+  margin: 0 0.35rem;
+  border: 1px solid color-mix(in srgb, #c62828 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #c62828 10%, transparent);
+  color: #c62828;
+  font: 600 0.72rem/1 var(--pmd-ui-font, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#status-bar .pmd-round-pill[hidden] { display: none; }
+#status-bar .pmd-round-pill:hover { background: color-mix(in srgb, #c62828 18%, transparent); }
+:root[data-theme="dark"] #status-bar .pmd-round-pill { color: #ff8a80; border-color: color-mix(in srgb, #ff8a80 55%, transparent); background: color-mix(in srgb, #ff8a80 12%, transparent); }
+.pmd-round-pill-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
 .pmd-round-mode-status { margin: 0.5rem 0; font-size: 0.9rem; }
 .pmd-round-mode-status-on { color: var(--pmd-c-error); font-weight: 600; }
 .pmd-round-mode-past-title { margin-top: 0.75rem; font-size: 0.85rem; color: var(--pmd-c-text-muted); }

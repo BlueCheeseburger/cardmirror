@@ -68,7 +68,7 @@ export function isRibbonCommandAvailable(id: RibbonCommandId): boolean {
   if (id === 'checkForUpdates') return getElectronHost() !== null && !isLiteBuild();
   // Downfile opens a window of its own on two files: desktop only.
   if (id === 'openDownfile') return getElectronHost() !== null;
-  if (id === 'toggleRoundMode') return !isLiteBuild();
+  if (id === 'toggleRoundMode' || id === 'roundModeHistory') return !isLiteBuild();
   if (id === 'exportRoundModeLog') return !isLiteBuild() && roundModeActive();
   if (FLOW_COMMANDS.has(id)) return isWindowsHost();
   if (id === 'toggleVoice' || id === 'calibrateVoice') return getElectronHost() !== null;

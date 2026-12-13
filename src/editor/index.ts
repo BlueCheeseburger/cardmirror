@@ -12612,6 +12612,7 @@ void loadLearnStore();
 // Round Mode: read whether a round is on before anything can ask the AI
 // gate, and put its toggle in the ribbon (not in Lite).
 void loadRoundMode();
+void import('./round-mode/round-mode-ui.js').then((m) => m.installRoundModePill());
 
 // Drag-and-drop file opening works in both single-doc and multi-pane modes.
 installDragToOpen();

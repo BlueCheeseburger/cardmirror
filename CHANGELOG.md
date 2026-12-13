@@ -35,7 +35,8 @@ This release takes in upstream CardMirror 1.20.0. The details are in [1.20.0](#1
 
 ### Changed
 
-- **Round Mode lives only in Search Everything.** Upstream adds a shield button to the ribbon and a Round Mode section in Settings; this fork leaves both out. **Toggle Round Mode** and **Export Round Mode Log** in Search Everything do everything, and turning it off tells you how long it was on.
+- **Round Mode lives in Search Everything, with a small pill while it's on.** Upstream adds a shield button to the ribbon and a Round Mode section in Settings; this fork leaves both out. Use **Toggle Round Mode**, **Export Round Mode Log** and the new **Round Mode History** in Search Everything. While a round is on, a small red **Round Mode · 0:42** pill at the right of the status bar shows how long it has been on; click it for the history.
+- **Round Mode History** lists past rounds' start and end times on this device, with **Clear past rounds**. While a round is on it also offers to export the log or turn Round Mode off.
 - **Choose the keys held to drag from the page** in **Settings → General → Editor behavior → Keys held to drag from the page**. (Upstream puts it under Keyboard shortcuts; in this fork that tab opens the shortcuts pop-up, so the setting lives with the other editing behavior.)
 - **Check for CardMirror Updates also brings back an update chip you hid**, the same as the **Check for updates** button in Settings.
 

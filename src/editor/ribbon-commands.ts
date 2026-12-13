@@ -5118,6 +5118,7 @@ export type RibbonCommandId =
   | 'openShortcutsReference'
   | 'startUiTour'
   | 'toggleRoundMode'
+  | 'roundModeHistory'
   | 'checkForUpdates'
   | 'openDownfile'
   | 'exportRoundModeLog'
@@ -5428,6 +5429,7 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'openShortcutsReference',
   'startUiTour',
   'toggleRoundMode',
+  'roundModeHistory',
   'checkForUpdates',
   'openDownfile',
   'exportRoundModeLog',
@@ -5681,6 +5683,7 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   openShortcutsReference: 'Open Keyboard Shortcuts',
   startUiTour: 'Take the UI Tour',
   toggleRoundMode: 'Toggle Round Mode',
+  roundModeHistory: 'Round Mode History',
   checkForUpdates: 'Check for CardMirror Updates',
   openDownfile: 'Downfile…',
   exportRoundModeLog: 'Export Round Mode Log',
@@ -5960,6 +5963,7 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   openShortcutsReference: ['hotkeys', 'key bindings', 'shortcuts'],
   startUiTour: ['tour', 'onboarding', 'walkthrough', 'coach marks', 'tutorial'],
   toggleRoundMode: ['round mode', 'start round', 'end round', 'tournament mode', 'competition mode', 'disable ai'],
+  roundModeHistory: ['round mode', 'past rounds', 'round history', 'clear round history', 'round record'],
   openDownfile: ['downfile', 'compare files', 'merge', 'canon', 'canon file', 'diff', 'sync from canon', 'update my copy'],
   checkForUpdates: ['update', 'software update', 'new version', 'upgrade', 'latest version'],
   exportRoundModeLog: ['round log', 'audit log', 'round report', 'export round', 'save round log'],
@@ -6179,6 +6183,7 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   openShortcutsReference: '',
   startUiTour: '',
   toggleRoundMode: '',
+  roundModeHistory: '',
   checkForUpdates: '',
   openDownfile: '',
   exportRoundModeLog: '',
@@ -7258,6 +7263,12 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
       return (_state, dispatch) => {
         if (!dispatch) return true;
         void import('./round-mode/round-mode-ui.js').then((m) => m.toggleRoundMode());
+        return true;
+      };
+    case 'roundModeHistory':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        void import('./round-mode/round-mode-ui.js').then((m) => m.showRoundModeHistory());
         return true;
       };
     case 'openDownfile':

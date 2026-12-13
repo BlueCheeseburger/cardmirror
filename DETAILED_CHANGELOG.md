@@ -52,8 +52,13 @@ under Upstream Releases. Choices made in the merge:
   styles and the `hideRoundModeButton` setting are removed; the Toggle Round
   Mode and Export Round Mode Log commands stay. Lost with the section: the
   on-screen list of past rounds and **Clear this record** (past rounds still
-  appear at the end of an exported report). Also lost: a visible sign that a
-  round is on; the turn-off confirmation says how long it has been on.
+  appear at the end of an exported report). Follow-up the same day, at the
+  user's ask: a **Round Mode History** command (status, the newest 15 past
+  rounds, Clear past rounds after a confirm, and Export / Turn off while a
+  round is on) and a small red pill at the right of the status bar while a
+  round is on ("Round Mode · h:mm", ticking every 30 s; hover for the start
+  time, click for History). Both are tested in `tests/editor/round-mode.test.ts`;
+  the pill was checked in the web build, not in the desktop app.
 - **Update check:** upstream's shared `checkForUpdatesNow()` is used by the
   Settings button and the new command; the fork's `revealDismissedUpdateChips()`
   moved inside it, so the command brings back a hidden chip too.
