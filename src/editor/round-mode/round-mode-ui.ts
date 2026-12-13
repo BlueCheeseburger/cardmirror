@@ -1,15 +1,13 @@
 /**
- * Round Mode's controls: the ribbon toggle (red while on, with the
- * start time and elapsed time on hover), the two confirmations, the log
- * export, and the Settings section that lists past rounds.
+ * Round Mode's controls: the two confirmations and the log export. Fork:
+ * Round Mode is reached only through Search Everything (Toggle Round Mode,
+ * Export Round Mode Log); there is no ribbon button and no Settings section.
  */
 
 import { getHost } from '../host/index.js';
 import { settings } from '../settings.js';
 import { showToast } from '../toast.js';
-import { setIcon } from '../icons';
 import {
-  clearPastRounds,
   loadRoundMode,
   readRoundLog,
   roundAppInfo,
@@ -18,7 +16,6 @@ import {
   roundModeState,
   startRoundMode,
   stopRoundMode,
-  subscribeRoundMode,
 } from './round-mode.js';
 import { formatElapsed } from './round-store.js';
 import { formatRoundTime, renderRoundReport, type RoundContact } from './round-report.js';
@@ -134,124 +131,4 @@ export async function toggleRoundMode(): Promise<void> {
   } finally {
     asking = false;
   }
-}
-
-/** Put the toggle in the ribbon: a shield button like its neighbours, in
- *  a column of its own at the left of the right-hand cluster's first row. */
-export function installRoundModeButton(): void {
-  if (!roundModeAvailable()) return;
-  const grid = document.querySelector<HTMLElement>('#ribbon .ribbon-right-grid');
-  if (!grid || document.getElementById('round-mode-btn')) return;
-  const btn = document.createElement('button');
-  btn.id = 'round-mode-btn';
-  btn.type = 'button';
-  btn.className = 'pmd-round-mode-btn';
-  setIcon(btn, 'shield');
-  btn.addEventListener('click', () => void toggleRoundMode());
-  grid.prepend(btn);
-  // The grid fills row by row: an empty cell under the button keeps the
-  // second row's buttons in their own columns.
-  const spacer = document.createElement('span');
-  spacer.className = 'pmd-round-mode-spacer';
-  spacer.setAttribute('aria-hidden', 'true');
-  const secondRow = grid.querySelector('#github-btn') ?? grid.querySelector('#timer-toggle-btn');
-  grid.insertBefore(spacer, secondRow);
-
-  const describe = (): void => {
-    const on = roundModeActive();
-    btn.title = on ? `Round Mode is ${onSince()}. Click to turn it off.` : 'Round Mode is off. Click to turn it on.';
-  };
-  const refresh = (): void => {
-    const on = roundModeActive();
-    btn.classList.toggle('pmd-round-mode-on', on);
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.setAttribute('aria-label', on ? 'Round Mode is on' : 'Round Mode is off');
-    // The setting hides the button only while Round Mode is off: a round
-    // in progress must always be visible.
-    const hidden = !on && settings.get('hideRoundModeButton');
-    btn.hidden = hidden;
-    spacer.hidden = hidden;
-    grid.classList.toggle('pmd-round-col', !hidden);
-    document.documentElement.classList.toggle('pmd-round-mode-active', on);
-    describe();
-  };
-  // The elapsed time in the tooltip is computed when the pointer arrives.
-  btn.addEventListener('mouseenter', describe);
-  btn.addEventListener('focus', describe);
-  refresh();
-  subscribeRoundMode(refresh);
-  settings.subscribe(refresh);
-  void loadRoundMode().then(refresh);
-}
-
-/** Settings → General: status, the toggle, the export button, and the
- *  record of past rounds. */
-export function buildRoundModeSection(): HTMLElement | null {
-  if (!roundModeAvailable()) return null;
-  const section = document.createElement('section');
-  section.className = 'pmd-settings-round-mode';
-  section.dataset['anchor'] = 'round-mode';
-  const title = document.createElement('h3');
-  title.className = 'pmd-settings-section-title';
-  title.textContent = 'Round Mode';
-  const desc = document.createElement('div');
-  desc.className = 'pmd-settings-row-desc';
-  desc.textContent =
-    `For debates where outside help is not allowed. While Round Mode is on: ${AI_LINE} ` +
-    'CardMirror also keeps a log on this device of edits other people make in co-editing sessions you have open, and of cards you send and receive. ' +
-    "The log is never sent anywhere: export it yourself if someone asks for it. Turning Round Mode off deletes that round's log and keeps only its start and end times.";
-  const status = document.createElement('p');
-  status.className = 'pmd-round-mode-status';
-  const actions = document.createElement('div');
-  actions.className = 'pmd-settings-backup-actions';
-  const mk = (run: () => void): HTMLButtonElement => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'pmd-settings-backup-btn';
-    b.addEventListener('click', run);
-    return b;
-  };
-  const toggle = mk(() => void toggleRoundMode());
-  const exportBtn = mk(() => void exportRoundLog());
-  exportBtn.textContent = 'Export Round Mode log…';
-  actions.append(toggle, exportBtn);
-
-  const pastTitle = document.createElement('div');
-  pastTitle.className = 'pmd-round-mode-past-title';
-  const pastList = document.createElement('ul');
-  pastList.className = 'pmd-round-mode-past';
-  const clearPast = mk(() => void clearPastRounds());
-  clearPast.textContent = 'Clear this record';
-  clearPast.classList.add('pmd-round-mode-clear-past');
-
-  const refresh = (): void => {
-    const { active, past } = roundModeState();
-    status.textContent = active ? `Round Mode is ${onSince()}. ${active.count} log ${active.count === 1 ? 'record' : 'records'} so far.` : 'Round Mode is off.';
-    status.classList.toggle('pmd-round-mode-status-on', !!active);
-    toggle.textContent = active ? 'Turn off Round Mode…' : 'Turn on Round Mode…';
-    exportBtn.disabled = !active;
-    exportBtn.title = active ? '' : 'There is a log to export only while Round Mode is on.';
-    pastTitle.textContent = past.length ? `Past rounds on this device (${past.length})` : 'No past rounds on this device.';
-    pastList.replaceChildren(
-      ...[...past].reverse().map((p) => {
-        const li = document.createElement('li');
-        li.textContent = `${formatRoundTime(p.startedAt)}  to  ${formatRoundTime(p.endedAt)}  (${formatElapsed(p.endedAt - p.startedAt)})`;
-        return li;
-      }),
-    );
-    pastList.hidden = past.length === 0;
-    clearPast.hidden = past.length === 0;
-  };
-  refresh();
-  const unsub = subscribeRoundMode(refresh);
-  // Settings rebuilds its panels on every open; drop the subscription
-  // once this section has left the page.
-  const tidy = window.setInterval(() => {
-    if (section.isConnected) return;
-    window.clearInterval(tidy);
-    unsub();
-  }, 30000);
-  void loadRoundMode().then(refresh);
-  section.append(title, desc, status, actions, pastTitle, pastList, clearPast);
-  return section;
 }

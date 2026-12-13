@@ -106,7 +106,6 @@ import {
 } from './speech-filename.js';
 import { isBackdropClick } from './backdrop-click.js';
 import { HOME_TIPS_AUDIENCES } from './home-tips.js';
-import { buildRoundModeSection } from './round-mode/round-mode-ui.js';
 import { checkForUpdatesNow } from './update-check.js';
 import {
   PICKUP_CHORD_PRESETS,
@@ -739,8 +738,6 @@ class SettingsModal {
       // because it isn't a user-editable setting. The Benchmark
       // action (run the in-app perf suite) sits alongside it.
       if (id === 'general') {
-        const roundMode = buildRoundModeSection();
-        if (roundMode) panel.appendChild(roundMode);
         panel.appendChild(buildBenchmarkSection(() => this.close()));
         panel.appendChild(buildInstallInfoSection());
         const crashDumps = buildCrashDumpsSection();

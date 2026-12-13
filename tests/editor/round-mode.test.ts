@@ -28,7 +28,6 @@ import {
 } from '../../src/editor/round-mode/session-log.js';
 import { callLlm, roundModeBlocksAi, LlmError } from '../../src/editor/ai/llm.js';
 import { machineIdForCode } from '../../src/editor/round-mode/round-hash.js';
-import { installRoundModeButton } from '../../src/editor/round-mode/round-mode-ui.js';
 import { isRibbonCommandAvailable } from '../../src/editor/ribbon-availability.js';
 
 const n = schema.nodes;
@@ -217,36 +216,5 @@ describe('the session log', () => {
     const kinds = (await records()).map((r) => r['k']);
     expect(kinds).toEqual(['start', 'session-open', 'declare']);
     s.log.dispose();
-  });
-});
-
-describe('the ribbon toggle', () => {
-  it('is quiet while off, red and always shown while on, with the start time on hover', async () => {
-    document.body.innerHTML =
-      '<header id="ribbon"><div class="ribbon-right"><div class="ribbon-right-grid">' +
-      '<button id="reference-btn"></button><button id="settings-btn"></button>' +
-      '<button id="github-btn" hidden></button><button id="timer-toggle-btn"></button><button id="home-btn"></button>' +
-      '</div></div></header>';
-    installRoundModeButton();
-    const btn = document.getElementById('round-mode-btn') as HTMLButtonElement;
-    const grid = document.querySelector('.ribbon-right-grid')!;
-    // First cell of the first row; an empty cell opens the second row.
-    expect(grid.firstElementChild).toBe(btn);
-    expect(grid.children[3]?.className).toBe('pmd-round-mode-spacer');
-    expect(grid.classList.contains('pmd-round-col')).toBe(true);
-    expect(btn.classList.contains('pmd-round-mode-on')).toBe(false);
-    settings.set('hideRoundModeButton', true);
-    expect(btn.hidden).toBe(true);
-    expect(grid.classList.contains('pmd-round-col')).toBe(false);
-    await startRoundMode();
-    expect(btn.hidden).toBe(false);
-    expect(btn.classList.contains('pmd-round-mode-on')).toBe(true);
-    expect(grid.classList.contains('pmd-round-col')).toBe(true);
-    btn.dispatchEvent(new Event('mouseenter'));
-    expect(btn.title).toMatch(/on for less than a minute, since \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/);
-    await stopRoundMode();
-    expect(btn.hidden).toBe(true);
-    settings.set('hideRoundModeButton', false);
-    expect(btn.hidden).toBe(false);
   });
 });

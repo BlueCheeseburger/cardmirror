@@ -43,9 +43,17 @@ under Upstream Releases. Choices made in the merge:
   shortcuts pop-up and keeps it there. `buildKeybindingsEditor` takes upstream's
   `beforeMacros` option as well as returning the fork's handle.
 - **Settings:** `showExtraFormattingButtons` stays (the doc-name pill and the
-  separate undo/redo setting stay gone); only `hideRoundModeButton` is added.
+  separate undo/redo setting stay gone); no setting is added (upstream's `hideRoundModeButton` goes with the button, below).
   The timer position editor that came back with upstream's settings code is
   removed again (the fork had dropped it).
+- **Round Mode has no ribbon button or Settings section** (user ask: "make
+  round mode only accessible through search everything, theres no need for a
+  ui button"). `installRoundModeButton`, `buildRoundModeSection`, their
+  styles and the `hideRoundModeButton` setting are removed; the Toggle Round
+  Mode and Export Round Mode Log commands stay. Lost with the section: the
+  on-screen list of past rounds and **Clear this record** (past rounds still
+  appear at the end of an exported report). Also lost: a visible sign that a
+  round is on; the turn-off confirmation says how long it has been on.
 - **Update check:** upstream's shared `checkForUpdatesNow()` is used by the
   Settings button and the new command; the fork's `revealDismissedUpdateChips()`
   moved inside it, so the command brings back a hidden chip too.

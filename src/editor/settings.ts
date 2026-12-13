@@ -741,9 +741,6 @@ export interface Settings {
    *  a setting of their own); the commands behind them stay in the palette and
    *  on their shortcuts either way. */
   showExtraFormattingButtons: boolean;
-  /** Hide the Round Mode button in the ribbon while Round Mode is off.
-   *  It always shows while a round is on. Off by default. */
-  hideRoundModeButton: boolean;
   /** Whether to check for updates automatically (desktop only).
    *  ON by default since 2026-07-27 (opt-OUT — was opt-in; the fleet
    *  wasn't converging and old builds dominated relay traffic). The
@@ -2134,7 +2131,6 @@ const DEFAULTS: Settings = {
   docTheme: 'light',
   iconSet: 'modern',
   showExtraFormattingButtons: true,
-  hideRoundModeButton: false,
   checkForUpdatesOnLaunch: true,
   updateChecksPausedUntil: 0,
   commentsColumnWidth: 320,
@@ -3797,16 +3793,6 @@ export const SETTING_METADATA: SettingMeta[] = [
     section: 'Theme & chrome',
   },
   {
-    key: 'hideRoundModeButton',
-    label: 'Hide the Round Mode button',
-    description:
-      'Off by default. When on, the Round Mode button is removed from the ribbon while Round Mode is off; start a round from Settings → General or with the Toggle Round Mode command. While Round Mode is on the button always shows, in red, so a round in progress is never hidden.',
-    kind: 'toggle',
-    category: 'appearance',
-    section: 'Theme & chrome',
-    aliases: ['round mode', 'tournament mode', 'competition mode', 'audit'],
-  },
-  {
     key: 'showExtraFormattingButtons',
     label: 'Show extra formatting buttons',
     description:
@@ -5148,8 +5134,7 @@ export function hiddenInLite(meta: SettingMeta): boolean {
   // Logos is a network source, absent from Lite (quick-card-search-ui.ts).
   if (/^logos/i.test(k)) return true;
   // Lite is local-only: no model download, no AI cleanup of dictation.
-  // Round Mode is not part of Lite, so neither is its button's setting.
-  return k === 'voiceModelEngine' || k === 'voiceCleanupEnabled' || k === 'hideRoundModeButton';
+  return k === 'voiceModelEngine' || k === 'voiceCleanupEnabled';
 }
 
 export function toggleableSettingMetas(env: ToggleEnv): SettingMeta[] {
@@ -5645,7 +5630,6 @@ function sanitize(s: Settings): Settings {
     // original emoji/text glyphs (survives upgrades from before this existed).
     iconSet: s.iconSet === 'classic' ? 'classic' : 'modern',
     showExtraFormattingButtons: s.showExtraFormattingButtons !== false,
-    hideRoundModeButton: s.hideRoundModeButton === true,
     checkForUpdatesOnLaunch: !!s.checkForUpdatesOnLaunch,
     updateChecksPausedUntil:
       Number.isFinite(Number(s.updateChecksPausedUntil)) && Number(s.updateChecksPausedUntil) > 0

@@ -10,7 +10,6 @@
 import { IS_DOWNFILE_WINDOW, refuseInDownfile } from './downfile/downfile-flag.js';
 import { downfileToPlugin } from './downfile/downfile-plugin.js';
 import { loadRoundMode } from './round-mode/round-mode.js';
-import { installRoundModeButton } from './round-mode/round-mode-ui.js';
 import { ensureDocxHeaderBookmark } from './quick-card-link-io.js';
 import { linkToHeadingAt, sliceOfHeading } from './quick-card-link.js';
 import { addPiecesToDropzone } from './dropzone-send.js';
@@ -12613,7 +12612,6 @@ void loadLearnStore();
 // Round Mode: read whether a round is on before anything can ask the AI
 // gate, and put its toggle in the ribbon (not in Lite).
 void loadRoundMode();
-installRoundModeButton();
 
 // Drag-and-drop file opening works in both single-doc and multi-pane modes.
 installDragToOpen();

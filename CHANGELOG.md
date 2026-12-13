@@ -26,7 +26,7 @@ heading.*
 This release takes in upstream CardMirror 1.20.0. The details are in [1.20.0](#1200--2026-12-13) under **Upstream Releases**.
 
 - **Downfile (desktop, experimental).** Keep your own copy of a canon file up to date: pick the canon and your copy, and they open side by side in a window of their own, with buttons to add, replace, keep or move each difference.
-- **Round Mode** for debates where outside help isn't allowed. The shield button in the ribbon turns it on: AI features are blocked and CardMirror keeps a log on your device of edits others make in your co-editing sessions and of cards you send and receive. **Export Round Mode Log** saves a report.
+- **Round Mode** for debates where outside help isn't allowed. Run **Toggle Round Mode** in Search Everything to turn it on: AI features are blocked and CardMirror keeps a log on your device of edits others make in your co-editing sessions and of cards you send and receive. **Export Round Mode Log** saves a report.
 - **Co-editing sessions say which machine each person is on**, so a Round Mode report can say who made an edit. Your colored dots and the shared timer work as before.
 - **Tips on the home screen**, one at a time with arrows (or the arrow keys) to step through them. Choose who they're for, or turn them off, in **Settings → General → Tips on the home screen**.
 - **An ✕ on each Recent row** takes that one file off the list.
@@ -35,6 +35,7 @@ This release takes in upstream CardMirror 1.20.0. The details are in [1.20.0](#1
 
 ### Changed
 
+- **Round Mode lives only in Search Everything.** Upstream adds a shield button to the ribbon and a Round Mode section in Settings; this fork leaves both out. **Toggle Round Mode** and **Export Round Mode Log** in Search Everything do everything, and turning it off tells you how long it was on.
 - **Choose the keys held to drag from the page** in **Settings → General → Editor behavior → Keys held to drag from the page**. (Upstream puts it under Keyboard shortcuts; in this fork that tab opens the shortcuts pop-up, so the setting lives with the other editing behavior.)
 - **Check for CardMirror Updates also brings back an update chip you hid**, the same as the **Check for updates** button in Settings.
 

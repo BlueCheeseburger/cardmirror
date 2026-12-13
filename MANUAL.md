@@ -2562,17 +2562,16 @@ a message that Round Mode is on.
 The log is never sent anywhere. Sharing it is your choice; a tournament may
 ask to see it.
 
-**Turning it on and off.** Click the **shield** button in the ribbon, at the
-left of the settings cluster's top row, or run **Toggle Round Mode** from
-the command bar (Settings → General has the same button). Both directions
-ask first. While it is on the button is solid red; hover it to see when it
-was turned on and how long ago. The start time survives
+**Turning it on and off (Fork: Search Everything only).** Run **Toggle
+Round Mode** from Search Everything; this fork has no ribbon button or
+Settings section for it. Both directions ask first, and turning it off
+tells you when it was turned on and how long ago. The start time survives
 restarts and crashes. **Turning Round Mode off deletes that round's log**,
 and the confirmation says so; only the round's start and end times are
 kept.
 
 **Exporting the log.** While Round Mode is on, **Export Round Mode Log**
-(command bar, or the button under Settings → General → Round Mode) saves a
+(Search Everything) saves a
 report as a text file wherever you choose. The confirmation for turning
 Round Mode off offers the export too. The report lists the people who
 edited your open sessions, the files that received their edits, a full
@@ -4138,11 +4137,6 @@ headers shown inside each tab.
   Right-click a flagged word for suggestions, Add to Dictionary, or
   Ignore. Off by default — debate evidence (author names, jargon) trips a
   lot of false positives.
-- **Round Mode** *(a section of its own, not in Lite)* — shows whether
-  [Round Mode](#round-mode) is on and since when, with buttons to turn it
-  on or off and to **Export Round Mode log…** (available while it is on),
-  and the list of past rounds' start and end times with **Clear this
-  record**.
 - **Tips on the home screen** — one tip at a time under the Home
   screen's New and Open buttons. The arrows (or the left and right arrow keys) step through the tips, the
   counter shows where you are, and the check button means "I know this
@@ -4391,10 +4385,6 @@ How things look. None of these change the file — only your view (see
   subscript, Table, Insert image and the card-numbering buttons. On by
   default; turn it off to hide them. Their commands and shortcuts work either
   way.
-- **Hide the Round Mode button** — removes the [Round Mode](#round-mode)
-  button from the ribbon while Round Mode is off (start a round from
-  Settings → General or the command bar instead). Off by default. While a
-  round is on the button always shows.
 - **Ribbon tooltips** — what a hovered ribbon button shows: both, label
   only, shortcut only, or none.
 

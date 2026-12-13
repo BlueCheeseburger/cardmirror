@@ -1340,21 +1340,6 @@ html {
 .ribbon-center { flex: 1 1 auto; justify-content: center; }
 .ribbon-right { flex: 0 0 auto; }
 
-/* Round Mode toggle: one more button in the right-hand grid, in a column
-   of its own at the left of the first row (round-mode-ui.ts adds the
-   column class and an empty cell under it). Solid red while a round is
-   on, so a round in progress cannot be missed. */
-.ribbon-right-grid.pmd-round-col { grid-template-columns: repeat(3, auto); }
-.ribbon-right-grid.pmd-web-buttons.pmd-round-col { grid-template-columns: repeat(4, auto); }
-.pmd-round-mode-spacer[hidden] { display: none; }
-#ribbon button.pmd-round-mode-btn.pmd-round-mode-on,
-#ribbon button.pmd-round-mode-btn.pmd-round-mode-on:hover:not(:disabled) {
-  color: #fff;
-  background: #c62828;
-  border-color: #8e1c1c;
-  box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.3);
-}
-#ribbon button.pmd-round-mode-btn.pmd-round-mode-on:hover:not(:disabled) { background: #b71c1c; }
 .pmd-round-mode-status { margin: 0.5rem 0; font-size: 0.9rem; }
 .pmd-round-mode-status-on { color: var(--pmd-c-error); font-weight: 600; }
 .pmd-round-mode-past-title { margin-top: 0.75rem; font-size: 0.85rem; color: var(--pmd-c-text-muted); }
