@@ -205,16 +205,19 @@ describe('presence departure + reconnect re-broadcast (2026-09-01 review, PH-A10
       for (const f of bPresence.splice(0)) bCursors.applyRemote(f);
       await sleep(250);
     };
+    // Frames cross the in-process relay on real timers: keep pumping until
+    // the expected state shows (a slow CI machine missed a fixed 400 ms wait).
+    const pumpUntil = async (ok: () => boolean): Promise<void> => {
+      for (let i = 0; i < 20 && !ok(); i++) await pump();
+    };
     aView.dispatch(aView.state.tr.setSelection(TextSelection.create(aView.state.doc, 2, 6)));
-    await sleep(400);
-    await pump();
+    await pumpUntil(() => bCursors.visiblePeers().includes(a.loroDoc.peerIdStr));
     expect(bCursors.visiblePeers()).toContain(a.loroDoc.peerIdStr);
 
     // A leaves: a departure frame goes out synchronously, before the
     // stream is stopped and the handle disposed.
     aCursors.farewell();
-    await sleep(400);
-    await pump();
+    await pumpUntil(() => !bCursors.visiblePeers().includes(a.loroDoc.peerIdStr));
     expect(bCursors.visiblePeers(), 'gone at once, not in 45s').not.toContain(a.loroDoc.peerIdStr);
 
     // ABORTED departure (host End failed to tombstone / keep-resumable
@@ -223,8 +226,7 @@ describe('presence departure + reconnect re-broadcast (2026-09-01 review, PH-A10
     // stashed there was nothing to re-announce until the next editor
     // transaction (knock-on audit 2026-09-02).
     aCursors.rebroadcast();
-    await sleep(400);
-    await pump();
+    await pumpUntil(() => bCursors.visiblePeers().includes(a.loroDoc.peerIdStr));
     expect(bCursors.visiblePeers(), 'the parting state is re-announced').toContain(a.loroDoc.peerIdStr);
 
     aCursors.dispose();
