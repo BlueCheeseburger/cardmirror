@@ -633,6 +633,11 @@ impl Response {
     /// If you call this multiple times the tooltips will stack underneath the previous ones.
     #[doc(alias = "tooltip")]
     pub fn on_hover_text(self, text: impl Into<WidgetText>) -> Self {
+        // CardMirror: an empty tooltip is no tooltip (Ribbon tooltips: None).
+        let text: WidgetText = text.into();
+        if text.text().is_empty() {
+            return self;
+        }
         self.on_hover_ui(|ui| {
             // Prevent `Area` auto-sizing from shrinking tooltips with dynamic content.
             // See https://github.com/emilk/egui/issues/5167

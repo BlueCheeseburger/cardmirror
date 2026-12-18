@@ -96,19 +96,120 @@ pub const DARK: Tokens = Tokens {
 
 /// The tokens for the theme the context is showing.
 pub fn tokens(ctx: &egui::Context) -> Tokens {
-    if ctx.style().visuals.dark_mode {
-        DARK
-    } else {
-        LIGHT
-    }
+    overridden(if ctx.style().visuals.dark_mode { DARK } else { LIGHT })
 }
 
 pub fn tokens_ui(ui: &egui::Ui) -> Tokens {
-    if ui.visuals().dark_mode {
-        DARK
-    } else {
-        LIGHT
+    overridden(if ui.visuals().dark_mode { DARK } else { LIGHT })
+}
+
+/// The interface colors Settings → Accessibility → Color overrides offers
+/// (`CUSTOMIZABLE_COLOR_TOKENS`): the desktop's name, its label, and the
+/// light theme's value.
+pub const OVERRIDABLE: &[(&str, &str, &str)] = &[
+    ("pmd-c-bg", "Background (page / panels / buttons)", "#ffffff"),
+    ("pmd-c-bg-soft", "Off-white row background", "#f7f7f8"),
+    ("pmd-c-surface", "Chrome surface (ribbon / status bar)", "#f3f3f3"),
+    ("pmd-c-surface-alt", "Alt surface (editor viewport / code)", "#ececec"),
+    ("pmd-c-border", "Button border", "#c8c8c8"),
+    ("pmd-c-border-soft", "Chrome border (ribbon, nav)", "#d0d0d0"),
+    ("pmd-c-divider", "Divider", "#e0e0e0"),
+    ("pmd-c-divider-faint", "Faint divider", "#ececec"),
+    ("pmd-c-text", "Body text", "#222222"),
+    ("pmd-c-text-secondary", "Secondary text", "#555555"),
+    ("pmd-c-text-muted", "Muted text", "#666666"),
+    ("pmd-c-text-faint", "Faint text", "#888888"),
+    ("pmd-c-hover", "Hover background", "#ebebeb"),
+    ("pmd-c-hover-strong", "Selected / pressed background", "#e0e0e0"),
+    ("pmd-c-accent", "Accent (primary)", "#2563eb"),
+    ("pmd-c-accent-hover", "Accent hover", "#1d4ed8"),
+    ("pmd-c-accent-soft", "Accent tint", "#e1e9fc"),
+    ("pmd-c-warning", "Warning", "#b45309"),
+    ("pmd-c-danger", "Danger (close)", "#cc0000"),
+    ("pmd-c-speech-bg", "Speech-doc band background", "#fff3cd"),
+    ("pmd-c-speech-border", "Speech-doc band border", "#ffe69c"),
+    ("pmd-c-speech-text", "Speech-doc band text", "#5a3e00"),
+    ("pmd-c-card-hover", "Card hover indicator", "#c0c0c0"),
+    ("pmd-c-emphasis-box", "Emphasis box border", "#333333"),
+    ("pmd-c-card-number", "Card number", "#1f4e9c"),
+];
+
+fn overrides() -> &'static std::sync::RwLock<std::collections::BTreeMap<String, String>> {
+    static O: std::sync::OnceLock<std::sync::RwLock<std::collections::BTreeMap<String, String>>> = std::sync::OnceLock::new();
+    O.get_or_init(Default::default)
+}
+
+/// The system asks for less motion (macOS: Accessibility → Display →
+/// Reduce motion). Read once a few seconds.
+pub fn os_reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static AT: AtomicU64 = AtomicU64::new(0);
+        static ON: AtomicBool = AtomicBool::new(false);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if now.saturating_sub(AT.load(Ordering::Relaxed)) >= 5 {
+            AT.store(now, Ordering::Relaxed);
+            let on = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+            ON.store(on, Ordering::Relaxed);
+        }
+        ON.load(Ordering::Relaxed)
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Use these overrides from now on (the app calls it when Settings change).
+pub fn set_overrides(map: &std::collections::BTreeMap<String, String>) {
+    if let Ok(mut o) = overrides().write() {
+        if *o != *map {
+            *o = map.clone();
+        }
+    }
+}
+
+/// An overridden color by its desktop name, if one is set.
+pub fn override_color(name: &str) -> Option<Color32> {
+    overrides().read().ok()?.get(name).and_then(|h| crate::display::hex(h))
+}
+
+fn overridden(mut t: Tokens) -> Tokens {
+    let Ok(o) = overrides().read() else { return t };
+    if o.is_empty() {
+        return t;
+    }
+    for (k, v) in o.iter() {
+        let Some(c) = crate::display::hex(v) else { continue };
+        let slot = match k.as_str() {
+            "pmd-c-bg" => &mut t.bg,
+            "pmd-c-bg-soft" => &mut t.bg_soft,
+            "pmd-c-surface" => &mut t.surface,
+            "pmd-c-surface-alt" => &mut t.surface_alt,
+            "pmd-c-border" => &mut t.border,
+            "pmd-c-border-soft" => &mut t.border_soft,
+            "pmd-c-divider" => &mut t.divider,
+            "pmd-c-divider-faint" => &mut t.divider_faint,
+            "pmd-c-text" => &mut t.text,
+            "pmd-c-text-secondary" => &mut t.text_secondary,
+            "pmd-c-text-muted" => &mut t.text_muted,
+            "pmd-c-text-faint" => &mut t.text_faint,
+            "pmd-c-hover" => &mut t.hover,
+            "pmd-c-hover-strong" => &mut t.hover_strong,
+            "pmd-c-accent" => &mut t.accent,
+            "pmd-c-accent-hover" => &mut t.accent_hover,
+            "pmd-c-accent-soft" => &mut t.accent_soft,
+            "pmd-c-warning" => &mut t.warning,
+            "pmd-c-danger" => &mut t.danger,
+            "pmd-c-speech-bg" => &mut t.speech_bg,
+            "pmd-c-speech-border" => &mut t.speech_border,
+            "pmd-c-speech-text" => &mut t.speech_text,
+            _ => continue,
+        };
+        *slot = c;
+    }
+    t
 }
 
 /// The UI font's bold face (egui's `strong()` only changes the color).
@@ -475,7 +576,121 @@ pub fn icon_texture(ctx: &egui::Context, name: &str, px: u32) -> Option<egui::Te
 }
 
 /// Paint an icon `size` points square, centered at `center`, in `color`.
+/// Classic icons (`iconSet: classic`): the desktop's emoji / text glyph per icon.
+pub const CLASSIC: &[(&str, &str)] = &[
+    ("open", "\u{1f4c2}"),
+    ("new", "\u{1f195}"),
+    ("save", "\u{1f4be}"),
+    ("autosave", "\u{23f1}"),
+    ("paragraph-integrity", "\u{b6}"),
+    ("mic", "\u{1f3a4}"),
+    ("speech-mark", "\u{1f4cc}"),
+    ("send-cursor", "\u{27a4}"),
+    ("send-end", "\u{2913}"),
+    ("search", "\u{1f50d}"),
+    ("tag", "\u{1f3f7}"),
+    ("manage", "\u{1f5c2}"),
+    ("add", "\u{2795}"),
+    ("highlight", "\u{270e}"),
+    ("shading", "\u{1faa3}"),
+    ("image", "\u{1f5bc}"),
+    ("settings", "\u{2699}"),
+    ("home", "\u{1f3e0}"),
+    ("close", "\u{d7}"),
+    ("plus", "+"),
+    ("reset", "\u{21ba}"),
+    ("undo", "\u{21b6}"),
+    ("redo", "\u{21b7}"),
+    ("arrow-up", "\u{2191}"),
+    ("arrow-down", "\u{2193}"),
+    ("chevron-up", "\u{25b4}"),
+    ("chevron-down", "\u{25be}"),
+    ("chevron-left", "\u{25c0}"),
+    ("chevron-right", "\u{25b6}"),
+    ("expand", "\u{26f6}"),
+    ("minimize", "\u{2b77}"),
+    ("minus", "\u{2212}"),
+    ("read-mode", "\u{1f441}"),
+    ("nav-toggle", "\u{2630}"),
+    ("auto-scroll", "\u{23ec}"),
+    ("three-pane", "\u{25a5}"),
+    ("shelf", "\u{2630}"),
+    ("grip", "\u{283f}"),
+    ("comments", "\u{1f4ac}"),
+    ("shortcuts", "\u{1f4d6}"),
+    ("timer", "\u{23f1}"),
+    ("link", "\u{1f517}"),
+    ("link-broken", "\u{26d3}\u{1f4a5}"),
+    ("flashcard", "\u{1f393}"),
+    ("note", "\u{1f4dd}"),
+    ("edit", "\u{270e}"),
+    ("ai", "\u{2728}"),
+    ("star-filled", "\u{2605}"),
+    ("star", "\u{2b50}"),
+    ("bookmark", "\u{1f516}"),
+    ("flag", "\u{1f6a9}"),
+    ("bold", "B"),
+    ("italic", "I"),
+    ("underline", "U"),
+    ("list", "\u{2263}"),
+    ("check", "\u{2713}"),
+    ("heart", "\u{2665}"),
+    ("trash", "\u{1f5d1}"),
+    ("copy", "\u{29c9}"),
+    ("download", "\u{2913}"),
+    ("upload", "\u{2912}"),
+    ("printer", "\u{1f5a8}"),
+    ("bell", "\u{1f514}"),
+    ("zap", "\u{26a1}"),
+    ("lightbulb", "\u{1f4a1}"),
+    ("scissors", "\u{2702}"),
+    ("rocket", "\u{1f680}"),
+    ("target", "\u{1f3af}"),
+    ("globe", "\u{1f310}"),
+    ("calendar", "\u{1f4c5}"),
+    ("mail", "\u{2709}"),
+    ("camera", "\u{1f4f7}"),
+    ("music", "\u{1f3b5}"),
+    ("shield", "\u{1f6e1}"),
+    ("lock", "\u{1f512}"),
+    ("key", "\u{1f511}"),
+    ("sun", "\u{2600}"),
+    ("moon", "\u{1f319}"),
+    ("smile", "\u{1f642}"),
+    ("thumbs-up", "\u{1f44d}"),
+    ("trophy", "\u{1f3c6}"),
+    ("gift", "\u{1f381}"),
+    ("send", "\u{1f4e4}"),
+    ("puzzle", "\u{1f9e9}"),
+    ("palette", "\u{1f3a8}"),
+    ("megaphone", "\u{1f4e3}"),
+    ("filter", "\u{23f3}"),
+    ("tool", "\u{1f527}"),
+    ("pin", "\u{1f4cd}"),
+    ("book", "\u{1f4d6}"),
+    ("coins", "\u{1fa99}"),
+    ("archive", "\u{1f5c4}"),
+    ("block", "\u{1f6ab}"),
+    ("infinity", "\u{221e}"),
+    ("anchor", "\u{2693}"),
+    ("hash", "#"),
+    ("compass", "\u{1f9ed}"),
+];
+
+static CLASSIC_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Draw the classic glyphs instead of the line icons (`iconSet`).
+pub fn set_classic_icons(on: bool) {
+    CLASSIC_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, name: &str, color: Color32) {
+    if CLASSIC_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some((_, g)) = CLASSIC.iter().find(|(n, _)| *n == name) {
+            ui.painter().text(center, egui::Align2::CENTER_CENTER, *g, egui::FontId::proportional(size * 0.95), color);
+            return;
+        }
+    }
     let ppp = ui.ctx().pixels_per_point();
     let px = (size * ppp).round().max(4.0) as u32;
     if let Some(t) = icon_texture(ui.ctx(), name, px) {

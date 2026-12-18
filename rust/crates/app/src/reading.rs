@@ -27,6 +27,9 @@ pub const NEG: Color32 = Color32::from_rgb(0xC5, 0x30, 0x30);
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadingSettings {
+    /// `timerCompact` (set from Settings each frame): no preset buttons.
+    #[serde(skip)]
+    pub timer_compact: bool,
     pub readers: Vec<Reader>,
     pub live_doc: bool,
     pub live_container: bool,
@@ -70,6 +73,7 @@ impl Default for ReadingSettings {
     fn default() -> Self {
         let profiles = timer::PROFILES.iter().map(|(id, _)| (id.to_string(), timer::default_profile(id))).collect();
         ReadingSettings {
+            timer_compact: false,
             readers: cardmirror_core::readtime::default_readers(),
             live_doc: true,
             live_container: true,
@@ -390,10 +394,11 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
 
     // Start, then the presets (four: a square of their own).
     let cell = |c: usize, r: usize| Rect::from_min_size(pos2(x + c as f32 * 29.2, y + r as f32 * (ROW + 2.0)), vec2(27.2, ROW));
-    if !four {
+    if !four || rs.timer_compact {
         play(ui, cell(0, 0), rs);
     }
-    let places = if four { vec![(0, 0), (1, 0), (0, 1), (1, 1)] } else { vec![(1, 0), (0, 1), (1, 1)] };
+    // Compact: Start alone, no preset buttons.
+    let places = if rs.timer_compact { vec![] } else if four { vec![(0, 0), (1, 0), (0, 1), (1, 1)] } else { vec![(1, 0), (0, 1), (1, 1)] };
     for (k, (c, row)) in places.into_iter().enumerate() {
         let Some(&m) = rs.speech_presets.get(k) else { continue };
         let label = if m.fract() == 0.0 { format!("{m:.0}") } else { format!("{m}") };
@@ -404,7 +409,7 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
             rs.timer.load_preset(m, now);
         }
     }
-    x += 58.4;
+    x += if rs.timer_compact { 29.2 } else { 58.4 };
 
     // Prep.
     let wide = if rs.prep_label == "color" { 42.6 } else { 56.4 };

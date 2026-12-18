@@ -136,7 +136,7 @@ impl App {
         }
         if show("External apps") {
             head(ui, "External apps");
-            row::missing(ui, "externalInsertPolicy");
+            row::select(ui, "externalInsertPolicy", &mut self.settings.prefs.external_insert, &[("ask".to_string(), "Ask for each app"), ("open".to_string(), "Allow all (identification optional)"), ("off".to_string(), "Block all")]);
         }
         if show("Verbatim Flow") {
             head(ui, "Verbatim Flow");
@@ -159,9 +159,9 @@ impl App {
             if row::num(ui, "arrangeSpeechPct", egui::DragValue::new(&mut pct).range(crate::placement::MIN_SPEECH_PCT..=crate::placement::MAX_SPEECH_PCT)).changed() {
                 s.arrange_speech_pct = pct;
             }
-            row::missing(ui, "newSpeechDocInSpeechSlot");
-            row::missing(ui, "autoMarkSpeechSlotDoc");
-            row::missing(ui, "swapOnPaneDrop");
+            row::chk(ui, "newSpeechDocInSpeechSlot", &mut s.prefs.new_speech_in_slot);
+            row::chk(ui, "autoMarkSpeechSlotDoc", &mut s.prefs.auto_mark_speech);
+            row::chk(ui, "swapOnPaneDrop", &mut s.prefs.swap_on_drop);
             let panes = s.workspace;
             ui.add_enabled_ui(panes, |ui| row::radio(ui, "multiDocLayoutMode", &mut s.wide_layout, &[(false, "Compact \u{2014} all 3 panes side by side"), (true, "Wide-scroll \u{2014} 2 full + edge of 3rd (click to snap)")]));
             row::block(ui, "navMaxLevel", |ui| {
@@ -169,8 +169,8 @@ impl App {
                     ui.selectable_value(&mut s.outline_max_level, v, l);
                 }
             });
-            row::missing(ui, "dragInteractions");
-            row::missing(ui, "navFollowCursor");
+            row::chk(ui, "dragInteractions", &mut s.prefs.drag_rearrange);
+            row::chk(ui, "navFollowCursor", &mut s.prefs.nav_follow_cursor);
             // Native-only: the Home screen's Last workspace.
             let mut remember = !s.no_last_workspace;
             if chrome::setting_check(ui, &mut remember, "Remember my last workspace", Some("Offer the windows and documents you had open when you last quit, on the Home screen under Last workspace. Save Current Layout keeps a set on purpose.")).changed() {
@@ -182,15 +182,15 @@ impl App {
             row::chk(ui, "editorSpellcheck", &mut s.spellcheck);
             let spell = s.spellcheck;
             ui.add_enabled_ui(spell, |ui| row::chk_not(ui, "spellcheckSkipNames", &mut s.spell_check_names));
-            row::missing(ui, "jumpToDocTopOnReadModeToggle");
+            row::chk(ui, "jumpToDocTopOnReadModeToggle", &mut s.prefs.read_mode_jump_top);
             let r = &mut s.display.read;
             row::chk(ui, "readModeParagraphIntegrity", &mut r.paragraph_integrity);
             row::chk(ui, "readModeKeepEntireCite", &mut r.keep_entire_cite);
             row::chk(ui, "readModeBoldCites", &mut r.bold_cites);
             row::chk(ui, "readModeShowUndertags", &mut r.show_undertags);
             row::chk(ui, "readModeShowBackground", &mut r.show_background);
-            row::missing(ui, "repeatWithModY");
-            row::missing(ui, "dragSelectsWholeWords");
+            row::chk(ui, "repeatWithModY", &mut s.prefs.repeat_with_redo);
+            row::chk(ui, "dragSelectsWholeWords", &mut s.prefs.drag_whole_words);
         }
         if show("Word counts") {
             head(ui, "Word counts");
@@ -217,8 +217,26 @@ impl App {
         }
         if show("Find") {
             head(ui, "Find");
-            row::missing(ui, "findRememberLastQuery");
-            row::missing(ui, "findCategoryOrder");
+            row::chk(ui, "findRememberLastQuery", &mut s.prefs.find_remember);
+            let order = &mut s.prefs.find_order;
+            row::below(ui, "findCategoryOrder", |ui| {
+                let mut swap = None;
+                let n = order.len();
+                for (k, c) in order.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}. {}", k + 1, match c.as_str() { "heading" => "Headings", "tag" => "Tags", "analytic" => "Analytics", "undertag" => "Undertags", "cite" => "Cites", _ => "Everything else" }));
+                        if ui.add_enabled(k > 0, egui::Button::new("\u{2191}").small()).on_hover_text("Move up").clicked() {
+                            swap = Some((k, k - 1));
+                        }
+                        if ui.add_enabled(k + 1 < n, egui::Button::new("\u{2193}").small()).on_hover_text("Move down").clicked() {
+                            swap = Some((k, k + 1));
+                        }
+                    });
+                }
+                if let Some((a, b)) = swap {
+                    order.swap(a, b);
+                }
+            });
         }
         if show("Timer") {
             head(ui, "Timer");
@@ -309,14 +327,14 @@ impl App {
         let s = &mut self.settings;
         if show("New documents") {
             head(ui, "New documents");
-            row::missing(ui, "showOnboardingStarter");
+            row::chk(ui, "showOnboardingStarter", &mut s.prefs.onboarding_starter);
             row::folder(ui, "defaultSpeechDocFolder", &mut s.speech_folder);
             row::radio(ui, "defaultSpeechDocFormat", &mut s.speech_cmir, &DOCX_CMIR);
             row::below(ui, "speechDocFilenameTemplate", |ui| {
                 chrome::settings_text(ui, &mut s.speech_template, "Speech {speech} {date:M-D h-mmA}", false);
             });
-            row::missing(ui, "defaultSaveFormat");
-            row::missing(ui, "defaultTextStyle");
+            row::select(ui, "defaultSaveFormat", &mut s.prefs.default_format, &[("docx".to_string(), ".docx \u{2014} Word / Verbatim-compatible (default)"), ("cmir".to_string(), ".cmir \u{2014} CardMirror native")]);
+            row::select(ui, "defaultTextStyle", &mut s.prefs.default_text_style, &[("pocket".to_string(), "Pocket"), ("hat".to_string(), "Hat"), ("block".to_string(), "Block"), ("tag".to_string(), "Tag"), ("analytic".to_string(), "Analytic (default)"), ("undertag".to_string(), "Undertag"), ("normal".to_string(), "Clear (a plain paragraph)")]);
             row::chk_not(ui, "includeSpeechDocPocket", &mut s.speech_no_pocket);
             // Native-only file settings.
             chrome::setting_check(ui, &mut s.autosave_default, "Turn autosave on for documents I open", Some("Each document you open starts with autosave on. The save button's autosave toggle still turns it off for one document."));
@@ -332,7 +350,7 @@ impl App {
             row::text(ui, "readDocPrefix", &mut ps.read_prefix, "READ_");
             row::text(ui, "markedDocPrefix", &mut ps.marked_prefix, "MARKED_");
             row::text(ui, "starredDocPrefix", &mut ps.starred_prefix, "STARRED_");
-            row::missing(ui, "exportSaveUndo");
+            row::chk(ui, "exportSaveUndo", &mut s.prefs.export_save_undo);
             preset_rows(ui, "send", &mut ps.send_folder, &mut ps.send_cmir, Some(&mut ps.send_remove_numbers));
             preset_rows(ui, "read", &mut ps.read_folder, &mut ps.read_cmir, None);
             preset_rows(ui, "marked", &mut ps.marked_folder, &mut ps.marked_cmir, Some(&mut ps.marked_remove_numbers));
@@ -379,7 +397,7 @@ impl App {
                 }
             });
             row::radio(ui, "fileSearchTiebreak", &mut s.file_search_alphabetical, &[(false, "Recency \u{2014} most recently edited first"), (true, "Alphabetical \u{2014} by file name")]);
-            row::missing(ui, "pinAutoEnabled");
+            row::chk(ui, "pinAutoEnabled", &mut self.settings.prefs.pin_auto);
             if let Ok(d) = self.file_index.data.lock() {
                 let st = d.status;
                 if !d.scope.roots.is_empty() && chrome::settings_query(ui.ctx()).is_empty() {
@@ -400,10 +418,11 @@ impl App {
                 ui.selectable_value(&mut d.theme, "dark".to_string(), "Dark");
                 ui.selectable_value(&mut d.theme, "system".to_string(), "System");
             });
-            row::missing(ui, "docTheme");
-            row::missing(ui, "iconSet");
-            row::missing(ui, "showExtraFormattingButtons");
-            row::missing(ui, "ribbonTooltipMode");
+            row::segments(ui, "docTheme", &mut d.doc_theme, &[("light".to_string(), "Light"), ("dark".to_string(), "Dark"), ("follow".to_string(), "Follow app theme")]);
+            row::segments(ui, "iconSet", &mut self.settings.prefs.icon_set, &[("modern".to_string(), "Modern"), ("classic".to_string(), "Classic")]);
+            row::chk(ui, "showExtraFormattingButtons", &mut self.settings.prefs.extra_formatting);
+            row::select(ui, "ribbonTooltipMode", &mut self.settings.prefs.tooltip_mode, &[("both".to_string(), "Label and shortcut"), ("tooltip".to_string(), "Label only"), ("shortcut".to_string(), "Shortcut only"), ("none".to_string(), "No tooltips")]);
+            let d = &mut self.settings.display;
         }
         if show("Custom ribbon buttons") {
             head(ui, "Custom ribbon buttons");
@@ -424,7 +443,30 @@ impl App {
                     ui.end_row();
                 });
             });
-            row::missing(ui, "displayTypography");
+            {
+                let ty = &mut self.settings.display.typo;
+                row::below(ui, "displayTypography", |ui| {
+                    egui::Grid::new("typography").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                        let flags: [(&str, &mut bool); 9] = [("Pocket: boxed", &mut ty.pocket_box), ("Hat: double underline", &mut ty.hat_double), ("Cite: underlined", &mut ty.cite_underlined), ("Underline: bold", &mut ty.underline_bold), ("Undertag: italic", &mut ty.undertag_italic), ("Undertag: bold", &mut ty.undertag_bold), ("Emphasis: bold", &mut ty.emphasis_bold), ("Emphasis: italic", &mut ty.emphasis_italic), ("Emphasis: boxed", &mut ty.emphasis_box)];
+                        for (k, (label, v)) in flags.into_iter().enumerate() {
+                            ui.checkbox(v, label);
+                            if k % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                        ui.end_row();
+                        ui.label("Emphasis box thickness:");
+                        ui.add(egui::DragValue::new(&mut ty.emphasis_box_pt).range(0.25..=6.0).speed(0.05).suffix(" pt"));
+                        ui.end_row();
+                        ui.label("Pocket box thickness:");
+                        ui.add(egui::DragValue::new(&mut ty.pocket_box_pt).range(0.25..=6.0).speed(0.05).suffix(" pt"));
+                        ui.end_row();
+                        ui.label("Underline thickness:");
+                        ui.add(egui::DragValue::new(&mut ty.underline_pt).range(0.0..=6.0).speed(0.05).suffix(" pt")).on_hover_text("0 = the font's own thickness");
+                        ui.end_row();
+                    });
+                });
+            }
             let fam = self.font_family.clone();
             let d = &mut self.settings.display;
             row::below(ui, "bodyFont", |ui| {
@@ -433,33 +475,69 @@ impl App {
                 }
                 let _ = &fam;
             });
-            row::missing(ui, "lineHeight");
-            row::missing(ui, "displayParagraphSpacing");
-            row::missing(ui, "displayColors");
+            {
+                let lh = &mut d.line_heights;
+                row::below(ui, "lineHeight", |ui| {
+                    egui::Grid::new("line-heights").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                        for (label, v) in [("Body", &mut lh.body), ("Cite paragraphs", &mut lh.cite), ("Tags", &mut lh.tag), ("Analytics", &mut lh.analytic), ("Pocket / Hat / Block", &mut lh.heading), ("Undertags", &mut lh.undertag)] {
+                            ui.label(label);
+                            ui.add(egui::DragValue::new(v).range(0.8..=3.0).speed(0.01).max_decimals(2));
+                            ui.end_row();
+                        }
+                    });
+                });
+                let sp = &mut d.spacing;
+                row::below(ui, "displayParagraphSpacing", |ui| {
+                    egui::Grid::new("para-spacing").num_columns(3).spacing([24.0, 6.0]).show(ui, |ui| {
+                        ui.label("");
+                        ui.label(RichText::new("Before").color(chrome::tokens_ui(ui).text_muted));
+                        ui.label(RichText::new("After").color(chrome::tokens_ui(ui).text_muted));
+                        ui.end_row();
+                        for (label, v) in [("Body", &mut sp.body), ("Cite paragraphs", &mut sp.cite), ("Tags", &mut sp.tag), ("Analytics", &mut sp.analytic), ("Pockets", &mut sp.pocket), ("Hats", &mut sp.hat), ("Blocks", &mut sp.block), ("Undertags", &mut sp.undertag)] {
+                            ui.label(label);
+                            ui.add(egui::DragValue::new(&mut v.0).range(0.0..=72.0).speed(0.5).suffix(" pt"));
+                            ui.add(egui::DragValue::new(&mut v.1).range(0.0..=72.0).speed(0.5).suffix(" pt"));
+                            ui.end_row();
+                        }
+                    });
+                });
+                let co = &mut d.colors;
+                row::below(ui, "displayColors", |ui| {
+                    egui::Grid::new("style-colors").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                        for (label, v) in [("Analytic", &mut co.analytic), ("Undertag", &mut co.undertag), ("Reading marker", &mut co.reading_marker), ("Linked copy: source updated", &mut co.zone_diverged)] {
+                            ui.label(label);
+                            row::color_cell(ui, v);
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
             row::chk(ui, "distinguishShading", &mut d.distinguish_shading);
             row::chk(ui, "markerPill", &mut d.marker_pill);
             row::chk(ui, "markUnreadAfterMarker", &mut d.mark_unread);
-            row::missing(ui, "underlineFollowsFontColor");
+            row::chk(ui, "underlineFollowsFontColor", &mut d.underline_follows_color);
         }
         if show("Formatting panel") {
             head(ui, "Formatting panel");
-            row::missing(ui, "showCharacterStyles");
-            row::missing(ui, "formattingPanelMode");
-            row::missing(ui, "formattingPanelPreview");
+            let pr = &mut self.settings.prefs;
+            row::chk(ui, "showCharacterStyles", &mut pr.character_styles);
+            row::select(ui, "formattingPanelMode", &mut pr.panel_mode, &[("labels".to_string(), "Show style names"), ("shortcuts".to_string(), "Show keyboard shortcuts"), ("both".to_string(), "Show name \u{b7} shortcut"), ("hidden".to_string(), "Hide the panel")]);
+            row::chk(ui, "formattingPanelPreview", &mut pr.panel_preview);
         }
         if show("Nav pane & indicators") {
             head(ui, "Nav pane & indicators");
-            row::missing(ui, "formatNavPaneByType");
-            row::missing(ui, "navFontScalePct");
+            let pr = &mut self.settings.prefs;
+            row::chk(ui, "formatNavPaneByType", &mut pr.nav_by_type);
+            row::num(ui, "navFontScalePct", egui::DragValue::new(&mut pr.nav_font_pct).range(50..=200).suffix(" %"));
             row::segments(ui, "navLongHeadings", &mut self.settings.nav_long, &[(0u8, "Cut off the end"), (1, "Cut off the middle"), (2, "Wrap")]);
-            row::missing(ui, "showCitePreview");
-            row::missing(ui, "flashcardDueDot");
+            row::chk(ui, "showCitePreview", &mut self.settings.prefs.cite_preview);
+            row::chk(ui, "flashcardDueDot", &mut self.settings.prefs.flashcard_dot);
         }
         if show("Card numbering") {
             head(ui, "Card numbering");
             let d = &mut self.settings.display;
             row::chk(ui, "showCardNumbering", &mut d.show_numbering);
-            row::missing(ui, "showNumberingButtons");
+            row::chk(ui, "showNumberingButtons", &mut self.settings.prefs.numbering_buttons);
             let subs: Vec<(&str, String)> = SEPARATORS.iter().map(|(k, l)| (*k, l.replace('1', "a"))).collect();
             let subs: Vec<(&str, &str)> = subs.iter().map(|(k, l)| (*k, l.as_str())).collect();
             let mut nf = d.num_format.as_str().to_string();
@@ -471,7 +549,20 @@ impl App {
             row::select(ui, "cardNumberingSubFormat", &mut d.sub_format, &subs);
             row::chk(ui, "cardNumberingSubCapitalized", &mut d.sub_caps);
             row::chk(ui, "cardNumberingSubBold", &mut d.sub_bold);
-            row::missing(ui, "customColorOverrides:cardNumberColor");
+            {
+                let ov = &mut self.settings.prefs.color_overrides;
+                row::below(ui, "customColorOverrides:cardNumberColor", |ui| {
+                    ui.horizontal(|ui| {
+                        let mut c = ov.get("pmd-c-card-number").cloned().unwrap_or_else(|| "#1f4e9c".into());
+                        if row::color_cell(ui, &mut c) {
+                            ov.insert("pmd-c-card-number".into(), c);
+                        }
+                        if ov.contains_key("pmd-c-card-number") && ui.button("Reset").clicked() {
+                            ov.remove("pmd-c-card-number");
+                        }
+                    });
+                });
+            }
             let ind: Vec<(String, &str)> = INDENTS.iter().map(|(k, l)| (k.to_string(), *l)).collect();
             row::select(ui, "cardNumberingIndent", &mut d.num_indent, &ind);
             row::select(ui, "cardNumberingSubIndent", &mut d.sub_indent, &ind);
@@ -484,7 +575,7 @@ impl App {
                     ui.selectable_value(&mut rs.prep_label, k.to_string(), l);
                 }
             });
-            row::missing(ui, "timerCompact");
+            row::chk(ui, "timerCompact", &mut self.settings.prefs.timer_compact);
             row::chk(ui, "paceGuides", &mut rs.pace_guides);
             row::chk(ui, "autoScrollWithTimer", &mut rs.auto_scroll_with_timer);
             row::chk(ui, "timerFlashEnabled", &mut rs.flash);
@@ -566,8 +657,20 @@ impl App {
         }
         if show("New paragraph on Enter") {
             head(ui, "New paragraph on Enter");
-            row::missing(ui, "enterAfterPocket");
-            row::missing(ui, "enterAlwaysAnalytic");
+            {
+                let ea = &mut self.settings.prefs.enter_after;
+                row::below(ui, "enterAfterPocket", |ui| {
+                    let opts: Vec<(String, &str)> = [("normal", "Normal paragraph"), ("pocket", "Pocket"), ("hat", "Hat"), ("block", "Block"), ("tag", "Tag"), ("analytic", "Analytic"), ("undertag", "Undertag")].iter().map(|(v, l)| (v.to_string(), *l)).collect();
+                    egui::Grid::new("enter-after").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                        for (k, label) in ["After a Pocket", "After a Hat", "After a Block", "After a Tag", "After an Analytic", "After an Undertag"].into_iter().enumerate() {
+                            ui.label(label);
+                            row::combo(ui, &format!("enter-after-{k}"), &mut ea[k], &opts);
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            row::chk(ui, "enterAlwaysAnalytic", &mut self.settings.prefs.enter_analytic);
         }
         if show("Custom styles") {
             head(ui, "Custom styles");
@@ -578,12 +681,12 @@ impl App {
             let s = &mut self.settings;
             row::chk_not(ui, "paragraphIntegrity", &mut s.integrity_off);
             row::chk_not(ui, "usePilcrows", &mut s.no_pilcrows);
-            row::missing(ui, "condenseOnPaste");
+            row::chk(ui, "condenseOnPaste", &mut self.settings.prefs.condense_on_paste);
         }
         if show("Paste") {
             head(ui, "Paste");
-            row::missing(ui, "smartPasteConversion");
-            row::missing(ui, "pasteCursor");
+            row::chk(ui, "smartPasteConversion", &mut self.settings.prefs.smart_paste);
+            row::select(ui, "pasteCursor", &mut self.settings.prefs.paste_cursor, &[("after".to_string(), "End of the pasted content (default)"), ("tag".to_string(), "End of the pasted tag \u{2014} ready to rename it")]);
         }
         if show("Condense") {
             head(ui, "Condense");
@@ -696,8 +799,8 @@ impl App {
         if show("Insert surfaces") {
             head(ui, "Insert surfaces");
             row::chk(ui, "showDropzonePill", &mut self.settings.show_dropzone);
-            row::missing(ui, "insertHeadingsAfterSection");
-            row::missing(ui, "showQuickCardButtons");
+            row::chk(ui, "insertHeadingsAfterSection", &mut self.settings.prefs.insert_after_section);
+            row::chk(ui, "showQuickCardButtons", &mut self.settings.prefs.quick_card_buttons);
         }
         if show("Translation") {
             head(ui, "Translation");
@@ -706,9 +809,10 @@ impl App {
         }
         if show("Cards from Logos") {
             head(ui, "Cards from Logos");
-            row::missing(ui, "logosImportCondense");
-            row::missing(ui, "logosImportShrink");
-            row::missing(ui, "logosImportHighlight");
+            let pr = &mut self.settings.prefs;
+            row::select(ui, "logosImportCondense", &mut pr.logos_condense, &[("none".to_string(), "Off"), ("condenseDefault".to_string(), "Condense"), ("condenseNoIntegrity".to_string(), "Condense (no paragraph integrity)"), ("condenseNoIntegrityWithPilcrows".to_string(), "Condense with pilcrows"), ("condenseWithWarning".to_string(), "Condense with warning")]);
+            row::select(ui, "logosImportShrink", &mut pr.logos_shrink, &[("none".to_string(), "Off"), ("shrink".to_string(), "Shrink Card Text"), ("smartShrink".to_string(), "Smart Shrink")]);
+            row::select(ui, "logosImportHighlight", &mut pr.logos_highlight, &[("".to_string(), "Use default"), ("yellow".to_string(), "Yellow"), ("cyan".to_string(), "Cyan"), ("green".to_string(), "Green"), ("magenta".to_string(), "Magenta"), ("lightGray".to_string(), "Light gray")]);
         }
     }
 
@@ -846,7 +950,16 @@ impl App {
         }
         // The card cutter.
         let s = &mut self.settings;
-        row::missing(ui, "cardCutterReadTimeSec");
+        {
+            let secs = &mut s.prefs.cut_read_secs;
+            row::below(ui, "cardCutterReadTimeSec", |ui| {
+                ui.horizontal(|ui| {
+                    for (v, l) in [(0u32, "Efficient"), (15, "15 s"), (30, "30 s"), (45, "45 s"), (60, "60 s"), (90, "90 s")] {
+                        ui.selectable_value(secs, v, l);
+                    }
+                });
+            });
+        }
         row::below(ui, "cardCutterEnginePath", |ui| {
             ui.horizontal(|ui| {
                 chrome::settings_text(ui, &mut s.card_cutter_engine_path, "cardcutter.global.js", false);
@@ -888,7 +1001,16 @@ impl App {
         }
         if show("Text alignment") {
             head(ui, "Text alignment");
-            row::missing(ui, "styleAlignments");
+            let al = &mut self.settings.display.align;
+            row::below(ui, "styleAlignments", |ui| {
+                egui::Grid::new("style-align").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                    for (label, v) in [("Tags", &mut al.tag), ("Paragraphs", &mut al.paragraph), ("Card bodies", &mut al.card_body), ("Analytic bodies", &mut al.analytic_body), ("Analytics", &mut al.analytic), ("Undertags", &mut al.undertag), ("Cite paragraphs", &mut al.cite_paragraph)] {
+                        ui.label(label);
+                        ui.horizontal(|ui| row::align_pick(ui, v));
+                        ui.end_row();
+                    }
+                });
+            });
         }
         if show("Text width") {
             head(ui, "Text width");
@@ -899,9 +1021,7 @@ impl App {
         }
         if show("Accessibility") {
             chrome::setting_resume(ui, "Accessibility");
-            for k in ["colorVisionFriendly", "annotationShapes", "navAnalyticItalics", "unboldCites", "reduceMotion", "readerReduceMotion", "disableCursorBlink", "accessibilityTreeEnabled", "overrideHighlightColor", "overrideHighlightSlots", "overrideShadingColor", "overrideShadingSlots", "showCursorColorNames", "customColorOverrides", "uiFont"] {
-                row::missing(ui, k);
-            }
+            self.accessibility_rows(ui, refont);
         }
         if show("Voice control (experimental)") {
             head(ui, "Voice control (experimental)");
@@ -950,5 +1070,57 @@ impl App {
             Err(e) => format!("Couldn't import settings: {e}"),
         };
         self.status = Some((msg, ctx.input(|i| i.time) + 6.0));
+    }
+
+    /// Settings → Accessibility (the desktop's list, in its order).
+    fn accessibility_rows(&mut self, ui: &mut egui::Ui, refont: &mut bool) {
+        let d = &mut self.settings.display;
+        row::chk(ui, "colorVisionFriendly", &mut d.color_vision);
+        row::chk(ui, "annotationShapes", &mut d.annotation_shapes);
+        row::chk(ui, "navAnalyticItalics", &mut self.settings.prefs.nav_analytic_italics);
+        row::chk(ui, "unboldCites", &mut self.settings.display.unbold_cites);
+        let pr = &mut self.settings.prefs;
+        row::segments(ui, "reduceMotion", &mut pr.reduce_motion, &[("auto".to_string(), "System"), ("on".to_string(), "On"), ("off".to_string(), "Off")]);
+        row::chk(ui, "readerReduceMotion", &mut pr.reader_reduce_motion);
+        row::chk(ui, "disableCursorBlink", &mut pr.steady_caret);
+        row::chk(ui, "accessibilityTreeEnabled", &mut pr.screen_reader);
+        let d = &mut self.settings.display;
+        row::chk(ui, "overrideHighlightColor", &mut d.override_highlight);
+        let on = d.override_highlight;
+        ui.add_enabled_ui(on, |ui| {
+            row::below(ui, "overrideHighlightSlots", |ui| row::color_slots(ui, &mut d.highlight_slots, "#ffff00"));
+        });
+        row::chk(ui, "overrideShadingColor", &mut d.override_shading);
+        let on = d.override_shading;
+        ui.add_enabled_ui(on, |ui| {
+            row::below(ui, "overrideShadingSlots", |ui| row::color_slots(ui, &mut d.shading_slots, "#d2d2d2"));
+        });
+        row::chk(ui, "showCursorColorNames", &mut self.settings.prefs.cursor_color_names);
+        let ov = &mut self.settings.prefs.color_overrides;
+        row::below(ui, "customColorOverrides", |ui| {
+            egui::Grid::new("color-overrides").num_columns(3).spacing([18.0, 6.0]).show(ui, |ui| {
+                for (key, label, dflt) in crate::chrome::OVERRIDABLE {
+                    ui.label(*label);
+                    let mut c = ov.get(*key).cloned().unwrap_or_else(|| dflt.to_string());
+                    if row::color_cell(ui, &mut c) {
+                        ov.insert(key.to_string(), c);
+                    }
+                    if ov.contains_key(*key) {
+                        if ui.small_button("Reset").clicked() {
+                            ov.remove(*key);
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        let pr = &mut self.settings.prefs;
+        row::below(ui, "uiFont", |ui| {
+            if row::font_picker(ui, "uiFont", &mut pr.ui_font, Some("System default")) {
+                *refont = true;
+            }
+        });
     }
 }

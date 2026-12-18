@@ -72,6 +72,49 @@ pub fn row<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) 
     chrome::setting_row(ui, t, d(desc), control)
 }
 
+/// A color picker in a grid cell, writing "#rrggbb".
+pub fn color_cell(ui: &mut egui::Ui, v: &mut String) -> bool {
+    let n = u32::from_str_radix(v.trim_start_matches('#'), 16).unwrap_or(0);
+    let mut rgb = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    ui.spacing_mut().interact_size = egui::vec2(44.0, 24.0);
+    let changed = ui.color_edit_button_srgb(&mut rgb).changed();
+    if changed {
+        *v = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+    }
+    changed
+}
+
+/// Default / Center / Justify buttons for one style.
+pub fn align_pick(ui: &mut egui::Ui, v: &mut String) {
+    for (val, label) in [("default", "Default"), ("center", "Center"), ("justify", "Justify")] {
+        if ui.selectable_label(v == val, label).clicked() {
+            *v = val.to_string();
+        }
+    }
+}
+
+/// Up to three override colors, with Add and Remove.
+pub fn color_slots(ui: &mut egui::Ui, slots: &mut Vec<String>, fallback: &str) {
+    ui.horizontal(|ui| {
+        let mut drop = None;
+        for (k, c) in slots.iter_mut().enumerate() {
+            color_cell(ui, c);
+            if k > 0 && ui.small_button("\u{d7}").on_hover_text("Remove this color").clicked() {
+                drop = Some(k);
+            }
+        }
+        if let Some(k) = drop {
+            slots.remove(k);
+        }
+        if slots.len() < 3 && ui.button("Add").clicked() {
+            slots.push(slots.last().cloned().unwrap_or_else(|| fallback.to_string()));
+        }
+        if slots.is_empty() {
+            slots.push(fallback.to_string());
+        }
+    });
+}
+
 /// A row with a segmented control under its text.
 pub fn block<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     if probed(ui, key) {

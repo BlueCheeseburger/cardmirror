@@ -1141,7 +1141,7 @@ impl App {
                 ui.selectable_value(&mut self.settings.receive_flash, v.to_string(), l);
             }
         });
-        row::missing(ui, "pairingPollSeconds");
+        crate::settings_rows::num(ui, "pairingPollSeconds", egui::DragValue::new(&mut self.settings.prefs.poll_secs).range(5..=3600).suffix(" s"));
         row::text(ui, "pairingRelayUrl", &mut self.settings.relay_url, "");
         row::secret(ui, "pairingRelayToken", &mut self.settings.relay_token);
     }

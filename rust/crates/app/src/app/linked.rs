@@ -169,7 +169,7 @@ impl App {
     }
 
     /// Put what was asked about in a slot, or (None) in a new window.
-    fn place(&mut self, what: SlotAsk, slot: Option<usize>) {
+    pub(super) fn place(&mut self, what: SlotAsk, slot: Option<usize>, ctx: &egui::Context) {
         if let SlotAsk::View(uid) = what {
             return self.open_view(uid, slot);
         }
@@ -181,6 +181,7 @@ impl App {
         match what {
             SlotAsk::New => self.new_tab(),
             SlotAsk::Open(files) => files.iter().for_each(|f| self.open_path(f)),
+            SlotAsk::Speech(name) => self.create_speech_doc(&name, ctx),
             SlotAsk::View(_) => {}
         }
         self.home_open = false;
@@ -248,6 +249,7 @@ impl App {
             SlotAsk::New => "New document in\u{2026}".to_string(),
             SlotAsk::Open(f) if f.len() > 1 => format!("Open {} files into\u{2026}", f.len()),
             SlotAsk::Open(f) => format!("Open {} into\u{2026}", f[0].file_name().unwrap_or_default().to_string_lossy()),
+            SlotAsk::Speech(n) => format!("Open Speech {n} into\u{2026}"),
             SlotAsk::View(uid) => match self.any_tab(*uid) {
                 Some(t) => format!("Open a new view of {} into\u{2026}", t.title),
                 None => {
@@ -299,7 +301,7 @@ impl App {
         if let Some(p) = pick {
             let ask = self.slot_ask.take();
             if let (Some(dest), Some(ask)) = (p, ask) {
-                self.place(ask, dest);
+                self.place(ask, dest, ctx);
             }
         }
     }
@@ -311,6 +313,8 @@ pub(super) enum SlotAsk {
     Open(Vec<std::path::PathBuf>),
     /// A second view of this document.
     View(u64),
+    /// A new speech document of this speech.
+    Speech(String),
 }
 
 #[cfg(test)]

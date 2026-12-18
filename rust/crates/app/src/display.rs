@@ -57,6 +57,139 @@ pub struct Display {
     /// Reading marks drawn as a flag pill, the rest of their card faded
     /// (`markerPill`, on by default). The text itself doesn't change.
     pub marker_pill: bool,
+    /// Style typography (`displayTypography`).
+    pub typo: Typography,
+    /// Line spacing per paragraph type (`lineHeight` and its siblings).
+    pub line_heights: LineHeights,
+    /// Space before and after each paragraph type, in points (`displayParagraphSpacing`).
+    pub spacing: Spacing,
+    /// Analytic, undertag, reading-marker and diverged-copy colors (`displayColors`).
+    pub colors: StyleColors,
+    /// Underlines drawn in the text's own color (`underlineFollowsFontColor`).
+    pub underline_follows_color: bool,
+    /// Per-style alignment (`styleAlignments`): "default", "center" or "justify".
+    pub align: Alignments,
+    /// Cites at normal weight (`unboldCites`).
+    pub unbold_cites: bool,
+    /// The document's own surface (`docTheme`): "light", "dark" or "follow".
+    pub doc_theme: String,
+    /// Highlights / backgrounds shown in override colors (`overrideHighlightColor` …).
+    pub override_highlight: bool,
+    pub highlight_slots: Vec<String>,
+    pub override_shading: bool,
+    pub shading_slots: Vec<String>,
+    /// Shape-coded underlines on annotations (`annotationShapes`).
+    pub annotation_shapes: bool,
+    /// The Okabe-Ito palette for colors that carry meaning (`colorVisionFriendly`).
+    pub color_vision: bool,
+    /// This document's highlight and background colors, most used first (for
+    /// the override slots); set by the editor before laying out.
+    #[serde(skip)]
+    pub rank: (Vec<String>, Vec<String>),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Typography {
+    pub cite_underlined: bool,
+    pub underline_bold: bool,
+    pub hat_double: bool,
+    pub emphasis_bold: bool,
+    pub emphasis_italic: bool,
+    pub emphasis_box: bool,
+    pub emphasis_box_pt: f32,
+    pub pocket_box: bool,
+    pub pocket_box_pt: f32,
+    /// 0 = the font's own thickness.
+    pub underline_pt: f32,
+    pub undertag_italic: bool,
+    pub undertag_bold: bool,
+}
+
+impl Default for Typography {
+    fn default() -> Self {
+        Typography { cite_underlined: false, underline_bold: false, hat_double: true, emphasis_bold: true, emphasis_italic: false, emphasis_box: true, emphasis_box_pt: 1.0, pocket_box: true, pocket_box_pt: 2.25, underline_pt: 0.0, undertag_italic: true, undertag_bold: false }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LineHeights {
+    pub body: f32,
+    pub cite: f32,
+    pub tag: f32,
+    pub analytic: f32,
+    pub heading: f32,
+    pub undertag: f32,
+}
+
+impl Default for LineHeights {
+    fn default() -> Self {
+        LineHeights { body: 1.3, cite: 1.2, tag: 1.2, analytic: 1.2, heading: 1.2, undertag: 1.2 }
+    }
+}
+
+/// Points before / after each paragraph type.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Spacing {
+    pub body: (f32, f32),
+    pub cite: (f32, f32),
+    pub tag: (f32, f32),
+    pub analytic: (f32, f32),
+    pub pocket: (f32, f32),
+    pub hat: (f32, f32),
+    pub block: (f32, f32),
+    pub undertag: (f32, f32),
+}
+
+impl Default for Spacing {
+    fn default() -> Self {
+        Spacing { body: (0.0, 0.0), cite: (0.0, 0.0), tag: (9.0, 3.0), analytic: (9.0, 3.0), pocket: (18.0, 9.0), hat: (15.0, 6.0), block: (12.0, 6.0), undertag: (0.0, 0.0) }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StyleColors {
+    pub analytic: String,
+    pub undertag: String,
+    pub reading_marker: String,
+    pub zone_diverged: String,
+}
+
+impl Default for StyleColors {
+    fn default() -> Self {
+        StyleColors { analytic: "#1F3864".into(), undertag: "#385623".into(), reading_marker: "#FF0000".into(), zone_diverged: "#C0504D".into() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Alignments {
+    pub tag: String,
+    pub paragraph: String,
+    pub card_body: String,
+    pub analytic_body: String,
+    pub analytic: String,
+    pub undertag: String,
+    pub cite_paragraph: String,
+}
+
+impl Default for Alignments {
+    fn default() -> Self {
+        let d = || "default".to_string();
+        Alignments { tag: d(), paragraph: d(), card_body: d(), analytic_body: d(), analytic: d(), undertag: d(), cite_paragraph: d() }
+    }
+}
+
+/// Where a paragraph sits, for the per-style alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Place {
+    #[default]
+    Loose,
+    InCard,
+    InAnalyticUnit,
 }
 
 impl Default for Display {
@@ -88,6 +221,21 @@ impl Default for Display {
             distinguish_shading: true,
             mark_unread: false,
             marker_pill: true,
+            typo: Typography::default(),
+            line_heights: LineHeights::default(),
+            spacing: Spacing::default(),
+            colors: StyleColors::default(),
+            underline_follows_color: false,
+            align: Alignments::default(),
+            unbold_cites: false,
+            doc_theme: "light".into(),
+            override_highlight: false,
+            highlight_slots: vec!["#ffff00".into()],
+            override_shading: false,
+            shading_slots: vec!["#d2d2d2".into()],
+            annotation_shapes: false,
+            color_vision: false,
+            rank: Default::default(),
         }
     }
 }
@@ -114,27 +262,45 @@ pub struct Palette {
     pub comment: Color32,
 }
 
-/// `--pmd-line-height-heading` for headings, `--pmd-line-height` otherwise.
-fn line_factor(kind: Kind) -> f32 {
-    if kind.is_heading() || matches!(kind, Kind::Analytic | Kind::Undertag) { 1.2 } else { 1.3 }
-}
 
 impl Display {
+    /// The line-height factor for a paragraph type (`--pmd-line-height*`).
+    pub fn line_factor(&self, kind: Kind) -> f32 {
+        let l = &self.line_heights;
+        match kind {
+            Kind::Pocket | Kind::Hat | Kind::Block => l.heading,
+            Kind::Tag => l.tag,
+            Kind::Analytic => l.analytic,
+            Kind::Undertag => l.undertag,
+            _ => l.body,
+        }
+    }
+
+    /// The document shows dark (`docTheme`).
+    pub fn doc_dark(&self) -> bool {
+        match self.doc_theme.as_str() {
+            "dark" => true,
+            "follow" => self.dark,
+            _ => false,
+        }
+    }
+
     /// The document's colors. The page is always white with dark text, in
     /// dark mode too (dark mode darkens the window around it), so a card
     /// looks the way it prints and highlights read as they do in Word.
     pub fn palette(&self) -> Palette {
+        let dark = self.doc_dark();
         Palette {
-            text: Color32::from_rgb(0x22, 0x22, 0x22),
-            page: Color32::WHITE,
+            text: if dark { Color32::from_rgb(0xE6, 0xE6, 0xE6) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
+            page: if dark { Color32::from_rgb(0x1A, 0x1A, 0x1A) } else { Color32::WHITE },
             muted: Color32::from_rgb(0x88, 0x88, 0x88),
             link: Color32::from_rgb(0x05, 0x63, 0xC1),
             selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
             find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70),
             find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0),
-            border: Color32::from_rgb(0x22, 0x22, 0x22),
+            border: if dark { Color32::from_rgb(0xD0, 0xD0, 0xD0) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
             raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
-            cursor: Color32::BLACK,
+            cursor: if dark { Color32::WHITE } else { Color32::BLACK },
             comment: Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55),
         }
     }
@@ -174,28 +340,32 @@ impl Display {
     /// Margin above a paragraph, as the desktop's stylesheet (`.pmd-pocket`
     /// 24 px, hat 20, block 16, tag / analytic 12, plain paragraphs 0).
     pub fn space_above(&self, kind: Kind) -> f32 {
-        self.zoom
-            * match kind {
-                Kind::Pocket => 24.0,
-                Kind::Hat => 20.0,
-                Kind::Block => 16.0,
-                Kind::Tag | Kind::Analytic => 12.0,
-                Kind::Raw => 8.0,
-                _ => 0.0,
-            }
+        if kind == Kind::Raw {
+            return 8.0 * self.zoom;
+        }
+        self.px(self.spacing_of(kind).0)
     }
 
-    /// Margin below a paragraph (pocket 12, hat / block 8, tag / analytic 4).
-    /// Vertical margins collapse, as in CSS: the gap is the larger of this
-    /// and the next paragraph's `space_above`.
+    /// Margin below a paragraph. Vertical margins collapse, as in CSS: the
+    /// gap is the larger of this and the next paragraph's `space_above`.
     pub fn space_below(&self, kind: Kind) -> f32 {
-        self.zoom
-            * match kind {
-                Kind::Pocket => 12.0,
-                Kind::Hat | Kind::Block => 8.0,
-                Kind::Tag | Kind::Analytic => 4.0,
-                _ => 0.0,
-            }
+        if kind == Kind::Raw {
+            return 0.0;
+        }
+        self.px(self.spacing_of(kind).1)
+    }
+
+    fn spacing_of(&self, kind: Kind) -> (f32, f32) {
+        let s = &self.spacing;
+        match kind {
+            Kind::Pocket => s.pocket,
+            Kind::Hat => s.hat,
+            Kind::Block => s.block,
+            Kind::Tag => s.tag,
+            Kind::Analytic => s.analytic,
+            Kind::Undertag => s.undertag,
+            _ => s.body,
+        }
     }
 
     /// Lay out one paragraph. `dim` greys out text not read aloud.
@@ -221,8 +391,29 @@ impl Display {
     }
 
     /// Lay out a paragraph, with a card number drawn first when given.
-    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, faded: &[bool], number: Option<(&str, bool)>) -> LayoutJob {
+    pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, faded: &[bool], number: Option<(&str, bool)>, place: Place) -> LayoutJob {
         let mut job = self.layout_job_inner(p, wrap, read_mode, hidden, faded);
+        // A paragraph aligned by hand keeps its alignment.
+        if p.align.is_none() {
+            let a = &self.align;
+            let pick = match p.kind {
+                Kind::Tag => Some(&a.tag),
+                Kind::Analytic => Some(&a.analytic),
+                Kind::Undertag => Some(&a.undertag),
+                Kind::Normal if p.has_cite() => Some(&a.cite_paragraph),
+                Kind::Normal => Some(match place {
+                    Place::InCard => &a.card_body,
+                    Place::InAnalyticUnit => &a.analytic_body,
+                    Place::Loose => &a.paragraph,
+                }),
+                _ => None,
+            };
+            match pick.map(String::as_str) {
+                Some("center") => job.halign = Align::Center,
+                Some("justify") => job.justify = true,
+                _ => {}
+            }
+        }
         if let Some((text, bold)) = number {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
@@ -270,7 +461,7 @@ impl Display {
         let base_pt = self.kind_pt(p.kind);
         // A cite paragraph is set at 1.2 (`--pmd-line-height-cite`).
         let cite_para = p.kind == Kind::Normal && p.has_cite();
-        let lf = if cite_para { 1.2 } else { line_factor(p.kind) };
+        let lf = if cite_para { self.line_heights.cite } else { self.line_factor(p.kind) };
         // A line of only shrunk text still sits on the paragraph's own line.
         job.strut = fonts::doc_baseline(self.px(base_pt), self.px(base_pt) * lf);
         if p.runs.is_empty() {
@@ -311,6 +502,7 @@ impl Display {
                 prev_kept = false;
                 continue;
             }
+            let emphasis = emphasis && self.typo.emphasis_box;
             let edge = if emphasis != boxed { self.box_line() } else { 0.0 };
             boxed = emphasis;
             if self.marker_pill && is_marker_run(r) {
@@ -396,7 +588,10 @@ impl Display {
     /// Char ranges to draw emphasis boxes around. In read mode only kept
     /// text is boxed, and hidden text between two kept stretches ends the
     /// box (the desktop draws no border around hidden emphasis).
-    pub fn emphasis_spans(p: &Para, hidden: Option<&[bool]>) -> Vec<(usize, usize)> {
+    pub fn emphasis_spans(&self, p: &Para, hidden: Option<&[bool]>) -> Vec<(usize, usize)> {
+        if !self.typo.emphasis_box {
+            return Vec::new();
+        }
         let mut at = 0usize;
         let mut span: Option<(usize, usize)> = None;
         let mut boxes = Vec::new();
@@ -438,9 +633,29 @@ impl Display {
         boxes
     }
 
+    /// An override color for `stored` (`overrideHighlightSlots`): one slot
+    /// takes every color; with more, the most used color gets the first, the
+    /// next the second, the rest the last.
+    fn slot_color(&self, slots: &[String], rank: &[String], stored: &str) -> Option<Color32> {
+        let n = slots.len();
+        if n == 0 {
+            return None;
+        }
+        let at = rank.iter().position(|r| r.eq_ignore_ascii_case(stored)).unwrap_or(usize::MAX).min(n - 1);
+        hex(&slots[at])
+    }
+
     /// The emphasis box's line: 1 pt, cut to whole pixels as a browser does.
     pub fn box_line(&self) -> f32 {
-        (1.333 * self.zoom).floor().max(1.0)
+        if !self.typo.emphasis_box {
+            return 0.0;
+        }
+        (self.typo.emphasis_box_pt * 4.0 / 3.0 * self.zoom).floor().max(1.0)
+    }
+
+    /// The pocket's box line (`pocketBoxSize`), 0 when the box is off.
+    pub fn pocket_line(&self) -> f32 {
+        if self.typo.pocket_box { (self.typo.pocket_box_pt * 4.0 / 3.0 * self.zoom).max(1.0) } else { 0.0 }
     }
 
     /// A mark pill's type size (`0.66em` of the body text).
@@ -476,11 +691,19 @@ impl Display {
     pub fn format(&self, kind: Kind, m: &Marks, base_pt: f32, _read_mode: bool) -> TextFormat {
         let pal = self.palette();
         let structural = kind.bold_by_default();
-        let mut bold = (structural || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
+        let t = &self.typo;
+        let styled = match m.evidence {
+            Some(Evidence::Cite) => !self.unbold_cites,
+            Some(Evidence::Emphasis) => t.emphasis_bold,
+            Some(Evidence::Underline) => t.underline_bold,
+            _ => false,
+        };
+        let undertag = m.undertag || kind == Kind::Undertag;
+        let mut bold = (structural || m.bold || styled || (undertag && t.undertag_bold)) && !m.bold_off;
         if kind == Kind::Analytic && !m.bold && !m.bold_off {
             bold = true;
         }
-        let italic = m.italic || m.undertag || kind == Kind::Undertag;
+        let italic = m.italic || (undertag && t.undertag_italic) || (m.evidence == Some(Evidence::Emphasis) && t.emphasis_italic);
         let mut pt = match m.evidence {
             Some(Evidence::Cite) if kind == Kind::Normal => self.cite_pt,
             _ => base_pt,
@@ -505,14 +728,19 @@ impl Display {
         }
         let size = self.px(pt);
         // `--pmd-color-analytic` / `--pmd-color-undertag`.
+        // `--pmd-color-analytic` / `--pmd-color-undertag`: the Style colors,
+        // a lighter built-in pair on a dark document.
+        let dark = self.doc_dark();
+        let (an, ut) = if dark && self.colors.analytic.eq_ignore_ascii_case("#1F3864") { (Color32::from_rgb(0x8A, 0xA9, 0xD1), Color32::from_rgb(0x8F, 0xB3, 0x77)) } else { (hex(&self.colors.analytic).unwrap_or(Color32::from_rgb(0x1F, 0x38, 0x64)), hex(&self.colors.undertag).unwrap_or(Color32::from_rgb(0x38, 0x56, 0x23))) };
         let mut color = match kind {
-            Kind::Analytic => Color32::from_rgb(0x1F, 0x38, 0x64),
-            Kind::Undertag => Color32::from_rgb(0x38, 0x56, 0x23),
-            _ if m.undertag => Color32::from_rgb(0x38, 0x56, 0x23),
+            Kind::Analytic => an,
+            Kind::Undertag => ut,
+            _ if m.undertag => ut,
             _ => pal.text,
         };
         if let Some(c) = m.color.as_deref().and_then(hex) {
-            color = c;
+            // The reading marker's red shows in the Style color.
+            color = if m.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(cardmirror_core::edit::READING_MARKER_COLOR)) { hex(&self.colors.reading_marker).unwrap_or(c) } else { c };
         }
         if m.link.is_some() {
             color = pal.link;
@@ -521,10 +749,13 @@ impl Display {
         if let Some(c) = m.shading.as_deref().and_then(hex) {
             background = c;
         }
+        if self.override_shading && m.shading.is_some() {
+            background = self.slot_color(&self.shading_slots, &self.rank.1, m.shading.as_deref().unwrap_or_default()).unwrap_or(background);
+        }
         if let Some(h) = m.highlight.as_deref() {
             if let Some(c) = highlight_hex(h).and_then(hex) {
                 if !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none") {
-                    background = c;
+                    background = if self.override_highlight { self.slot_color(&self.highlight_slots, &self.rank.0, h).unwrap_or(c) } else { c };
                 }
             }
         }
@@ -544,22 +775,26 @@ impl Display {
         }
         let underlined = m.evidence == Some(Evidence::Underline)
             || m.evidence == Some(Evidence::Emphasis)
+            || (m.evidence == Some(Evidence::Cite) && self.typo.cite_underlined)
             || m.underline_direct
             || m.link.is_some();
         // Emphasis has a normal underline; its box is drawn by the editor.
-        let stroke_w = self.zoom;
+        let stroke_w = if self.typo.underline_pt > 0.0 { self.px(self.typo.underline_pt) } else { self.zoom };
+        // Underlines stay the body text's color unless they follow the font's
+        // (on a highlight the text's own color already is the readable one).
+        let line_color = if self.underline_follows_color || background != Color32::TRANSPARENT || m.link.is_some() { color } else { pal.text };
         // The desktop's line heights: 1.2 for headings (`--pmd-line-height-heading`),
         // 1.3 for everything else, on the paragraph's own size (a smaller run
         // doesn't shrink the line; a larger one grows it).
         // A subscript hangs from the line's foot instead of its baseline.
-        let line_height = (!m.subscript).then(|| self.px(base_pt).max(size) * line_factor(kind));
+        let line_height = (!m.subscript).then(|| self.px(base_pt).max(size) * self.line_factor(kind));
         TextFormat {
             font_id: FontId::new(size, fonts::family(bold, italic)),
             line_height,
             color,
             background,
             italics: false,
-            underline: if underlined { Stroke::new(stroke_w, color) } else { Stroke::NONE },
+            underline: if underlined { Stroke::new(stroke_w, line_color) } else { Stroke::NONE },
             strikethrough: if m.strike { Stroke::new(1.0 * self.zoom, color) } else { Stroke::NONE },
             valign,
             expand_bg: 0.0,

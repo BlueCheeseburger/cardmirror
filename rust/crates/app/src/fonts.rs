@@ -233,7 +233,7 @@ pub struct Loaded {
     pub family: Option<String>,
 }
 
-pub fn load(preferred: Option<&str>) -> Loaded {
+pub fn load(preferred: Option<&str>, ui_font: Option<&str>) -> Loaded {
     let mut defs = FontDefinitions::default();
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -284,7 +284,11 @@ pub fn load(preferred: Option<&str>) -> Loaded {
 
     // The interface font: egui's proportional family leads with it, so every
     // label, button and menu uses it; its bold face backs `chrome::bold`.
-    let mut ui_found = apple_ui(&mut defs);
+    // `uiFont`: a family chosen in Settings, else the system's.
+    let mut ui_found = ui_font.is_some_and(|f| !f.trim().is_empty() && ui_family(&mut defs, &db, f.trim()));
+    if !ui_found {
+        ui_found = apple_ui(&mut defs);
+    }
     for fam in UI_CANDIDATES.iter().filter(|_| !ui_found).copied().collect::<Vec<_>>() {
         let face_of = |weight: fontdb::Weight, style: fontdb::Style| {
             let q = fontdb::Query { families: &[fontdb::Family::Name(fam)], weight, style, ..Default::default() };
@@ -361,6 +365,43 @@ pub fn load(preferred: Option<&str>) -> Loaded {
         defs.families.insert(FontFamily::Name(name.into()), list);
     }
     Loaded { defs, family: found_family }
+}
+
+/// Load `fam` as the interface font (installed, else bundled); false if
+/// neither has it.
+fn ui_family(defs: &mut FontDefinitions, db: &fontdb::Database, fam: &str) -> bool {
+    let face_of = |weight: fontdb::Weight, style: fontdb::Style| {
+        let q = fontdb::Query { families: &[fontdb::Family::Name(fam)], weight, style, ..Default::default() };
+        let id = db.query(&q)?;
+        let named = db.face(id).is_some_and(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(fam)));
+        if !named {
+            return None;
+        }
+        db.with_face_data(id, |data, index| (data.to_vec(), index))
+    };
+    let faces = match face_of(fontdb::Weight::NORMAL, fontdb::Style::Normal) {
+        Some(regular) => {
+            let face = |w| face_of(w, fontdb::Style::Normal);
+            let bold = face(fontdb::Weight::SEMIBOLD).or_else(|| face(fontdb::Weight::BOLD)).unwrap_or_else(|| regular.clone());
+            let medium = face(fontdb::Weight::MEDIUM).unwrap_or_else(|| regular.clone());
+            let heavy = face(fontdb::Weight::BOLD).unwrap_or_else(|| bold.clone());
+            let italic = face_of(fontdb::Weight::NORMAL, fontdb::Style::Italic).unwrap_or_else(|| regular.clone());
+            let heavy_italic = face_of(fontdb::Weight::BOLD, fontdb::Style::Italic).unwrap_or_else(|| heavy.clone());
+            [regular.clone(), regular, medium, bold, heavy, italic, heavy_italic]
+        }
+        None => {
+            let Some(stem) = bundled_stem(fam) else { return false };
+            let Some(r) = bundled_face(stem, false, false) else { return false };
+            let b = bundled_face(stem, true, false).unwrap_or_else(|| r.clone());
+            let i = bundled_face(stem, false, true).unwrap_or_else(|| r.clone());
+            let bi = bundled_face(stem, true, true).unwrap_or_else(|| b.clone());
+            [(r.clone(), 0), (r.clone(), 0), (r, 0), (b.clone(), 0), (b, 0), (i, 0), (bi, 0)]
+        }
+    };
+    for (name, (data, index)) in [UI_DIGITS, UI, UI_MEDIUM, UI_BOLD, UI_HEAVY, UI_ITALIC, UI_HEAVY_ITALIC].into_iter().zip(faces) {
+        defs.font_data.insert(name.to_string(), Arc::new(exact(data, index)));
+    }
+    true
 }
 
 pub fn family(bold: bool, italic: bool) -> FontFamily {

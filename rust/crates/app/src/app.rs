@@ -89,11 +89,145 @@ impl Tab {
     }
 }
 
+/// The desktop's settings ported in 0.4.0, kept together (each field's key
+/// in the Electron app's `settings.ts` is in its comment).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Prefs {
+    /// `externalInsertPolicy`: "ask", "open" or "off".
+    pub external_insert: String,
+    /// `newSpeechDocInSpeechSlot`, `autoMarkSpeechSlotDoc`, `swapOnPaneDrop`.
+    pub new_speech_in_slot: bool,
+    pub auto_mark_speech: bool,
+    pub swap_on_drop: bool,
+    /// `dragInteractions`, `navFollowCursor`.
+    pub drag_rearrange: bool,
+    pub nav_follow_cursor: bool,
+    /// `jumpToDocTopOnReadModeToggle`, `repeatWithModY`, `dragSelectsWholeWords`.
+    pub read_mode_jump_top: bool,
+    pub repeat_with_redo: bool,
+    pub drag_whole_words: bool,
+    /// `findRememberLastQuery`, `findCategoryOrder`.
+    pub find_remember: bool,
+    pub find_order: Vec<String>,
+    /// `showOnboardingStarter`, `defaultSaveFormat`, `defaultTextStyle`.
+    pub onboarding_starter: bool,
+    pub default_format: String,
+    pub default_text_style: String,
+    /// `exportSaveUndo`, `pinAutoEnabled`.
+    pub export_save_undo: bool,
+    pub pin_auto: bool,
+    /// `iconSet`, `showExtraFormattingButtons`, `ribbonTooltipMode`.
+    pub icon_set: String,
+    pub extra_formatting: bool,
+    pub tooltip_mode: String,
+    /// `showCharacterStyles`, `formattingPanelMode`, `formattingPanelPreview`.
+    pub character_styles: bool,
+    pub panel_mode: String,
+    pub panel_preview: bool,
+    /// `formatNavPaneByType`, `navFontScalePct`, `navAnalyticItalics`, `showCitePreview`.
+    pub nav_by_type: bool,
+    pub nav_font_pct: u32,
+    pub nav_analytic_italics: bool,
+    pub cite_preview: bool,
+    /// `flashcardDueDot`, `showNumberingButtons`, `timerCompact`, `showQuickCardButtons`.
+    pub flashcard_dot: bool,
+    pub numbering_buttons: bool,
+    pub timer_compact: bool,
+    pub quick_card_buttons: bool,
+    /// `enterAfterPocket` … `enterAfterUndertag`: "normal" or a style.
+    pub enter_after: [String; 6],
+    /// `enterAlwaysAnalytic`, `condenseOnPaste`, `smartPasteConversion`, `pasteCursor`.
+    pub enter_analytic: bool,
+    pub condense_on_paste: bool,
+    pub smart_paste: bool,
+    pub paste_cursor: String,
+    /// `insertHeadingsAfterSection`.
+    pub insert_after_section: bool,
+    /// `logosImportCondense`, `logosImportShrink`, `logosImportHighlight`.
+    pub logos_condense: String,
+    pub logos_shrink: String,
+    pub logos_highlight: String,
+    /// `cardCutterReadTimeSec`: 0 = Efficient.
+    pub cut_read_secs: u32,
+    /// `pairingPollSeconds`.
+    pub poll_secs: u32,
+    /// `reduceMotion` ("auto", "on", "off"), `readerReduceMotion`.
+    pub reduce_motion: String,
+    pub reader_reduce_motion: bool,
+    /// `disableCursorBlink`, `accessibilityTreeEnabled`, `showCursorColorNames`.
+    pub steady_caret: bool,
+    pub screen_reader: bool,
+    pub cursor_color_names: bool,
+    /// `customColorOverrides`: interface token name to "#rrggbb".
+    pub color_overrides: std::collections::BTreeMap<String, String>,
+    /// `uiFont`: empty = the system's.
+    pub ui_font: Option<String>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        let n = || "normal".to_string();
+        Prefs {
+            external_insert: "ask".into(),
+            new_speech_in_slot: false,
+            auto_mark_speech: false,
+            swap_on_drop: false,
+            drag_rearrange: true,
+            nav_follow_cursor: true,
+            read_mode_jump_top: false,
+            repeat_with_redo: false,
+            drag_whole_words: true,
+            find_remember: false,
+            find_order: ["heading", "tag", "analytic", "undertag", "cite", "other"].map(String::from).to_vec(),
+            onboarding_starter: true,
+            default_format: "docx".into(),
+            default_text_style: "analytic".into(),
+            export_save_undo: false,
+            pin_auto: true,
+            icon_set: "modern".into(),
+            extra_formatting: true,
+            tooltip_mode: "both".into(),
+            character_styles: true,
+            panel_mode: "labels".into(),
+            panel_preview: true,
+            nav_by_type: true,
+            nav_font_pct: 100,
+            nav_analytic_italics: false,
+            cite_preview: true,
+            flashcard_dot: true,
+            numbering_buttons: true,
+            timer_compact: false,
+            quick_card_buttons: false,
+            enter_after: [n(), n(), n(), n(), n(), n()],
+            enter_analytic: false,
+            condense_on_paste: false,
+            smart_paste: true,
+            paste_cursor: "after".into(),
+            insert_after_section: false,
+            logos_condense: "none".into(),
+            logos_shrink: "shrink".into(),
+            logos_highlight: String::new(),
+            cut_read_secs: 0,
+            poll_secs: 30,
+            reduce_motion: "auto".into(),
+            reader_reduce_motion: false,
+            steady_caret: false,
+            screen_reader: false,
+            cursor_color_names: false,
+            color_overrides: Default::default(),
+            ui_font: None,
+        }
+    }
+}
+
 /// Settings persisted between runs.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Settings {
     pub display: Display,
+    /// The desktop settings ported in 0.4.0.
+    pub prefs: Prefs,
     pub flow: flowdock::FlowSettings,
     pub recent: Vec<PathBuf>,
     pub outline_max_level: u8,
@@ -553,6 +687,10 @@ pub struct App {
     outline_sel_uid: u64,
     /// The other documents' selections and folds in the outline, by document.
     outline_stash: std::collections::HashMap<u64, OutlineFolds>,
+    /// The heading the outline last scrolled to for the cursor.
+    outline_followed: Option<(u64, usize)>,
+    /// Tabs already looked at for `autoMarkSpeechSlotDoc`.
+    seen_tabs: std::collections::HashSet<u64>,
     /// Panes whose outline section is closed.
     slot_nav_hidden: [bool; 3],
     outline_anchor: Option<usize>,
@@ -782,7 +920,7 @@ impl App {
         if settings.card_cutter_emphasis.is_empty() {
             settings.card_cutter_emphasis = "voice".into();
         }
-        let loaded = fonts::load(settings.display.font.as_deref());
+        let loaded = fonts::load(settings.display.font.as_deref(), settings.prefs.ui_font.as_deref());
         cc.egui_ctx.set_fonts(loaded.defs);
         settings.display.dark = theme_is_dark(&settings.display.theme, &cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.display.dark);
@@ -937,6 +1075,8 @@ impl App {
             outline_sel: Vec::new(),
             outline_sel_uid: 0,
             outline_stash: Default::default(),
+            outline_followed: None,
+            seen_tabs: Default::default(),
             slot_nav_hidden: [false; 3],
             outline_anchor: None,
             collab_join: None,
@@ -1067,8 +1207,33 @@ impl App {
         let n = self.tabs.len() + 1;
         let uid = self.next_id;
         let autosave = self.settings.autosave_default;
-        self.tabs.push(Tab::new(Editor::new(Doc::default(), id), None, Format::Docx, format!("Untitled {n}"), uid, autosave));
+        let format = if self.settings.prefs.default_format == "cmir" { Format::Cmir } else { Format::Docx };
+        self.tabs.push(Tab::new(Editor::new(self.new_doc_body(), id), None, format, format!("Untitled {n}"), uid, autosave));
         self.active = self.tabs.len() - 1;
+    }
+
+    /// What a fresh document holds (`makeNewDocBody`): the welcome starter,
+    /// or one empty line in the default text style.
+    fn new_doc_body(&self) -> Doc {
+        if self.settings.prefs.onboarding_starter {
+            if let Ok(f) = parse_native(include_bytes!("../assets/welcome.cmir")) {
+                return f.doc;
+            }
+        }
+        Doc::new(vec![cardmirror_core::Para::text_para(self.default_kind(), "")])
+    }
+
+    /// `defaultTextStyle` as a paragraph kind.
+    fn default_kind(&self) -> Kind {
+        match self.settings.prefs.default_text_style.as_str() {
+            "pocket" => Kind::Pocket,
+            "hat" => Kind::Hat,
+            "block" => Kind::Block,
+            "tag" => Kind::Tag,
+            "analytic" => Kind::Analytic,
+            "undertag" => Kind::Undertag,
+            _ => Kind::Normal,
+        }
     }
 
     fn say(&mut self, msg: impl Into<String>, ctx: &egui::Context) {
@@ -4241,6 +4406,10 @@ impl App {
                 self.tabs[a].editor.find_flat = id == "openFindByProximity";
                 self.find_open = true;
                 self.focus_find = true;
+                // `findRememberLastQuery` off: each search starts clean.
+                if !self.settings.prefs.find_remember {
+                    self.find_text.clear();
+                }
                 let sel = self.tabs[a].editor.selected_text();
                 if !sel.is_empty() && !sel.contains('\n') {
                     self.find_text = sel;
@@ -4260,6 +4429,7 @@ impl App {
                 }
             }
             "openQuickCardSearch" => self.open_palette(ctx),
+            "quickCardTags" => self.open_qc_search(),
             "openCardCutter" => self.open_cut_panel(ctx),
             "aiCreateCite" => self.ai_create_cite(ctx),
             "aiCrossEx" => self.open_ai_panel(aipanels::Mode::CrossEx, ctx),
@@ -4759,7 +4929,21 @@ impl App {
         let timer_w = if timer { crate::reading::timer_width(ui, &self.settings.reading) } else { 0.0 };
         let right_w = grid_w + if timer { timer_w + 7.4 + 12.8 } else { 0.0 };
         // Which panels fit: drop from the end of the cascade until they do.
-        let mut panels: Vec<&'static str> = vec!["file", "speech", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "view", "panes", "comments"];
+        let mut panels: Vec<&'static str> = vec!["file", "speech", "quickcards", "styles", "cite", "colors", "docmenu", "undo", "marks", "table", "numbering", "view", "panes", "comments"];
+        // The ribbon settings (Appearance): the general word-processor
+        // buttons, the numbering cluster, the character styles, the
+        // formatting panel, and the Quick Cards cluster.
+        {
+            let pr = &self.settings.prefs;
+            panels.retain(|p| match *p {
+                "undo" | "marks" | "table" => pr.extra_formatting,
+                "numbering" => pr.extra_formatting && pr.numbering_buttons,
+                "cite" => pr.character_styles,
+                "styles" => pr.panel_mode != "hidden",
+                "quickcards" => pr.quick_card_buttons,
+                _ => true,
+            });
+        }
         if !self.settings.ribbon_buttons.is_empty() {
             panels.push("custom");
         }
@@ -4919,8 +5103,15 @@ impl App {
                     [("Tag", "setTag", Kind::Tag), ("Block", "setBlock", Kind::Block), ("Undertag", "setUndertag", Kind::Undertag)],
                 ];
                 let size = 0.78 * REM;
+                // `formattingPanelPreview` off: plain names, no style shown.
+                let preview = self.settings.prefs.panel_preview;
+                let mode = self.settings.prefs.panel_mode.clone();
                 let face = |ui: &egui::Ui, label: &str, k: Kind| {
                     let mut f = crate::chrome::fmt(size, false, tk.text);
+                    if !preview {
+                        let _ = ui;
+                        return job(label, f);
+                    }
                     f.font_id.family = crate::chrome::ui_face(k != Kind::Undertag, k == Kind::Undertag);
                     match k {
                         Kind::Block => f.underline = egui::Stroke::new(1.0_f32, tk.text),
@@ -4938,20 +5129,31 @@ impl App {
                 let col_w = col_w.max(3.0 * REM);
                 let keys: Vec<String> = cells.iter().flatten().map(|(_, id, _)| crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k)).unwrap_or_default()).collect();
                 let mut all: Option<cardmirror_core::similar::StyleSel> = None;
+                // `formattingPanelMode`: names (with the key badge), keys, or both.
+                let shown_label = |label: &str, key: &str| -> String {
+                    match mode.as_str() {
+                        "shortcuts" if !key.is_empty() => key.to_string(),
+                        "both" if !key.is_empty() => format!("{label} \u{b7} {key}"),
+                        _ => label.to_string(),
+                    }
+                };
+                let col_w = if mode == "labels" { col_w } else { cells.iter().flatten().enumerate().map(|(n, (l, _, k))| job_width(ui, &face(ui, &shown_label(l, &keys[n]), *k))).fold(0.0_f32, f32::max) + 0.45 * REM * 2.0 + 2.0 };
                 Self::ribbon_rows(ui, |ui, r| {
                     for (c, (label, id, k)) in cells[r].iter().enumerate() {
-                        let (resp, rect) = text_btn(ui, face(ui, label, *k), col_w, ROW_H, kind == *k);
-                        if *k == Kind::Pocket {
+                        let text = shown_label(label, &keys[r * 3 + c]);
+                        let (resp, rect) = text_btn(ui, face(ui, &text, *k), col_w, ROW_H, kind == *k);
+                        if !preview {
+                        } else if *k == Kind::Pocket {
                             // `border-width: 2px` in the emphasis-box color.
                             ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(2.0_f32, tk.text), egui::StrokeKind::Inside);
                         }
-                        if *k == Kind::Hat {
+                        if *k == Kind::Hat && preview {
                             // The double underline (`text-decoration: underline double`).
-                            let g = ui.painter().layout_job(face(ui, label, *k));
+                            let g = ui.painter().layout_job(face(ui, &text, *k));
                             crate::chrome::text_lines(ui.painter(), rect.center() - g.size() / 2.0, &g, size, tk.text, crate::chrome::TextLines { under: 2, ..Default::default() });
                         }
                         let key = &keys[r * 3 + c];
-                        if !key.is_empty() {
+                        if !key.is_empty() && mode == "labels" {
                             crate::chrome::key_badge(ui, rect, key);
                         }
                         let resp = resp.on_hover_text(format!("{label}{}  — right-click: select every {}", if key.is_empty() { String::new() } else { format!(" ({key})") }, label.to_lowercase()));
@@ -5187,10 +5389,24 @@ impl App {
                     }
                 });
             }
+            "quickcards" => {
+                // `showQuickCardButtons`: the command bar, tag picker, manage and add.
+                panel_rule(ui);
+                let tips = [tip(self, "Toggle command bar", "openQuickCardSearch"), tip(self, "Filter quick cards by tag", "openQuickCardSearch"), tip(self, "Manage quick cards", "manageQuickCards"), tip(self, "Add quick card from selection", "addQuickCard")];
+                Self::ribbon_rows(ui, |ui, r| {
+                    let items: [(&str, &'static str); 2] = if r == 0 { [("search", "openQuickCardSearch"), ("tag", "quickCardTags")] } else { [("manage", "manageQuickCards"), ("add", "addQuickCard")] };
+                    for (k, (icon, id)) in items.into_iter().enumerate() {
+                        if icon_btn(ui, icon, ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&tips[r * 2 + k]).clicked() {
+                            run = Some(id);
+                        }
+                    }
+                });
+            }
             "comments" => {
                 panel_rule(ui);
                 let shown = !self.settings.hide_comments;
                 let ai = self.settings.ai.enabled;
+                let due = self.settings.prefs.flashcard_dot && self.learn.store.due_count(&cardmirror_core::learn::Scope::All, &crate::learn::today()) > 0;
                 let tips = [
                     tip(self, "Show/hide comments", "toggleCommentsVisible"),
                     tip(self, "Add a comment on the selection", "addCommentToSelection"),
@@ -5209,7 +5425,12 @@ impl App {
                         if id == "aiAskAboutSelection" && !ai {
                             continue;
                         }
-                        if icon_btn(ui, icon, ib, ROW_H, 0.85 * REM, on, true).on_hover_text(&tips[r * 3 + k]).clicked() {
+                        let resp = icon_btn(ui, icon, ib, ROW_H, 0.85 * REM, on, true);
+                        // `flashcardDueDot`: a red dot while cards are due today.
+                        if id == "manageFlashcards" && due {
+                            ui.painter().circle(resp.rect.right_top() + egui::vec2(-4.0, 4.0), 3.5, Color32::from_rgb(0xE5, 0x48, 0x4D), egui::Stroke::new(1.0_f32, crate::chrome::tokens_ui(ui).bg));
+                        }
+                        if resp.on_hover_text(&tips[r * 3 + k]).clicked() {
                             run = Some(id);
                         }
                     }
@@ -5663,7 +5884,7 @@ impl App {
         let fname = sn::filename(&tpl, speech, ext, &now);
         let stem = fname.trim_end_matches(&format!(".{ext}")).to_string();
         let doc = if self.settings.speech_no_pocket {
-            Doc::default()
+            Doc::new(vec![cardmirror_core::Para::text_para(self.default_kind(), "")])
         } else {
             Doc::new(vec![cardmirror_core::Para::text_para(Kind::Pocket, &stem), cardmirror_core::Para::new(Kind::Normal, Vec::new())])
         };
@@ -5809,7 +6030,16 @@ impl App {
             if go {
                 let t = self.speech_prompt.take().unwrap_or_default().trim().to_string();
                 if !t.is_empty() {
-                    self.create_speech_doc(&t, ctx);
+                    // Three panes: the speech doc side (`newSpeechDocInSpeechSlot`),
+                    // else ask which slot.
+                    if self.settings.workspace && self.settings.prefs.new_speech_in_slot {
+                        let side = if self.settings.arrange_speech_left { 0 } else { 2 };
+                        self.place(linked::SlotAsk::Speech(t), Some(side), ctx);
+                    } else if self.settings.workspace && self.tabs.iter().any(|t| t.path.is_some() || t.editor.dirty) {
+                        self.slot_ask = Some(linked::SlotAsk::Speech(t));
+                    } else {
+                        self.create_speech_doc(&t, ctx);
+                    }
                 }
             } else if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.speech_prompt = None;
@@ -5994,10 +6224,15 @@ impl App {
     /// The Card menu: citation, excerpt and highlighting commands for the
     /// card at the cursor (or the selection).
     /// A menu label with the command's current key, if it has one.
+    /// A ribbon button's tooltip (`ribbonTooltipMode`): label and shortcut,
+    /// either alone, or nothing.
     fn with_key(&self, label: &str, id: &str) -> String {
-        match crate::keymap::keys_for(id, &self.settings.key_overrides).first() {
-            Some(k) => format!("{label}  ({})", crate::keymap::display(k)),
-            None => label.to_string(),
+        let key = crate::keymap::keys_for(id, &self.settings.key_overrides).first().map(|k| crate::keymap::display(k));
+        match (self.settings.prefs.tooltip_mode.as_str(), key) {
+            ("none", _) => String::new(),
+            ("tooltip", _) | (_, None) => label.to_string(),
+            ("shortcut", Some(k)) => k,
+            (_, Some(k)) => format!("{label}  ({k})"),
         }
     }
 
@@ -6530,6 +6765,12 @@ impl App {
             self.new_tab();
         }
         if let Some(to) = move_slot {
+            // `swapOnPaneDrop`: the document showing there trades places.
+            let from = self.slot_of.get(&uid).copied();
+            if let (true, Some(from), Some(other)) = (self.settings.prefs.swap_on_drop, from, self.slot_active[to]) {
+                self.slot_of.insert(other, from);
+                self.slot_active[from] = Some(other);
+            }
             self.slot_of.insert(uid, to);
             self.slot_active[to] = Some(uid);
             self.focus_uid(uid);
@@ -6893,11 +7134,24 @@ impl App {
         let long = self.settings.nav_long;
         // A row's text: size, face and color by level (`.pmd-nav-level-N`).
         let night = ui.visuals().dark_mode;
-        let font = |it: &cardmirror_core::OutlineItem| match it.level {
-            1 => (egui::FontId::new(15.2, crate::chrome::heavy_family()), tk.text),
-            2 => (egui::FontId::new(14.4, crate::chrome::bold_family()), tk.text),
-            3 => (egui::FontId::new(13.6, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), tk.text),
-            _ => (egui::FontId::proportional(13.6), if it.kind == Kind::Analytic { if night { Color32::from_rgb(0x8a, 0xa9, 0xd1) } else { Color32::from_rgb(0x1f, 0x38, 0x64) } } else { tk.text_muted }),
+        // `navFontScalePct`, `formatNavPaneByType`, `navAnalyticItalics`.
+        let (scale, by_type, an_italic) = (self.settings.prefs.nav_font_pct.clamp(50, 200) as f32 / 100.0, self.settings.prefs.nav_by_type, self.settings.prefs.nav_analytic_italics);
+        let font = |it: &cardmirror_core::OutlineItem| {
+            let (mut f, c) = if !by_type {
+                (egui::FontId::proportional(13.6), tk.text)
+            } else {
+                match it.level {
+                    1 => (egui::FontId::new(15.2, crate::chrome::heavy_family()), tk.text),
+                    2 => (egui::FontId::new(14.4, crate::chrome::bold_family()), tk.text),
+                    3 => (egui::FontId::new(13.6, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), tk.text),
+                    _ => (egui::FontId::proportional(13.6), if it.kind == Kind::Analytic { if night { Color32::from_rgb(0x8a, 0xa9, 0xd1) } else { Color32::from_rgb(0x1f, 0x38, 0x64) } } else { tk.text_muted }),
+                }
+            };
+            if an_italic && it.kind == Kind::Analytic {
+                f.family = egui::FontFamily::Name(fonts::UI_ITALIC.into());
+            }
+            f.size *= scale;
+            (f, c)
         };
         let title_of = |it: &cardmirror_core::OutlineItem| {
             let t = it.title.trim();
@@ -6952,6 +7206,12 @@ impl App {
                 // The current or picked heading: a tinted row with a blue bar.
                 let picked = self.outline_sel.contains(&it.para);
                 let lit = picked || (self.outline_sel.is_empty() && current == Some(it.para));
+                // `navFollowCursor`: a new section under the cursor scrolls its
+                // heading into view.
+                if current == Some(it.para) && self.settings.prefs.nav_follow_cursor && self.outline_followed != Some((uid, it.para)) {
+                    self.outline_followed = Some((uid, it.para));
+                    ui.scroll_to_rect(rect, None);
+                }
                 let dark = ui.visuals().dark_mode;
                 let (fill, bar) = if lit {
                     let (soft, mid, bar) = if dark { (0x1f2a45, 0x2a3a60, 0x6b8fee) } else { (0xeaf2ff, 0xd8e7ff, 0x2867d8) };
@@ -6973,7 +7233,22 @@ impl App {
                     }
                 }
                 let (font_id, color) = font(it);
-                let label = egui::Rect::from_min_max(egui::pos2(left + label_x(it.level), rect.min.y + 3.2), egui::pos2(rect.max.x - 12.0, rect.max.y - 3.2));
+                // `showCitePreview`: a hovered tag shows its card's cite at the right.
+                let cite = (over && self.settings.prefs.cite_preview && it.kind == Kind::Tag)
+                    .then(|| {
+                        let doc = &self.tabs[ti].editor.doc;
+                        doc.paras.iter().skip(it.para + 1).take_while(|p| matches!(p.kind, Kind::Normal | Kind::Undertag | Kind::Raw)).find(|p| p.has_cite()).map(|p| p.runs.iter().filter(|r| r.marks.evidence == Some(cardmirror_core::Evidence::Cite)).map(|r| r.text.as_str()).collect::<String>().trim().to_string())
+                    })
+                    .flatten()
+                    .filter(|c| !c.is_empty());
+                let cite_w = cite.as_ref().map_or(0.0, |c| ui.painter().layout_no_wrap(c.clone(), egui::FontId::proportional(12.0 * scale), tk.text_muted).size().x.min(rect.width() * 0.45) + 10.0);
+                let label = egui::Rect::from_min_max(egui::pos2(left + label_x(it.level), rect.min.y + 3.2), egui::pos2(rect.max.x - 12.0 - cite_w, rect.max.y - 3.2));
+                if let Some(c) = &cite {
+                    let mut j = egui::text::LayoutJob::simple_singleline(c.clone(), egui::FontId::proportional(12.0 * scale), tk.text_muted);
+                    j.wrap = egui::text::TextWrapping::truncate_at_width(cite_w - 10.0);
+                    let g = ui.painter().layout_job(j);
+                    ui.painter().galley(egui::pos2(rect.max.x - 12.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, tk.text_muted);
+                }
                 // A search hit marks the matched text; a match only in the
                 // text under the heading gets a dot.
                 let mut job = egui::text::LayoutJob::default();
@@ -7179,7 +7454,7 @@ impl App {
                         }
                     });
                 }
-                if r.dragged() {
+                if r.dragged() && self.settings.prefs.drag_rearrange {
                     r.dnd_set_drag_payload((ti, it.para));
                 }
                 if let Some(src) = r.dnd_release_payload::<(usize, usize)>() {
@@ -7493,6 +7768,52 @@ impl App {
         }
     }
 
+    /// The ported desktop settings that act everywhere: each editor's
+    /// options, interface color overrides, screen reader support.
+    fn apply_prefs(&mut self, ctx: &egui::Context) {
+        let pr = &self.settings.prefs;
+        crate::chrome::set_overrides(&pr.color_overrides);
+        crate::chrome::set_classic_icons(pr.icon_set == "classic");
+        let reduce = match pr.reduce_motion.as_str() {
+            "on" => true,
+            "off" => false,
+            _ => crate::chrome::os_reduce_motion(),
+        };
+        let opts = crate::editor::EditorOpts {
+            steady_caret: pr.steady_caret,
+            drag_whole_words: pr.drag_whole_words,
+            drag_rearrange: pr.drag_rearrange,
+            reader_motion: !reduce && !pr.reader_reduce_motion,
+            enter_after: pr.enter_after.clone(),
+            enter_analytic: pr.enter_analytic,
+            paste_cursor_tag: pr.paste_cursor == "tag",
+            cite_preview: pr.cite_preview,
+            find_order: pr.find_order.clone(),
+        };
+        for t in self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut())) {
+            t.editor.opts = opts.clone();
+        }
+        self.settings.reading.timer_compact = self.settings.prefs.timer_compact;
+        // `autoMarkSpeechSlotDoc`: with no speech doc, the first document opened
+        // or made in the speech doc side's slot becomes it (moving one there doesn't).
+        let fresh: Vec<u64> = self.tabs.iter().map(|t| t.uid).filter(|u| !self.seen_tabs.contains(u)).collect();
+        if self.settings.prefs.auto_mark_speech && self.settings.workspace && self.speech.is_none() {
+            let side = if self.settings.arrange_speech_left { 0 } else { 2 };
+            if let Some(u) = fresh.iter().find(|u| self.slot_of.get(u) == Some(&side)) {
+                self.speech = Some(*u);
+            }
+        }
+        // Remembered once placed (a new tab's slot is set the frame it opens).
+        for u in fresh {
+            if self.slot_of.contains_key(&u) || !self.settings.workspace {
+                self.seen_tabs.insert(u);
+            }
+        }
+        if pr.screen_reader {
+            ctx.enable_accesskit();
+        }
+    }
+
     /// Menu bar clicks since the last frame.
     #[cfg(target_os = "macos")]
     fn menu_actions(&mut self, ctx: &egui::Context) {
@@ -7685,7 +8006,7 @@ impl App {
         self.settings_query = query;
         self.show_settings = open;
         if refont {
-            let loaded = fonts::load(self.settings.display.font.as_deref());
+            let loaded = fonts::load(self.settings.display.font.as_deref(), self.settings.prefs.ui_font.as_deref());
             ctx.set_fonts(loaded.defs);
             self.font_family = loaded.family;
         }
@@ -7878,7 +8199,7 @@ impl eframe::App for App {
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
                 ("set", Some(("font", v))) => {
                     self.settings.display.font = Some(v.to_string());
-                    let loaded = fonts::load(Some(v));
+                    let loaded = fonts::load(Some(v), self.settings.prefs.ui_font.as_deref());
                     ctx.set_fonts(loaded.defs);
                     self.font_family = loaded.family;
                 }
@@ -7896,6 +8217,7 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
+        self.apply_prefs(ctx);
         #[cfg(target_os = "macos")]
         self.menu_actions(ctx);
         {
@@ -8525,8 +8847,14 @@ impl App {
             LinkedCopyFromFile => self.pick_zone_source(ctx, true),
             RefreshLinkedCopies => self.refresh_all_zones(ctx),
             ReadMode => {
+                let jump = self.settings.prefs.read_mode_jump_top;
                 let e = &mut self.tabs[a].editor;
                 e.read_mode = !e.read_mode;
+                // `jumpToDocTopOnReadModeToggle`.
+                if jump {
+                    e.sel = cardmirror_core::Selection::caret(cardmirror_core::Pos::new(0, 0));
+                    e.scroll_to_para = Some(0);
+                }
             }
             ReadingView => self.tabs[a].editor.toggle_reader_view(),
             Timer => {

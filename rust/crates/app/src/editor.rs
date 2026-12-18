@@ -40,6 +40,24 @@ pub struct ZoneStatus {
     pub missing: bool,
 }
 
+/// The desktop settings the editor follows, handed in by the app each frame.
+#[derive(Clone, Debug, Default)]
+pub struct EditorOpts {
+    pub steady_caret: bool,
+    pub drag_whole_words: bool,
+    pub drag_rearrange: bool,
+    /// Page flips slide (off with Reduce motion or its Reading view setting).
+    pub reader_motion: bool,
+    /// What Enter at the end of a Pocket, Hat, Block, Tag, Analytic or
+    /// Undertag starts ("normal" or a style).
+    pub enter_after: [String; 6],
+    pub enter_analytic: bool,
+    pub paste_cursor_tag: bool,
+    pub cite_preview: bool,
+    /// `findCategoryOrder`: heading, tag, analytic, undertag, cite, other.
+    pub find_order: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ZoneAction {
     Refresh(u32),
@@ -473,6 +491,9 @@ pub struct Editor {
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
     pub zone_action: Option<ZoneAction>,
+    pub opts: EditorOpts,
+    /// Where a drag-select began, and how far from it it has gone (whole-word drags).
+    drag_from: Option<(Pos, usize)>,
     /// The linked copy whose menu is open, and where (content coordinates).
     zone_menu: Option<(u32, Pos2)>,
     /// Bumped on every edit (and undo/redo): autosave and recovery compare it.
@@ -597,6 +618,8 @@ impl Editor {
             ac_undo: None,
             zone_status: Default::default(),
             zone_action: None,
+            opts: EditorOpts::default(),
+            drag_from: None,
             zone_menu: None,
             changes: 0,
             textures: std::collections::HashMap::new(),
@@ -970,9 +993,61 @@ impl Editor {
         }
         self.checkpoint(EditKind::Other);
         let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let at_end = at.offset == self.doc.paras[at.para].len();
+        let kind = self.doc.paras[at.para].kind;
+        let in_card = self.in_card_text(at.para);
         let p = self.doc.split_para(at);
         self.sel = Selection::caret(p);
+        // `enterAfter*` / `enterAlwaysAnalytic`: the new line starts in a style,
+        // as if that style's key were pressed on it (one undo reverts both).
+        if at_end {
+            let slot = match kind {
+                Kind::Pocket => Some(0),
+                Kind::Hat => Some(1),
+                Kind::Block => Some(2),
+                Kind::Tag => Some(3),
+                Kind::Analytic => Some(4),
+                Kind::Undertag => Some(5),
+                _ => None,
+            };
+            let picked = slot.map(|k| self.opts.enter_after[k].as_str()).filter(|v| *v != "normal" && !v.is_empty());
+            let style = match picked {
+                Some("pocket") => Some(Kind::Pocket),
+                Some("hat") => Some(Kind::Hat),
+                Some("block") => Some(Kind::Block),
+                Some("tag") => Some(Kind::Tag),
+                Some("analytic") => Some(Kind::Analytic),
+                Some("undertag") => Some(Kind::Undertag),
+                _ if self.opts.enter_analytic && !in_card && matches!(kind, Kind::Normal | Kind::Analytic | Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag) => Some(Kind::Analytic),
+                _ => None,
+            };
+            if let Some(k) = style {
+                self.doc.set_kind(p, p, k);
+            }
+        }
         self.moved();
+    }
+
+    /// How many characters lie between two positions (paragraph breaks count one).
+    fn char_dist(&self, a: Pos, b: Pos) -> usize {
+        let (a, b) = if (a.para, a.offset) <= (b.para, b.offset) { (a, b) } else { (b, a) };
+        if a.para == b.para {
+            return b.offset - a.offset;
+        }
+        let mid: usize = ((a.para + 1)..b.para).map(|k| self.doc.paras[k].len() + 1).sum();
+        self.doc.paras[a.para].len() - a.offset + 1 + mid + b.offset
+    }
+
+    /// Paragraph `i` is card text: a body, cite or undertag line under a tag.
+    fn in_card_text(&self, i: usize) -> bool {
+        if !matches!(self.doc.paras[i].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+            return false;
+        }
+        let mut k = i;
+        while k > 0 && matches!(self.doc.paras[k].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+            k -= 1;
+        }
+        self.doc.paras[k].kind == Kind::Tag
     }
 
     pub fn backspace(&mut self, word: bool) {
@@ -2628,11 +2703,13 @@ impl Editor {
                 (0u8, 0u8)
             } else {
                 let p = &doc.paras[m.0.para];
-                match p.kind {
-                    Kind::Pocket | Kind::Hat | Kind::Block => (0, 0),
-                    Kind::Tag => (1, 0),
-                    Kind::Analytic => (2, 0),
-                    Kind::Undertag => (3, 0),
+                // The groups' order is Settings → Find's.
+                let rank = |name: &str, dflt: u8| self.opts.find_order.iter().position(|c| c == name).map_or(dflt, |k| k as u8);
+                let (c, sub) = match p.kind {
+                    Kind::Pocket | Kind::Hat | Kind::Block => (rank("heading", 0), 0),
+                    Kind::Tag => (rank("tag", 1), 0),
+                    Kind::Analytic => (rank("analytic", 2), 0),
+                    Kind::Undertag => (rank("undertag", 3), 0),
                     Kind::Normal if p.has_cite() => {
                         let (mut at, mut marked) = (0usize, false);
                         for r in &p.runs {
@@ -2642,10 +2719,11 @@ impl Editor {
                             }
                             at += n;
                         }
-                        (4, if marked { 0 } else { 1 })
+                        (rank("cite", 4), if marked { 0 } else { 1 })
                     }
-                    _ => (5, 0),
-                }
+                    _ => (rank("other", 5), 0),
+                };
+                (c, sub)
             };
             (cat, sub, !after, *m)
         };
@@ -2725,6 +2803,28 @@ impl Editor {
     // ---------- layout ----------
 
     fn ensure_layouts(&mut self, ui: &Ui, display: &Display, wrap: f32) {
+        // The override slots go by how much each color is used in this document.
+        let ranked;
+        let display = if display.override_highlight || display.override_shading {
+            let mut d = display.clone();
+            d.rank = self.color_rank();
+            ranked = d;
+            &ranked
+        } else {
+            display
+        };
+        // Where each paragraph sits, for the per-style alignment.
+        let mut places = Vec::with_capacity(self.doc.paras.len());
+        let mut place = crate::display::Place::Loose;
+        for p in &self.doc.paras {
+            match p.kind {
+                Kind::Tag => place = crate::display::Place::InCard,
+                Kind::Analytic => place = crate::display::Place::InAnalyticUnit,
+                Kind::Pocket | Kind::Hat | Kind::Block => place = crate::display::Place::Loose,
+                _ => {}
+            }
+            places.push(if matches!(p.kind, Kind::Normal | Kind::Undertag | Kind::Raw) { place } else { crate::display::Place::Loose });
+        }
         let probe = ui.fonts(|f| f.layout_no_wrap("x".into(), egui::FontId::monospace(11.0), egui::Color32::WHITE));
         if self.font_probe.as_ref().is_some_and(|p| !std::sync::Arc::ptr_eq(p, &probe)) {
             self.font_epoch += 1;
@@ -2905,7 +3005,7 @@ impl Editor {
                     shown = &fused_para;
                     hid = Some(h);
                 }
-                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)));
+                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i]);
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
@@ -3224,6 +3324,7 @@ impl Editor {
                     };
                     if resp.drag_started() {
                         self.drag_shift = shift;
+                        self.drag_from = (!shift).then_some((p, 0));
                     }
                     // Ctrl/Cmd: add to a selection of separate pieces
                     // (`beginDiscontinuousSelect`). A link still opens.
@@ -3251,6 +3352,7 @@ impl Editor {
                     }
                     // Pressing inside the selection and dragging carries the text.
                     let inside = resp.drag_started()
+                        && self.opts.drag_rearrange
                         && !shift
                         && !self.sel.is_empty()
                         && !self.locked()
@@ -3297,6 +3399,26 @@ impl Editor {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 } else if resp.dragged() {
                     self.sel.head = p;
+                    // Word-style: once the drag leaves its first word it takes
+                    // whole words, moving away; coming back is exact.
+                    if let Some((a0, far)) = self.drag_from.filter(|_| self.opts.drag_whole_words) {
+                        let dist = self.char_dist(a0, p);
+                        let (wa, wb) = self.doc.word_range(a0).unwrap_or_else(|| self.doc.word_at(a0));
+                        let outside = (p.para, p.offset) < (wa.para, wa.offset) || (p.para, p.offset) > (wb.para, wb.offset);
+                        if outside && dist >= far {
+                            let (pa, pb) = self.doc.word_range(p).unwrap_or_else(|| self.doc.word_at(p));
+                            if (p.para, p.offset) > (a0.para, a0.offset) {
+                                self.sel = Selection { anchor: wa, head: pb };
+                            } else {
+                                self.sel = Selection { anchor: wb, head: pa };
+                            }
+                        } else if outside {
+                            self.sel.anchor = if (p.para, p.offset) > (a0.para, a0.offset) { wa } else { wb };
+                        } else {
+                            self.sel.anchor = a0;
+                        }
+                        self.drag_from = Some((a0, far.max(dist)));
+                    }
                     if resp.drag_stopped() && !self.drag_shift {
                         self.paint_stroke = Some(strip_key_held(ui));
                     }
@@ -3536,13 +3658,16 @@ impl Editor {
                             Pos2::new(origin.x + self.text_left, o.y - 11.0 * display.zoom),
                             Vec2::new(page_w, g.size().y + 22.0 * display.zoom),
                         );
-                        painter.rect_stroke(r, 0.0, Stroke::new(3.0 * display.zoom, pal.border), egui::StrokeKind::Inside);
+                        let line = display.pocket_line();
+                        if line > 0.0 {
+                            painter.rect_stroke(r, 0.0, Stroke::new(line, pal.border), egui::StrokeKind::Inside);
+                        }
                     }
                     // Hat: `text-decoration: underline double`; Block: a single
                     // underline. Under each line of the text only, as the
                     // desktop draws them.
                     Kind::Hat | Kind::Block if self.fused[i].is_none() => {
-                        let under = if p.kind == Kind::Hat { 2 } else { 1 };
+                        let under = if p.kind == Kind::Hat && display.typo.hat_double { 2 } else { 1 };
                         crate::chrome::text_lines(&painter, o, &g, display.px(display.kind_pt(p.kind)), pal.text, crate::chrome::TextLines { under, ..Default::default() });
                     }
                     Kind::Raw if self.fused[i].is_none() && p.table.is_empty() => {
@@ -3655,7 +3780,7 @@ impl Editor {
                 // border hugging the text, #333 on the paper-white page).
                 {
                     let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
-                    let boxes = crate::display::Display::emphasis_spans(p, hid.as_deref());
+                    let boxes = display.emphasis_spans(p, hid.as_deref());
                     let line = display.box_line();
                     let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
                     for (a, b) in boxes {
@@ -3965,7 +4090,7 @@ impl Editor {
             }
             // Cursor.
             if has_focus && !self.read_mode {
-                let blink = (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
+                let blink = self.opts.steady_caret || (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
                 let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2());
                 if blink {
                     painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.5_f32, pal.cursor));
@@ -4236,6 +4361,28 @@ impl Editor {
         self.zone_status.remove(&id);
         self.sel = Selection::caret(Pos::new(a.min(self.doc.paras.len() - 1), 0));
         self.moved();
+    }
+
+    /// Highlight and background colors, most used first.
+    fn color_rank(&self) -> (Vec<String>, Vec<String>) {
+        let (mut hl, mut sh): (std::collections::HashMap<String, usize>, std::collections::HashMap<String, usize>) = Default::default();
+        for p in &self.doc.paras {
+            for r in &p.runs {
+                let n = r.text.chars().count();
+                if let Some(h) = &r.marks.highlight {
+                    *hl.entry(h.to_lowercase()).or_default() += n;
+                }
+                if let Some(c) = &r.marks.shading {
+                    *sh.entry(c.to_lowercase()).or_default() += n;
+                }
+            }
+        }
+        let order = |m: std::collections::HashMap<String, usize>| {
+            let mut v: Vec<(String, usize)> = m.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            v.into_iter().map(|x| x.0).collect()
+        };
+        (order(hl), order(sh))
     }
 
     /// Paragraph `i`'s box in content coordinates, without the gap above it.
@@ -5388,7 +5535,7 @@ impl Editor {
             let t = ((now - t0) / 0.12).clamp(0.0, 1.0) as f32;
             from + (page as f32 - from) * (1.0 - (1.0 - t).powi(3))
         };
-        if (pos - page as f32).abs() < 0.001 {
+        if !self.opts.reader_motion || (pos - page as f32).abs() < 0.001 {
             pos = page as f32;
             self.reader_slide = (page as f32, t0);
         } else {
@@ -5432,7 +5579,7 @@ impl Editor {
                     let last = last_row.get(&(i, c)) == Some(&r);
                     let pad = 11.0 * display.zoom;
                     let bx = Rect::from_min_max(Pos2::new(col_x(c, page), top + y - if first { pad } else { 0.0 }), Pos2::new(col_x(c, page) + col_w, top + y + row.size.y + if last { pad } else { 0.0 }));
-                    let line = 3.0 * display.zoom;
+                    let line = display.pocket_line();
                     let wp = painter.with_clip_rect(window);
                     wp.rect_filled(Rect::from_min_max(bx.left_top(), Pos2::new(bx.left() + line, bx.bottom())), 0.0, pal.border);
                     wp.rect_filled(Rect::from_min_max(Pos2::new(bx.right() - line, bx.top()), bx.right_bottom()), 0.0, pal.border);
@@ -5444,7 +5591,7 @@ impl Editor {
                     }
                 }
                 Kind::Hat | Kind::Block => {
-                    let under = if para.kind == Kind::Hat { 2 } else { 1 };
+                    let under = if para.kind == Kind::Hat && display.typo.hat_double { 2 } else { 1 };
                     crate::chrome::text_lines(&bp, origin, g, display.px(display.kind_pt(para.kind)), pal.text, crate::chrome::TextLines { under, ..Default::default() });
                 }
                 _ => {}
@@ -5453,7 +5600,7 @@ impl Editor {
                 let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
                 let line = display.box_line();
                 let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
-                for (a, b) in crate::display::Display::emphasis_spans(para, hid.as_deref()) {
+                for (a, b) in display.emphasis_spans(para, hid.as_deref()) {
                     for rr in ink_rects(g, a + prefix, b + prefix) {
                         if (rr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {
                             bp.rect_stroke(rr.translate(origin.to_vec2()).expand(line), 0.0, stroke, egui::StrokeKind::Inside);
