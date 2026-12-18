@@ -13,7 +13,9 @@
  */
 
 import {
+  FLOW_COLUMNS,
   MAX_ROWS,
+  cleanColumns,
   cloneDoc,
   coerceArrows,
   coerceCell,
@@ -42,6 +44,8 @@ export type FlowOp =
   | { t: 'sheet'; s: string; name: string; side: FlowSide; st: Stamp }
   | { t: 'rows'; s: string; n: number; st: Stamp }
   | { t: 'order'; ids: string[]; st: Stamp }
+  /** The flow's speech columns (null: policy's). */
+  | { t: 'cols'; names: string[] | null; st: Stamp }
   | { t: 'cell'; s: string; k: string; v: FlowCell | null; st: Stamp }
   | { t: 'arrow'; s: string; id: string; v: FlowArrow | null; st: Stamp };
 
@@ -76,6 +80,8 @@ function stampKey(op: FlowOp): string {
       return `r|${op.s}`;
     case 'order':
       return 'o';
+    case 'cols':
+      return 'k';
     case 'cell':
       return `c|${op.s}|${op.k}`;
     case 'arrow':
@@ -123,6 +129,7 @@ export function diffDocs(prev: FlowDoc, next: FlowDoc, clock: Clock): FlowOp[] {
       if (!same(a, b)) ops.push({ t: 'arrow', s: s.id, id, v: b ?? null, st: nextStamp(clock) });
     }
   }
+  if (!same(prev.columns, next.columns)) ops.push({ t: 'cols', names: next.columns ?? null, st: nextStamp(clock) });
   const kept = prev.sheets.filter((s) => after.has(s.id)).map((s) => s.id);
   const ids = next.sheets.map((s) => s.id);
   if (!same(kept, ids)) ops.push({ t: 'order', ids, st: nextStamp(clock) });
@@ -181,6 +188,12 @@ export function applyOps(doc: FlowDoc, ops: readonly FlowOp[]): void {
         const ordered = op.ids.map((id) => byId.get(id)).filter((s): s is FlowSheet => !!s);
         const rest = doc.sheets.filter((s) => !op.ids.includes(s.id));
         doc.sheets = [...ordered, ...rest];
+        break;
+      }
+      case 'cols': {
+        const cols = cleanColumns(op.names);
+        if (cols && cols.join('|') !== FLOW_COLUMNS.join('|')) doc.columns = cols;
+        else delete doc.columns;
         break;
       }
       case 'cell': {

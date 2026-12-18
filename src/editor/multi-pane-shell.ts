@@ -1932,7 +1932,20 @@ class Slot {
       // currentColor); here: the solid fill.
       dot.style.color = p.color;
       if (p.focused !== false) dot.style.background = p.color;
-      dot.title = p.self ? `${p.name} (you)` : p.focused === false ? `${p.name} (in another document right now)` : p.name;
+      // A partner's dot follows them on click (collab-ui's delegated handler).
+      if (!p.self && p.peer && uid) {
+        dot.dataset['peer'] = p.peer;
+        dot.dataset['uid'] = uid;
+        dot.classList.add('pmd-collab-presence-dot-followable');
+        if (p.following) dot.classList.add('pmd-collab-presence-dot-following');
+      }
+      dot.title = p.self
+        ? `${p.name} (you)`
+        : p.following
+          ? `Following ${p.name}. Scroll, or click again, to stop.`
+          : p.focused === false
+            ? `${p.name} (in another document right now). Click to follow them.`
+            : `${p.name}. Click to follow them.`;
       dots.appendChild(dot);
     }
     this.copresenceEl.replaceChildren(labelEl, dots);

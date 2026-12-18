@@ -510,6 +510,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('host:external-open', listener);
     return () => ipcRenderer.removeListener('host:external-open', listener);
   },
+  /** Main forwards an OS-opened flow (.xlsx) for the flow dock to open. */
+  onOpenFlow(handler: (payload: { path: string }) => void): () => void {
+    const listener = (_evt: unknown, payload: { path: string }): void => handler(payload);
+    ipcRenderer.on('host:open-flow', listener);
+    return () => ipcRenderer.removeListener('host:open-flow', listener);
+  },
+  /** The OS-opened flow this window was made for, if any (asked once at boot). */
+  takePendingFlow: (): Promise<string | null> => ipcRenderer.invoke('host:take-pending-flow'),
 
   /** Ask main to route a New Document request through the same
    *  "which window?" chooser an OS-opened file uses. Resolves 'sent'

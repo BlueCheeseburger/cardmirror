@@ -113,6 +113,17 @@
             "CFBundleTypeRole": "Editor",
             "LSHandlerRank": "Default",
             "CFBundleTypeIconFile": "docx.icns"
+          },
+          {
+            "CFBundleTypeName": "Excel Spreadsheet (CardMirror flow)",
+            "CFBundleTypeExtensions": [
+              "xlsx"
+            ],
+            "LSItemContentTypes": [
+              "org.openxmlformats.spreadsheetml.sheet"
+            ],
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Alternate"
           }
         ]
       },
@@ -155,6 +166,13 @@
           "ext": "docx",
           "name": "Word Document",
           "description": "Microsoft Word document",
+          "role": "Editor"
+        },
+        {
+          "ext": "xlsx",
+          "name": "Excel Spreadsheet",
+          "description": "Spreadsheet (opens as a CardMirror flow)",
+          "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "role": "Editor"
         }
       ]

@@ -243,6 +243,10 @@ export interface CursorsHandle {
    *  remote list is populated only while cursors are enabled
    *  (`collabShowCursors`); self is always included. */
   presence(): PresencePeer[];
+  /** A partner's caret element in this session's editor, while it is on the
+   *  page (Follow, collab-follow in collab-ui). Null when they have no caret
+   *  here (another document, or cursors off). */
+  caretOf(peer: string): HTMLElement | null;
   dispose(): void;
 }
 
@@ -397,6 +401,7 @@ export function installCursorPresence(
     if (hit && hit.sig === sig) return hit.el;
     const el = document.createElement('span');
     el.classList.add('ProseMirror-loro-cursor');
+    el.dataset['peer'] = peer;
     el.setAttribute('style', `border-color: ${color}`);
     const label = document.createElement('div');
     label.setAttribute('style', `background-color: ${color}`);
@@ -458,6 +463,10 @@ export function installCursorPresence(
         /* store shape / timing — self-only is safe */
       }
       return out;
+    },
+    caretOf(peer: string): HTMLElement | null {
+      const el = cursorEls.get(peer)?.el;
+      return el && el.isConnected ? el : null;
     },
     applyRemote(bytes: Uint8Array): void {
       if (disposed || bytes.length < 2) return;

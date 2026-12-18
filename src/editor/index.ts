@@ -6353,6 +6353,38 @@ export function getNavPanel(): NavigationPanel {
   return navPanel;
 }
 
+/** The welcome doc's "8. Flow a round" section (fork): the basics of the
+ *  flow dock. Its own function, like `beyondTheBasicsSection`, so upstream
+ *  syncs of the rest of the welcome doc stay easy. */
+function flowBasicsSection(): PMNode[] {
+  const n = schema.nodes;
+  const paraText = (text: string) => n['paragraph']!.create(null, schema.text(text));
+  const blank = () => n['paragraph']!.create(null);
+  return [
+    n['hat']!.create({ id: newHeadingId() }, schema.text('8. Flow a round')),
+    paraText(
+      'CardMirror has a debate flow built in. Click New flow (the button under the three-pane button), or New flow on the Home screen, and pick Blank flow. The flow opens along the bottom of the window, under your documents; drag its blue bar to make it taller or shorter.',
+    ),
+    blank(),
+    paraText(
+      'Each speech is a column (1AC, 1NC, 2AC and so on) and each tab is one argument (Adv 1, Off 1 …). Click a cell and type. Enter moves down, Tab moves right, and the arrow keys move around. Point at a cell for ▲ ▼ to move it and + to insert a cell below.',
+    ),
+    blank(),
+    paraText(
+      'While you are in the flow, the outline lists its tabs and the styles panel gives the flow\'s styles: bold, italic, underline, double underline, strikethrough and arrows. F5 makes a hat and F6 a block. Mod-F finds text in every tab.',
+    ),
+    blank(),
+    paraText(
+      'Send cards straight to it: click the microphone on the flow\'s bar to make it the speech doc, then press ` in any document. The tag arrives with its short cite, and Mod-J jumps back from a sent row to its card.',
+    ),
+    blank(),
+    paraText(
+      'Save the flow as an .xlsx spreadsheet; it opens in Excel or Google Sheets too. Make presets of the tabs you use every round from the New flow pop-up. The flow\'s settings are in ⚙ → Flow, including other debate formats such as Public Forum.',
+    ),
+    blank(),
+  ];
+}
+
 /** The welcome doc's "Beyond the basics" section: more of what CardMirror can do
  *  (the original's features and this fork's), a plain note that this app is a
  *  fork, and where to read more. Its own function so upstream syncs of the rest
@@ -6559,6 +6591,9 @@ function makeStarterDoc(): PMNode {
       'On the official relay these features require a linked paid Debate Decoded membership (⚙ → Collaboration).',
     ),
     blank(),
+
+    // Section 8 (fork): the flow.
+    ...flowBasicsSection(),
 
     // Beyond the basics: a few more features, and where to read more.
     ...beyondTheBasicsSection(),
@@ -13014,7 +13049,12 @@ async function initSingleDocBoot(): Promise<void> {
     if (IS_DOWNFILE_WINDOW && payload.downfile) {
       const info = payload.downfile;
       void import('./downfile/downfile-window.js').then((m) =>
-        m.startDownfileWindow(info, { getView: () => view ?? null, toName: () => singleDocHost.filename ?? '' }),
+        m.startDownfileWindow(info, {
+          getView: () => view ?? null,
+          toName: () => singleDocHost.filename ?? '',
+          getNav: () => navPanel,
+          runCommand: (id) => runRibbonCommandById(id),
+        }),
       );
     }
     return;

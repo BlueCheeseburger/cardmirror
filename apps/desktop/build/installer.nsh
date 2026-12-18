@@ -60,6 +60,15 @@
   WriteRegStr SHCTX "Software\Classes\CardMirror.docx\shell\open\command" "" `"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"`
   WriteRegNone SHCTX "Software\Classes\.docx\OpenWithProgids" "CardMirror.docx"
 
+  ; ── 2b. .xlsx (a flow): Open-With only, never the default ──
+  ; Same pattern as .docx: Excel keeps the double-click.
+  WriteRegStr SHCTX "Software\Classes\CardMirror.xlsx" "" "Spreadsheet (CardMirror flow)"
+  WriteRegStr SHCTX "Software\Classes\CardMirror.xlsx\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
+  WriteRegStr SHCTX "Software\Classes\CardMirror.xlsx\shell" "" "open"
+  WriteRegStr SHCTX "Software\Classes\CardMirror.xlsx\shell\open" "" "Open with CardMirror"
+  WriteRegStr SHCTX "Software\Classes\CardMirror.xlsx\shell\open\command" "" `"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"`
+  WriteRegNone SHCTX "Software\Classes\.xlsx\OpenWithProgids" "CardMirror.xlsx"
+
   ; Healing: only ever touches OUR old breakage ("Word Document" is the
   ; class name v1.4.0-and-earlier installers stamped; Word's own ProgIds
   ; are Word.Document.N, so a machine we never broke is left alone).
@@ -85,6 +94,8 @@
 
   DeleteRegValue SHCTX "Software\Classes\.docx\OpenWithProgids" "CardMirror.docx"
   DeleteRegKey SHCTX "Software\Classes\CardMirror.docx"
+  DeleteRegValue SHCTX "Software\Classes\.xlsx\OpenWithProgids" "CardMirror.xlsx"
+  DeleteRegKey SHCTX "Software\Classes\CardMirror.xlsx"
   ; Same healing as install: never leave .docx pointing at a class of
   ; ours (current or legacy) that this uninstall just removed.
   ReadRegStr $0 SHCTX "Software\Classes\.docx" ""

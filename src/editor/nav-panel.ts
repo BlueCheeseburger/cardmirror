@@ -1565,6 +1565,16 @@ export class NavigationPanel {
     }
   }
 
+  /** Set (or clear) the fold / depth listeners after construction: the main
+   *  outline is built before a Downfile window knows it has a partner. */
+  setMirrorHooks(hooks: {
+    onCollapseChange?: ((pos: number, collapsed: boolean) => void) | null;
+    onMaxLevelChange?: ((level: number) => void) | null;
+  }): void {
+    this.onCollapseChange = hooks.onCollapseChange ?? null;
+    this.onMaxLevelChange = hooks.onMaxLevelChange ?? null;
+  }
+
   /** Apply a depth chosen in a mirrored outline, without reporting it back. */
   mirrorMaxLevel(level: number): void {
     this.mirroring = true;

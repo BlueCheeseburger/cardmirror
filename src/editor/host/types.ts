@@ -452,7 +452,7 @@ export interface SpawnWindowPayload {
   /** Open as a Downfile window (downfile/downfile-window.ts): this
    *  document is the user's copy, and the file at `fromPath` is the
    *  canon shown read-only beside it. Desktop only. */
-  downfile?: { fromPath: string; fromName: string };
+  downfile?: { fromPath: string; fromName: string; compare?: boolean };
 }
 
 /** A `SpawnWindowPayload` requesting a blank doc — the doc fields are

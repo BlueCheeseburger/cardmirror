@@ -12,6 +12,7 @@
 
 import type { DownfileChangeKind, DownfileDiff, DiffItem } from './downfile-diff.js';
 import type { DownfileSession } from './downfile-session.js';
+import { dfText } from './downfile-flag.js';
 
 const ORDER: readonly DownfileChangeKind[] = ['added', 'changed', 'moved', 'format', 'removed'];
 const WORDS: Record<DownfileChangeKind, string> = {
@@ -123,7 +124,7 @@ export function markNavList(list: HTMLElement, session: DownfileSession, side: '
         badge.appendChild(dot);
       }
       badge.appendChild(document.createTextNode(String(total)));
-      badge.title = `In this section: ${kinds.map((k) => `${m.inside[k]} ${WORDS[k]}`).join(', ')}`;
+      badge.title = `In this section: ${kinds.map((k) => `${m.inside[k]} ${dfText(WORDS[k])}`).join(', ')}`;
       li.appendChild(badge);
     }
     observer.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pos'] });

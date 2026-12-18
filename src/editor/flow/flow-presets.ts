@@ -70,8 +70,6 @@ export interface PresetPickerActions {
   /** Make a new preset. */
   create(): void;
   edit(preset: FlowPreset): void;
-  /** Join a flow someone shared. */
-  join(): void;
 }
 
 let closeOpen: (() => void) | null = null;
@@ -148,10 +146,6 @@ export function openPresetPicker(actions: PresetPickerActions): void {
   const list = document.createElement('div');
   list.className = 'pmd-flow-preset-list';
   dialog.appendChild(list);
-
-  const joinBtn = button('pmd-route-btn pmd-flow-preset-join', 'Join a shared flow', () => pick(actions.join));
-  label(joinBtn, 'Join a shared flow', 'Paste the code someone sent you');
-  dialog.appendChild(joinBtn);
 
   const cancel = button('pmd-route-cancel', 'Cancel', close);
   cancel.textContent = 'Cancel';

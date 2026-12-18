@@ -5121,6 +5121,7 @@ export type RibbonCommandId =
   | 'roundModeHistory'
   | 'checkForUpdates'
   | 'openDownfile'
+  | 'joinSharedFlow'
   | 'exportRoundModeLog'
   | 'selectSimilar'
   | 'removeHyperlinks'
@@ -5432,6 +5433,7 @@ export const RIBBON_COMMAND_IDS: RibbonCommandId[] = [
   'roundModeHistory',
   'checkForUpdates',
   'openDownfile',
+  'joinSharedFlow',
   'exportRoundModeLog',
   'selectSimilar',
   'removeHyperlinks',
@@ -5686,6 +5688,7 @@ export const RIBBON_COMMAND_LABELS: Record<RibbonCommandId, string> = {
   roundModeHistory: 'Round Mode History',
   checkForUpdates: 'Check for CardMirror Updates',
   openDownfile: 'Downfile…',
+  joinSharedFlow: 'Join a Shared Flow…',
   exportRoundModeLog: 'Export Round Mode Log',
   selectSimilar: 'Select Similar Formatting',
   removeHyperlinks: 'Remove Hyperlinks',
@@ -5965,6 +5968,7 @@ export const RIBBON_COMMAND_ALIASES: Partial<Record<RibbonCommandId, readonly st
   toggleRoundMode: ['round mode', 'start round', 'end round', 'tournament mode', 'competition mode', 'disable ai'],
   roundModeHistory: ['round mode', 'past rounds', 'round history', 'clear round history', 'round record'],
   openDownfile: ['downfile', 'compare files', 'merge', 'canon', 'canon file', 'diff', 'sync from canon', 'update my copy'],
+  joinSharedFlow: ['join flow', 'shared flow', 'flow code', 'coflow', 'co-flow', 'flow together', 'paste flow code'],
   checkForUpdates: ['update', 'software update', 'new version', 'upgrade', 'latest version'],
   exportRoundModeLog: ['round log', 'audit log', 'round report', 'export round', 'save round log'],
   zoomReset: ['actual size'],
@@ -6186,6 +6190,7 @@ export const DEFAULT_RIBBON_KEYS: Record<RibbonCommandId, string | string[]> = {
   roundModeHistory: '',
   checkForUpdates: '',
   openDownfile: '',
+  joinSharedFlow: '',
   exportRoundModeLog: '',
   selectSimilar: '',
   removeHyperlinks: '',
@@ -7257,6 +7262,12 @@ function commandFor(id: RibbonCommandId, ctx: RibbonContext): Command {
       return (_state, dispatch) => {
         if (!dispatch) return true;
         void import('./ui-tour.js').then((m) => m.startUiTour());
+        return true;
+      };
+    case 'joinSharedFlow':
+      return (_state, dispatch) => {
+        if (!dispatch) return true;
+        void import('./flow/flow-dock.js').then((m) => m.joinSharedFlow());
         return true;
       };
     case 'toggleRoundMode':

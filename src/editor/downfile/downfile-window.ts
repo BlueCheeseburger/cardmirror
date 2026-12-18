@@ -6,14 +6,17 @@
  * two panes scroll independently; clicking a difference's bar brings
  * the same spot into view in the other.
  *
- * Everything an editor window can do to a document still works on your
- * copy here. What is switched off is its standing as an ordinary
- * window: it cannot be the speech document, take part in a co-editing
- * session, open other files, or hand content to other windows (see
- * downfile-flag.ts and the guards in index.ts).
+ * Your copy changes only through the merges: the bar's Accept menu and
+ * the buttons on each difference (fork, 2026-12-17: no typing, no ribbon
+ * and no status bar here). Save, Undo and Redo sit on the bar, with their
+ * usual keys. The two outlines fold and change depth together, as
+ * Compare's do. The window also cannot be the speech document, take part
+ * in a co-editing session, open other files, or hand content to other
+ * windows (see downfile-flag.ts and the guards in index.ts).
  */
 
 import type { EditorView } from 'prosemirror-view';
+import type { NavigationPanel } from '../nav-panel.js';
 import type { Node as PMNode } from 'prosemirror-model';
 import { getElectronHost } from '../host/index.js';
 import { parseNative } from '../../native/index.js';
@@ -25,10 +28,15 @@ import { BULK_KINDS, DownfileSession } from './downfile-session.js';
 import type { DownfileChange, DownfileChangeKind } from './downfile-diff.js';
 import { downfileFromPlugin, rebuildDownfileMarkers, setActiveDownfile } from './downfile-plugin.js';
 import { markNavList } from './downfile-nav.js';
+import { dfText, setDownfileCompare } from './downfile-flag.js';
 
 export interface DownfileWindowInfo {
   fromPath: string;
   fromName: string;
+  /** Compare documents (fork, 2026-12-17): the left file is only read and
+   *  merges go into an unsaved copy of the right one, so neither file
+   *  changes. Same window, reworded. */
+  compare?: boolean;
 }
 
 export interface DownfileWindowDeps {
@@ -36,6 +44,10 @@ export interface DownfileWindowDeps {
   getView: () => EditorView | null;
   /** The name of your copy's file, for the bar. */
   toName: () => string;
+  /** Your copy's outline, to fold together with the canon's. */
+  getNav?: () => NavigationPanel | null;
+  /** Run an app command on your copy (Save, Undo, Redo). */
+  runCommand?: (id: 'save' | 'undo' | 'redo') => void;
 }
 
 async function readCanon(info: DownfileWindowInfo): Promise<PMNode> {
@@ -74,12 +86,14 @@ const KIND_LABEL: Record<DownfileChangeKind, [string, string]> = {
 
 export async function startDownfileWindow(info: DownfileWindowInfo, deps: DownfileWindowDeps): Promise<void> {
   document.documentElement.classList.add('pmd-downfile');
+  setDownfileCompare(info.compare === true);
+  const what = info.compare ? 'Compare documents' : 'Downfile';
   let canon: PMNode;
   try {
     canon = await readCanon(info);
   } catch (err) {
     document.documentElement.classList.remove('pmd-downfile');
-    void alertDialog(`Downfile could not open the canon file. ${err instanceof Error ? err.message : String(err)}`);
+    void alertDialog(dfText(`${what} could not open the canon file. ${err instanceof Error ? err.message : String(err)}`));
     return;
   }
 
@@ -92,14 +106,47 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
   document.body.append(barEl, pane);
 
   const session = new DownfileSession(canon, deps.getView);
-  const fromView = mountVersionPreview(pane, canon, { plugins: [downfileFromPlugin()] });
+  const navBox: { from: NavigationPanel | null } = { from: null };
+  const fromView = mountVersionPreview(pane, canon, {
+    plugins: [downfileFromPlugin()],
+    onNav: (nav) => (navBox.from = nav),
+  });
+  const fromNav = navBox.from as NavigationPanel | null;
+
+  // ── The two outlines move as one: folding a heading folds its partner on
+  // the other side, and a depth chosen on one applies to both. Partners
+  // come from the current comparison, so they follow your merges. ──
+  const toNav = deps.getNav?.() ?? null;
+  const partnerPos = (pos: number, side: 'from' | 'to'): number | undefined => {
+    const diff = session.current();
+    const items = side === 'from' ? diff.from : diff.to;
+    const i = items.findIndex((it) => it.pos === pos);
+    if (i === -1) return undefined;
+    const j = (side === 'from' ? diff.partnerOfFrom : diff.partnerOfTo)[i] ?? -1;
+    if (j === -1) return undefined;
+    return (side === 'from' ? diff.to : diff.from)[j]?.pos;
+  };
+  fromNav?.setMirrorHooks({
+    onCollapseChange: (pos, collapsed) => {
+      const mate = partnerPos(pos, 'from');
+      if (mate !== undefined) toNav?.mirrorCollapsed(mate, collapsed);
+    },
+    onMaxLevelChange: (level) => toNav?.mirrorMaxLevel(level),
+  });
+  toNav?.setMirrorHooks({
+    onCollapseChange: (pos, collapsed) => {
+      const mate = partnerPos(pos, 'to');
+      if (mate !== undefined) fromNav?.mirrorCollapsed(mate, collapsed);
+    },
+    onMaxLevelChange: (level) => fromNav?.mirrorMaxLevel(level),
+  });
 
   const reveal = (change: DownfileChange, where: 'from' | 'to'): void => {
     const diff = session.current();
     if (where === 'from') {
       const i = change.from[0];
       if (i !== undefined) scrollToPos(fromView, diff.from[i]!.pos);
-      else showToast('This is only in your copy; the canon has nothing to show.');
+      else showToast(dfText('This is only in your copy; the canon has nothing to show.'));
       return;
     }
     const view = deps.getView();
@@ -115,8 +162,8 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
   names.className = 'pmd-df-names';
   const fromName = document.createElement('span');
   fromName.className = 'pmd-df-name';
-  fromName.textContent = `Downfile from: ${info.fromName}`;
-  fromName.title = `${info.fromPath} (the canon; read-only)`;
+  fromName.textContent = info.compare ? `Comparing: ${info.fromName}` : `Downfile from: ${info.fromName}`;
+  fromName.title = info.compare ? `${info.fromPath} (only read, never changed)` : `${info.fromPath} (the canon; read-only)`;
   const toName = document.createElement('span');
   toName.className = 'pmd-df-name pmd-df-name-to';
   names.append(fromName, toName);
@@ -139,7 +186,8 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
     ['format', 'Violet', 'The same words with different formatting. Shown only with Formatting ticked.'],
     ['removed', 'Red', 'Only in your copy. Never removed by Accept.'],
   ];
-  for (const [kind, name, meaning] of LEGEND) {
+  for (const [kind, name, rawMeaning] of LEGEND) {
+    const meaning = dfText(rawMeaning);
     const row = document.createElement('div');
     row.className = 'pmd-df-legend-row';
     const swatch = document.createElement('span');
@@ -197,7 +245,7 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
 
   const acceptSel = document.createElement('select');
   acceptSel.className = 'pmd-df-tool pmd-df-accept';
-  acceptSel.title = 'Apply many differences at once. What is only in your copy is never removed this way.';
+  acceptSel.title = dfText('Apply many differences at once. What is only in your copy is never removed this way.');
   const options: [string, string][] = [
     ['', 'Accept…'],
     ['added', 'Add everything new'],
@@ -210,7 +258,7 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
   for (const [value, label] of options) {
     const o = document.createElement('option');
     o.value = value;
-    o.textContent = label;
+    o.textContent = dfText(label);
     acceptSel.appendChild(o);
   }
   /** The canon's range for the section holding the cursor in your copy. */
@@ -247,7 +295,7 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
     }
     const range = choice === 'section' ? sectionAtCursor() : undefined;
     if (choice === 'section' && !range) {
-      showToast('Put the cursor in a section the canon also has.');
+      showToast(dfText('Put the cursor in a section the canon also has.'));
       return;
     }
     const n = session.acceptAll(kinds, range ?? undefined);
@@ -269,9 +317,31 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
     session.setFormattingShown(on),
   );
 
+  // With no ribbon here, Save, Undo and Redo live on the bar.
+  const run = (id: 'save' | 'undo' | 'redo'): void => deps.runCommand?.(id);
+  const undoBtn = mk('Undo', 'Undo the last merge (Mod-Z)', () => run('undo'));
+  const redoBtn = mk('Redo', 'Redo (Mod-Shift-Z)', () => run('redo'));
+  const saveBtn = mk(
+    info.compare ? 'Save as…' : 'Save',
+    info.compare ? 'Save the merged copy as a new file (Mod-S). Neither compared file changes.' : 'Save your copy (Mod-S)',
+    () => run('save'),
+  );
+  saveBtn.classList.add('pmd-df-tool-save');
+  // Your copy can't take focus for typing, so its keys are caught here.
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const k = e.key.toLowerCase();
+    const id = k === 's' && !e.shiftKey ? 'save' : k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : null;
+    if (!id) return;
+    e.preventDefault();
+    run(id);
+  });
+
   const tools = document.createElement('div');
   tools.className = 'pmd-df-tools';
-  tools.append(summary, prev, next, acceptSel, formatBox);
+  tools.append(summary, prev, next, acceptSel, formatBox, undoBtn, redoBtn, saveBtn);
   barEl.append(legendBtn, legend, names, tools);
 
   // The two outlines carry the same colors as the documents.
@@ -283,7 +353,9 @@ export async function startDownfileWindow(info: DownfileWindowInfo, deps: Downfi
   ];
 
   const redraw = (): void => {
-    toName.textContent = `Downfile to: ${deps.toName() || 'Untitled'}`;
+    toName.textContent = info.compare
+      ? `With: ${deps.toName() || 'Untitled'} (a copy: merges go here)`
+      : `Downfile to: ${deps.toName() || 'Untitled'}`;
     const counts = session.counts();
     const parts = (['added', 'changed', 'moved', 'format', 'removed'] as const)
       .filter((k) => counts[k] > 0)

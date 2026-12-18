@@ -381,7 +381,7 @@ interface InitialDocPayload {
   /** Open as a Downfile window: this document is the user's copy, and
    *  the file at `fromPath` is the canon version shown read-only beside it.
    *  The window claims both paths, so neither opens anywhere else. */
-  downfile?: { fromPath: string; fromName: string };
+  downfile?: { fromPath: string; fromName: string; compare?: boolean };
 }
 const pendingInitialDocs = new Map<number, InitialDocPayload>();
 /** Windows opened as Downfile windows. They are not ordinary editor
@@ -648,6 +648,36 @@ const EXTERNAL_OPEN_BATCH_MS = 250;
 let externalOpenQueue: string[] = [];
 let externalOpenTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** A flow (.xlsx) the OS asked us to open, waiting for the window made
+ *  for it to boot (see `host:take-pending-flow`), by window id. */
+const pendingFlowOpens = new Map<number, string>();
+
+/** An OS-opened .xlsx: the flow is one per app and every window shows it,
+ *  so it goes to the window in use (the dock there opens it), or to a new
+ *  window when none is open. */
+function openExternalFlow(filePath: string): void {
+  grantReadPath(filePath); // OS handed it to us → the user opened it
+  const focused = BrowserWindow.getFocusedWindow();
+  const target =
+    (focused && editorWindowIds.has(focused.id) ? focused : null) ??
+    [...editorWindowIds]
+      .map((id) => BrowserWindow.fromId(id))
+      .find((w): w is BrowserWindow => !!w && !w.isDestroyed()) ??
+    null;
+  if (target && handOffToWindow(target, 'host:open-flow', { path: filePath })) return;
+  const win = createWindow();
+  pendingFlowOpens.set(win.id, filePath);
+  win.on('closed', () => pendingFlowOpens.delete(win.id));
+}
+
+ipcMain.handle('host:take-pending-flow', (event): string | null => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return null;
+  const p = pendingFlowOpens.get(win.id) ?? null;
+  pendingFlowOpens.delete(win.id);
+  return p;
+});
+
 /** Queue files the OS handed us and open them together once no more arrive. */
 function queueExternalOpen(paths: readonly string[]): void {
   for (const p of paths) if (!externalOpenQueue.includes(p)) externalOpenQueue.push(p);
@@ -676,6 +706,10 @@ async function openExternalFiles(paths: readonly string[]): Promise<void> {
   const fresh: string[] = [];
   for (const filePath of paths) {
     const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.xlsx') {
+      openExternalFlow(filePath);
+      continue;
+    }
     if (ext !== '.cmir' && ext !== '.docx') continue;
     grantReadPath(filePath); // OS handed it to us → the user opened it
     // Duplicate-open guard for the OS-open path. The in-app Open dialog
@@ -2876,7 +2910,11 @@ ipcMain.handle('host:spawn-window', async (_event, payload: InitialDocPayload | 
   // A Downfile window also holds its canon file: readable there, and
   // claimed so no other window opens it while the comparison is up.
   const canon = payload?.downfile?.fromPath;
-  if (typeof canon === 'string' && canon) {
+  if (typeof canon === 'string' && canon && payload?.downfile?.compare) {
+    // Compare documents only reads the left file: no claim, so a window
+    // that already has it open keeps it.
+    grantReadPath(canon);
+  } else if (typeof canon === 'string' && canon) {
     grantReadPath(canon);
     const norm = canonicalOpenPath(canon);
     openPathOwners.set(norm, newWin.id);

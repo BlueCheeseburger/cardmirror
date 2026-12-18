@@ -1776,8 +1776,13 @@ window, and neither can be opened elsewhere while the Downfile window is up.
 
 The two open side by side in a **window of their own**, whatever your
 workspace setting: the canon on the left with its outline, read-only, and
-your copy on the right with its outline. Your copy is a full editor there —
-type, format, undo and save as you would anywhere.
+your copy on the right with its outline. **(Fork)** The window has no
+toolbar ribbon and no status bar, and your copy changes only through the
+merges: the buttons on each difference and the **Accept…** menu. You can't
+type in it there. **Undo**, **Redo** and **Save** are on the bar (with
+**Mod-Z**, **Mod-Shift-Z** and **Mod-S**). The two outlines move as one:
+folding a heading folds the matching one on the other side, and a depth
+picked with the level buttons applies to both.
 
 **What is compared.** Files are compared by structure, not line by line:
 each heading, card, analytic and loose paragraph is one item. Items are
@@ -1804,7 +1809,7 @@ inside, so a collapsed section still tells you there is something in it.
 **Dismiss** hides a difference until the window closes. Click a bar's text
 to bring the same spot into view in the other file.
 
-The bar under the ribbon counts the differences, steps through them
+The bar at the top counts the differences, steps through them
 (**Previous** / **Next**), and has an **Accept…** menu to take everything
 new, everything changed, everything moved, all of those, or all of those in
 the section at your cursor. **What is only in your copy is never removed in
@@ -2508,8 +2513,8 @@ Everything finds them by name (CardMirror's own flows first).
   row, **Mod-[** and **Mod-]** switch tabs, **Mod-Alt-[** / **Mod-Alt-]** indent.
 - **Co-flowing:** the link button on the flow's bar shares it over the same
   relay document co-editing uses (**Settings → Collaboration**) and copies a
-  share code. Anyone with the code joins from **New flow → Join a shared
-  flow**. Everyone edits at once; each person's cell is outlined in their
+  share code. Anyone with the code joins it: **(Fork)** run **Join a Shared Flow…** from
+  Search Everything and paste the code. Everyone edits at once; each person's cell is outlined in their
   color. The code is encrypted end to end, so the relay can't read the flow.
   Two people writing the same cell at the same moment keep one version, while
   different cells never clash. **Mod-Z** takes back only your own change. The
@@ -2533,6 +2538,16 @@ Everything finds them by name (CardMirror's own flows first).
   Sheets open it; styles, arrows and jump-backs are only guaranteed in
   CardMirror. A spreadsheet made by another app opens with autosave off, and
   the first save over it asks first.
+- **Other debate formats (Fork):** **Settings → Flow → Other debate formats →
+  Speech columns** sets the columns a new flow gets. **Policy** (default) is
+  the seven above. **Public Forum** gives eight in speaking order (**1st
+  Case**, **2nd Case**, **1st Rebuttal**, **2nd Rebuttal**, **1st Summary**,
+  **2nd Summary**, **1st FF**, **2nd FF**) and starts with **Pro** and **Con**
+  tabs. **Custom** uses the names you type (2 to 12, separated by commas). A
+  flow keeps the columns it started with, in its .xlsx file and when shared.
+- **Opening from Finder or Explorer (Fork):** CardMirror is listed under
+  **Open With** for `.xlsx` files; opening one there opens it as the flow.
+  Excel stays the default app.
 - **Settings:** **Settings → Flow**.
 
 ### Round Mode
@@ -2880,6 +2895,13 @@ window shows as a **faint dot with a dashed outline** instead of disappearing; h
 another document right now". Partners on CardMirror without this fork still
 work in the same sessions: they see you with their own colors, and you see
 them at full strength while they have the document open.
+
+**Follow someone (fork).** Click a partner's dot to follow them: your view
+keeps their cursor on screen as they move through the document. A ring and a
+small eye over their dot show who you are following. Scroll yourself (any
+direction), press **Esc**, or click the dot again to stop; it also stops if
+they leave the session. If they are in another document, your view moves
+once they come back to this one.
 
 When you join, your copy of CardMirror tells the session who you are: your
 display name and a **machine id**, a one-way hash of your personal code
@@ -3777,6 +3799,16 @@ yours, or a file before and after cutting.
    **Choose…** a `.cmir` or `.docx` file for **First document** and
    **Second document**. The picker lets you select two files at once to fill
    both rows.
+
+   **In the desktop app**, clicking **Compare** with two files on disk opens
+   them in a window laid out like [Downfile](#downfile-bringing-a-canon-files-changes-into-your-copy)'s:
+   the first file read-only on the left, and a **copy** of the second on the
+   right, where each difference gets the same tints and buttons (**Add**,
+   **Use the left file's**, **Keep both**, **Move it**, **Dismiss**) and the
+   **Accept…** menu. The outlines fold together, and there is no ribbon or
+   status bar. Neither file changes: **Save as…** on the bar saves the merged
+   copy as a new file. The steps below describe the comparison as it shows
+   in the web edition, and when a side has no file on disk.
 2. Click **Compare**. The comparison opens full-screen: the first file on
    the left, the second on the right, line by line, like a code diff.
    Lines only in the first file are red, lines only in the second are

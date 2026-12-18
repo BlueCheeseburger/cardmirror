@@ -19,10 +19,13 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   DEFAULT_ROWS,
   FLOW_COLUMNS,
+  MAX_COLUMNS,
   MAX_ROWS,
+  PF_COLUMNS,
   coerceArrows,
   coerceCell,
   coerceFlowDoc,
+  flowColumns,
   guessSide,
   isAffColumn,
   makeSheet,
@@ -183,14 +186,14 @@ function inlineCell(ref: string, text: string, xf: number): string {
   return `<c r="${ref}" t="inlineStr"${xf ? ` s="${xf}"` : ''}><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
 }
 
-function sheetXml(sheet: FlowSheet, styles: StyleTable, colors: XlsxColors): string {
+function sheetXml(sheet: FlowSheet, columns: readonly string[], styles: StyleTable, colors: XlsxColors): string {
   // Each column is tinted its side's color; the text stays black.
   const sideOf = (c: number) => (isAffColumn(c) ? colors.aff : colors.neg);
   const black = 'FF000000';
   const colStyle = (c: number) =>
     styles.xf({ b: false, i: false, u: '', s: false, sz: 11, color: black }, 0, tint(sideOf(c), 0.14));
   const rows: string[] = [];
-  const header = FLOW_COLUMNS.map((name, c) =>
+  const header = columns.map((name, c) =>
     inlineCell(`${colLetter(c)}1`, name, styles.xf({ b: true, i: false, u: '', s: false, sz: 11, color: black }, 0, tint(sideOf(c), 0.32), true)),
   ).join('');
   rows.push(`<row r="1">${header}</row>`);
@@ -218,7 +221,7 @@ function sheetXml(sheet: FlowSheet, styles: StyleTable, colors: XlsxColors): str
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
     '<sheetFormatPr defaultRowHeight="15"/>' +
-    `<cols>${FLOW_COLUMNS.map((_, c) => `<col min="${c + 1}" max="${c + 1}" width="32" customWidth="1" style="${colStyle(c)}"/>`).join('')}</cols>` +
+    `<cols>${columns.map((_, c) => `<col min="${c + 1}" max="${c + 1}" width="32" customWidth="1" style="${colStyle(c)}"/>`).join('')}</cols>` +
     `<sheetData>${rows.join('')}</sheetData>` +
     '</worksheet>'
   );
@@ -237,6 +240,8 @@ interface Meta {
   v: 1;
   activeSheet: string;
   sheets: MetaSheet[];
+  /** The speech columns, when not policy's. */
+  columns?: string[];
 }
 
 function metaSheetXml(json: string): string {
@@ -261,12 +266,14 @@ export function flowToXlsx(doc: FlowDoc, colors: XlsxColors): Uint8Array {
     v: 1,
     activeSheet: doc.activeSheet,
     sheets: doc.sheets.map((s, i) => ({ name: names[i]!, id: s.id, side: s.side, rows: s.rows, cells: s.cells, arrows: s.arrows })),
+    ...(doc.columns ? { columns: doc.columns } : {}),
   };
+  const columns = flowColumns(doc);
   const files: Record<string, Uint8Array> = {};
   const sheetEntries: string[] = [];
   const relEntries: string[] = [];
   const overrides: string[] = [];
-  const all = [...doc.sheets.map((s, i) => ({ name: names[i]!, xml: sheetXml(s, styles, colors), hidden: false }))];
+  const all = [...doc.sheets.map((s, i) => ({ name: names[i]!, xml: sheetXml(s, columns, styles, colors), hidden: false }))];
   all.push({ name: META_SHEET, xml: metaSheetXml(JSON.stringify(meta)), hidden: true });
   const activeIdx = Math.max(0, doc.sheets.findIndex((s) => s.id === doc.activeSheet));
   all.forEach((s, i) => {
@@ -395,6 +402,8 @@ export function xlsxToFlow(bytes: Uint8Array): FlowDoc {
   const xfs = readStyles(parseXml(zip['xl/styles.xml']));
 
   const sheets: FlowSheet[] = [];
+  /** Each flow sheet's header row, for a spreadsheet with no CardMirror data. */
+  const sheetHeaders: string[][] = [];
   let meta: Meta | null = null;
   for (const s of byLocal(workbook, 'sheet')) {
     const name = s.getAttribute('name') ?? 'Sheet';
@@ -439,13 +448,18 @@ export function xlsxToFlow(bytes: Uint8Array): FlowDoc {
       }
       continue;
     }
-    // Row 1 is the speech header when it names a speech.
-    const speeches = new Set(FLOW_COLUMNS.map((n) => n.toLowerCase()));
+    // Row 1 is the speech header when it names a speech (policy's or Public
+    // Forum's). Columns past the last speech are trimmed once the flow's
+    // own columns are known (coerceFlowDoc).
+    const speeches = new Set([...FLOW_COLUMNS, ...PF_COLUMNS].map((n) => n.toLowerCase()));
     const hasHeader = cells.some((c) => c.row === 0 && speeches.has(c.text.trim().toLowerCase()));
+    if (hasHeader) {
+      sheetHeaders.push(cells.filter((c) => c.row === 0).sort((a, b) => a.col - b.col).map((c) => c.text.trim()));
+    }
     const sheet = makeSheet(name, guessSide(name));
     for (const c of cells) {
       const row = hasHeader ? c.row - 1 : c.row;
-      if (row < 0 || row >= MAX_ROWS || c.col >= FLOW_COLUMNS.length) continue;
+      if (row < 0 || row >= MAX_ROWS || c.col >= MAX_COLUMNS) continue;
       const cell: FlowCell = { text: c.text };
       if (c.fmt) {
         // Without CardMirror's data, read Excel's own formatting back.
@@ -484,9 +498,18 @@ export function xlsxToFlow(bytes: Uint8Array): FlowDoc {
       }
     }
   }
-  const out = coerceFlowDoc({ sheets, activeSheet: active });
+  const out = coerceFlowDoc({ sheets, activeSheet: active, columns: meta?.columns ?? pfHeader(sheetHeaders) });
   if (!out) throw new FlowXlsxError('This spreadsheet has no sheets to flow on.');
   return out;
+}
+
+/** Public Forum's columns when a spreadsheet's first header row names
+ *  exactly its speeches (a PF flow saved without CardMirror's data). */
+function pfHeader(headers: string[][]): string[] | undefined {
+  const first = headers[0];
+  if (!first) return undefined;
+  const norm = (a: readonly string[]) => a.map((n) => n.toLowerCase()).join('|');
+  return norm(first) === norm(PF_COLUMNS) ? [...PF_COLUMNS] : undefined;
 }
 
 /** Was this .xlsx saved by CardMirror (it carries the hidden data sheet)?

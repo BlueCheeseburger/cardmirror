@@ -36,6 +36,58 @@ Merged upstream tag `v1.21.1` (31 commits). Upstream's own entries are under **U
 
 Not verified by hand: the custom title bar on Windows, theme colors with a dark Document background, the relay eviction against a real proxy.
 
+### Merge fix: the desktop main process compiles
+
+The 1.21.1 merge dropped the closing brace of `trackWindowState` where the fork's window-placement block met upstream's title-bar helpers, and upstream's edition handoff (`passLaunchOnMac`, the refused-lock path) used the singular `pendingLaunchFile` / `pickFileFromArgv` the fork had already made plural. The root `npm run typecheck` doesn't reach `apps/desktop/src/main.ts`, so only `tsc -p apps/desktop` caught it. The handoff now passes the first launch file (`pendingLaunchFiles[0]`, `pickFilesFromArgv(...)[0]`), which is what upstream passed. Not verified: an actual wrong-edition handoff.
+
+### Flow: speech columns for other formats (Public Forum, custom)
+
+`FLOW_COLUMNS` stays as policy's list; a flow can now carry its own `FlowDoc.columns` (absent means policy's, so every existing flow, preset and file is unchanged). `flowColumns(doc)` is read everywhere the count or names were: the grid, keyboard bounds, paste (`pasteTsv` takes the column count), `coerceFlowDoc` (drops cells past the last column), the .xlsx header and `<cols>`, and the hidden data sheet (`columns`). Reading a spreadsheet with no CardMirror data: a header row naming exactly PF's eight speeches opens as PF; header detection accepts PF names as well as policy's. Sharing: a new `cols` sync op (stamp key `k`), sent with the first diff from `emptyDoc()`, so a joiner gets the host's columns.
+
+Settings: **Settings → Flow → Other debate formats**: `flowFormat` (`policy` default, `pf`, `custom`) and `flowCustomColumns` (comma-separated, 2 to 12, each cut to 24 characters, shown only for Custom). Kept at the bottom of the Flow tab so a policy debater never meets it. A PF flow starts with Pro (aff) and Con (neg) tabs instead of the layout setting's tabs, and its first column is never dimmed on a Con tab (either side can speak first in PF). The aff/neg tint stays by column parity, so in PF it marks first and second speaker. PF names are by speaking order (`1st Case`, `2nd Case`, …), not by side, for the same reason.
+
+Rejected: changing columns on a flow that already exists. It would need undo, revert and co-flowing rules for cells past a removed column; a flow keeps the columns it started with. No PR for this existed in either repo (searched both). Not verified by hand: a PF flow opened in Excel or Google Sheets, co-flowing a PF flow between two machines.
+
+### Flow: Join a shared flow moved to Search Everything
+
+At the user's request the **New flow** pop-up lost its Join button. Removing it outright would have left no way to join, so `joinFlow` became the exported `joinSharedFlow` and a palette command, **Join a Shared Flow…** (`joinSharedFlow`, in the General/app group next to Downfile). `FORK_FEATURES.md` and `MANUAL.md` point there now.
+
+### Flow: a cell no longer grows taller when you edit it
+
+The cell editor is a `<textarea>`, whose default `rows` is 2, and `grow()` sizes it to `scrollHeight`, so an empty or one-line cell became two lines tall (41px against the 26px row in the web build). `rows = 1` now; `grow()` still adds lines as text wraps. Measured in the browser before and after.
+
+### .xlsx: "Open With CardMirror"
+
+Declared per platform, the way `.docx` is (never top-level `fileAssociations`, which would stamp a default): macOS `CFBundleDocumentTypes` with the `org.openxmlformats.spreadsheetml.sheet` UTI and `LSHandlerRank` **Alternate**, so Excel keeps the double-click; the Linux block; and on Windows `CardMirror.xlsx` under `.xlsx\OpenWithProgids` only, with the app's own icon, removed again on uninstall. Main routes an OS-opened `.xlsx` (macOS `open-file`, argv on Windows and Linux via `pickFilesFromArgv`) to the focused editor window as `host:open-flow`, or makes a window and hands it over through `host:take-pending-flow` once that window's flow dock is up. The dock opens it with `openFlowFromPath`. Not verified: an installed build on any of the three systems (Launch Services and Explorer caches mean only a real install shows the menu entry).
+
+### Co-editing: follow a partner
+
+Clicking a partner's presence dot follows them. The cursor plugin's memoized caret element now carries `data-peer`, and `CursorsHandle.caretOf(peer)` returns it while it is on the page. Every 200 ms the view scrolls the caret's scrolling box to center it, only when it has left the middle half, so a partner typing in place doesn't jiggle the page. Stops on `wheel`, `touchmove`, Page Up/Down, Mod-Home/End, Esc, a press on a scrollbar, clicking the dot again, or the partner leaving; programmatic scrolling fires none of those. Indicator: a ring in their color and a small eye above the dot (the chip and pane footer lose `overflow: hidden` only while following, so the eye isn't clipped). One delegated click listener serves the status-bar chip and the three-pane footers; the footers get `peer` and `following` through the copresence provider since `multi-pane-shell.ts` can't import the lazy collab module.
+
+Rejected: smooth scrolling (a partner moving fast leaves the view always catching up), and following across documents (it waits until they are back in this one, and the toast says so). Not verified: a real two-machine session.
+
+### Downfile window: merging only, with outlines that fold together
+
+At the user's request: no ribbon and no status bar (`--ribbon-height` drops to the title strip's height, `--status-bar-height` to 0), and your copy is not editable (`editable: () => !active` on the Downfile plugin for your copy): changes come only from the Accept menu and each difference's buttons. With no ribbon, **Undo**, **Redo** and **Save** moved to the bar, and Mod-Z, Mod-Shift-Z / Mod-Y and Mod-S are caught on the window, since a non-editable view doesn't take keyboard focus. The two outlines move as one, borrowed from Compare: `NavigationPanel.setMirrorHooks` (the main outline exists before the window knows it has a partner), and `mountVersionPreview` hands back its outline through `onNav`. Partners come from the live comparison's `partnerOfFrom` / `partnerOfTo`, so they follow your merges. This reverses upstream's "everything an editor window can do still works on your copy" for this fork.
+
+### Compare documents in the Downfile window (desktop)
+
+Compare and Downfile now share one layout. From the home screen on the desktop app, with both files on disk, **Compare** opens a Downfile window in compare mode: the first file read-only on the left, an **unsaved copy** of the second on the right (named `… (merged)`, no file handle), so merging changes neither file and **Save as…** keeps the result. In compare mode the left file is only read, never claimed, so a window that already has it open keeps it. Downfile's wording goes through `dfText` (the left file for "the canon", the merged copy for "your copy"). The old Compare dialog stays for the web edition, for a side with no file, and for the disk-conflict "See what changed" flows, which hand in both sides already; that dialog already covered the ribbon and status bar.
+
+Not verified by hand: the compare window end to end in a desktop build (the window and its Downfile logic are shared with Downfile; the routing is unit-tested), and how a `.docx` second file round-trips through Save as.
+
+### Ribbon: Paragraph Integrity beside Insert image
+
+The ¶ button (added in 1.19.0-bcb.1) sat in a third row under Table and Insert image, past the ribbon's two rows. It now takes the second cell of the second row (Insert image no longer spans both), at the same 1.45rem as the cells next to it. Checked in the web build: every ribbon button inside the 64px ribbon, two rows only (tops at 7/8 and 33/34px), none clipped.
+
+### Right-click menus above the pill trays
+
+`.pmd-nav-context-menu` went from z-index 210 to 230 (its submenu 211 to 231). The pill trays sit at 220/221, so the Send / Receive pills drew over the outline's right-click menu and its Card submenu. Modals stay far above (1000+).
+
+### Welcome document: "8. Flow a round"
+
+A fork section, in its own `flowBasicsSection()` like `beyondTheBasicsSection()`, so upstream syncs of the rest of the starter stay easy: opening a flow, cells and keys, the flow's styles and F5/F6, sending cards with the backtick key and Mod-J, saving as .xlsx, presets, and where the settings (including other formats) are.
+
 ## 1.20.0-bcb.1 — 2026-12-13
 
 ### From upstream

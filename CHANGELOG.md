@@ -31,6 +31,25 @@ This release takes in upstream CardMirror 1.20.1 through 1.21.1. The details are
 - **Search ranks an exact phrase first.**
 - **Fixed:** deleting from the outline while co-editing could remove the wrong section; typing lagged while a partner typed; companion apps lost CardMirror when a second copy started; pop-up messages hid behind the title bar.
 
+### Added
+
+- **Flows for Public Forum and other events.** **Settings → Flow → Other debate formats → Speech columns** gives a new flow Public Forum's eight speeches (**1st Case** through **2nd FF**) with **Pro** and **Con** tabs, or columns you name yourself. Policy stays the default, and flows you already have keep their columns. A flow saved this way keeps its columns in the .xlsx file and when you share it.
+- **Follow a partner while co-editing.** Click a partner's colored dot (in the status bar or a pane's footer) and your view keeps their cursor on screen as they move. An eye over the dot shows who you are following. Scrolling yourself, **Esc**, or clicking the dot again stops it.
+- **Open .xlsx flows from Finder or Explorer.** CardMirror is now listed under **Open With** for .xlsx files, and opening one there opens it as the flow. Excel stays the default for double-clicks.
+- **Compare documents opens in a window like Downfile's** in the desktop app: the first file read-only on the left, a copy of the second on the right where you take the differences you want, with the same Add, Use, Keep both and Move buttons. Neither file changes; **Save as…** keeps the merged copy.
+- **A "Flow a round" section in the Welcome document** covers the basics of the flow.
+
+### Changed
+
+- **Join a shared flow moved to Search Everything.** The **New flow** pop-up no longer has a Join button; run **Join a Shared Flow…** from Search Everything instead.
+- **The Downfile window is just for merging.** It has no toolbar ribbon or status bar, your copy changes only through the merge buttons, and **Undo**, **Redo** and **Save** sit on its bar. Its two outlines now fold and change depth together.
+- **The Paragraph Integrity button sits beside Insert image**, so the toolbar keeps its two rows.
+
+### Fixed
+
+- **A flow row no longer grows when you click into a cell.** It used to jump to twice its height while you typed.
+- **The Send and Receive pills no longer cover right-click menus.** The outline's right-click menu and its **Card** submenu now draw on top of them.
+
 ## 1.20.0-bcb.1 — 2026-12-13
 
 ### From upstream

@@ -6959,8 +6959,10 @@ html.pmd-nav-flat .pmd-nav-type-analytic:hover .pmd-nav-label {
      or click (2026-09-10 field report). This class is shared by every
      other floating menu built on positionFloatingMenu() too (image/link/
      text-selection/spellcheck/nav-panel); none of those ever open inside
-     the ribbon's bounds, so raising this is a no-op for them. */
-  z-index: 210;
+     the ribbon's bounds, so raising this is a no-op for them.
+     Above the pill trays (z=220/221) too: the Send / Receive pills drew
+     over the outline's right-click menu and its Card submenu. */
+  z-index: 230;
   user-select: none;
 }
 
@@ -8591,7 +8593,8 @@ body.pmd-multi-doc .pmd-toast.pmd-toast-action {
   border-left: 1px solid var(--pmd-c-border-soft);
 }
 
-/* Table over Insert image: two rows, two inline-slot-wide columns. */
+/* Table over Insert image and Paragraph Integrity: two rows, two
+   inline-slot-wide columns. */
 .ribbon-format-menu-panel {
   display: grid;
   grid-template-columns: repeat(2, 1.45rem);
@@ -8622,9 +8625,14 @@ body.pmd-multi-doc .pmd-toast.pmd-toast-action {
   border-left: 1px solid var(--pmd-c-border-soft);
 }
 
-#ribbon .ribbon-format-inline-btn.ribbon-format-image-btn {
-  grid-column: 1 / -1;
-  width: 100%;
+/* Second row: Insert image and Paragraph Integrity side by side, each one
+   inline-slot cell, so the panel keeps the ribbon's two rows. */
+#ribbon .ribbon-format-menu-panel #paragraph-integrity-btn {
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  font-size: 0.78rem;
+  line-height: 1;
 }
 
 #ribbon .ribbon-format-inline-btn {
@@ -17769,6 +17777,39 @@ body.pmd-mobile-tablet.pmd-mobile-rail-collapsed .pmd-mobile-movesheet {
   /* You: a second ring so your own dot reads as distinct. */
   box-shadow: 0 0 0 1px var(--pmd-c-bg), 0 0 0 2px var(--pmd-c-border);
 }
+/* A partner's dot: click to follow them (collab-ui). */
+.pmd-collab-presence-dot-followable {
+  cursor: pointer;
+  position: relative;
+}
+.pmd-collab-presence-dot-followable:hover {
+  box-shadow: 0 0 0 1px var(--pmd-c-bg), 0 0 0 2.5px currentColor;
+}
+/* Following them: a ring in their color, and a small eye above the dot. */
+.pmd-collab-presence-dot-following {
+  box-shadow: 0 0 0 1.5px var(--pmd-c-bg), 0 0 0 3px currentColor;
+}
+.pmd-collab-presence-dot-following::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  width: 11px;
+  height: 7px;
+  transform: translateX(-50%);
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 16'%3E%3Cpath d='M12 0C6 0 1.7 4.2 0 8c1.7 3.8 6 8 12 8s10.3-4.2 12-8C22.3 4.2 18 0 12 0zm0 13a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 16'%3E%3Cpath d='M12 0C6 0 1.7 4.2 0 8c1.7 3.8 6 8 12 8s10.3-4.2 12-8C22.3 4.2 18 0 12 0zm0 13a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'/%3E%3C/svg%3E") center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* The status-bar chip and a pane's footer clip their contents; let the eye
+   above the dot show while following. */
+#collab-chip:has(.pmd-collab-presence-dot-following),
+.pmd-pane-copresence:has(.pmd-collab-presence-dot-following) {
+  overflow: visible;
+}
+
 /* In the session, but working in another document or window right now:
    a faint fill inside a dashed ring, both in the person's color. */
 .pmd-collab-presence-dot-away {
@@ -19697,7 +19738,7 @@ body:not(.pmd-multi-doc) #hidden-slots-chip { display: none; }
   right: 0.75rem;
   color: var(--pmd-c-text-muted);
 }
-.pmd-nav-context-submenu { z-index: 211; min-width: 230px; }
+.pmd-nav-context-submenu { z-index: 231; min-width: 230px; }
 .pmd-nav-context-submenu .pmd-doc-menu-section-title { padding: 0.3rem 1rem 0.15rem; }
 
 /* Outline: marked-card flag, "N marked" roll-up, and the heading star. */
@@ -21363,7 +21404,15 @@ body:not(.pmd-multi-doc) #hidden-slots-chip { display: none; }
 html.pmd-downfile {
   --pmd-df-bar: 2.4rem;
   --pmd-df-left: 50vw;
+  /* No ribbon and no status bar (fork, 2026-12-17): the only changes made
+     here are the merges on the bar and the markers, so the editing tools,
+     read times and Search Everything stay out. The title strip, when the
+     app draws its own, still sits on top. */
+  --ribbon-height: var(--titlebar-h) !important;
+  --status-bar-height: 0px !important;
 }
+html.pmd-downfile #ribbon,
+html.pmd-downfile #status-bar { display: none !important; }
 .pmd-df-toolbar {
   position: fixed;
   top: var(--ribbon-height);

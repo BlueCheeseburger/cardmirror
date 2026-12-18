@@ -7,17 +7,65 @@
  * and the edits can be unit-tested.
  *
  * A flow is a list of sheets ("tabs": Adv 1, Off 1, …). Every sheet has the
- * same speech columns (FLOW_COLUMNS) and a growable number of rows. Cells
- * are sparse: only written cells are stored, keyed `row:col`.
+ * same speech columns (`flowColumns(doc)`: policy's seven unless the flow
+ * was started in another format) and a growable number of rows. Cells are
+ * sparse: only written cells are stored, keyed `row:col`.
  */
 
-/** The speech columns, left to right.
- *  PINNED (user, 2026-12-10): flows with a customizable number of columns.
- *  Everything reads the count from here, so that change starts by making
- *  this per-flow instead of a constant. */
+/** Policy's speech columns, left to right: every flow's unless it carries
+ *  its own (`FlowDoc.columns`). */
 export const FLOW_COLUMNS: readonly string[] = ['1AC', '1NC', '2AC', '2NC/1NR', '1AR', '2NR', '2AR'];
 
-/** Aff speeches sit in the even columns (1AC, 2AC, 1AR, 2AR). */
+/** Public Forum's speeches in speaking order. Either side can speak first,
+ *  so they are named by order, not by side. */
+export const PF_COLUMNS: readonly string[] = [
+  '1st Case',
+  '2nd Case',
+  '1st Rebuttal',
+  '2nd Rebuttal',
+  '1st Summary',
+  '2nd Summary',
+  '1st FF',
+  '2nd FF',
+];
+
+/** Tabs a new Public Forum flow starts with. */
+export const SHEETS_PF = ['Pro', 'Con'];
+
+/** Fewest and most speech columns a flow can have. */
+export const MIN_COLUMNS = 2;
+export const MAX_COLUMNS = 12;
+
+/** Which speeches a new flow gets (Settings → Flow → Other debate formats). */
+export type FlowFormat = 'policy' | 'pf' | 'custom';
+
+/** Clean a list of column names: trimmed, blanks dropped, each at most 24
+ *  characters, at most MAX_COLUMNS. Null when fewer than MIN_COLUMNS are left. */
+export function cleanColumns(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out = raw
+    .filter((n): n is string => typeof n === 'string')
+    .map((n) => n.trim().slice(0, 24))
+    .filter((n) => n.length > 0)
+    .slice(0, MAX_COLUMNS);
+  return out.length >= MIN_COLUMNS ? out : null;
+}
+
+/** The column names a format gives a new flow; null means policy's. `custom`
+ *  is a comma-separated list. */
+export function columnsForFormat(format: FlowFormat, custom: string): string[] | null {
+  if (format === 'pf') return [...PF_COLUMNS];
+  if (format === 'custom') return cleanColumns(custom.split(','));
+  return null;
+}
+
+/** A flow's speech columns. */
+export function flowColumns(doc: FlowDoc | null | undefined): readonly string[] {
+  return doc?.columns && doc.columns.length >= MIN_COLUMNS ? doc.columns : FLOW_COLUMNS;
+}
+
+/** Aff speeches sit in the even columns (1AC, 2AC, 1AR, 2AR); in other
+ *  formats the first speaker's. */
 export function isAffColumn(col: number): boolean {
   return col % 2 === 0;
 }
@@ -78,6 +126,9 @@ export interface FlowDoc {
   v: 1;
   sheets: FlowSheet[];
   activeSheet: string;
+  /** The speech columns, when not policy's (a Public Forum or custom flow).
+   *  Set when the flow starts; absent means `FLOW_COLUMNS`. */
+  columns?: string[];
 }
 
 export interface CellPos {
@@ -113,10 +164,19 @@ export function makeSheet(name: string, side: FlowSide = guessSide(name)): FlowS
   return { id: newSheetId(), name, side, rows: DEFAULT_ROWS, cells: {}, arrows: [] };
 }
 
-export function newFlowDoc(layout: 'advantage' | 'stockIssues' = 'advantage'): FlowDoc {
-  const names = layout === 'stockIssues' ? SHEETS_STOCK_ISSUES : SHEETS_ADVANTAGE;
-  const sheets = names.map((n) => makeSheet(n));
-  return { v: 1, sheets, activeSheet: sheets[0]!.id };
+/** A new flow. With `columns` (another format's speeches) it carries them;
+ *  a Public Forum flow starts with Pro and Con tabs instead of the layout's. */
+export function newFlowDoc(
+  layout: 'advantage' | 'stockIssues' = 'advantage',
+  columns: readonly string[] | null = null,
+): FlowDoc {
+  const cols = columns ? cleanColumns([...columns]) : null;
+  const pf = !!cols && cols.join('|') === PF_COLUMNS.join('|');
+  const names = pf ? SHEETS_PF : layout === 'stockIssues' ? SHEETS_STOCK_ISSUES : SHEETS_ADVANTAGE;
+  const sheets = names.map((n, i) => makeSheet(n, pf ? (i === 0 ? 'aff' : 'neg') : guessSide(n)));
+  const doc: FlowDoc = { v: 1, sheets, activeSheet: sheets[0]!.id };
+  if (cols && cols.join('|') !== FLOW_COLUMNS.join('|')) doc.columns = cols;
+  return doc;
 }
 
 export function cloneDoc(doc: FlowDoc): FlowDoc {
@@ -362,15 +422,20 @@ export function rangeToTsv(sheet: FlowSheet, range: CellRange): string {
 }
 
 /** Paste tab-separated text with its top-left at `at`. Columns past the last
- *  speech are dropped. */
-export function pasteTsv(sheet: FlowSheet, at: CellPos, tsv: string): CellRange | null {
+ *  speech (`ncols`) are dropped. */
+export function pasteTsv(
+  sheet: FlowSheet,
+  at: CellPos,
+  tsv: string,
+  ncols: number = FLOW_COLUMNS.length,
+): CellRange | null {
   const lines = tsv.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
   if (lines.length === 0) return null;
   let maxCol = at.col;
   lines.forEach((line, i) => {
     line.split('\t').forEach((text, j) => {
       const col = at.col + j;
-      if (col >= FLOW_COLUMNS.length) return;
+      if (col >= ncols) return;
       maxCol = Math.max(maxCol, col);
       setCellText(sheet, at.row + i, col, text);
     });
@@ -381,8 +446,10 @@ export function pasteTsv(sheet: FlowSheet, at: CellPos, tsv: string): CellRange 
 /** Validate something parsed from storage or a file into a FlowDoc. */
 export function coerceFlowDoc(raw: unknown): FlowDoc | null {
   if (!raw || typeof raw !== 'object') return null;
-  const r = raw as { sheets?: unknown; activeSheet?: unknown };
+  const r = raw as { sheets?: unknown; activeSheet?: unknown; columns?: unknown };
   if (!Array.isArray(r.sheets) || r.sheets.length === 0) return null;
+  const columns = cleanColumns(r.columns);
+  const ncols = (columns ?? FLOW_COLUMNS).length;
   const sheets: FlowSheet[] = [];
   for (const s of r.sheets as unknown[]) {
     if (!s || typeof s !== 'object') continue;
@@ -399,7 +466,7 @@ export function coerceFlowDoc(raw: unknown): FlowDoc | null {
     if (o.cells && typeof o.cells === 'object') {
       for (const [k, v] of Object.entries(o.cells)) {
         const p = parseCellKey(k);
-        if (!p || p.col >= FLOW_COLUMNS.length || p.row >= MAX_ROWS) continue;
+        if (!p || p.col >= ncols || p.row >= MAX_ROWS) continue;
         if (!v || typeof v !== 'object' || typeof (v as FlowCell).text !== 'string') continue;
         setCell(sheet, p.row, p.col, coerceCell(v as FlowCell & { style?: unknown }));
       }
@@ -412,7 +479,9 @@ export function coerceFlowDoc(raw: unknown): FlowDoc | null {
   const active = typeof r.activeSheet === 'string' && sheets.some((s) => s.id === r.activeSheet)
     ? r.activeSheet
     : sheets[0]!.id;
-  return { v: 1, sheets, activeSheet: active };
+  const out: FlowDoc = { v: 1, sheets, activeSheet: active };
+  if (columns && columns.join('|') !== FLOW_COLUMNS.join('|')) out.columns = columns;
+  return out;
 }
 
 /** A stored cell, including ones saved before the five styles replaced the

@@ -406,6 +406,11 @@ interface ElectronAPI {
   /** Main forwards an OS-opened file (absolute path) to this window
    *  when it's an existing multi-pane workspace. Returns unsubscribe. */
   onExternalOpen(handler: (payload: { path: string }) => void): () => void;
+  /** Main forwards an OS-opened flow (.xlsx). Optional — an older preload
+   *  lacks the channel. Returns unsubscribe. */
+  onOpenFlow?(handler: (payload: { path: string }) => void): () => void;
+  /** The OS-opened flow this window was made for, if any. Optional. */
+  takePendingFlow?(): Promise<string | null>;
   /** Route a New Document request through main's "which window?"
    *  chooser. Optional — an older preload lacks the channel. */
   pickNewDocTarget?(): Promise<'sent' | 'new-window' | 'cancel'>;
@@ -1334,6 +1339,17 @@ export class ElectronHost implements Host {
   onExternalOpen(handler: (payload: { path: string }) => void): () => void {
     const fn = api().onExternalOpen;
     return typeof fn === 'function' ? fn(handler) : () => {};
+  }
+
+  /** An OS-opened flow (.xlsx) for the flow dock. No-op on an older preload. */
+  onOpenFlow(handler: (payload: { path: string }) => void): () => void {
+    const fn = api().onOpenFlow;
+    return typeof fn === 'function' ? fn(handler) : () => {};
+  }
+
+  /** The OS-opened flow this window was made for, if any. */
+  async takePendingFlow(): Promise<string | null> {
+    return (await api().takePendingFlow?.()) ?? null;
   }
 
   /** Ask main which window should take a New Document. Resolves

@@ -256,7 +256,14 @@ export function mountVersionPreview(
   /** `onNavClose`: what the outline's own × does, for a host that shows
    *  it (the Inbox; the other previews hide the ×). `hideNav` leaves the
    *  outline out entirely (the card preview: one card or a few). */
-  opts: { plugins?: Plugin[]; onNavClose?: () => void; hideNav?: boolean } = {},
+  opts: {
+    plugins?: Plugin[];
+    onNavClose?: () => void;
+    hideNav?: boolean;
+    /** Handed the preview's outline once it exists (Downfile pairs it with
+     *  your copy's so the two fold together). */
+    onNav?: (nav: NavigationPanel) => void;
+  } = {},
 ): EditorView {
   pane.innerHTML = '';
   const wrap = document.createElement('div');
@@ -287,6 +294,7 @@ export function mountVersionPreview(
     ? null
     : new NavigationPanel(navHost, { readOnly: true, onClose: opts.onNavClose ?? (() => {}) });
   nav?.attach(view);
+  if (nav) opts.onNav?.(nav);
   // Tear the panel down with the view (both dialogs only ever call
   // view.destroy()).
   const baseDestroy = view.destroy.bind(view);

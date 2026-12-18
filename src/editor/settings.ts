@@ -927,6 +927,12 @@ export interface Settings {
   timerShowFourthPreset: boolean;
   /** Flow (Settings → Flow). Which tabs a new flow starts with. */
   flowDefaultLayout: 'advantage' | 'stockIssues';
+  /** Which speeches a new flow's columns are: policy's seven (default),
+   *  Public Forum's eight, or `flowCustomColumns`. A flow keeps the columns
+   *  it started with. */
+  flowFormat: 'policy' | 'pf' | 'custom';
+  /** Column names for the custom format, comma-separated (2 to 12). */
+  flowCustomColumns: string;
   /** Text color of the aff speech columns (1AC, 2AC, 1AR, 2AR). */
   flowAffColor: string;
   /** Text color of the neg speech columns (1NC, 2NC/1NR, 2NR). */
@@ -2178,6 +2184,8 @@ const DEFAULTS: Settings = {
   timerSpeechPresets: [3, 6, 9, 12],
   timerShowFourthPreset: false,
   flowDefaultLayout: 'advantage',
+  flowFormat: 'policy',
+  flowCustomColumns: '',
   flowAffColor: '#2563eb',
   flowNegColor: '#16a34a',
   flowFontSize: 13,
@@ -3128,6 +3136,31 @@ export const SETTING_METADATA: SettingMeta[] = [
     kind: 'toggle',
     category: 'flow',
     section: 'Files',
+  },
+  {
+    key: 'flowFormat',
+    label: 'Speech columns',
+    description:
+      'For debaters in other events. Policy (default) gives a new flow the 1AC through 2AR. Public Forum gives eight columns in speaking order (1st Case through 2nd FF) and Pro and Con tabs. Custom uses the names below. Flows you already have keep their columns.',
+    kind: 'choice',
+    choices: [
+      { value: 'policy', label: 'Policy' },
+      { value: 'pf', label: 'Public Forum' },
+      { value: 'custom', label: 'Custom' },
+    ],
+    category: 'flow',
+    section: 'Other debate formats',
+    aliases: ['public forum', 'pf', 'pf flow', 'columns', 'flow columns', 'number of columns', 'speech names', 'lincoln douglas', 'ld', 'parli', 'debate format'],
+  },
+  {
+    key: 'flowCustomColumns',
+    label: 'Custom column names',
+    description: 'Comma-separated, left to right, 2 to 12 of them. For example: AC, NC, 1AR, NR, 2AR.',
+    kind: 'text',
+    category: 'flow',
+    section: 'Other debate formats',
+    dependsOn: { key: 'flowFormat', equals: 'custom' },
+    aliases: ['custom columns', 'column names', 'speech names'],
   },
   {
     key: 'showOnboardingStarter',
@@ -5724,6 +5757,8 @@ function sanitize(s: Settings): Settings {
     timerSpeechPresets: sanitizeSpeechPresets(s.timerSpeechPresets, [3, 6, 9, 12]),
     timerShowFourthPreset: !!s.timerShowFourthPreset,
     flowDefaultLayout: s.flowDefaultLayout === 'stockIssues' ? 'stockIssues' : 'advantage',
+    flowFormat: s.flowFormat === 'pf' || s.flowFormat === 'custom' ? s.flowFormat : 'policy',
+    flowCustomColumns: typeof s.flowCustomColumns === 'string' ? s.flowCustomColumns.slice(0, 400) : '',
     flowAffColor: /^#[0-9a-f]{6}$/i.test(String(s.flowAffColor)) ? s.flowAffColor : '#2563eb',
     flowNegColor: /^#[0-9a-f]{6}$/i.test(String(s.flowNegColor)) ? s.flowNegColor : '#16a34a',
     flowFontSize: typeof s.flowFontSize === 'number' ? clamp(Math.round(s.flowFontSize), 10, 20) : 13,

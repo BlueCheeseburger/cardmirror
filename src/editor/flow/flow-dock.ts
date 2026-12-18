@@ -28,7 +28,8 @@ import { settings } from '../settings.js';
 import { confirmDialog, promptForText } from '../text-prompt.js';
 import { showToast } from '../toast.js';
 import {
-  FLOW_COLUMNS,
+  columnsForFormat,
+  flowColumns,
   activeSheet,
   clearMarks,
   clearRange,
@@ -1275,16 +1276,21 @@ function adopt(next: FlowDoc, name: string | null, handle: unknown, opts: { dirt
   gridEl.focus({ preventScroll: true });
 }
 
+/** The speech columns a new flow starts with (Settings → Flow → Other
+ *  debate formats); null means policy's. */
+function newFlowColumns(): string[] | null {
+  return columnsForFormat(settings.get('flowFormat'), settings.get('flowCustomColumns'));
+}
+
 /** Start a new flow (home screen, or the Flow button with none open): the
  *  pop-up offers a blank one, the presets, and making a preset. */
 export async function newFlow(): Promise<void> {
   if (presetBusy()) return;
   openPresetPicker({
-    blank: () => void startFlow(newFlowDoc(settings.get('flowDefaultLayout'))),
+    blank: () => void startFlow(newFlowDoc(settings.get('flowDefaultLayout'), newFlowColumns())),
     use: (p) => void startFlow(cloneDoc(p.doc)),
     create: () => enterPreset(null),
     edit: (p) => enterPreset(p),
-    join: () => void joinFlow(),
   });
 }
 
@@ -1336,7 +1342,7 @@ function enterPreset(from: FlowPreset | null): void {
     sheet: doc?.activeSheet,
     handle: fileHandle,
   };
-  doc = from ? cloneDoc(from.doc) : newFlowDoc(settings.get('flowDefaultLayout'));
+  doc = from ? cloneDoc(from.doc) : newFlowDoc(settings.get('flowDefaultLayout'), newFlowColumns());
   preset = { id: from?.id ?? newSheetId(), name: from?.name ?? null, start: JSON.stringify(doc.sheets), back };
   fileName = preset.name;
   fileHandle = null;
@@ -1670,7 +1676,7 @@ function clampSelection(): void {
   const sheet = activeSheet(doc);
   const fix = (p: CellPos): CellPos => ({
     row: Math.max(0, Math.min(sheet.rows - 1, p.row)),
-    col: Math.max(0, Math.min(FLOW_COLUMNS.length - 1, p.col)),
+    col: Math.max(0, Math.min(flowColumns(doc).length - 1, p.col)),
   });
   anchor = fix(anchor);
   head = fix(head);
@@ -1683,11 +1689,11 @@ function moveTo(p: CellPos, extend: boolean): void {
   // Walking off the bottom grows the sheet.
   if (row >= sheet.rows - 2 && sheet.rows < MAX_ROWS) {
     sheet.rows = Math.min(MAX_ROWS, sheet.rows + 20);
-    head = { row, col: Math.max(0, Math.min(FLOW_COLUMNS.length - 1, p.col)) };
+    head = { row, col: Math.max(0, Math.min(flowColumns(doc).length - 1, p.col)) };
     if (!extend) anchor = head;
     render();
   } else {
-    head = { row, col: Math.max(0, Math.min(FLOW_COLUMNS.length - 1, p.col)) };
+    head = { row, col: Math.max(0, Math.min(flowColumns(doc).length - 1, p.col)) };
     if (!extend) anchor = head;
     clampSelection();
     paintSelection();
@@ -1748,24 +1754,27 @@ function render(): void {
   const caret = editing ? { start: editing.ta.selectionStart, end: editing.ta.selectionEnd } : null;
   const sheet = activeSheet(doc);
   const numbers = settings.get('flowRowNumbers');
-  gridEl.style.setProperty('--pmd-flow-cols', String(FLOW_COLUMNS.length));
+  // A neg tab starts in the 1NC, so its 1AC column is dimmed. Only in a
+  // policy flow: in Public Forum either side can speak first.
+  const dimFirst = sheet.side === 'neg' && !doc.columns;
+  gridEl.style.setProperty('--pmd-flow-cols', String(flowColumns(doc).length));
   const frag = document.createDocumentFragment();
   if (numbers) frag.appendChild(el('div', 'pmd-flow-corner'));
-  FLOW_COLUMNS.forEach((name, c) => {
+  flowColumns(doc).forEach((name, c) => {
     const h = el('div', `pmd-flow-colhead ${isAffColumn(c) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
     h.dataset['c'] = String(c);
-    if (sheet.side === 'neg' && c === 0) h.classList.add('is-unused');
+    if (dimFirst && c === 0) h.classList.add('is-unused');
     h.appendChild(el('span', 'pmd-flow-colname', name));
     frag.appendChild(h);
   });
   for (let r = 0; r < sheet.rows; r++) {
     if (numbers) frag.appendChild(el('div', 'pmd-flow-rownum', String(r + 1)));
-    for (let c = 0; c < FLOW_COLUMNS.length; c++) {
+    for (let c = 0; c < flowColumns(doc).length; c++) {
       const cell = getCell(sheet, r, c);
       const d = el('div', `pmd-flow-cell ${isAffColumn(c) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
       d.dataset['r'] = String(r);
       d.dataset['c'] = String(c);
-      if (sheet.side === 'neg' && c === 0) d.classList.add('is-unused');
+      if (dimFirst && c === 0) d.classList.add('is-unused');
       if (cell) {
         d.textContent = cell.text;
         if (cell.bold) d.classList.add('m-b');
@@ -1972,6 +1981,9 @@ function beginEdit(initial: string | null): void {
   // Something new under a hat starts indented.
   const indent = had?.text ? (had.indent ?? 0) : underHat(sheet, row, col) ? Math.max(1, had?.indent ?? 0) : (had?.indent ?? 0);
   const ta = el('textarea', 'pmd-flow-editor');
+  // One line, not the textarea's default two: two made the row grow taller
+  // the moment a cell was clicked into. `grow` adds lines as text wraps.
+  ta.rows = 1;
   ta.spellcheck = true;
   // Typing on a selected cell adds to it rather than wiping it (a stray key
   // must never erase a written argument).
@@ -2215,7 +2227,7 @@ function onGridKey(e: KeyboardEvent): void {
     if (k === 'a') {
       handled();
       anchor = { row: 0, col: 0 };
-      head = { row: sheet.rows - 1, col: FLOW_COLUMNS.length - 1 };
+      head = { row: sheet.rows - 1, col: flowColumns(doc).length - 1 };
       paintSelection();
       return;
     }
@@ -2233,7 +2245,7 @@ function onGridKey(e: KeyboardEvent): void {
         .then((text) => {
           if (!text) return;
           change(() => {
-            const r = pasteTsv(activeSheet(doc!), selRange().r1 === head.row ? head : { row: selRange().r1, col: selRange().c1 }, text);
+            const r = pasteTsv(activeSheet(doc!), selRange().r1 === head.row ? head : { row: selRange().r1, col: selRange().c1 }, text, flowColumns(doc).length);
             if (r) {
               anchor = { row: r.r1, col: r.c1 };
               head = { row: r.r2, col: r.c2 };
@@ -2333,7 +2345,7 @@ function onGridKey(e: KeyboardEvent): void {
       return;
     case 'End':
       handled();
-      moveTo({ row: head.row, col: FLOW_COLUMNS.length - 1 }, e.shiftKey);
+      moveTo({ row: head.row, col: flowColumns(doc).length - 1 }, e.shiftKey);
       return;
     case 'PageDown':
     case 'PageUp': {
@@ -2749,8 +2761,9 @@ async function stopSharing(forEveryone: boolean): Promise<void> {
   leaveSharing();
 }
 
-/** From the New flow pop-up: join someone's shared flow by its code. */
-async function joinFlow(): Promise<void> {
+/** The Join a Shared Flow command (Search Everything): join someone's
+ *  shared flow by its code. */
+export async function joinSharedFlow(): Promise<void> {
   if (presetBusy()) return;
   if (!collabEnabled()) {
     showToast('Turn on Enable collaboration in Settings → Collaboration first.');
@@ -2917,6 +2930,14 @@ export function installFlowDock(d: FlowDockDeps): void {
   updateHeader();
   document.addEventListener('focusin', onDocFocusIn);
   document.addEventListener('mousedown', onDocMouseDown, true);
+  // A flow (.xlsx) opened from Finder / Explorer ("Open with CardMirror").
+  const electronHost = getElectronHost();
+  if (electronHost) {
+    electronHost.onOpenFlow((p) => void openFlowFromPath(p.path));
+    void electronHost.takePendingFlow().then((p) => {
+      if (p) void openFlowFromPath(p);
+    });
+  }
   document.getElementById('ribbon')?.addEventListener('click', onRibbonClick, true);
   settings.subscribe(() => {
     applyAppearance();

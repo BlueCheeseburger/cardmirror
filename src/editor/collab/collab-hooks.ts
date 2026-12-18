@@ -253,7 +253,7 @@ export interface CollabCopresence {
   queued: number;
   /** `focused` false: in the session, but working in another document or
    *  window right now (drawn dimmed). */
-  peers: { name: string; color: string; self: boolean; focused?: boolean }[];
+  peers: { name: string; color: string; self: boolean; focused?: boolean; peer?: string; following?: boolean }[];
   /** Spectators in the room (they post no cursor, so they are a count). */
   watchers: number;
 }

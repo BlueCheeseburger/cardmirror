@@ -241,6 +241,7 @@ export const RIBBON_GROUPS: RibbonGroup[] = [
       'openShortcutsReference',
       'startUiTour',
       'openDownfile',
+      'joinSharedFlow',
       'checkForUpdates',
       'toggleRoundMode',
       'roundModeHistory',
