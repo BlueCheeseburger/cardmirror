@@ -355,6 +355,8 @@ pub struct Editor {
     pub reader_page: usize,
     reader_wheel: f32,
     reader_last_flip: f64,
+    /// The page shown (fractional mid-flip) when the last flip began, and when.
+    reader_slide: (f32, f64),
     /// Rows placed by the last Reading view layout: (para, row, column, y).
     reader_rows: Vec<(usize, usize, usize, f32)>,
     reader_pages: usize,
@@ -532,6 +534,7 @@ impl Editor {
             reader_page: 0,
             reader_wheel: 0.0,
             reader_last_flip: 0.0,
+            reader_slide: (0.0, 0.0),
             reader_rows: Vec::new(),
             reader_pages: 1,
             reader_cols: 1,
@@ -5215,7 +5218,7 @@ fn roman(mut n: u32) -> String {
 // ---------- paged Reading view (src/editor/reader-view.ts) ----------
 
 pub const READER_GAP: f32 = 48.0;
-pub const READER_EDGE_W: f32 = 48.0;
+pub const READER_EDGE_W: f32 = 35.2;
 pub const READER_IDEAL_COL: f32 = 560.0;
 pub const READER_MIN_COL: f32 = 280.0;
 
@@ -5249,8 +5252,10 @@ impl Editor {
         let (count, col_w) = reader_layout(rect.width());
         self.wrap = col_w;
         self.ensure_layouts(ui, display, col_w);
-        let top_margin = 28.0;
-        let col_h = (rect.height() - top_margin * 2.0 - 18.0).max(120.0);
+        // The desktop's strip: the pane's height, 14 px above the text and
+        // 18 below (`.pmd-reader-view .ProseMirror { padding: 14px 0 18px }`).
+        let top_margin = 12.0 + 14.0;
+        let col_h = (rect.height() - 8.0 - top_margin - 18.0).max(120.0);
 
         // ---- paginate: line-level breaks, headings kept with what follows ----
         let mut rows: Vec<(usize, usize, usize, f32)> = Vec::new();
@@ -5272,6 +5277,9 @@ impl Editor {
                 }
             }
             y += if y > 0.0 { l.above } else { 0.0 };
+            // A pocket's box: 8 px padding inside a 3 px border, above and below.
+            let pad = if self.doc.paras[i].kind == Kind::Pocket { 11.0 * display.zoom } else { 0.0 };
+            y += pad;
             for (r, row) in g.rows.iter().enumerate() {
                 let h = row.size.y;
                 if y + h > col_h && y > 0.0 {
@@ -5281,6 +5289,7 @@ impl Editor {
                 rows.push((i, r, col, y));
                 y += h;
             }
+            y += pad;
         }
         let pages = col / count + 1;
         self.reader_pages = pages;
@@ -5300,7 +5309,7 @@ impl Editor {
         let total_w = count as f32 * col_w + (count as f32 - 1.0) * READER_GAP;
         let left = area.center().x - total_w / 2.0;
         let top = area.top() + top_margin;
-        let col_x = |c: usize, page: usize| left + (c - page * count) as f32 * (col_w + READER_GAP);
+        let col_x = |c: usize, page: usize| left + (c as f32 - (page * count) as f32) * (col_w + READER_GAP);
 
         // ---- input: flips, edge zones, wheel, caret for markers ----
         let now = ui.input(|i| i.time);
@@ -5317,11 +5326,18 @@ impl Editor {
             }
         }
         if resp.hovered() {
-            let dy = ui.input(|i| i.raw_scroll_delta.y);
-            self.reader_wheel += dy;
-            // One wheel detent (or a whole swipe) = one flip, with a cooldown.
-            if self.reader_wheel.abs() > 40.0 && now - self.reader_last_flip > 0.25 {
-                flip = if self.reader_wheel < 0.0 { 1 } else { -1 };
+            // `WheelPager`: the larger axis of each event, so a sideways swipe
+            // flips too; deltas build to 90 px, then a 220 ms cooldown makes
+            // one swipe one flip.
+            let d = ui.input(|i| i.raw_scroll_delta);
+            let delta = if d.y.abs() >= d.x.abs() { d.y } else { d.x };
+            if now - self.reader_last_flip >= 0.22 {
+                self.reader_wheel += delta;
+                if self.reader_wheel.abs() >= 90.0 {
+                    flip = if self.reader_wheel < 0.0 { 1 } else { -1 };
+                    self.reader_wheel = 0.0;
+                }
+            } else {
                 self.reader_wheel = 0.0;
             }
         }
@@ -5342,6 +5358,7 @@ impl Editor {
                 }
             }
         }
+        let before = self.reader_page;
         if flip != 0 {
             self.reader_last_flip = now;
             self.reader_page = (self.reader_page as i64 + flip).clamp(0, pages as i64 - 1) as usize;
@@ -5356,13 +5373,39 @@ impl Editor {
             self.auto_scroll_pages(now, ui.ctx());
         }
 
-        // ---- paint the current page ----
+        // ---- paint: a flip slides to the new page in 120 ms, easing out ----
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, pal.page);
         let page = self.reader_page;
+        let (from, t0) = self.reader_slide;
+        let mut pos = if self.reader_page != before {
+            // A new flip starts from wherever the last one had got to.
+            let t = ((now - t0) / 0.12).clamp(0.0, 1.0) as f32;
+            let at = from + (before as f32 - from) * (1.0 - (1.0 - t).powi(3));
+            self.reader_slide = (at, now);
+            at
+        } else {
+            let t = ((now - t0) / 0.12).clamp(0.0, 1.0) as f32;
+            from + (page as f32 - from) * (1.0 - (1.0 - t).powi(3))
+        };
+        if (pos - page as f32).abs() < 0.001 {
+            pos = page as f32;
+            self.reader_slide = (page as f32, t0);
+        } else {
+            ui.ctx().request_repaint();
+        }
+        let stride = count as f32 * (col_w + READER_GAP);
+        let col_x = |c: usize, _page: usize| left + c as f32 * (col_w + READER_GAP) - pos * stride;
+        // The text shows between the gutters only (`.pmd-reader-gutter`).
+        let window = Rect::from_min_max(Pos2::new(area.left() + READER_GAP, area.top()), Pos2::new(area.right() - READER_GAP, area.bottom()));
+        let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
         let reader_rows = self.reader_rows.clone();
+        let last_row: std::collections::HashMap<(usize, usize), usize> = reader_rows.iter().fold(Default::default(), |mut m, &(i, r, c, _)| {
+            m.insert((i, c), r);
+            m
+        });
         for &(i, r, c, y) in &reader_rows {
-            if c / count != page {
+            if c / count < lo || c / count > hi {
                 continue;
             }
             let l = self.layouts[i].as_ref().unwrap();
@@ -5377,8 +5420,47 @@ impl Editor {
             };
             let x = col_x(c, page) + ind + shift;
             let origin = Pos2::new(x, top + y - row.pos.y);
-            let band = Rect::from_min_size(Pos2::new(col_x(c, page) - 4.0, top + y), Vec2::new(col_w + 8.0, row.size.y));
-            painter.with_clip_rect(band).galley(origin, g.clone(), pal.text);
+            let band = Rect::from_min_size(Pos2::new(col_x(c, page) - 4.0, top + y), Vec2::new(col_w + 8.0, row.size.y + 4.0)).intersect(window);
+            let bp = painter.with_clip_rect(band);
+            bp.galley(origin, g.clone(), pal.text);
+            // The editor's decorations, line by line: a pocket's box, a hat's
+            // double underline and a block's single one, emphasis boxes.
+            let para = &self.doc.paras[i];
+            match para.kind {
+                Kind::Pocket => {
+                    let first = r == 0 || !reader_rows.iter().any(|q| q.0 == i && q.1 == r - 1 && q.2 == c);
+                    let last = last_row.get(&(i, c)) == Some(&r);
+                    let pad = 11.0 * display.zoom;
+                    let bx = Rect::from_min_max(Pos2::new(col_x(c, page), top + y - if first { pad } else { 0.0 }), Pos2::new(col_x(c, page) + col_w, top + y + row.size.y + if last { pad } else { 0.0 }));
+                    let line = 3.0 * display.zoom;
+                    let wp = painter.with_clip_rect(window);
+                    wp.rect_filled(Rect::from_min_max(bx.left_top(), Pos2::new(bx.left() + line, bx.bottom())), 0.0, pal.border);
+                    wp.rect_filled(Rect::from_min_max(Pos2::new(bx.right() - line, bx.top()), bx.right_bottom()), 0.0, pal.border);
+                    if first {
+                        wp.rect_filled(Rect::from_min_max(bx.left_top(), Pos2::new(bx.right(), bx.top() + line)), 0.0, pal.border);
+                    }
+                    if last {
+                        wp.rect_filled(Rect::from_min_max(Pos2::new(bx.left(), bx.bottom() - line), bx.right_bottom()), 0.0, pal.border);
+                    }
+                }
+                Kind::Hat | Kind::Block => {
+                    let under = if para.kind == Kind::Hat { 2 } else { 1 };
+                    crate::chrome::text_lines(&bp, origin, g, display.px(display.kind_pt(para.kind)), pal.text, crate::chrome::TextLines { under, ..Default::default() });
+                }
+                _ => {}
+            }
+            {
+                let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+                let line = display.box_line();
+                let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+                for (a, b) in crate::display::Display::emphasis_spans(para, hid.as_deref()) {
+                    for rr in ink_rects(g, a + prefix, b + prefix) {
+                        if (rr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {
+                            bp.rect_stroke(rr.translate(origin.to_vec2()).expand(line), 0.0, stroke, egui::StrokeKind::Inside);
+                        }
+                    }
+                }
+            }
             let in_row = |r: Rect| (r.center().y - row.rect().center().y).abs() < row.size.y / 2.0;
             // Misspellings on this line (the edit view's red wave).
             if self.spell.is_some() && !self.read_mode {
@@ -5437,23 +5519,30 @@ impl Editor {
                 }
             }
         }
-        // Page indicator and edge hints.
-        painter.text(
-            Pos2::new(area.center().x, area.bottom() - 14.0),
-            egui::Align2::CENTER_CENTER,
-            format!("Page {} of {}", page + 1, pages),
-            egui::FontId::proportional(12.0),
-            pal.muted,
-        );
-        if let Some(hp) = resp.hover_pos() {
+        // Opaque gutters, the page indicator (`.pmd-reader-page-indicator`)
+        // and the edge flip buttons, shown while the pointer is over the view.
+        let t = crate::chrome::tokens_ui(ui);
+        painter.rect_filled(Rect::from_min_max(area.min, Pos2::new(window.left(), area.bottom())), 0.0, pal.page);
+        painter.rect_filled(Rect::from_min_max(Pos2::new(window.right(), area.top()), area.max), 0.0, pal.page);
+        let label = format!("{} / {}", page + 1, pages);
+        let g = painter.layout_no_wrap(label, egui::FontId::proportional(11.52), t.text_faint);
+        let pill = Rect::from_center_size(Pos2::new(area.center().x, area.bottom() - 6.4 - (g.size().y + 3.2) / 2.0), g.size() + Vec2::new(16.0, 3.2));
+        painter.rect_filled(pill, 9.6, pal.page);
+        painter.galley(pill.center() - g.size() / 2.0, g, t.text_faint);
+        if resp.hovered() || ui.rect_contains_pointer(area) {
+            let hp = ui.input(|i| i.pointer.hover_pos());
             for (lane, glyph, enabled) in [
-                (Rect::from_min_max(area.min, Pos2::new(area.left() + READER_EDGE_W, area.bottom())), "<", page > 0),
-                (Rect::from_min_max(Pos2::new(area.right() - READER_EDGE_W, area.top()), area.max), ">", page + 1 < pages),
+                (Rect::from_min_max(area.min, Pos2::new(area.left() + 35.2, area.bottom())), "\u{2039}", page > 0),
+                (Rect::from_min_max(Pos2::new(area.right() - 35.2, area.top()), area.max), "\u{203a}", page + 1 < pages),
             ] {
-                if enabled && lane.contains(hp) {
-                    painter.rect_filled(lane, 0.0, pal.selection.gamma_multiply(0.3));
-                    painter.text(lane.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(28.0), pal.muted);
+                if !enabled {
+                    continue;
                 }
+                let over = hp.is_some_and(|p| lane.contains(p));
+                if over {
+                    painter.rect_filled(lane, 0.0, t.hover);
+                }
+                painter.text(lane.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(25.6), if over { t.text } else { t.text_faint });
             }
         }
     }
