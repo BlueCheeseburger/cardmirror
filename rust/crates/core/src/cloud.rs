@@ -52,29 +52,51 @@ fn join(a: &str, b: &str, win: bool) -> String {
 
 /// The provider for an absolute, symlink-resolved path.
 pub fn classify(path: &str, env: &CloudEnv) -> Option<Provider> {
-    if env.dropbox_roots.iter().any(|r| is_under(path, r)) || is_under(path, &join(&env.home, "Dropbox", env.windows)) {
-        return Some(Provider::Dropbox);
+    locate(path, env).map(|(p, _)| p)
+}
+
+/// The path as the provider writes it (`cloudRelativePath`): from its sync
+/// folder, with forward slashes and a leading one, so `/Neg files/1NC.docx`
+/// rather than the whole path. None outside a sync folder.
+pub fn relative_path(path: &str, env: &CloudEnv) -> Option<String> {
+    let (_, root) = locate(path, env)?;
+    let rest = &path[trim(&root).len()..];
+    Some(format!("/{}", rest.split(['/', '\\']).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/")))
+}
+
+/// The provider and its sync folder (`locateCloudRoot`).
+fn locate(path: &str, env: &CloudEnv) -> Option<(Provider, String)> {
+    if let Some(r) = env.dropbox_roots.iter().find(|r| is_under(path, r)) {
+        return Some((Provider::Dropbox, r.clone()));
+    }
+    let home_dropbox = join(&env.home, "Dropbox", env.windows);
+    if is_under(path, &home_dropbox) {
+        return Some((Provider::Dropbox, home_dropbox));
     }
     if env.mac {
         let cs = join(&env.home, "Library/CloudStorage", false);
         if is_under(path, &cs) {
-            let mount = path[trim(&cs).len() + 1..].split('/').next().unwrap_or("").to_lowercase();
-            return Some(if mount.starts_with("dropbox") {
+            let mount = path[trim(&cs).len() + 1..].split('/').next().unwrap_or("");
+            let root = join(&cs, mount, false);
+            let lower = mount.to_lowercase();
+            let p = if lower.starts_with("dropbox") {
                 Provider::Dropbox
-            } else if mount.starts_with("onedrive") {
+            } else if lower.starts_with("onedrive") {
                 Provider::OneDrive
-            } else if mount.starts_with("googledrive") {
+            } else if lower.starts_with("googledrive") {
                 Provider::GoogleDrive
             } else {
                 Provider::Other
-            });
+            };
+            return Some((p, root));
         }
-        if is_under(path, &join(&env.home, "Library/Mobile Documents/com~apple~CloudDocs", false)) {
-            return Some(Provider::ICloud);
+        let icloud = join(&env.home, "Library/Mobile Documents/com~apple~CloudDocs", false);
+        if is_under(path, &icloud) {
+            return Some((Provider::ICloud, icloud));
         }
     }
-    if env.onedrive_roots.iter().any(|r| is_under(path, r)) {
-        return Some(Provider::OneDrive);
+    if let Some(r) = env.onedrive_roots.iter().find(|r| is_under(path, r)) {
+        return Some((Provider::OneDrive, r.clone()));
     }
     if env.windows {
         // Google Drive for desktop mounts a drive letter whose root holds "My Drive".
@@ -82,12 +104,13 @@ pub fn classify(path: &str, env: &CloudEnv) -> Option<Provider> {
         if b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' {
             let rest = path[2..].trim_start_matches(['/', '\\']);
             if ["my drive", "shared drives"].iter().any(|d| rest.to_lowercase().starts_with(&format!("{d}/")) || rest.to_lowercase().starts_with(&format!("{d}\\"))) {
-                return Some(Provider::GoogleDrive);
+                return Some((Provider::GoogleDrive, format!("{}\\", &path[..2])));
             }
         }
     }
-    if is_under(path, &join(&env.home, "Google Drive", env.windows)) {
-        return Some(Provider::GoogleDrive);
+    let gd = join(&env.home, "Google Drive", env.windows);
+    if is_under(path, &gd) {
+        return Some((Provider::GoogleDrive, gd));
     }
     None
 }
@@ -113,5 +136,15 @@ mod tests {
         assert_eq!(classify("G:\\My Drive\\a.docx", &win), Some(Provider::GoogleDrive));
         assert_eq!(classify("C:\\Users\\me\\Dropbox\\a.docx", &win), Some(Provider::Dropbox));
         assert_eq!(classify("C:\\Users\\me\\Desktop\\a.docx", &win), None);
+    }
+
+    #[test]
+    fn the_path_as_the_sync_service_writes_it() {
+        let mac = CloudEnv { mac: true, home: "/Users/me".into(), ..Default::default() };
+        assert_eq!(relative_path("/Users/me/Library/CloudStorage/Dropbox/2026 HI/NEG/[F] 1NC.cmir", &mac).as_deref(), Some("/2026 HI/NEG/[F] 1NC.cmir"));
+        assert_eq!(relative_path("/Users/me/Dropbox/Neg files/1NC.docx", &mac).as_deref(), Some("/Neg files/1NC.docx"));
+        assert_eq!(relative_path("/Users/me/Documents/a.docx", &mac), None);
+        let win = CloudEnv { windows: true, home: "C:\\Users\\me".into(), ..Default::default() };
+        assert_eq!(relative_path("C:\\Users\\me\\Dropbox\\Neg\\1NC.docx", &win).as_deref(), Some("/Neg/1NC.docx"));
     }
 }

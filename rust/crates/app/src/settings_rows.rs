@@ -129,6 +129,60 @@ pub fn combo<T: PartialEq + Clone>(ui: &mut egui::Ui, id: &str, v: &mut T, opts:
     changed
 }
 
+/// The desktop's font picker: the groups' fonts this computer can show,
+/// then "Other font..." with a box for any installed family's name. Returns
+/// whether the font changed. `default` is the empty value's label (the UI
+/// font's "System default"), if it has one.
+pub fn font_picker(ui: &mut egui::Ui, id: &str, v: &mut Option<String>, default: Option<&str>) -> bool {
+    let other_id = egui::Id::new(("font-other", id));
+    let mut other: bool = ui.data(|d| d.get_temp(other_id)).unwrap_or(false);
+    let cur = v.clone().unwrap_or_default();
+    let listed = (cur.is_empty() && default.is_some()) || crate::fonts::FONT_GROUPS.iter().any(|g| g.1.contains(&cur.as_str()) && crate::fonts::is_available(&cur));
+    if !listed {
+        other = true;
+    }
+    let shown = if other { "Other font...".to_string() } else if cur.is_empty() { default.unwrap_or("Times New Roman").to_string() } else { cur.clone() };
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(("font-combo", id)).width(192.0).selected_text(shown).height(420.0).show_ui(ui, |ui| {
+            if let Some(d) = default {
+                if ui.selectable_label(cur.is_empty() && !other, d).clicked() {
+                    *v = None;
+                    other = false;
+                    changed = true;
+                }
+            }
+            for (label, fonts) in crate::fonts::FONT_GROUPS {
+                let avail: Vec<&&str> = fonts.iter().filter(|f| crate::fonts::is_available(f)).collect();
+                if avail.is_empty() {
+                    continue;
+                }
+                ui.label(egui::RichText::new(*label).strong().size(12.0));
+                for f in avail {
+                    if ui.selectable_label(!other && cur == **f, format!("   {f}")).clicked() {
+                        *v = Some(f.to_string());
+                        other = false;
+                        changed = true;
+                    }
+                }
+            }
+            if ui.selectable_label(other, "Other font...").clicked() {
+                other = true;
+            }
+        });
+        if other {
+            let mut t = cur.clone();
+            let r = chrome::settings_text(ui, &mut t, "Font name", false);
+            if r.lost_focus() && t.trim() != cur {
+                *v = (!t.trim().is_empty()).then(|| t.trim().to_string());
+                changed = true;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(other_id, other));
+    changed
+}
+
 /// A row with a text box at the right.
 pub fn text(ui: &mut egui::Ui, key: &str, v: &mut String, hint: &str) -> bool {
     row(ui, key, |ui| chrome::settings_text(ui, v, hint, false).changed()).unwrap_or(false)

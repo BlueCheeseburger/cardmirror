@@ -268,8 +268,11 @@ impl Display {
             return job;
         }
         let base_pt = self.kind_pt(p.kind);
+        // A cite paragraph is set at 1.2 (`--pmd-line-height-cite`).
+        let cite_para = p.kind == Kind::Normal && p.has_cite();
+        let lf = if cite_para { 1.2 } else { line_factor(p.kind) };
         // A line of only shrunk text still sits on the paragraph's own line.
-        job.strut = fonts::doc_baseline(self.px(base_pt), self.px(base_pt) * line_factor(p.kind));
+        job.strut = fonts::doc_baseline(self.px(base_pt), self.px(base_pt) * lf);
         if p.runs.is_empty() {
             // An empty paragraph still needs a row of the right height.
             job.append("", 0.0, self.format(p.kind, &Marks::default(), base_pt, read_mode));
@@ -378,6 +381,13 @@ impl Display {
             }
             if !piece.is_empty() {
                 job.append(&piece, edge, if piece_tiny { tiny() } else { f });
+            }
+        }
+        if cite_para && !rm {
+            for sec in &mut job.sections {
+                if sec.format.line_height.is_some() && sec.format.font_id.size > 0.11 {
+                    sec.format.line_height = Some(self.px(base_pt).max(sec.format.font_id.size) * lf);
+                }
             }
         }
         job

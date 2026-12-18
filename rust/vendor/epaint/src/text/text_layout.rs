@@ -1055,6 +1055,9 @@ struct RowBreakCandidates {
     /// good idea.
     dash: Option<usize>,
 
+    /// CardMirror: after a hyphen before a letter, as good as a space.
+    hyphen: Option<usize>,
+
     /// This is nicer for things like URLs, e.g. www.
     /// example.com.
     punctuation: Option<usize>,
@@ -1074,6 +1077,12 @@ impl RowBreakCandidates {
             self.cjk = Some(index);
         } else if chr == '-' {
             self.dash = Some(index);
+            // CardMirror: a browser may end a line after a hyphen that a
+            // letter follows (UAX #14: not before a number), as it does at
+            // a space, so a hyphenated URL breaks there.
+            if glyphs.len() > 1 && glyphs[1].chr.is_alphabetic() {
+                self.hyphen = Some(index);
+            }
         } else if chr.is_ascii_punctuation() {
             self.punctuation = Some(index);
         } else if glyphs.len() > 1 && is_cjk(glyphs[1].chr) {
@@ -1083,7 +1092,7 @@ impl RowBreakCandidates {
     }
 
     fn word_boundary(&self) -> Option<usize> {
-        [self.space, self.cjk, self.pre_cjk]
+        [self.space, self.cjk, self.pre_cjk, self.hyphen]
             .into_iter()
             .max()
             .flatten()
@@ -1114,9 +1123,13 @@ impl RowBreakCandidates {
             cjk,
             pre_cjk,
             dash,
+            hyphen,
             punctuation,
             any,
         } = self;
+        if hyphen.is_some_and(|s| s < index) {
+            *hyphen = None;
+        }
         if space.is_some_and(|s| s < index) {
             *space = None;
         }

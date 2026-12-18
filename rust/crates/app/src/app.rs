@@ -2444,6 +2444,23 @@ impl App {
                     }
                 }
                 crate::editor::ZoneAction::Detach(id) => self.tabs[self.active].editor.detach_zone(id),
+                crate::editor::ZoneAction::Delete(id) => self.tabs[self.active].editor.delete_zone(id),
+                crate::editor::ZoneAction::CheckUpdates(id) => {
+                    self.check_zones(self.active);
+                    let st = self.tabs[self.active].editor.zone_status.get(&id).copied().unwrap_or_default();
+                    self.say(if st.missing { "The source file wasn\u{2019}t found." } else if st.diverged { "The source has new content. Refresh to update." } else { "Up to date with the source." }, ctx);
+                }
+                crate::editor::ZoneAction::RePick(id) => {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("Documents", &["docx", "cmir"]).pick_file() {
+                        let e = &mut self.tabs[self.active].editor;
+                        if let Some(z) = e.doc.zones.iter_mut().find(|z| z.id == id) {
+                            z.source_abs = f.to_string_lossy().into_owned();
+                            z.source_ref = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        }
+                        e.dirty = true;
+                        self.refresh_zone(id, ctx);
+                    }
+                }
                 crate::editor::ZoneAction::OpenSource(id) => {
                     let Some(z) = self.tabs[self.active].editor.doc.zone(id).cloned() else { return };
                     if z.in_doc() {
@@ -7403,16 +7420,36 @@ impl App {
                 reveal_path(path.parent().unwrap_or(&path));
             }
         }
+        // In a synced folder, also the path as the provider writes it.
+        let synced = cloud.and_then(|p| {
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let shown = real.to_string_lossy().into_owned();
+            let rel = cardmirror_core::cloud::relative_path(shown.strip_prefix(r"\\?\").unwrap_or(&shown), self.cloud_env())?;
+            Some((if p == Provider::Other { "synced-folder file path".to_string() } else { format!("{} file path", p.label()) }, rel))
+        });
+        let mut copied = None;
         crate::chrome::context_menu(&resp, |ui| {
-            if ui.button("Copy file path").clicked() {
+            if crate::chrome::menu_item(ui, "Copy file path", "", true).clicked() {
                 ui.ctx().copy_text(path.display().to_string());
+                copied = Some("file path".to_string());
                 ui.close();
             }
-            if ui.button("Show in folder").clicked() {
+            if crate::chrome::menu_item(ui, "Show in folder", "", true).clicked() {
                 reveal_path(path.parent().unwrap_or(&path));
                 ui.close();
             }
+            if let Some((name, rel)) = &synced {
+                if crate::chrome::menu_item(ui, &format!("Copy {name}"), "", true).clicked() {
+                    ui.ctx().copy_text(rel.clone());
+                    copied = Some(name.clone());
+                    ui.close();
+                }
+            }
         });
+        if let Some(what) = copied {
+            let ctx = ui.ctx().clone();
+            self.say(format!("Copied {what}"), &ctx);
+        }
     }
 
     /// Menu bar clicks since the last frame.
@@ -7798,6 +7835,12 @@ impl eframe::App for App {
                 }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
+                ("set", Some(("font", v))) => {
+                    self.settings.display.font = Some(v.to_string());
+                    let loaded = fonts::load(Some(v));
+                    ctx.set_fonts(loaded.defs);
+                    self.font_family = loaded.family;
+                }
                 // Scroll the paragraph that starts with this text to the top.
                 ("set", Some(("jump", v))) => {
                     let e = &mut self.tabs[self.active].editor;

@@ -90,6 +90,117 @@ const CANDIDATES: &[&str] = &[
     "FreeSans",
 ];
 
+/// The fonts the desktop bundles (`src/editor/fonts`, Latin subsets), as
+/// zlib-compressed TrueType. Licenses in `assets/fonts/LICENSES.md`.
+static BUNDLED_FILES: &[(&str, &[u8])] = &[
+    ("arimo-400-italic", include_bytes!("../assets/fonts/arimo-400-italic.ttf.z")),
+    ("arimo-400", include_bytes!("../assets/fonts/arimo-400.ttf.z")),
+    ("arimo-700-italic", include_bytes!("../assets/fonts/arimo-700-italic.ttf.z")),
+    ("arimo-700", include_bytes!("../assets/fonts/arimo-700.ttf.z")),
+    ("atkinson-hyperlegible-400", include_bytes!("../assets/fonts/atkinson-hyperlegible-400.ttf.z")),
+    ("atkinson-hyperlegible-700", include_bytes!("../assets/fonts/atkinson-hyperlegible-700.ttf.z")),
+    ("caladea-400-italic", include_bytes!("../assets/fonts/caladea-400-italic.ttf.z")),
+    ("caladea-400", include_bytes!("../assets/fonts/caladea-400.ttf.z")),
+    ("caladea-700-italic", include_bytes!("../assets/fonts/caladea-700-italic.ttf.z")),
+    ("caladea-700", include_bytes!("../assets/fonts/caladea-700.ttf.z")),
+    ("carlito-400-italic", include_bytes!("../assets/fonts/carlito-400-italic.ttf.z")),
+    ("carlito-400", include_bytes!("../assets/fonts/carlito-400.ttf.z")),
+    ("carlito-700-italic", include_bytes!("../assets/fonts/carlito-700-italic.ttf.z")),
+    ("carlito-700", include_bytes!("../assets/fonts/carlito-700.ttf.z")),
+    ("comic-neue-400-italic", include_bytes!("../assets/fonts/comic-neue-400-italic.ttf.z")),
+    ("comic-neue-400", include_bytes!("../assets/fonts/comic-neue-400.ttf.z")),
+    ("comic-neue-700-italic", include_bytes!("../assets/fonts/comic-neue-700-italic.ttf.z")),
+    ("comic-neue-700", include_bytes!("../assets/fonts/comic-neue-700.ttf.z")),
+    ("dejavu-sans-400-italic", include_bytes!("../assets/fonts/dejavu-sans-400-italic.ttf.z")),
+    ("dejavu-sans-400", include_bytes!("../assets/fonts/dejavu-sans-400.ttf.z")),
+    ("dejavu-sans-700-italic", include_bytes!("../assets/fonts/dejavu-sans-700-italic.ttf.z")),
+    ("dejavu-sans-700", include_bytes!("../assets/fonts/dejavu-sans-700.ttf.z")),
+    ("dejavu-serif-400-italic", include_bytes!("../assets/fonts/dejavu-serif-400-italic.ttf.z")),
+    ("dejavu-serif-400", include_bytes!("../assets/fonts/dejavu-serif-400.ttf.z")),
+    ("dejavu-serif-700-italic", include_bytes!("../assets/fonts/dejavu-serif-700-italic.ttf.z")),
+    ("dejavu-serif-700", include_bytes!("../assets/fonts/dejavu-serif-700.ttf.z")),
+    ("gelasio-400-italic", include_bytes!("../assets/fonts/gelasio-400-italic.ttf.z")),
+    ("gelasio-400", include_bytes!("../assets/fonts/gelasio-400.ttf.z")),
+    ("gelasio-700-italic", include_bytes!("../assets/fonts/gelasio-700-italic.ttf.z")),
+    ("gelasio-700", include_bytes!("../assets/fonts/gelasio-700.ttf.z")),
+    ("lexend-400", include_bytes!("../assets/fonts/lexend-400.ttf.z")),
+    ("lexend-700", include_bytes!("../assets/fonts/lexend-700.ttf.z")),
+    ("liberation-sans-narrow-400-italic", include_bytes!("../assets/fonts/liberation-sans-narrow-400-italic.ttf.z")),
+    ("liberation-sans-narrow-400", include_bytes!("../assets/fonts/liberation-sans-narrow-400.ttf.z")),
+    ("liberation-sans-narrow-700-italic", include_bytes!("../assets/fonts/liberation-sans-narrow-700-italic.ttf.z")),
+    ("liberation-sans-narrow-700", include_bytes!("../assets/fonts/liberation-sans-narrow-700.ttf.z")),
+    ("noto-sans-400-italic", include_bytes!("../assets/fonts/noto-sans-400-italic.ttf.z")),
+    ("noto-sans-400", include_bytes!("../assets/fonts/noto-sans-400.ttf.z")),
+    ("noto-sans-700-italic", include_bytes!("../assets/fonts/noto-sans-700-italic.ttf.z")),
+    ("noto-sans-700", include_bytes!("../assets/fonts/noto-sans-700.ttf.z")),
+    ("noto-serif-400-italic", include_bytes!("../assets/fonts/noto-serif-400-italic.ttf.z")),
+    ("noto-serif-400", include_bytes!("../assets/fonts/noto-serif-400.ttf.z")),
+    ("noto-serif-700-italic", include_bytes!("../assets/fonts/noto-serif-700-italic.ttf.z")),
+    ("noto-serif-700", include_bytes!("../assets/fonts/noto-serif-700.ttf.z")),
+    ("opendyslexic-400", include_bytes!("../assets/fonts/opendyslexic-400.ttf.z")),
+    ("opendyslexic-700", include_bytes!("../assets/fonts/opendyslexic-700.ttf.z")),
+    ("tinos-400-italic", include_bytes!("../assets/fonts/tinos-400-italic.ttf.z")),
+    ("tinos-400", include_bytes!("../assets/fonts/tinos-400.ttf.z")),
+    ("tinos-700-italic", include_bytes!("../assets/fonts/tinos-700-italic.ttf.z")),
+    ("tinos-700", include_bytes!("../assets/fonts/tinos-700.ttf.z")),
+];
+
+/// The bundled file for a family name: the font itself, or its
+/// metric-compatible stand-in (the desktop's `@font-face` rules, which try
+/// the installed font first).
+pub fn bundled_stem(family: &str) -> Option<&'static str> {
+    Some(match family.trim().to_lowercase().as_str() {
+        "calibri" | "carlito" => "carlito",
+        "cambria" | "caladea" => "caladea",
+        "times new roman" | "liberation serif" | "tinos" | "serif" => "tinos",
+        "arial" | "helvetica" | "liberation sans" | "arimo" | "sans-serif" => "arimo",
+        "arial narrow" | "liberation sans narrow" => "liberation-sans-narrow",
+        "georgia" | "gelasio" => "gelasio",
+        "comic sans ms" | "comic neue" => "comic-neue",
+        "verdana" | "tahoma" | "dejavu sans" => "dejavu-sans",
+        "dejavu serif" => "dejavu-serif",
+        "noto sans" => "noto-sans",
+        "noto serif" => "noto-serif",
+        "atkinson hyperlegible" => "atkinson-hyperlegible",
+        "lexend" => "lexend",
+        "opendyslexic" => "opendyslexic",
+        _ => return None,
+    })
+}
+
+fn bundled_face(stem: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+    let want = format!("{stem}-{}{}", if bold { 700 } else { 400 }, if italic { "-italic" } else { "" });
+    let z = BUNDLED_FILES.iter().find(|(n, _)| *n == want)?.1;
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(z), &mut out).ok()?;
+    Some(out)
+}
+
+/// The body-font picker's groups (`FONT_GROUPS`).
+pub const FONT_GROUPS: &[(&str, &[&str])] = &[
+    ("Recommended for readability", &["Atkinson Hyperlegible", "Lexend", "OpenDyslexic", "Verdana", "Tahoma", "Comic Sans MS"]),
+    ("Microsoft Office defaults", &["Calibri", "Cambria", "Times New Roman", "Arial", "Arial Narrow", "Georgia"]),
+    ("Apple defaults", &["Helvetica"]),
+    ("Open-source / cross-platform", &["Liberation Serif", "Liberation Sans", "DejaVu Serif", "DejaVu Sans", "Noto Serif", "Noto Sans"]),
+    ("Generic", &["serif", "sans-serif", "monospace"]),
+];
+
+/// Installed font families, looked up once.
+fn system_families() -> &'static std::collections::HashSet<String> {
+    static S: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.to_lowercase())).collect()
+    })
+}
+
+/// Whether the picker can offer `font` (`isFontAvailable`): bundled,
+/// generic, or installed.
+pub fn is_available(font: &str) -> bool {
+    bundled_stem(font).is_some() || font == "monospace" || system_families().contains(&font.to_lowercase())
+}
+
 fn metrics(data: &[u8], index: u32) -> Option<(f32, f32)> {
     let f = ttf_parser::Face::parse(data, index).ok()?;
     let em = f.units_per_em() as f32;
@@ -135,18 +246,34 @@ pub fn load(preferred: Option<&str>) -> Loaded {
 
     let mut found_family = None;
     for fam in order {
+        let fam = if fam == "monospace" { if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" } } else { fam };
         let face = |weight: fontdb::Weight, style: fontdb::Style| {
             let q = fontdb::Query { families: &[fontdb::Family::Name(fam)], weight, style, ..Default::default() };
             let id = db.query(&q)?;
             db.with_face_data(id, |data, index| (data.to_vec(), index))
         };
-        let Some(regular) = face(fontdb::Weight::NORMAL, fontdb::Style::Normal) else { continue };
+        // The installed font first, then the bundled one (the desktop's
+        // `local()` then `url()`); a generic name maps to its family.
+        let installed = face(fontdb::Weight::NORMAL, fontdb::Style::Normal).filter(|_| !matches!(fam, "serif" | "sans-serif"));
+        let (regular, bold, italic, bold_italic) = match installed {
+            Some(regular) => {
+                let bold = face(fontdb::Weight::BOLD, fontdb::Style::Normal).unwrap_or_else(|| regular.clone());
+                let italic = face(fontdb::Weight::NORMAL, fontdb::Style::Italic).unwrap_or_else(|| regular.clone());
+                let bold_italic = face(fontdb::Weight::BOLD, fontdb::Style::Italic).unwrap_or_else(|| bold.clone());
+                (regular, bold, italic, bold_italic)
+            }
+            None => {
+                let Some(stem) = bundled_stem(fam) else { continue };
+                let Some(r) = bundled_face(stem, false, false) else { continue };
+                let b = bundled_face(stem, true, false).unwrap_or_else(|| r.clone());
+                let i = bundled_face(stem, false, true).unwrap_or_else(|| r.clone());
+                let bi = bundled_face(stem, true, true).unwrap_or_else(|| b.clone());
+                ((r, 0), (b, 0), (i, 0), (bi, 0))
+            }
+        };
         if let (Some(m), Ok(mut to)) = (metrics(&regular.0, regular.1), DOC_METRICS.lock()) {
             *to = m;
         }
-        let bold = face(fontdb::Weight::BOLD, fontdb::Style::Normal).unwrap_or_else(|| regular.clone());
-        let italic = face(fontdb::Weight::NORMAL, fontdb::Style::Italic).unwrap_or_else(|| regular.clone());
-        let bold_italic = face(fontdb::Weight::BOLD, fontdb::Style::Italic).unwrap_or_else(|| bold.clone());
         for (name, (data, index)) in [(REGULAR, regular), (BOLD, bold), (ITALIC, italic), (BOLD_ITALIC, bold_italic)] {
             let fd = exact(data, index);
             defs.font_data.insert(name.to_string(), Arc::new(fd));

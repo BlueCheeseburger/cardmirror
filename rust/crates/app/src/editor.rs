@@ -45,10 +45,11 @@ pub enum ZoneAction {
     Refresh(u32),
     Detach(u32),
     OpenSource(u32),
+    CheckUpdates(u32),
+    RePick(u32),
+    Delete(u32),
 }
 
-/// Height of a linked copy's header bar, px at zoom 1.
-const ZONE_HEADER: f32 = 24.0;
 
 #[derive(Clone)]
 struct Snapshot {
@@ -470,6 +471,8 @@ pub struct Editor {
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
     pub zone_action: Option<ZoneAction>,
+    /// The linked copy whose menu is open, and where (content coordinates).
+    zone_menu: Option<(u32, Pos2)>,
     /// Bumped on every edit (and undo/redo): autosave and recovery compare it.
     pub changes: u64,
     /// Decoded pictures, keyed by the image's allocation (the Arc is kept
@@ -591,6 +594,7 @@ impl Editor {
             ac_undo: None,
             zone_status: Default::default(),
             zone_action: None,
+            zone_menu: None,
             changes: 0,
             textures: std::collections::HashMap::new(),
         }
@@ -2904,7 +2908,7 @@ impl Editor {
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
                 // The desktop's 12 px editor padding, then CSS-style collapsed margins.
                 let above = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
-                    + if zone_start { ZONE_HEADER * display.zoom + 6.0 } else { 0.0 };
+                    + if zone_start { 4.0 * display.zoom } else { 0.0 };
                 let pad = match p.kind {
                     // `.pmd-pocket`: 8 px padding inside a 3 px border, above and below.
                     Kind::Pocket => 22.0 * display.zoom,
@@ -3145,7 +3149,7 @@ impl Editor {
         self.ensure_layouts(ui, display, wrap);
         let total_h = *self.tops.last().unwrap_or(&0.0) + 200.0;
 
-        let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]);
+        let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]).drag_to_scroll(false);
         if let Some(p) = self.scroll_to_para.take() {
             if p < self.tops.len() {
                 scroll = scroll.vertical_scroll_offset((self.tops[p] - 8.0).max(0.0));
@@ -3513,6 +3517,7 @@ impl Editor {
             let first = self.para_at_y(vis_top);
             self.top_para = first;
             let (sf, st) = (self.sel.from(), self.sel.to());
+            self.paint_rails(ui, &painter, origin, display, first, vis_bot);
             let mut i = first;
             while i < self.doc.paras.len() && self.tops[i] <= vis_bot {
                 let p = &self.doc.paras[i];
@@ -3545,41 +3550,6 @@ impl Editor {
                         painter.rect_filled(r, 4.0, pal.raw_bg);
                     }
                     _ => {}
-                }
-                // Linked copy: a bar down the side, a header on its first paragraph.
-                if let Some(zid) = p.zone {
-                    let accent = egui::Color32::from_rgb(0x7A, 0x5C, 0xC8);
-                    let top = origin.y + self.tops[i] + if l.zone_start { l.above - 4.0 } else { 0.0 };
-                    let bot = origin.y + self.tops[i] + l.height;
-                    let bx = origin.x + self.text_left - 14.0;
-                    painter.rect_filled(Rect::from_min_max(Pos2::new(bx, top), Pos2::new(bx + 3.0, bot)), 1.0, accent);
-                    if l.zone_start {
-                        let hy = origin.y + self.tops[i] + l.above - ZONE_HEADER * display.zoom - 6.0;
-                        let hr = Rect::from_min_size(Pos2::new(bx, hy), Vec2::new(page_w + 14.0, ZONE_HEADER * display.zoom));
-                        painter.rect_filled(hr, 4.0, accent.gamma_multiply(0.12));
-                        let z = self.doc.zone(zid).cloned().unwrap_or_default();
-                        let st = self.zone_status.get(&zid).copied().unwrap_or_default();
-                        let mut label = format!("{} {}", if z.live_view { "Live view:" } else if z.in_doc() { "Linked copy (this document):" } else { "Linked copy:" }, z.source_label);
-                        if self.doc.zone_edited(zid) {
-                            label.push_str(" · edited");
-                        }
-                        if st.diverged {
-                            label.push_str(" · source changed");
-                        }
-                        if st.missing {
-                            label.push_str(" · source not found");
-                        }
-                        painter.text(Pos2::new(hr.left() + 10.0, hr.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0 * display.zoom.max(0.8)), accent);
-                        let mut x = hr.right() - 6.0;
-                        for (txt, act) in [("Detach", ZoneAction::Detach(zid)), ("Open source", ZoneAction::OpenSource(zid)), ("Refresh", ZoneAction::Refresh(zid))] {
-                            let w = 12.0 + txt.len() as f32 * 6.5;
-                            let br = Rect::from_min_size(Pos2::new(x - w, hr.top() + 3.0), Vec2::new(w, hr.height() - 6.0));
-                            x -= w + 4.0;
-                            if ui.put(br, egui::Button::new(egui::RichText::new(txt).size(11.0)).small()).clicked() {
-                                self.zone_action = Some(act);
-                            }
-                        }
-                    }
                 }
                 let miss = if self.spell.is_some() && !self.read_mode { self.misspellings(i) } else { Vec::new() };
                 let p = &self.doc.paras[i];
@@ -4249,6 +4219,213 @@ impl Editor {
             self.zone_status.insert(id, ZoneStatus::default());
         }
         r
+    }
+
+    /// Delete a linked copy and everything in it.
+    pub fn delete_zone(&mut self, id: u32) {
+        let idx: Vec<usize> = (0..self.doc.paras.len()).filter(|&k| self.doc.paras[k].zone == Some(id)).collect();
+        let (Some(&a), Some(&b)) = (idx.first(), idx.last()) else { return };
+        self.checkpoint(EditKind::Other);
+        self.doc.paras.drain(a..=b);
+        if self.doc.paras.is_empty() {
+            self.doc.paras.push(Para::text_para(Kind::Normal, ""));
+        }
+        self.zone_status.remove(&id);
+        self.sel = Selection::caret(Pos::new(a.min(self.doc.paras.len() - 1), 0));
+        self.moved();
+    }
+
+    /// Paragraph `i`'s box in content coordinates, without the gap above it.
+    fn para_box(&self, i: usize, display: &Display) -> (f32, f32) {
+        let l = self.layouts[i].as_ref().unwrap();
+        let top = self.tops[i] + (l.above - display.space_above(self.doc.paras[i].kind)).max(0.0);
+        (top, self.tops[i] + l.height)
+    }
+
+    /// The desktop's card rail and linked-copy chrome: a 2 px grey line
+    /// left of the card under the pointer (`.pmd-card:hover`), and for a
+    /// linked copy a teal rail with a link glyph at its head (shown while
+    /// the pointer is over it) whose menu has the source and the actions.
+    fn paint_rails(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, origin: Pos2, display: &Display, first: usize, vis_bot: f32) {
+        let n = self.doc.paras.len();
+        if n == 0 || self.reader_view {
+            return;
+        }
+        let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| ui.clip_rect().contains(*p)).map(|p| p - origin.to_vec2());
+        let rail_x = origin.x + self.text_left - 10.0 * display.zoom;
+        let teal = egui::Color32::from_rgb(0x2F, 0x8A, 0x8A);
+        let mut on_zone = None;
+        // Linked copies with a paragraph on screen.
+        let mut k = first;
+        while k < n && self.tops[k] <= vis_bot {
+            let Some(zid) = self.doc.paras[k].zone else {
+                k += 1;
+                continue;
+            };
+            let mut a = k;
+            while a > 0 && self.doc.paras[a - 1].zone == Some(zid) {
+                a -= 1;
+            }
+            let mut b = k;
+            while b + 1 < n && self.doc.paras[b + 1].zone == Some(zid) {
+                b += 1;
+            }
+            let (top, _) = self.para_box(a, display);
+            let (_, bot) = self.para_box(b, display);
+            let over = hover.is_some_and(|p| p.y >= top && p.y < bot && p.x >= self.text_left - 18.0);
+            let open = self.zone_menu.is_some_and(|m| m.0 == zid);
+            let z = self.doc.zone(zid).cloned().unwrap_or_default();
+            let st = self.zone_status.get(&zid).copied().unwrap_or_default();
+            let edited = self.doc.zone_edited(zid);
+            let (y0, y1) = (origin.y + top, origin.y + bot);
+            if z.live_view {
+                // A live view: a dotted rail, always there, faint at rest.
+                let c = teal.gamma_multiply(if over || open { 1.0 } else { 0.4 });
+                let mut y = y0 + 15.0;
+                while y < y1 {
+                    painter.rect_filled(Rect::from_min_max(Pos2::new(rail_x, y), Pos2::new(rail_x + 2.0, (y + 4.0).min(y1))), 0.0, c);
+                    y += 7.0;
+                }
+            } else if over || open {
+                painter.rect_filled(Rect::from_min_max(Pos2::new(rail_x, y0 + 15.0), Pos2::new(rail_x + 2.0, y1)), 0.0, teal);
+            }
+            if (over || open || st.diverged) && !self.read_mode {
+                let gr = Rect::from_min_size(Pos2::new(rail_x - 7.0, y0), Vec2::splat(15.0));
+                let r = ui.interact(gr, self.id.with(("zone-glyph", zid)), Sense::click());
+                let warn = edited || st.missing;
+                let fg = if warn { egui::Color32::from_rgb(0xB2, 0x6A, 0x00) } else { teal };
+                painter.rect_filled(gr, 3.0, if r.hovered() { egui::Color32::from_rgb(0xE5, 0xF2, 0xF2) } else { egui::Color32::WHITE });
+                crate::chrome::paint_icon(ui, gr.center(), 12.0, if edited { "link-broken" } else { "link" }, fg);
+                if st.diverged {
+                    let c = gr.right_top() + Vec2::new(-1.0, 1.0);
+                    painter.circle(c, 3.0, egui::Color32::from_rgb(0xC0, 0x50, 0x4D), Stroke::new(1.0_f32, egui::Color32::WHITE));
+                }
+                let state = match (st.diverged, edited) {
+                    (true, true) => " (edited \u{b7} source updated)",
+                    (true, false) => " (source updated)",
+                    (false, true) => " (edited)",
+                    _ => "",
+                };
+                let tip = if st.diverged { format!("Linked copy{state} \u{2014} source has new content; Refresh to update") } else { format!("Linked copy{state} \u{2014} source & actions") };
+                if r.on_hover_text(tip).clicked() {
+                    self.zone_menu = if open { None } else { Some((zid, Pos2::new(rail_x - 7.0 - origin.x, top + 17.0))) };
+                }
+            }
+            if over {
+                on_zone = Some(zid);
+            }
+            k = b + 1;
+        }
+        // The card under the pointer, outside a linked copy.
+        if let (Some(p), None) = (hover, on_zone) {
+            let i = self.para_at_y(p.y).min(n - 1);
+            if self.doc.paras[i].zone.is_none() && p.x >= self.text_left - 18.0 {
+                let mut s0 = i;
+                while s0 > 0 && matches!(self.doc.paras[s0].kind, Kind::Normal | Kind::Undertag | Kind::Raw) {
+                    s0 -= 1;
+                }
+                if matches!(self.doc.paras[s0].kind, Kind::Tag | Kind::Analytic) {
+                    let r = self.doc.card_range(s0);
+                    let (top, _) = self.para_box(r.start, display);
+                    let (_, bot) = self.para_box(r.end - 1, display);
+                    if p.y >= top && p.y < bot {
+                        let c = if ui.visuals().dark_mode { egui::Color32::from_rgb(0x55, 0x55, 0x55) } else { egui::Color32::from_rgb(0xC0, 0xC0, 0xC0) };
+                        painter.rect_filled(Rect::from_min_max(Pos2::new(rail_x, origin.y + top), Pos2::new(rail_x + 2.0, origin.y + bot)), 0.0, c);
+                    }
+                }
+            }
+        }
+        self.zone_menu_ui(ui, origin);
+    }
+
+    /// The linked copy's menu (`.pmd-transclusion-menu`).
+    fn zone_menu_ui(&mut self, ui: &mut egui::Ui, origin: Pos2) {
+        let Some((zid, at)) = self.zone_menu else { return };
+        let Some(z) = self.doc.zone(zid).cloned() else {
+            self.zone_menu = None;
+            return;
+        };
+        let st = self.zone_status.get(&zid).copied().unwrap_or_default();
+        let edited = self.doc.zone_edited(zid);
+        let tk = crate::chrome::tokens_ui(ui);
+        let teal = egui::Color32::from_rgb(0x2F, 0x8A, 0x8A);
+        let sep = " \u{203a} ";
+        let file = if z.in_doc() { "This document".to_string() } else { z.source_ref.rsplit('/').next().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| z.source_label.split(sep).next().unwrap_or("source").to_string()) };
+        let section = if z.in_doc() { z.source_label.clone() } else { z.source_label.split(sep).skip(1).collect::<Vec<_>>().join(sep) };
+        let status = if st.missing {
+            "Source not found \u{b7} showing cached".to_string()
+        } else if st.diverged {
+            "Source has new content \u{b7} Refresh to update".to_string()
+        } else if z.last_refreshed > 0.0 {
+            let d = chrono::DateTime::from_timestamp_millis(z.last_refreshed as i64).map(|d| d.with_timezone(&chrono::Local).format("%b %-d").to_string()).unwrap_or_else(|| "earlier".into());
+            format!("Synced {d}")
+        } else {
+            "Not yet refreshed".to_string()
+        };
+        let mut act = None;
+        let area = egui::Area::new(self.id.with(("zone-menu", zid))).order(egui::Order::Foreground).fixed_pos(origin + at.to_vec2()).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(tk.bg).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(6).inner_margin(4).shadow(egui::epaint::Shadow { offset: [0, 2], blur: 12, spread: 0, color: egui::Color32::from_black_alpha(51) }).show(ui, |ui| {
+                ui.set_min_width(200.0);
+                ui.set_max_width(312.0);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                egui::Frame::new().inner_margin(egui::Margin { left: 9, right: 9, top: 5, bottom: 6 }).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.4;
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+                        crate::chrome::paint_icon(ui, r.center(), 13.0, "link", teal);
+                        ui.add(egui::Label::new(egui::RichText::new(&file).size(12.5).strong().color(tk.text)).truncate());
+                    });
+                    let ind = 6.4 + 13.0;
+                    if !section.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(ind);
+                            ui.add(egui::Label::new(egui::RichText::new(&section).size(12.0).color(tk.text)).truncate());
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space(ind);
+                        ui.label(egui::RichText::new(&status).size(11.0).color(tk.text_muted));
+                        if edited {
+                            ui.label(egui::RichText::new("Edited").size(11.0).strong().color(egui::Color32::from_rgb(0xB2, 0x6A, 0x00))).on_hover_text("This zone differs from the source. Refresh to reset.");
+                        }
+                    });
+                });
+                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 7.0), Sense::hover());
+                ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, tk.border_soft));
+                let mut item = |ui: &mut egui::Ui, icon: &str, label: &str, a: ZoneAction| {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 27.0), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, 4.0, tk.bg_soft);
+                    }
+                    crate::chrome::paint_icon(ui, Pos2::new(r.left() + 9.0 + 7.0, r.center().y), 14.0, icon, tk.text);
+                    ui.painter().text(Pos2::new(r.left() + 9.0 + 14.0 + 7.2, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), tk.text);
+                    if resp.clicked() {
+                        act = Some(a);
+                    }
+                };
+                if z.in_doc() {
+                    item(ui, "bookmark", "Go to source section", ZoneAction::OpenSource(zid));
+                } else {
+                    item(ui, "open", "Open source file", ZoneAction::OpenSource(zid));
+                }
+                item(ui, "reset", "Refresh from source", ZoneAction::Refresh(zid));
+                item(ui, "search", "Check for updates", ZoneAction::CheckUpdates(zid));
+                if !z.in_doc() {
+                    item(ui, "search", "Re-pick source\u{2026}", ZoneAction::RePick(zid));
+                }
+                item(ui, "edit", "Unlink", ZoneAction::Detach(zid));
+                item(ui, "trash", "Delete", ZoneAction::Delete(zid));
+            });
+        });
+        let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if act.is_some() || esc || (outside && !area.response.contains_pointer()) {
+            self.zone_menu = None;
+        }
+        if act.is_some() {
+            self.zone_action = act;
+        }
     }
 
     pub fn detach_zone(&mut self, id: u32) {

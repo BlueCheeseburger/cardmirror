@@ -428,14 +428,10 @@ impl App {
             let fam = self.font_family.clone();
             let d = &mut self.settings.display;
             row::below(ui, "bodyFont", |ui| {
-                ui.horizontal(|ui| {
-                    let mut f = d.font.clone().unwrap_or_default();
-                    if chrome::settings_text(ui, &mut f, fam.as_deref().unwrap_or(""), false).lost_focus() {
-                        d.font = if f.trim().is_empty() { None } else { Some(f.trim().to_string()) };
-                        *refont = true;
-                    }
-                    ui.label(RichText::new(format!("Using: {}", fam.as_deref().unwrap_or("built-in font"))).size(13.6).color(chrome::tokens_ui(ui).text_muted));
-                });
+                if row::font_picker(ui, "bodyFont", &mut d.font, None) {
+                    *refont = true;
+                }
+                let _ = &fam;
             });
             row::missing(ui, "lineHeight");
             row::missing(ui, "displayParagraphSpacing");

@@ -415,8 +415,11 @@ impl InputState {
                     // So we smooth it out over several frames for a nicer user experience when scrolling in egui.
                     // BUT: if the user is using a nice smooth mac trackpad, we don't add smoothing,
                     // because it adds latency.
+                    // CardMirror: a trackpad's deltas (macOS's own momentum
+                    // included) are applied as they come, as Chromium does;
+                    // smoothing them again made a fast swipe glide on.
                     let is_smooth = match unit {
-                        MouseWheelUnit::Point => delta.length() < 8.0, // a bit arbitrary here
+                        MouseWheelUnit::Point => true,
                         MouseWheelUnit::Line | MouseWheelUnit::Page => false,
                     };
 
