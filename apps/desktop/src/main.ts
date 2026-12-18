@@ -874,6 +874,7 @@ function trackWindowState(win: BrowserWindow): void {
     lastNormalBounds.delete(id);
     if (lastFocusedEditorId === id) lastFocusedEditorId = null;
   });
+}
 
 /** Whether document windows drop the system title bar for the app's
  *  own strip (title-bar.ts in the renderer). Linux keeps the system
@@ -5344,8 +5345,8 @@ function passLaunchOnMac(): boolean {
   offerLaunchFile = finish;
   // The file arrives as an `open-file` event just before the app is
   // ready; with none, just bring the running copy forward.
-  void app.whenReady().then(() => setTimeout(() => finish(pendingLaunchFile), 300));
-  setTimeout(() => finish(pendingLaunchFile), 5000);
+  void app.whenReady().then(() => setTimeout(() => finish(pendingLaunchFiles[0] ?? null), 300));
+  setTimeout(() => finish(pendingLaunchFiles[0] ?? null), 5000);
   return true;
 }
 
@@ -5360,7 +5361,7 @@ if (passingOn) {
   const self = describeSelf(process.execPath, app.isPackaged);
   const other = readRunningInstance(app.getPath('userData'));
   const cmd =
-    process.platform === 'darwin' ? null : handoffCommand(other, self, pickFileFromArgv(process.argv));
+    process.platform === 'darwin' ? null : handoffCommand(other, self, pickFilesFromArgv(process.argv)[0] ?? null);
   if (cmd) runHandoff(cmd);
   app.quit();
 } else {
