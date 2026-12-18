@@ -50,6 +50,12 @@ mod update;
 mod voice;
 
 fn main() -> eframe::Result<()> {
+    // macOS would group a second window into the first as a tab (when the
+    // system prefers tabs); the Electron app turns that off, so does this.
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
+    }
     let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("CardMirror")

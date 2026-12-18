@@ -6354,24 +6354,52 @@ impl App {
         let mut move_win: Option<(u64, Option<u64>)> = None;
         let mut move_slot = None;
         let row = egui::Rect::from_min_max(full.min + egui::vec2(6.4, 3.5), egui::pos2(full.max.x - 6.4, full.min.y + 21.5));
+        // The documents in the stack (`.pmd-pane-chip-dropdown`): the speech
+        // mic on its row (and room for it on every row while one has it), the
+        // name without its .docx / .cmir, the one showing in bold, and a close.
         let menu = |ui: &mut egui::Ui, show: &mut Option<u64>, close: &mut Option<u64>, app: &App| {
             ui.set_min_width(180.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let t = crate::chrome::tokens_ui(ui);
+            let any_speech = app.speech.is_some_and(|u| listed.contains(&u));
+            let names: Vec<String> = listed.iter().filter_map(|u| app.tab_index(*u)).map(|k| app.tabs[k].title.clone()).collect();
+            // As wide as the longest name needs, 180 to 360 px.
+            let longest = names.iter().map(|n| ui.painter().layout_no_wrap(n.clone(), egui::FontId::new(13.6, egui::FontFamily::Name(fonts::UI_BOLD.into())), t.text).size().x).fold(0.0_f32, f32::max);
+            let w = (8.0 + if any_speech { 22.4 } else { 0.0 } + longest + 6.4 + 26.4 + 8.0).clamp(180.0, 360.0) - 2.0 * ui.spacing().menu_margin.left as f32;
+            ui.set_width(w);
             for u in &listed {
                 let Some(k) = app.tab_index(*u) else { continue };
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(k == i, app.tabs[k].label()).clicked() {
-                        *show = Some(*u);
-                        ui.close();
+                let title = &app.tabs[k].title;
+                let bare = title.trim_end_matches(".docx").trim_end_matches(".cmir");
+                // Keep the extension only where two rows would look alike.
+                let shown = if names.iter().filter(|n| n.trim_end_matches(".docx").trim_end_matches(".cmir") == bare).count() > 1 { title.as_str() } else { bare };
+                let dirty = if app.tabs[k].editor.dirty { " \u{2022}" } else { "" };
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 0.0, t.surface);
+                }
+                let mut x = r.min.x + 8.0;
+                if any_speech {
+                    if app.speech == Some(*u) {
+                        crate::chrome::paint_icon(ui, egui::pos2(x + 8.0, r.center().y), 14.4, "mic", egui::Color32::from_rgb(0x9A, 0x67, 0x00));
                     }
-                    if slot.is_some() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("\u{d7}").on_hover_text("Close this document").clicked() {
-                                *close = Some(*u);
-                                ui.close();
-                            }
-                        });
-                    }
-                });
+                    x += 16.0 + 6.4;
+                }
+                let cx = egui::Rect::from_center_size(egui::pos2(r.max.x - 8.0 - 13.2, r.center().y), egui::vec2(26.4, 18.0));
+                let font = if k == i { egui::FontFamily::Name(fonts::UI_BOLD.into()) } else { egui::FontFamily::Proportional };
+                let mut job = egui::text::LayoutJob::simple_singleline(format!("{shown}{dirty}"), egui::FontId::new(13.6, font), t.text);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(cx.min.x - 6.4 - x);
+                let g = ui.ctx().fonts(|f| f.layout_job(job));
+                ui.painter().galley(egui::pos2(x, r.center().y - g.size().y / 2.0), g, t.text);
+                let cr = ui.interact(cx, ui.id().with(("stack-close", *u)), egui::Sense::click());
+                crate::chrome::paint_icon(ui, cx.center(), 14.4, "close", if cr.hovered() { t.danger } else { crate::chrome::mix(t.text, t.bg, 0.7) });
+                if cr.on_hover_text("Close this document").clicked() {
+                    *close = Some(*u);
+                    ui.close();
+                } else if resp.clicked() {
+                    *show = Some(*u);
+                    ui.close();
+                }
             }
         };
         // Right cluster, laid from the right edge.
@@ -6399,17 +6427,6 @@ impl App {
             let (b, resp) = r.allocate_exact_size(egui::vec2(14.4, 18.0), egui::Sense::hover());
             r.painter().text(b.center(), egui::Align2::CENTER_CENTER, (s + 1).to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), crate::chrome::mix(look.glyph, look.fill, if s == self.focused_slot { 0.85 } else { 0.7 }));
             resp.on_hover_text(format!("Slot {}", s + 1));
-            if listed.len() > 1 {
-                let (b, resp) = r.allocate_exact_size(egui::vec2(34.0, 18.0), egui::Sense::click());
-                // The speech document somewhere in the stack turns it cream.
-                let has = self.speech.is_some_and(|u| listed.contains(&u));
-                let (fill, line, fg) = if has { (tk.speech_bg, tk.speech_border, tk.speech_text) } else if resp.hovered() { (look.pressed, tk.border_soft, look.glyph) } else { (Color32::TRANSPARENT, tk.border_soft, look.glyph) };
-                r.painter().rect(b, 3.0, fill, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Inside);
-                crate::chrome::paint_icon(&r, b.left_center() + egui::vec2(11.0, 0.0), 11.2, "chevron-down", fg);
-                r.painter().text(b.left_center() + egui::vec2(19.0, 0.0), egui::Align2::LEFT_CENTER, listed.len().to_string(), egui::FontId::proportional(11.2), fg);
-                let resp = resp.on_hover_text("Switch document in this slot");
-                egui::Popup::menu(&resp).show(|ui| menu(ui, &mut show, &mut close, self));
-            }
         }
         let right = r.min_rect().min.x;
         // The speech mark.
@@ -6424,8 +6441,32 @@ impl App {
         if resp.on_hover_text(if speech { "This is the speech document \u{2014} click to unmark" } else { "Make this the speech document" }).clicked() {
             mark = true;
         }
+        // The stack button, right after the speech mark (`.pmd-pane-chip-stack`).
+        let mut name_x = row.min.x + 22.0;
+        if slot.is_some() && listed.len() > 1 {
+            let label = format!(" {}", listed.len());
+            let tg = ui.painter().layout_no_wrap(label.clone(), egui::FontId::proportional(11.2), look.glyph);
+            let w = 2.0 + 4.8 + 11.2 + tg.size().x + 4.8;
+            let b = egui::Rect::from_min_size(egui::pos2(name_x, row.min.y), egui::vec2(w, 18.0));
+            let resp = ui.interact(b, egui::Id::new(("chip-stack", self.win_id, slot)), egui::Sense::click());
+            // The speech document somewhere in the stack turns it cream.
+            let has = self.speech.is_some_and(|u| listed.contains(&u));
+            let (fill, line, fg) = if has {
+                (if resp.hovered() { tk.speech_border } else { tk.speech_bg }, egui::Color32::from_rgb(0x9A, 0x67, 0x00), tk.speech_text)
+            } else if resp.hovered() {
+                (look.pressed, tk.border_soft, look.glyph)
+            } else {
+                (Color32::TRANSPARENT, tk.border_soft, look.glyph)
+            };
+            ui.painter().rect(b, 3.0, fill, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Inside);
+            crate::chrome::paint_icon(ui, egui::pos2(b.min.x + 1.0 + 4.8 + 5.6, b.center().y), 11.2, "chevron-down", fg);
+            ui.painter().text(egui::pos2(b.min.x + 1.0 + 4.8 + 11.2, b.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.2), fg);
+            let resp = resp.on_hover_text("Switch document in this slot");
+            egui::Popup::menu(&resp).show(|ui| menu(ui, &mut show, &mut close, self));
+            name_x = b.max.x + 4.0;
+        }
         // The name. In a single-document window a click lists the open ones.
-        let name_rect = egui::Rect::from_min_max(egui::pos2(row.min.x + 22.0, full.min.y), egui::pos2(right - 4.0, full.max.y));
+        let name_rect = egui::Rect::from_min_max(egui::pos2(name_x, full.min.y), egui::pos2(right - 4.0, full.max.y));
         let resp = ui.interact(name_rect, egui::Id::new(("chip-name", self.win_id, slot)), egui::Sense::click());
         let mut job = egui::text::LayoutJob::simple_singleline(self.tabs[i].label(), egui::FontId::proportional(12.48), look.name);
         job.wrap = egui::text::TextWrapping::truncate_at_width(name_rect.width().max(0.0));
