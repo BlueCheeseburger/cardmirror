@@ -3292,6 +3292,11 @@ model** in the row below it. Things to know:
 - It is a one-time download of about 2.1 GB, kept on your computer.
   An interrupted download resumes where it stopped. **Delete model**
   in the same row reclaims the space.
+- A new version of CardMirror sometimes comes with a newer cite model.
+  The one you have keeps working; a **Cite model update available**
+  button appears in the status bar and on the home screen (and in this
+  settings row). Click it to download the update in the background,
+  usually a few dozen megabytes. No restart is needed.
 - Only the cite tools use it. Every other AI feature keeps using the
   provider you picked above, and still needs that provider's key.
 - CardMirror starts the model when a cite tool needs it, so the first
@@ -4388,13 +4393,20 @@ How things look. None of these change the file — only your view (see
 
 **Theme & chrome**
 
-- **Theme** — light, dark, or follow the system. Controls the chrome
-  (ribbon, nav, status bar).
+- **Theme** — light, dark, or follow the system.
+- **Theme colors** — tint the app with up to three colors (see
+  [Appearance and accessibility](#18-appearance-and-accessibility)).
 - **Document background** — the document area's own light/dark surface,
   independent of the chrome theme above. **Light** (default): the
   document stays paper-like even with a dark chrome. **Dark**: the
   document is dark even with a light chrome. **Follow app theme**: the
   document tracks whichever theme the chrome is currently showing.
+- **Use the system title bar** — off by default. On macOS and Windows,
+  CardMirror draws its own title bar in your theme colors, the same
+  height as the system one and with the system's window buttons in their
+  usual place. Turn this on to get the plain system title bar back; it
+  takes effect after restarting CardMirror. Linux always uses the system
+  title bar.
 - **Icon style** — modern line icons (default) or classic glyphs;
   interface only.
 - **Show extra formatting buttons** — the general word-processor buttons:
@@ -4833,7 +4845,9 @@ use the Control key show as **⌃** and Command shortcuts as **⌘**.
   are hard to tell apart, or alongside the overrides above. Works in the
   three-pane workspace too (it follows the focused pane).
 - **Color overrides** — override any interface color (and document text);
-  your picks win over the built-in themes and presets.
+  your picks win over the built-in themes, your theme colors, and presets.
+  Resetting a row returns it to what your theme colors give it; **Default
+  colors** under Appearance → Theme colors returns to the built-in look.
 - **Interface font** — the font for the app's interface (ribbon, dialogs,
   navigation, comments), separate from the body font; includes
   dyslexia-friendly options.
@@ -4854,6 +4868,22 @@ everyone, apply direct formatting in the document itself).
 
 - **Themes.** Light, dark, or follow the system. *Cycle Theme* rotates
   through them.
+- **Theme colors.** Tint the interface with your own colors, in light or
+  dark mode. Drag a color on the field (hue across, vividness up), or pick
+  a preset. **+** adds a second and third color near the first; dragging
+  the first moves them together. The first color tints the toolbars,
+  panels and interface text; a second becomes the accent for buttons and
+  focus rings; with two or three, the ribbon and status bar fade between
+  them. **Depth** makes the selected color deeper or paler (click a color
+  on the field to select it), which darkens or lightens its tint and
+  accent. **Intensity** sets how strong the tint is, and **Grain** lays a
+  film-grain texture on bare background only: the title bar (fading out
+  behind the title), the ribbon between its buttons and the home screen's
+  margins, never behind text or icons.
+  Text is kept readable whatever you pick, and colors that carry meaning
+  (highlights, status, aff/neg) are left alone. The document stays paper-white unless **Apply
+  theme to the document area** is on. **Default colors** removes the
+  theme.
 - **Icon sets.** Modern line icons (default) or classic emoji/text
   glyphs.
 - **Per-style colors.** Set the color of Analytics, Undertags, and other

@@ -38,6 +38,7 @@ import type { LocalComment } from './learn-store.js';
 import { NavigationPanel, setNavCommandRunner } from './nav-panel.js';
 import { setShortcutHintResolver } from './menu-shortcut-hint.js';
 import { initUpdateChip } from './update-chip.js';
+import { mountModelUpdateChipsAfter } from './model-update-chip.js';
 import { mountTimerUI } from './timer-ui.js';
 import { mountTimerPace, refreshTimerPace, speechClockStarted } from './timer-pace.js';
 import { mountPaceMarker, paceBarFor, refreshPaceMarker } from './pace-marker.js';
@@ -210,6 +211,16 @@ import {
   CHROME_SCALE_MAX_PCT,
   migrateAutoUpdateOptOut, migrateDistinguishShadingDefault, migrateExtraFormattingDefault,
   migrateWorkspaceDefaults, effectiveDocTypeFormat } from './settings.js';
+import { customTitleBarAvailable, initTitleBar, titleBarOverlayColors } from './title-bar.js';
+import {
+  APP_THEME_DOC_TOKEN_NAMES,
+  generateAppTheme,
+  resolveColorTokens,
+  userMirrorVar,
+  type AppTheme,
+  type AppThemeMode,
+  type GeneratedAppTheme,
+} from './app-theme.js';
 import { openSaveAs } from './save-as-ui.js';
 import { recordSaveLocation, dirnameOf, joinPath } from './save-locations-store.js';
 import { resolveRenameFilename, docDisplayName } from './doc-rename.js';
@@ -333,7 +344,7 @@ import { buildCardMenuSections } from './card-menu-sections.js';
 import { exportRangesAsDocument } from './export-ranges.js';
 import { buildDocMenuSections } from './doc-menu-sections.js';
 import { emojiUprightPlugin } from './emoji-upright-plugin.js';
-import { readerViewPlugin, applyReaderViewToTarget } from './reader-view.js';
+import { readerViewPlugin, applyReaderViewToTarget, disposeReaderView } from './reader-view.js';
 import { headingIdGuardPlugin } from './heading-id-guard.js';
 import { smartQuotesPlugin } from './smart-quotes-plugin.js';
 import { customDashPlugin } from './custom-dash-plugin.js';
@@ -464,6 +475,7 @@ import {
   flowZoomReset,
   installFlowDock,
 } from './flow/flow-dock.js';
+import { mirrorHiddenToBodyClass } from './visibility-classes.js';
 
 // Install the last-resort error hooks before ANY app wiring — an exception
 // during boot or in a fire-and-forget flow must never be invisible again.
@@ -1180,6 +1192,9 @@ const askAiBtn = document.getElementById('ask-ai-btn') as HTMLButtonElement | nu
 const aiCrossExBtn = document.getElementById('ai-crossex-btn') as HTMLButtonElement | null;
 const aiCredBtn = document.getElementById('ai-cred-btn') as HTMLButtonElement | null;
 const commentsColumnEl = document.getElementById('comments-column') as HTMLElement | null;
+// body.pmd-comments-open stands in for `body:has(#comments-column:not([hidden]))`,
+// which re-styled the whole document on every `hidden` change anywhere.
+if (commentsColumnEl) mirrorHiddenToBodyClass(commentsColumnEl, 'pmd-comments-open');
 const wordCountText = document.getElementById('word-count-text')!;
 const cursorColorDisplay = document.getElementById('cursor-color-display') as HTMLElement;
 const cursorColorText = document.getElementById('cursor-color-text')!;
@@ -1217,6 +1232,7 @@ function updatePlainPasteIndicator(armed: boolean): void {
   const updateChipEl = document.getElementById('update-chip') as HTMLButtonElement | null;
   const chipHost = getElectronHost();
   if (updateChipEl && chipHost) initUpdateChip(updateChipEl, chipHost);
+  if (updateChipEl && chipHost) mountModelUpdateChipsAfter(updateChipEl);
 }
 
 // Timer pop-out reconciliation — the timer always LAUNCHES popped
@@ -4296,6 +4312,12 @@ systemDarkMedia.addEventListener('change', () => {
   // it needs no separate condition here.
   if (settings.get('theme') === 'system') {
     applyTheme(settings.get('theme'), settings.get('docTheme'));
+    applyColorTokens(
+      settings.get('appTheme'),
+      settings.get('docTheme') === 'followApp',
+      settings.get('customColorOverrides'),
+      CUSTOM_OVERRIDE_TOKEN_NAMES,
+    );
   }
 });
 
@@ -4393,23 +4415,107 @@ function applyDisplayColors(c: DisplayColors): void {
   }
 }
 
-/** Apply the user's per-token color overrides as inline styles
- *  on documentElement. Inline style has the highest specificity,
- *  so an entry in `customColorOverrides` wins over the :root
- *  defaults AND over any future preset that sets the same
- *  variable via a body class. Tokens missing from the overrides
- *  blob get `removeProperty` so the cascade fallback kicks back
- *  in (cleanly restoring whichever preset / default applies). */
-function applyCustomColorOverrides(
+/** Keep main's copy of the `systemTitleBar` setting current; main
+ *  reads it when it creates a window. */
+let lastSystemTitleBar: boolean | null = null;
+function syncSystemTitleBar(on: boolean): void {
+  if (on === lastSystemTitleBar) return;
+  lastSystemTitleBar = on;
+  // A shell older than this page has no handler for it.
+  void getElectronHost()
+    ?.setSystemTitleBar(on)
+    .catch(() => {});
+}
+
+/** Windows: keep the system window buttons, drawn over the title
+ *  strip, in the strip's colors. Reads the tokens as they resolved
+ *  (theme, light/dark, overrides) and only calls out on a change.
+ *  While the window is in the background the symbols take the faint
+ *  text color, as the title beside them does. */
+let lastTitleBarOverlay = '';
+let titleBarWash: string | null = null;
+function syncTitleBarOverlay(): void {
+  const electronHost = getElectronHost();
+  if (!electronHost || !customTitleBarAvailable()) return;
+  const cs = getComputedStyle(document.documentElement);
+  const colors = titleBarOverlayColors(
+    cs.getPropertyValue('--pmd-c-surface'),
+    cs.getPropertyValue(document.hasFocus() ? '--pmd-c-text' : '--pmd-c-text-faint'),
+    titleBarWash,
+  );
+  const key = `${colors.color}|${colors.symbolColor}`;
+  if (key === lastTitleBarOverlay) return;
+  lastTitleBarOverlay = key;
+  void electronHost.setTitleBarOverlay(colors).catch(() => {});
+}
+window.addEventListener('focus', syncTitleBarOverlay);
+window.addEventListener('blur', syncTitleBarOverlay);
+
+/** The light/dark mode `applyTheme` resolved. */
+function effectiveThemeMode(): AppThemeMode {
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+/** `generateAppTheme` for the last theme + mode asked for. Every
+ *  settings change re-applies colors, and almost none of them touch
+ *  the theme. */
+let generatedThemeCache: { key: string; value: GeneratedAppTheme | null } | null = null;
+function generatedTheme(theme: AppTheme, mode: AppThemeMode): GeneratedAppTheme | null {
+  const key = mode + JSON.stringify(theme);
+  if (generatedThemeCache?.key !== key) {
+    generatedThemeCache = { key, value: generateAppTheme(theme, mode) };
+  }
+  return generatedThemeCache.value;
+}
+
+/** Write the chrome color tokens as inline styles on
+ *  documentElement, in two layers: the values the app theme
+ *  generates, and over them the user's per-token overrides. Inline
+ *  style has the highest specificity, so both win over the :root
+ *  defaults and the dark / color-vision rules. A token with neither
+ *  gets `removeProperty`, so the stylesheet value applies again.
+ *
+ *  Must run after `applyTheme`: the generated values depend on the
+ *  resolved light/dark mode.
+ *
+ *  `data-custom-theme` tells style.css a theme is generating:
+ *  `chrome` pins the document back to paper (see the rule there),
+ *  `all` lets the document take the theme too. */
+function applyColorTokens(
+  theme: AppTheme,
+  appliesToDocument: boolean,
   overrides: Record<string, string>,
   knownTokens: readonly string[],
 ): void {
   const docEl = document.documentElement;
-  for (const token of knownTokens) {
+  const generated = generatedTheme(theme, effectiveThemeMode());
+  for (const [token, value] of resolveColorTokens(overrides, generated?.tokens ?? {}, knownTokens)) {
+    if (value === null) docEl.style.removeProperty('--' + token);
+    else docEl.style.setProperty('--' + token, value);
+  }
+  if (generated) docEl.setAttribute('data-custom-theme', appliesToDocument ? 'all' : 'chrome');
+  else docEl.removeAttribute('data-custom-theme');
+  if (generated?.wash) docEl.style.setProperty('--pmd-c-surface-wash', generated.wash);
+  else docEl.style.removeProperty('--pmd-c-surface-wash');
+  titleBarWash = generated?.wash ?? null;
+  syncTitleBarOverlay();
+  // `data-theme-grain` lets style.css keep the grain off anything
+  // that holds text or icons (see the rules there).
+  if (generated?.grain) {
+    docEl.style.setProperty('--pmd-c-surface-grain', generated.grain);
+    docEl.setAttribute('data-theme-grain', '');
+  } else {
+    docEl.style.removeProperty('--pmd-c-surface-grain');
+    docEl.removeAttribute('data-theme-grain');
+  }
+  // The paper rule in style.css pins these tokens on the editor,
+  // which would also hide an override inherited from the root; it
+  // reads the override back from these mirrors.
+  for (const token of APP_THEME_DOC_TOKEN_NAMES) {
     if (Object.prototype.hasOwnProperty.call(overrides, token)) {
-      docEl.style.setProperty('--' + token, overrides[token]!);
+      docEl.style.setProperty(userMirrorVar(token), overrides[token]!);
     } else {
-      docEl.style.removeProperty('--' + token);
+      docEl.style.removeProperty(userMirrorVar(token));
     }
   }
 }
@@ -4582,6 +4688,7 @@ function applyPillVisibility(): void {
 // Apply read-mode visual state and editing lockdown whenever the
 // setting changes (and once now to handle the persisted value).
 settings.subscribe((s) => {
+  syncSystemTitleBar(s.systemTitleBar);
   applyTheme(s.theme, s.docTheme);
   applyIconSet(s.iconSet);
   applyReduceMotion(s.reduceMotion);
@@ -4656,7 +4763,9 @@ settings.subscribe((s) => {
     s.overrideShadingColor,
     s.overrideShadingSlots,
   );
-  applyCustomColorOverrides(
+  applyColorTokens(
+    s.appTheme,
+    s.docTheme === 'followApp',
     s.customColorOverrides,
     CUSTOM_OVERRIDE_TOKEN_NAMES,
   );
@@ -5012,6 +5121,8 @@ function initRibbonRenameMenu(): void {
 }
 initRibbonRenameMenu();
 
+initTitleBar(getElectronHost());
+syncSystemTitleBar(settings.get('systemTitleBar'));
 applyTheme(settings.get('theme'), settings.get('docTheme'));
 applyIconSet(settings.get('iconSet'));
 applyReduceMotion(settings.get('reduceMotion'));
@@ -5200,7 +5311,9 @@ applyHighlightShadingOverride(
   settings.get('overrideShadingColor'),
   settings.get('overrideShadingSlots'),
 );
-applyCustomColorOverrides(
+applyColorTokens(
+  settings.get('appTheme'),
+  settings.get('docTheme') === 'followApp',
   settings.get('customColorOverrides'),
   CUSTOM_OVERRIDE_TOKEN_NAMES,
 );
@@ -6949,6 +7062,13 @@ function mountView(doc: PMNode, threads: Thread[] = [], prebuilt?: EditorState):
   remoteWindow = null;
   if (view) {
     editorDragSurface.detach();
+    // Reading view is per-doc: drop the old view's overlays (they sit on
+    // the editor's parent) and start the next doc with it off.
+    disposeReaderView(view);
+    if (readerViewOn) {
+      readerViewOn = false;
+      refreshReaderViewBtn();
+    }
     view.destroy();
   }
   const state = prebuilt ?? EditorState.create({
@@ -7061,7 +7181,7 @@ function mountView(doc: PMNode, threads: Thread[] = [], prebuilt?: EditorState):
       // outline mid-double-click.
       if (tx.docChanged && !isBenchmarkActive()) {
         needsCommentsGC = true;
-        scheduleHeavyUpdate();
+        scheduleHeavyUpdate(isSyncOrigin(tx));
         // Keep the nav pane's cached heading positions in lockstep with the doc
         // so the caret-tracking below compares against current positions, not
         // the pre-edit ones the debounced rebuild hasn't refreshed yet —
@@ -7075,7 +7195,8 @@ function mountView(doc: PMNode, threads: Thread[] = [], prebuilt?: EditorState):
         // depth instead of landing fully expanded. Synchronous, before
         // the debounced rebuild — the hook diffs against lastSeenIds,
         // which any intervening render would refresh (see its JSDoc).
-        if (isSyncOrigin(tx)) navPanel.applyMaxLevelToNewHeadings();
+        // Fold only; the scheduleHeavyUpdate above paints.
+        if (isSyncOrigin(tx)) navPanel.foldSyncedHeadings(tx);
       }
       // Selection-only changes refresh just the word-count readout so
       // the read time reflects the selection immediately instead of
@@ -7100,7 +7221,7 @@ function mountView(doc: PMNode, threads: Thread[] = [], prebuilt?: EditorState):
       // debounced via the column's own scheduleRender (matches the
       // 200ms heavy-update cadence).
       if (commentsColumn && (tx.docChanged || commentsKey.getState(next) !== prevCommentsState)) {
-        commentsColumn.scheduleRender();
+        commentsColumn.scheduleRender(isSyncOrigin(tx));
       }
       // Cursor → active-thread tracking. `threadIdAtCursor` reads
       // the cursor's marks (O(1)); `setActiveThread` with the default
@@ -7269,14 +7390,28 @@ const HEAVY_UPDATE_DELAY_MS = 200;
  *  the doc actually moved, never per keystroke. */
 let needsCommentsGC = false;
 
-function scheduleHeavyUpdate(): void {
+/** Whether the burst of edits now waiting on the heavy update includes
+ *  one from a co-editing partner. Only such a burst gets a maximum
+ *  wait (see scheduleHeavyUpdate). */
+let heavyBurstHasPartnerEdit = false;
+
+function scheduleHeavyUpdate(fromPartner = false): void {
+  if (fromPartner) heavyBurstHasPartnerEdit = true;
   if (pendingHeavyUpdate !== null) cancelIdle(pendingHeavyUpdate);
   // Schedule via requestIdleCallback (setTimeout fallback) so the
   // nav / word-count / GC burst runs only when the browser has frame
   // budget to spare — a fixed timer would fire regardless of whether
   // the browser is busy and collide with paint frames.
+  //
+  // Your own typing waits for a real pause, however long the burst:
+  // this work is the dominant cost on a big document and must stay off
+  // the typing path. A partner's batches (about every 120ms) are
+  // different. They never leave a 200ms gap, and the outline must not
+  // stay stale for as long as the partner keeps typing, so a burst that
+  // includes one keeps its deadline by passing the replaced handle.
   pendingHeavyUpdate = scheduleIdle(() => {
     pendingHeavyUpdate = null;
+    heavyBurstHasPartnerEdit = false;
     if (!view) return;
     navPanel.update(view.state.doc);
     // Re-apply the caret highlight now that `update()` has rebuilt
@@ -7296,7 +7431,7 @@ function scheduleHeavyUpdate(): void {
       needsCommentsGC = false;
       gcOrphanThreads(view);
     }
-  }, HEAVY_UPDATE_DELAY_MS);
+  }, HEAVY_UPDATE_DELAY_MS, heavyBurstHasPartnerEdit ? pendingHeavyUpdate : null);
 }
 
 /** Journal-carried on-disk baselines for docs about to mount from a
@@ -8653,6 +8788,7 @@ const homeCallbacks: HomeScreenCallbacks = {
   mountUpdateChip: (el) => {
     const chipHost = getElectronHost();
     if (chipHost) initUpdateChip(el, chipHost);
+    if (chipHost) mountModelUpdateChipsAfter(el);
   },
   // Clean: Electron gets the folder-recursive modal; web cleans one file at a time.
   clean:

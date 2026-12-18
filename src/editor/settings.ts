@@ -24,6 +24,7 @@ import { DEFAULT_ATTACK_WORDS, PREVIOUS_DEFAULT_ATTACK_WORDS } from './author-se
  *  fields and the tooltips on the timer's preset buttons. The first is always
  *  Cross-ex, the one with no blue reading bar. */
 export const TIMER_PRESET_NAMES: readonly string[] = ['Cross-ex', 'Rebuttal', 'Constructive', 'Preset 4'];
+import { DEFAULT_APP_THEME, sanitizeAppTheme, type AppTheme } from './app-theme.js';
 
 /** Body-text zoom bounds (percent). The live per-window / per-pane zoom AND the
  *  default-open zoom setting all clamp to these — one source of truth so
@@ -727,6 +728,16 @@ export interface Settings {
    *  overrides off this same attribute so they track the document's own
    *  surface rather than the chrome's. */
   docTheme: 'followApp' | 'light' | 'dark';
+  /** Desktop on macOS and Windows: use the system title bar in place
+   *  of the app's own title strip (title-bar.ts). A window's title bar
+   *  is fixed when it is created, so main keeps a copy of this and it
+   *  applies to windows opened afterwards. */
+  systemTitleBar: boolean;
+  /** Seed colors and intensity for the generated chrome palette (see
+   *  app-theme.ts). No colors means the built-in palette. The
+   *  generated values sit under `customColorOverrides`: an override
+   *  wins, and clearing one falls back to the generated value. */
+  appTheme: AppTheme;
   /** Icon style for the app chrome (ribbon buttons, banners,
    *  dialog glyphs). `'modern'` (default) uses the Untitled UI
    *  line-icon set, painted in `currentColor` via CSS masks;
@@ -2129,6 +2140,8 @@ const DEFAULTS: Settings = {
   starredDocNumbering: 'freeze',
   theme: 'system',
   docTheme: 'light',
+  systemTitleBar: false,
+  appTheme: { ...DEFAULT_APP_THEME, colors: [] },
   iconSet: 'modern',
   showExtraFormattingButtons: true,
   checkForUpdatesOnLaunch: true,
@@ -2579,6 +2592,7 @@ export interface SettingMeta {
     | 'colorOverrides'
     | 'theme'
     | 'docTheme'
+    | 'appTheme'
     | 'iconSet'
     | 'reduceMotion'
     | 'timerProfile'
@@ -3656,7 +3670,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'customColorOverrides',
     label: 'Color overrides',
     description:
-      "Override any color in the interface. Explicit overrides here always win over the defaults and over future accessibility presets (high-contrast, dark mode, colorblind-friendly, etc.) — pick a color to override it; reset a row to fall back to whichever preset is active.",
+      "Override any color in the interface. Explicit overrides here always win over the defaults, over your theme colors (Appearance → Theme colors) and over accessibility presets (dark mode, colorblind-friendly, etc.) — pick a color to override it; reset a row to fall back to what your theme gives it. To go back to the built-in colors entirely, use Default colors under Appearance → Theme colors.",
     kind: 'colorOverrides',
     category: 'accessibility',
   },
@@ -3774,6 +3788,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     aliases: ['light mode', 'dark mode', 'toggle theme', 'system theme', 'color scheme'],
   },
   {
+    key: 'appTheme',
+    label: 'Theme colors',
+    description:
+      "Tint the app with up to three colors. The first colors the toolbars, panels and text; a second becomes the accent for buttons and focus rings; with two or three, the toolbars fade between them. Depth makes the selected color deeper or paler, Intensity sets how strong the tint is, and Grain adds a film-grain texture. Colors that carry meaning (highlights, status, aff/neg) won't change. To change one color only, use Accessibility → Color overrides, which override the theme.",
+    kind: 'appTheme',
+    category: 'appearance',
+    section: 'Theme & chrome',
+    aliases: ['custom theme', 'accent color', 'color theme', 'tint', 'gradient', 'grain', 'noise', 'texture', 'app color', 'personalize'],
+  },
+  {
     key: 'docTheme',
     label: 'Document background',
     description:
@@ -3782,6 +3806,17 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'appearance',
     section: 'Theme & chrome',
     aliases: ['dark document', 'dark paper', 'dark mode document', 'document background', 'doc theme'],
+  },
+  {
+    key: 'systemTitleBar',
+    label: 'Use the system title bar',
+    description:
+      "Off by default: on macOS and Windows, CardMirror draws its own title bar, the same height as the system one, in your theme colors. Turn this on to get the plain system title bar back. Takes effect after restarting CardMirror.",
+    kind: 'toggle',
+    category: 'appearance',
+    section: 'Theme & chrome',
+    electronOnly: true,
+    aliases: ['title bar', 'titlebar', 'window frame', 'window border', 'traffic lights', 'native title bar'],
   },
   {
     key: 'iconSet',
@@ -5626,6 +5661,8 @@ function sanitize(s: Settings): Settings {
         ? s.docTheme
         : 'light';
     })(),
+    systemTitleBar: s.systemTitleBar === true,
+    appTheme: sanitizeAppTheme(s.appTheme),
     // Default-on (modern): only an explicit `'classic'` reverts to the
     // original emoji/text glyphs (survives upgrades from before this existed).
     iconSet: s.iconSet === 'classic' ? 'classic' : 'modern',
@@ -6286,7 +6323,7 @@ function sanitizeCustomColorOverrides(raw: unknown): Record<string, string> {
     if (!known.has(k)) continue;
     // Document-text colors are backed by `displayColors`; legacy
     // values migrate there (see `sanitizeDisplayColors`) and must not
-    // linger here, or `applyCustomColorOverrides` would re-clobber
+    // linger here, or `applyColorTokens` would re-clobber
     // the `displayColors` write.
     if (k in DISPLAY_COLOR_TOKEN_TO_KEY) continue;
     if (typeof v !== 'string' || v.trim() === '') continue;
@@ -6431,7 +6468,7 @@ export const DISPLAY_COLOR_TOKEN_TO_KEY: Readonly<Record<string, keyof DisplayCo
 
 /** Token names actually managed by `customColorOverrides` — every
  *  CUSTOMIZABLE_COLOR_TOKENS name EXCEPT the displayColors-backed ones.
- *  Passed to `applyCustomColorOverrides` so it never `removeProperty`s
+ *  Passed to `applyColorTokens` so it never `removeProperty`s
  *  the document-text vars, which would wipe the `displayColors` write
  *  and leave the Appearance picker with no effect. */
 export const CUSTOM_OVERRIDE_TOKEN_NAMES: readonly string[] = CUSTOMIZABLE_COLOR_TOKENS

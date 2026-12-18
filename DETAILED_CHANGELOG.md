@@ -21,6 +21,21 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## Unreleased
+
+### From upstream: 1.20.1 to 1.21.1
+
+Merged upstream tag `v1.21.1` (31 commits). Upstream's own entries are under **Upstream Releases**. Merge choices:
+
+- **Document theme.** Upstream keeps its boolean "Apply theme to the document area"; this fork keeps its three-way **Document background** (`docTheme`). Upstream's new Theme colors (`appTheme`) and system title bar (`systemTitleBar`) settings came in; `applyColorTokens` treats the document as themed only when `docTheme` is `followApp`.
+- **Ribbon doc-name chip.** Upstream calls `applyShowDocNameChip`; the fork removed that chip (see CLAUDE.md), so the calls were dropped.
+- **Search Everything placement.** Kept the fork's window-centered palette over upstream's pane-centered one.
+- **Relay.** Upstream's reconnect-reclaims-its-slot eviction runs before the fork's threadpool room check; the cap is checked again on the loop before registration as before.
+- **Window placement** (fork) and the custom title bar (upstream) both apply to new windows.
+- **Tests.** Took upstream's stale-outline-row tests; left out the multi-select "Select" and live-view tests the fork had already removed.
+
+Not verified by hand: the custom title bar on Windows, theme colors with a dark Document background, the relay eviction against a real proxy.
+
 ## 1.20.0-bcb.1 — 2026-12-13
 
 ### From upstream
@@ -4352,6 +4367,275 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.21.1 — 2026-12-16
+
+### Toasts stay clear of the title strip
+
+A toast is placed by the pointer's last known position
+(`src/editor/toast.ts` tracks it with a passive `mousemove` listener).
+The title strip added in 1.21.0 is a window-drag region, and a drag
+region reports no mouse moves to the page. A pointer resting on the
+strip, or one that had not moved in the window yet, therefore left the
+tracked position at or near the window's top edge, and the toast was
+drawn there: underneath the strip, which sits above every other layer.
+
+`showToast` now reads where the strip ends (`#title-bar`'s bottom edge;
+zero when there is no strip: the web app, a system title bar, full
+screen) and never places a toast above that line plus its usual margin.
+The existing clamps to the window's right and bottom edges are
+unchanged.
+
+### Nearly full-window dialogs allow for the title strip
+
+Full-window overlays start under the title strip (`top:
+var(--titlebar-h)`), so the area they center a dialog in is the window
+less the strip. Two dialogs were still sized against the whole window
+(`calc(100vh - 24px)`): the Inbox (`.pmd-inbox-dialog`) and Quick Cards
+(`.pmd-qc-manage-inner`). Each came out taller than its overlay by the
+strip's height and, being centered, overflowed by half of that at the
+top (behind the strip) and half at the bottom (off the window). Both
+now subtract `--titlebar-h`, which is zero wherever there is no strip.
+Dialogs sized as a share of the window (Settings and the rest) were
+never affected. `tests/editor/title-bar.test.ts` fails if a rule is
+again sized to nearly the whole window without the strip.
+
+## 1.21.0 — 2026-12-15
+
+### Theme colors
+
+A new `appTheme` setting (`{ colors: [{ h, c, l? }], intensity, grain }`)
+and a picker for it under Settings → Appearance.
+
+- **Generation** (`src/editor/app-theme.ts`): `generateAppTheme(theme,
+  mode)` derives the interface color tokens from one to three colors, in
+  OKLCH with sRGB gamut clipping, for light and for dark. The first
+  color tints surfaces and text; the accent comes from the second color
+  (or the first, when it is vivid enough to carry one). Every text token
+  has a WCAG contrast floor against its surface, and lightness is moved
+  until the floor is met, so no pick produces unreadable interface text.
+- **Depth** is stored per color (`l`; the standard depth is stored as no
+  value) and shifts that color's surfaces deeper or paler. Presets do
+  not set a depth.
+- **Fade**: with two or three colors the ribbon, status bar and title
+  strip carry a horizontal gradient between them
+  (`--pmd-c-surface-wash`, `background-attachment: fixed`, so the bands
+  line up across elements).
+- **Grain** (`--pmd-c-surface-grain`, `data-theme-grain` on the root):
+  an SVG turbulence texture blended over bare background. Rules in
+  `style.css` keep it off anything that holds text or icons: ribbon
+  buttons are opaque in every state while grain is on, the status bar
+  has none, and the home screen has it only in the margins.
+- **Layering** (`applyColorTokens` in `src/editor/index.ts`): a token
+  resolves to the Accessibility override if there is one, else the
+  generated value, else the stylesheet's. Generated values are written
+  inline on the root, as overrides are.
+- **Document area**: with "Apply theme to the document area" off,
+  `data-custom-theme="chrome"` re-pins the editor's tokens to the
+  stylesheet's paper values, carrying any user override through
+  `--pmd-user-c-*` mirrors. In dark mode, or with the setting on, the
+  document takes the theme too.
+- **Tokens left alone**: highlight colors, status colors, aff/neg and
+  the other semantic tokens are not generated.
+- **Picker** (`src/editor/app-theme-picker.ts`): a hue × vividness
+  field with one handle per color (drag, or arrow keys), add/remove,
+  preset pages (Vivid, Pairs, Trios, Soft, Muted), and Depth, Intensity
+  and Grain sliders. Drags write the setting once per animation frame.
+- Not in the mobile settings sheet yet.
+
+### Color overrides sit on top of the theme
+
+Resetting a row under Accessibility → Color overrides removes the
+override, and the token falls back to the layer below: the theme's
+value when theme colors are set, the built-in one otherwise. The rows'
+swatches and reset buttons refresh when the theme or light/dark mode
+changes. "Default colors" in the picker clears the theme.
+
+### The app's own title strip (macOS, Windows)
+
+- **Main process** (`apps/desktop/src/main.ts`): windows are created
+  with `titleBarStyle: 'hidden'` and a title bar overlay, which hides
+  the system title bar, keeps the system window buttons, and exposes
+  their bounds to the page (Window Controls Overlay). Linux is
+  unchanged.
+- **Page** (`src/editor/title-bar.ts`): when the overlay is present,
+  `#title-bar` is mounted across the top at the height the system
+  reports (`env(titlebar-area-height)`), showing `document.title` and
+  acting as the drag region. `style.css` adds that height to
+  `--ribbon-height`, which the rest of the layout already uses for
+  "where the ribbon ends", so nothing below needed to change. The strip
+  hides in full screen and dims its title while the window is in the
+  background.
+- **Windows button box**: the system draws minimize / maximize / close
+  in a box over the strip's right end. The page sends it a fully
+  transparent color (carrying the matching hue, for a system that draws
+  it opaque anyway) so the strip's fade and grain continue behind the
+  buttons, and a symbol color that follows the theme and dims with the
+  title.
+- **Grain** runs across the strip and fades out behind the title text,
+  feathered on all four sides.
+- **Way back**: "Use the system title bar" is a normal setting,
+  mirrored to `title-bar-pref.json` in the app's data folder because
+  the main process needs it before any window exists. It takes
+  effect on the next start.
+- The web app is unaffected: no overlay, no strip, zero added height.
+
+### Bridge session files survive another copy quitting
+
+Starting a second copy of the desktop app hands off to the running one
+and quits. On its way out the second copy deleted the session files
+companion apps use to find CardMirror
+(`cardmirror-bridge/cardmirror.session.json` and the legacy
+`fast-paste-bridge.json`), although they described the first copy. A
+quitting process now reads the file first and leaves it if it names
+another process that is still running
+(`removeSessionFileUnlessHeld` in `apps/desktop/src/bridge-handshake.ts`).
+
+## 1.20.2 — 2026-12-13
+
+### Local cite model: retrained adapter (version 3)
+
+Contributed by Tyler Vergho (@tvergho): a retrained adapter for the same
+base model and engine build, a compact instruction it was trained under
+(`LOCAL_CITE_PROMPT`, now carrying today's date), and rewritten pre- and
+post-processing in `src/editor/ai/local-cite.ts`.
+
+- **Same reply format as the cloud path.** The model now writes the
+  `[[CITE]]` / `[[TOKENS]]` / `[[END]]` block, parsed by
+  `parseCiteResponse`; the cite marks come from the model and are
+  checked against the cite, not derived from the lead.
+- **`cleanLocalCiteInput`** runs on the selection before the model sees
+  it: HTML entities decoded, smart quotes straightened, PDF soft hyphens
+  rejoined, invisible characters and non-breaking spaces removed.
+- **`finishLocalCiteBlock`** runs on the reply: honorifics stripped from
+  the lead, full dates normalized to MM/DD/YYYY outside quoted titles
+  and links, all-caps titles re-cased with known acronyms kept, the
+  input's own URL/DOI restored, bare trailing initials after the link trimmed,
+  one-edit copy typos repaired from the input, and the short date in the
+  lead and marks corrected against the body date (m/d within a month,
+  one digit for 2001–2009, four before 1950).
+- **Refusals** (the user's cite is left unchanged): a reply that is not
+  "Name Date, …"; an author word that is not in the input's text (a name
+  that only appears inside the link does not count); a lead year or a
+  four-digit year in the body that the input does not show; a reply
+  with no mark that is found in the cite. Marks not found in the cite
+  are dropped.
+- **Guards added during review:** an issue or page number before a
+  month is not read as a day ("No. 3 March 2019"); an "accessed" date is
+  removed unless the input mentions one (the model sometimes writes
+  today's date, which is in its instruction); a doubled apostrophe the
+  input does not have is undone.
+- **Cost:** the adapter is 38 MB (was 13 MB) and a cite takes about
+  0.3 s longer, mostly the extra marks block.
+- A custom cite prompt still does not apply to the local model.
+
+### Model updates without an interruption
+
+A build pins exact versions of the cite adapter, the engine build and
+the base model. A build that pinned something newer used to treat the
+model as not installed until the new files were downloaded.
+
+- **`earlierSet` / `pinnedSet`** (`apps/desktop/src/cite-model/runtime.ts`):
+  the server runs on the pinned set once it is complete, and until then
+  on what an earlier build left — each piece the earlier one where there
+  is one, the pinned one where it did not change. A first download cut
+  short is still "not installed".
+- **`base.json`** beside each installed adapter records the base model
+  file it loads on, so an adapter kept in use across a base change still
+  finds its base. Adapters installed before the note use the first base.
+- **Cleanup** (`retireEarlier`) runs when the pinned set is complete and
+  no request is in flight: a server still on the earlier files is
+  stopped, then older adapter and engine folders (and a superseded base
+  file) are removed. The next request starts a server on the new set.
+- **Model update pills** (`apps/desktop/src/model-update-chip.ts`,
+  `src/editor/model-update-chip.ts`): main holds one pill per model, by
+  id, and broadcasts the list; the editor renders them after the
+  app-update chip in the status bar and after the home screen's copy.
+  States are `available` (click downloads) and `downloading` (percent).
+  A failed download from the pill shows a dialog and the pill returns.
+- The Settings row shows the same state with a "Download update" button.
+
+## 1.20.1 — 2026-12-13
+
+### Contributed fixes (Ethan Wu, @EthanWu1)
+
+Nine small changes taken from `EthanWu1/cardmirror`, each with its own
+test; his commits are kept as written.
+
+- **Search phrase tiers** (`file-search.ts` `matchTier`): two tiers
+  between prefix and word-start for the query's words together and in
+  order (at a word start, then anywhere). Multi-word queries only.
+- **Search palette placement** (`paletteHorizontalPlacement`): same
+  centring and width, then clamped 8px inside the window.
+- **Stale outline rows** (`NavigationPanel.liveEntry`): a row's `pos` is
+  trusted only while the heading there still carries the row's id;
+  otherwise the id is looked up in the live doc, and the action is a
+  no-op when it is gone. Covers Delete, Cut, Copy, Select, live view and
+  linked copy creation, and nav drags.
+- **Synced headings fold without painting**
+  (`NavigationPanel.foldSyncedHeadings`): a sync-origin transaction that
+  cannot have added a heading skips the heading walk; one that can folds
+  only the headings it carried and leaves the paint to the debounced
+  update already queued.
+- **`body.pmd-comments-open`** replaces three
+  `body:has(#comments-column:not([hidden]))` rules, which made Chromium
+  re-style the body subtree on every `hidden` change anywhere
+  (`visibility-classes.ts` mirrors the attribute with a
+  MutationObserver).
+- **Cite and emphasis marks are stripped from structural textblocks**
+  (tag, analytic, pocket, hat, block, undertag) by the named-style
+  normalizer, live and in the static helper the importer and HTML paste
+  use.
+- **Maximum wait on the heavy update** (`scheduleIdle(cb, delay, prev,
+  maxWait)`): a caller that passes the handle it replaces keeps that
+  burst's deadline (1s). Changed from the contributed version: the
+  single-pane and three-pane heavy updates and
+  `CommentsColumn.scheduleRender` pass `prev` ONLY for a burst that
+  includes a sync-origin (partner) transaction. A burst of local typing
+  passes none and waits for a real pause, as before: this work is the
+  dominant per-edit cost on a large document and was moved off the
+  typing path on purpose.
+- **Reading-view overlays** live on the slot body, not in the view.
+  `disposeReaderView(view)` (no dispatch) now runs before `view.destroy()`
+  on both three-pane close paths and in single-doc `mountView`, which
+  also clears `readerViewOn` so the button matches the new document;
+  `ReaderController.reattach()` re-homes the overlays when a document
+  moves slots; `relayout()` hides them once the strip is gone.
+- **Reference relay (`relay/server.py`)**: a stream opened with a `sid`
+  the room already holds evicts that older stream before the cap check
+  (`_room_stream_owners`), and any one room stream closes after
+  `MAX_STREAM_LIFETIME_SECONDS` (default 1800, 0 disables).
+  `relay/test_server.py` runs the endpoint in a real uvicorn against
+  SQLite. The production relay is separate code and already replaced a
+  same-`sid` stream; it has no lifetime cap and none was added.
+
+### Fixed: a launch that lands on the wrong edition is passed to the running one
+
+- Editions that share a data folder exclude each other through the
+  single-instance lock, but Electron only forwards a launch between
+  two runs of the SAME program. A file associated with the edition that
+  was not running was dropped: on Windows the two do not see each other
+  as the same application, and on macOS the path arrives as an
+  `open-file` event that a refused process never receives (a process
+  whose `requestSingleInstanceLock()` fails never becomes ready; checked
+  with a minimal app).
+- `apps/desktop/src/instance-handoff.ts`. The lock holder writes
+  `running-instance.json` (its program path, and whether it is
+  packaged) into the data folder. A process that finds a different,
+  packaged program recorded starts that program with the file, then
+  quits; that start is same-program, so the usual `second-instance` /
+  `open-file` path delivers it.
+  - Windows, Linux: after the lock is refused, with the file from argv.
+  - macOS: decided BEFORE asking for the lock (`holderAlive` reads the
+    pid from the `SingletonLock` link). The process moves `userData`
+    and `sessionData` to a scratch folder in the temp directory so it
+    can finish launching without touching the shared profile, takes
+    `open-file`, runs `open -a <bundle> <file>`, and quits. Scratch
+    folders are removed on exit and swept on the next normal start.
+  - A development run is never a target (it cannot be started by path).
+- Tried for real on macOS with two packaged copies on a throwaway data
+  folder: with a file, and with none (the running copy comes forward).
+  Not run on Windows or Linux.
 
 ## 1.20.0 — 2026-12-13
 

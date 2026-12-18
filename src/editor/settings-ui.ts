@@ -56,6 +56,7 @@ import {
   MAX_CITE_PROMPT_PRESETS,
   TIMER_PRESET_NAMES,
 } from './settings.js';
+import { buildAppThemePicker } from './app-theme-picker.js';
 import { CATEGORY_TABS, visibleCategoryTabs, type SettingsTarget } from './settings-categories.js';
 import { compileSettingsQuery } from './settings-search.js';
 import { generateGroupId, normalizePairingCode } from './pairing/pairing-ids.js';
@@ -1207,6 +1208,10 @@ class SettingsModal {
     } else if (meta.kind === 'docTheme') {
       row.appendChild(text);
       row.appendChild(buildDocThemeEditor());
+      return row;
+    } else if (meta.kind === 'appTheme') {
+      row.appendChild(text);
+      row.appendChild(buildAppThemeEditor());
       return row;
     } else if (meta.kind === 'iconSet') {
       row.appendChild(text);
@@ -5012,7 +5017,13 @@ function buildCiteModelEditor(): HTMLElement {
   wrap.className = 'pmd-multi-doc-layout-mode-editor';
   const api = (window as unknown as {
     electronAPI?: {
-      citeModelInfo?(): Promise<{ supported: boolean; present: boolean; downloading: boolean; sizeMB: number }>;
+      citeModelInfo?(): Promise<{
+        supported: boolean;
+        present: boolean;
+        updateAvailable?: boolean;
+        downloading: boolean;
+        sizeMB: number;
+      }>;
       citeModelDownload(): Promise<{ ok: boolean; error?: string }>;
       citeModelDelete(): Promise<{ ok: boolean; error?: string }>;
       onCiteModelDownloadProgress(
@@ -5031,6 +5042,7 @@ function buildCiteModelEditor(): HTMLElement {
   deleteButton.textContent = 'Delete model';
   deleteButton.style.display = 'none';
   wrap.append(status, button, deleteButton);
+  const sizeLabel = (mb: number): string => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
   const refresh = async (): Promise<void> => {
     if (!api?.citeModelInfo) {
       status.textContent = 'Desktop only.';
@@ -5042,6 +5054,13 @@ function buildCiteModelEditor(): HTMLElement {
     if (!info.supported) {
       status.textContent = 'Not available for this kind of computer.';
       button.style.display = 'none';
+    } else if (info.present && info.updateAvailable) {
+      status.textContent = info.downloading
+        ? 'Downloading the update… The model you have keeps working meanwhile.'
+        : 'A newer local cite model is available. The one you have keeps working until you download it.';
+      button.style.display = info.downloading ? 'none' : '';
+      button.textContent = `Download update (~${sizeLabel(info.sizeMB)})`;
+      deleteButton.style.display = info.downloading ? 'none' : '';
     } else if (info.present) {
       status.textContent = 'Local cite model downloaded ✓';
       button.style.display = 'none';
@@ -5049,8 +5068,7 @@ function buildCiteModelEditor(): HTMLElement {
     } else {
       status.textContent = info.downloading ? 'Downloading…' : 'Local cite model not downloaded.';
       button.style.display = info.downloading ? 'none' : '';
-      const size = info.sizeMB >= 1000 ? `${(info.sizeMB / 1000).toFixed(1)} GB` : `${info.sizeMB} MB`;
-      button.textContent = `Download local cite model (~${size})`;
+      button.textContent = `Download local cite model (~${sizeLabel(info.sizeMB)})`;
     }
   };
   void refresh();
@@ -5588,6 +5606,24 @@ function buildDocThemeEditor(): HTMLElement {
   const unsub2 = settings.subscribe(refresh);
   registerRowCleanup(wrap, () => unsub2());
   return wrap;
+}
+
+/** The "Theme colors" picker, bound to the `appTheme` setting. */
+function buildAppThemeEditor(): HTMLElement {
+  const picker = buildAppThemePicker({
+    get: () => settings.get('appTheme'),
+    set: (theme) => settings.set('appTheme', theme),
+    subscribe: (listener) => {
+      let last = settings.get('appTheme');
+      return settings.subscribe((s) => {
+        if (s.appTheme === last) return;
+        last = s.appTheme;
+        listener();
+      });
+    },
+  });
+  registerRowCleanup(picker.el, picker.destroy);
+  return picker.el;
 }
 
 /** Profile picker for the built-in timer. Each profile carries
@@ -6385,7 +6421,7 @@ function buildColorOverridesEditor(): HTMLElement {
   resetAll.type = 'button';
   resetAll.className = 'pmd-color-overrides-reset-all';
   resetAll.textContent = '↺ Reset all overrides';
-  resetAll.title = 'Drop every override and fall back to defaults';
+  resetAll.title = 'Drop every override and fall back to your theme colors, or the defaults if you have none';
   resetAll.addEventListener('click', () => {
     settings.set('customColorOverrides', {});
     // The document-text rows are backed by displayColors, not the
@@ -6537,7 +6573,7 @@ function buildColorOverridesEditor(): HTMLElement {
     reset.type = 'button';
     reset.className = 'pmd-color-override-reset';
     setIcon(reset, 'reset');
-    reset.title = 'Reset to default';
+    reset.title = 'Reset to what your theme gives this color';
 
     function refresh(): void {
       if (dcKey) {
@@ -6602,14 +6638,20 @@ function buildColorOverridesEditor(): HTMLElement {
     // style, so re-running all ~37 rows on every settings change
     // would dominate settings lag on large docs; the customizable
     // tokens are independent base colors, so editing one never
-    // changes another's effective value.
+    // changes another's effective value. The exceptions are the app
+    // theme and the light/dark mode, which change what every row
+    // without an override falls back to.
     const tokenValue = (s: ReturnType<typeof settings.all>): unknown =>
       dcKey ? s.displayColors[dcKey] : s.customColorOverrides[tok.name];
     let lastBacking = tokenValue(settings.all());
+    let lastTheme = settings.get('appTheme');
+    let lastMode = settings.get('theme');
     const unsub = settings.subscribe((s) => {
       const cur = tokenValue(s);
-      if (cur !== lastBacking) {
+      if (cur !== lastBacking || s.appTheme !== lastTheme || s.theme !== lastMode) {
         lastBacking = cur;
+        lastTheme = s.appTheme;
+        lastMode = s.theme;
         refresh();
       }
     });

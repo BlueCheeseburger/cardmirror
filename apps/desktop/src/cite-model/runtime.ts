@@ -53,12 +53,12 @@ export const BASE_MODEL: PinnedFile = {
 
 /** Bumped whenever a retrained adapter ships; the folder is named for
  *  it, so an update downloads fresh and the old one is swept. */
-export const ADAPTER_VERSION = '1';
+export const ADAPTER_VERSION = '3';
 export const ADAPTER: PinnedFile = {
-  file: 'adapter-1.lora.gguf',
-  url: `${MODEL_RELEASE}/adapter-1.lora.gguf`,
-  sha256: 'f8cbca7599e2363294077394aa280e2866844a8d1667ce92c86fbeea43ab5555',
-  bytes: 12_799_040,
+  file: 'adapter-3.lora.gguf',
+  url: `${MODEL_RELEASE}/adapter-3.lora.gguf`,
+  sha256: 'b05d05a0ae56b0553e42cb5e7f1a7fe373f088931f53167b16b9adc8d0441219',
+  bytes: 38_396_512,
 };
 
 /** Pinned llama.cpp build. The adapter was validated on exactly this
@@ -184,6 +184,136 @@ export function pinnedPresent(dir: string, pin: PinnedFile): boolean {
   } catch {
     return false;
   }
+}
+
+/** Written beside an installed adapter: the base model file it loads
+ *  on. An adapter only works with the base it was trained against, so
+ *  an adapter kept in use after a build pins a different base needs to
+ *  know which file that was. */
+export const ADAPTER_BASE_NOTE = 'base.json';
+/** The base of adapters installed before the note existed. */
+const FIRST_BASE_FILE = 'qwen35-2b-q8_0.gguf';
+
+export function writeAdapterBaseNote(adapterDir: string, baseFile: string): void {
+  fs.writeFileSync(path.join(adapterDir, ADAPTER_BASE_NOTE), JSON.stringify({ base: baseFile }));
+}
+
+function adapterBaseFile(adapterDir: string): string {
+  try {
+    const note = JSON.parse(fs.readFileSync(path.join(adapterDir, ADAPTER_BASE_NOTE), 'utf8')) as { base?: unknown };
+    if (typeof note.base === 'string' && note.base && path.basename(note.base) === note.base) return note.base;
+  } catch {
+    /* no note: installed before there was one */
+  }
+  return FIRST_BASE_FILE;
+}
+
+/** Folders under `root` other than `current`, most recently changed
+ *  first. Skips the staging folder of an engine being unpacked. */
+function otherFolders(root: string, current: string): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((e) => e.isDirectory() && e.name !== current && !e.name.endsWith('.extract'))
+    .map((e) => {
+      const dir = path.join(root, e.name);
+      return { dir, at: fs.statSync(dir).mtimeMs };
+    })
+    .sort((a, b) => b.at - a.at)
+    .map((e) => e.dir);
+}
+
+/** The files one model server runs on. */
+export interface InstalledSet {
+  server: string;
+  adapter: string;
+  model: string;
+}
+
+export interface SetLocations {
+  engineRoot: string;
+  adapterRoot: string;
+  textModelsDir: string;
+  platform?: string;
+}
+
+/** The server binary of the pinned engine build, or null. */
+function pinnedServer(loc: SetLocations): string | null {
+  return findServerBinary(path.join(loc.engineRoot, ENGINE_BUILD), loc.platform);
+}
+
+/** Everything this build pins, complete on disk — or null. */
+export function pinnedSet(loc: SetLocations): InstalledSet | null {
+  const server = pinnedServer(loc);
+  const adapterDir = path.join(loc.adapterRoot, ADAPTER_VERSION);
+  if (!server || !pinnedPresent(adapterDir, ADAPTER) || !pinnedPresent(loc.textModelsDir, BASE_MODEL)) return null;
+  return {
+    server,
+    adapter: path.join(adapterDir, ADAPTER.file),
+    model: path.join(loc.textModelsDir, BASE_MODEL.file),
+  };
+}
+
+/**
+ * A working set left by an earlier build, for the time between an app
+ * update that pins a newer adapter, engine or base and the download of
+ * it: the cite tools keep answering from what is already on disk.
+ *
+ * Each piece is the earlier one where there is one, and the pinned one
+ * where that piece did not change. Null when nothing earlier is
+ * installed (a first download, or one interrupted part-way), and when
+ * any piece of the earlier set is gone.
+ */
+export function earlierSet(loc: SetLocations): InstalledSet | null {
+  let earlier = false;
+
+  let server: string | null = null;
+  for (const dir of otherFolders(loc.engineRoot, ENGINE_BUILD)) {
+    server = findServerBinary(dir, loc.platform);
+    if (server) break;
+  }
+  if (server) earlier = true;
+  else server = pinnedServer(loc);
+  if (!server) return null;
+
+  let adapter: string | null = null;
+  let baseFile = BASE_MODEL.file;
+  for (const dir of otherFolders(loc.adapterRoot, ADAPTER_VERSION)) {
+    let name: string | undefined;
+    try {
+      name = fs.readdirSync(dir).find((f) => f.endsWith('.lora.gguf'));
+    } catch {
+      name = undefined;
+    }
+    if (!name) continue;
+    adapter = path.join(dir, name);
+    baseFile = adapterBaseFile(dir);
+    break;
+  }
+  if (adapter) {
+    earlier = true;
+  } else {
+    const dir = path.join(loc.adapterRoot, ADAPTER_VERSION);
+    if (!pinnedPresent(dir, ADAPTER)) return null;
+    adapter = path.join(dir, ADAPTER.file);
+  }
+
+  const model = path.join(loc.textModelsDir, baseFile);
+  if (baseFile === BASE_MODEL.file) {
+    if (!pinnedPresent(loc.textModelsDir, BASE_MODEL)) return null;
+  } else {
+    try {
+      if (!fs.statSync(model).isFile()) return null;
+    } catch {
+      return null;
+    }
+    earlier = true;
+  }
+  return earlier ? { server, adapter, model } : null;
 }
 
 export interface DownloadProgress {

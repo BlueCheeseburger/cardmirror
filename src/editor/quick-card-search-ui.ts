@@ -1534,6 +1534,30 @@ function fileSearchPriority(): FolderPriority {
   };
 }
 
+/** Horizontal placement of the palette: `left` is its CENTER (the CSS
+ *  shifts it back by half its width), and `width` its clamped width.
+ *  Centered over the target pane, then kept `margin` px inside the window:
+ *  a pane narrower than the palette's minimum width at the window's edge,
+ *  or a pane partly scrolled out of view in the wide-scroll layout, would
+ *  otherwise put part of the bar off screen. Exported for tests. */
+export function paletteHorizontalPlacement(
+  pane: { left: number; width: number } | null,
+  viewportWidth: number,
+  margin = 8,
+): { left: number; width: number } {
+  const hasPane = pane !== null && pane.width > 0;
+  const available = hasPane ? pane.width : viewportWidth;
+  const width = Math.round(
+    Math.min(Math.max(240, Math.min(540, available - 24)), viewportWidth - 2 * margin),
+  );
+  const center = hasPane ? pane.left + pane.width / 2 : viewportWidth / 2;
+  const half = width / 2;
+  const lo = margin + half;
+  const hi = viewportWidth - margin - half;
+  const left = hi < lo ? viewportWidth / 2 : Math.min(Math.max(center, lo), hi);
+  return { left: Math.round(left), width };
+}
+
 class QuickCardSearchUI {
   private root: HTMLDivElement | null = null;
   private input!: HTMLInputElement;

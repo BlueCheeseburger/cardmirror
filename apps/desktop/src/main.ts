@@ -50,9 +50,10 @@ import {
   utilityProcess,
   session,
   nativeImage,
+  nativeTheme,
 } from 'electron';
 import { decideNavigation, decideWindowOpen } from './navigation-guard.js';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { autoUpdater } from 'electron-updater';
 import { bundlePathFromExe, launchSwapHelper, macBundleSelfUpdatable } from './mac-swap-update.js';
 import {
@@ -76,11 +77,13 @@ import { registerVoiceIpc } from './voice/ipc';
 import { registerFlowIpc } from './flow-bridge.js';
 import { registerPairingIpc, relayUrl } from './pairing-ipc.js';
 import { registerCiteModelIpc } from './cite-model/ipc.js';
+import { registerModelUpdateChipIpc } from './model-update-chip.js';
 import { LITE_BUILD } from './lite-build.js';
 import {
   readAccessibilityTreeEnabled,
   writeAccessibilityTreeEnabled,
 } from './accessibility-pref.js';
+import { readSystemTitleBar, writeSystemTitleBar } from './title-bar-pref.js';
 import { installMacAccessibilitySuppression } from './ax-suppress-mac.js';
 import { assistiveProcessesIn, describeAxState } from './ax-diagnostics.js';
 import { resolveCmirCandidates, isWithin } from './transclusion-path.js';
@@ -153,6 +156,16 @@ import {
 } from './session-history-file.js';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
+import {
+  describeSelf,
+  handoffCommand,
+  holderAlive,
+  PASS_FOLDER_PREFIX,
+  readRunningInstance,
+  runHandoff,
+  sweepPassFolders,
+  writeRunningInstance,
+} from './instance-handoff.js';
 import { gzip as zlibGzip, gunzip as zlibGunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
@@ -861,12 +874,44 @@ function trackWindowState(win: BrowserWindow): void {
     lastNormalBounds.delete(id);
     if (lastFocusedEditorId === id) lastFocusedEditorId = null;
   });
+
+/** Whether document windows drop the system title bar for the app's
+ *  own strip (title-bar.ts in the renderer). Linux keeps the system
+ *  one: its height and its buttons vary by window manager. */
+const CUSTOM_TITLE_BAR = process.platform === 'darwin' || process.platform === 'win32';
+
+/** Whether the next window gets the app's own title strip: the
+ *  platform supports it and the user has not asked for the system
+ *  title bar (the `systemTitleBar` setting, see title-bar-pref.ts). */
+function useCustomTitleBar(): boolean {
+  return CUSTOM_TITLE_BAR && !readSystemTitleBar(app.getPath('userData'));
+}
+
+/** Colors for the Windows window buttons until the page sends the
+ *  theme's (`host:set-title-bar-overlay`): the default chrome surface
+ *  and text for the system's light or dark mode. The box behind the
+ *  buttons is transparent (the `00` alpha) so the page's title strip
+ *  shows through; see `titleBarOverlayColors` in the renderer. */
+function defaultTitleBarOverlay(): { color: string; symbolColor: string } {
+  return nativeTheme.shouldUseDarkColors
+    ? { color: '#26262600', symbolColor: '#e6e6e6' }
+    : { color: '#f3f3f300', symbolColor: '#222222' };
 }
 
 function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
   const placement = newEditorWindowPlacement();
   const win = new BrowserWindow({
     ...placement.bounds,
+    // No system title bar, but the system window buttons stay, in
+    // their usual place. `titleBarOverlay` exposes their bounds to the
+    // page (the `titlebar-area-*` CSS environment values) and, on
+    // Windows, is what draws them over it.
+    ...(useCustomTitleBar()
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: process.platform === 'win32' ? defaultTitleBarOverlay() : true,
+        }
+      : {}),
     // Explicit 0×0 minimum: Electron + Chromium will otherwise
     // advertise its own default minimum to the WM (~800×600 on some
     // Linux compositors). Pinning both to 0 advertises "no minimum"
@@ -1126,6 +1171,13 @@ function createWindow(initialDoc?: InitialDocPayload): BrowserWindow {
   win.on('focus', () => {
     mainWindow = win;
   });
+  // The page hides its title strip in full screen, as the system
+  // title bar would be.
+  const sendFullScreen = (fullScreen: boolean): void => {
+    if (!win.isDestroyed()) win.webContents.send('host:full-screen-changed', fullScreen);
+  };
+  win.on('enter-full-screen', () => sendFullScreen(true));
+  win.on('leave-full-screen', () => sendFullScreen(false));
   // Intercept user-initiated close (X button, Cmd-W, etc.) so the
   // renderer can prompt for unsaved-doc handling. The renderer
   // responds by either calling `host:close-self` (which adds the
@@ -2684,6 +2736,9 @@ async function pruneHistoryFiles(): Promise<void> {
 }
 
 void app.whenReady().then(() => {
+  // A process that lost the single-instance lock is only passing
+  // through (it may linger a moment to hand a file on).
+  if (!gotLock) return;
   // Lite enforcement, desktop edition: the CSP equivalent. Every
   // http(s)/ws request from ANY renderer session is cancelled at the
   // network layer — "does not talk to the internet" as a property of
@@ -3264,6 +3319,37 @@ ipcMain.handle(
  *  into another app — Slack, Mail, Finder — and Cmd-click shows the
  *  path menu. Empty string clears it. No-op off macOS (Electron has
  *  no equivalent there). */
+ipcMain.handle('host:set-system-title-bar', (_event, on: unknown) => {
+  writeSystemTitleBar(app.getPath('userData'), on === true);
+});
+
+ipcMain.handle('host:is-full-screen', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return !!win && !win.isDestroyed() && win.isFullScreen();
+});
+
+/** A CSS color as the renderer sends it: hex, or rgb()/rgba(). */
+const TITLE_BAR_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\))$/;
+
+/** Windows: recolor the system window buttons to match the page's
+ *  theme. They are drawn in a box over the right end of the page's
+ *  title strip. No-op elsewhere: macOS draws its buttons with no box,
+ *  and Linux keeps the system title bar. */
+ipcMain.handle('host:set-title-bar-overlay', (event, raw: unknown) => {
+  if (process.platform !== 'win32') return;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+  const { color, symbolColor } = (raw ?? {}) as { color?: unknown; symbolColor?: unknown };
+  if (typeof color !== 'string' || typeof symbolColor !== 'string') return;
+  if (color.length > 40 || symbolColor.length > 40) return;
+  if (!TITLE_BAR_COLOR_RE.test(color) || !TITLE_BAR_COLOR_RE.test(symbolColor)) return;
+  try {
+    win.setTitleBarOverlay({ color, symbolColor });
+  } catch {
+    /* a window without the overlay (the timer pop-out) has nothing to recolor */
+  }
+});
+
 ipcMain.handle('host:set-represented-file', async (event, p: unknown) => {
   if (process.platform !== 'darwin') return;
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -3840,6 +3926,7 @@ if (!LITE_BUILD) registerPairingIpc();
 // The downloadable local model for the cite tools. Lite registers
 // nothing: it makes no network requests, loopback included, and the
 // renderer's AI gate is already off there.
+registerModelUpdateChipIpc();
 if (!LITE_BUILD) registerCiteModelIpc();
 // The plugin installer's allowlist fetch rides the same relay (and the
 // same self-hosted override) as pairing — a getter, so a settings change
@@ -5214,10 +5301,73 @@ function startAutoUpdate(): void {
 // lock, a previous CardMirror process is already running and
 // will receive the file path via the `second-instance` event
 // below — bail out of this process cleanly.
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+/** Set in a process that is only passing a launch on (see
+ *  instance-handoff.ts) while it waits to learn which file it was
+ *  started for. */
+let offerLaunchFile: ((filePath: string) => void) | null = null;
+
+/** macOS: a different program already holds the data folder. We do
+ *  not ask for the lock at all (a refused process never finishes
+ *  launching, so it would never be told its file). We finish launching
+ *  on a scratch data folder, so nothing of the running copy's is
+ *  touched, take the `open-file` event, start the running program with
+ *  that file, and leave. Returns whether this process is doing that. */
+function passLaunchOnMac(): boolean {
+  if (process.platform !== 'darwin') return false;
+  const dataDir = app.getPath('userData');
+  if (!holderAlive(dataDir)) return false;
+  const self = describeSelf(process.execPath, app.isPackaged);
+  const other = readRunningInstance(dataDir);
+  if (!handoffCommand(other, self, null)) return false;
+  const scratch = mkdtempSync(path.join(os.tmpdir(), PASS_FOLDER_PREFIX));
+  app.setPath('userData', scratch);
+  app.setPath('sessionData', scratch);
+  let done = false;
+  const finish = (file: string | null): void => {
+    if (done) return;
+    done = true;
+    offerLaunchFile = null;
+    const cmd = handoffCommand(other, self, file);
+    if (cmd) runHandoff(cmd);
+    // Chromium is still writing as the app quits; clear the scratch
+    // folder at the very end, and let the next normal start sweep any
+    // that survived.
+    process.once('exit', () => {
+      try {
+        rmSync(scratch, { recursive: true, force: true });
+      } catch {
+        /* swept later */
+      }
+    });
+    app.quit();
+  };
+  offerLaunchFile = finish;
+  // The file arrives as an `open-file` event just before the app is
+  // ready; with none, just bring the running copy forward.
+  void app.whenReady().then(() => setTimeout(() => finish(pendingLaunchFile), 300));
+  setTimeout(() => finish(pendingLaunchFile), 5000);
+  return true;
+}
+
+const passingOn = passLaunchOnMac();
+const gotLock = !passingOn && app.requestSingleInstanceLock();
+if (passingOn) {
+  // Waiting for the file; see passLaunchOnMac.
+} else if (!gotLock) {
+  // Windows and Linux name the file on the command line, so a refused
+  // process can pass it on at once. When the running copy is this same
+  // program, Electron has already delivered the launch to it.
+  const self = describeSelf(process.execPath, app.isPackaged);
+  const other = readRunningInstance(app.getPath('userData'));
+  const cmd =
+    process.platform === 'darwin' ? null : handoffCommand(other, self, pickFileFromArgv(process.argv));
+  if (cmd) runHandoff(cmd);
   app.quit();
 } else {
+  writeRunningInstance(app.getPath('userData'), describeSelf(process.execPath, app.isPackaged));
+  // Scratch folders are only ever made on macOS; look for leftovers
+  // there, and not while the app is still starting.
+  if (process.platform === 'darwin') setTimeout(() => sweepPassFolders(os.tmpdir()), 30_000).unref();
   // Another instance was launched (typically by the OS handing
   // us a file via "Open with"). Argv contains the new instance's
   // command line; mine the file path out of it and open it in a
@@ -5240,6 +5390,11 @@ if (!gotLock) {
 // path and consume it inside whenReady if we're not ready yet.
 app.on('open-file', (event, filePath) => {
   event.preventDefault();
+  if (offerLaunchFile) {
+    offerLaunchFile(filePath);
+    return;
+  }
+  if (!gotLock) return;
   if (app.isReady()) {
     queueExternalOpen([filePath]);
   } else if (!pendingLaunchFiles.includes(filePath)) {
@@ -5248,6 +5403,7 @@ app.on('open-file', (event, filePath) => {
 });
 
 void app.whenReady().then(() => {
+  if (!gotLock) return;
   // One-time cleanup: the retired cross-window debug probe appended to
   // this log without bound in every user profile; remove it on sight.
   void fs
