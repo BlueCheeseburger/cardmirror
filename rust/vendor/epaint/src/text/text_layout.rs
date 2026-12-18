@@ -149,6 +149,9 @@ fn layout_section(
         .line_height
         .unwrap_or_else(|| font.row_height());
     let extra_letter_spacing = section.format.extra_letter_spacing;
+    // CardMirror: text at 0.1 pt is text kept for its positions only (read
+    // mode's hidden text, a pill's mark): it takes no room at all.
+    let ghost = format.font_id.size <= 0.1001;
 
     let mut paragraph = out_paragraphs.last_mut().unwrap();
     if paragraph.glyphs.is_empty() {
@@ -165,8 +168,11 @@ fn layout_section(
             paragraph = out_paragraphs.last_mut().unwrap();
             paragraph.empty_paragraph_height = line_height; // TODO(emilk): replace this hack with actually including `\n` in the glyphs?
         } else {
-            let (font_impl, glyph_info) = font.font_impl_and_glyph_info(chr);
-            if let Some(font_impl) = font_impl {
+            let (font_impl, mut glyph_info) = font.font_impl_and_glyph_info(chr);
+            if ghost {
+                glyph_info.advance_width = 0.0;
+            }
+            if let Some(font_impl) = font_impl.filter(|_| !ghost) {
                 if let Some(last_glyph_id) = last_glyph_id {
                     paragraph.cursor_x += font_impl.pair_kerning(last_glyph_id, glyph_info.id);
                     paragraph.cursor_x += extra_letter_spacing;

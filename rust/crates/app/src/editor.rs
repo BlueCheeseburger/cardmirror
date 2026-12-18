@@ -3681,24 +3681,8 @@ impl Editor {
                 // Emphasis is boxed (the desktop's default `emphasisBox`: a 1 pt
                 // border hugging the text, #333 on the paper-white page).
                 {
-                    let mut at = 0usize;
-                    let mut span: Option<(usize, usize)> = None;
-                    let mut boxes: Vec<(usize, usize)> = Vec::new();
-                    for r in &p.runs {
-                        let n = r.text.chars().count();
-                        if r.marks.evidence == Some(cardmirror_core::Evidence::Emphasis) && n > 0 {
-                            span = Some(match span {
-                                Some((a, b)) if b == at => (a, at + n),
-                                Some(s) => {
-                                    boxes.push(s);
-                                    (at, at + n)
-                                }
-                                None => (at, at + n),
-                            });
-                        }
-                        at += n;
-                    }
-                    boxes.extend(span);
+                    let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+                    let boxes = crate::display::Display::emphasis_spans(p, hid.as_deref());
                     let line = display.box_line();
                     let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
                     for (a, b) in boxes {
@@ -3806,7 +3790,8 @@ impl Editor {
                         }
                     }
                 }
-                // Pictures, in the boxes the layout reserved for them.
+                // Pictures, in the boxes the layout reserved for them (read
+                // mode hides them, as the desktop's does).
                 let mut ci = 0usize;
                 let imgs: Vec<(usize, Arc<cardmirror_core::Image>)> = p
                     .runs
@@ -3814,7 +3799,7 @@ impl Editor {
                     .filter_map(|r| {
                         let at = ci;
                         ci += r.text.chars().count();
-                        r.image.clone().map(|im| (at, im))
+                        r.image.clone().filter(|_| !self.read_mode).map(|im| (at, im))
                     })
                     .collect();
                 // Reading marks, as flag pills in the room the layout left.

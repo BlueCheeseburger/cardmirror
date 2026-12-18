@@ -277,18 +277,39 @@ impl Display {
         }
         // The emphasis box's side borders take up room on the line.
         let mut boxed = false;
+        // Read mode lays the kept text out as the desktop's does with
+        // `white-space: normal`: a space after a space (or at the start)
+        // takes no room, and a plain space separates a kept stretch from
+        // the hidden text after it (`pmd-rm-separator`).
+        let rm = read_mode && hidden.is_some();
+        let (mut last_ws, mut prev_kept) = (true, false);
+        let tiny = || TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
         for (ri, r) in p.runs.iter().enumerate() {
             let emphasis = r.marks.evidence == Some(Evidence::Emphasis);
-            let edge = if emphasis != boxed { self.box_line() } else { 0.0 };
-            boxed = emphasis;
             if hidden.is_some_and(|h| h.get(ri).copied().unwrap_or(false)) {
                 // Read mode hides this text. It stays in the galley (one char
                 // each, so positions line up) at a size too small to see.
-                let t: String = r.text.chars().map(|_| ' ').collect();
-                let f = TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
-                job.append(&t, 0.0, f);
+                let n = r.text.chars().count();
+                let mut close = if boxed { self.box_line() } else { 0.0 };
+                boxed = false;
+                let mut rest = n;
+                if rm && prev_kept && n > 0 {
+                    if !last_ws {
+                        let mut f = self.format(p.kind, &Marks::default(), base_pt, read_mode);
+                        (f.color, f.background, f.underline, f.strikethrough) = (Color32::TRANSPARENT, Color32::TRANSPARENT, Stroke::NONE, Stroke::NONE);
+                        job.append(" ", std::mem::take(&mut close), f);
+                        last_ws = true;
+                        rest -= 1;
+                    }
+                }
+                if rest > 0 || close > 0.0 {
+                    job.append(&" ".repeat(rest), close, tiny());
+                }
+                prev_kept = false;
                 continue;
             }
+            let edge = if emphasis != boxed { self.box_line() } else { 0.0 };
+            boxed = emphasis;
             if self.marker_pill && is_marker_run(r) {
                 // Room for the pill, then the mark's text too small to see;
                 // the editor paints the pill.
@@ -331,9 +352,80 @@ impl Display {
                 f.underline.color = f.underline.color.gamma_multiply(FADE);
                 f.strikethrough.color = f.strikethrough.color.gamma_multiply(FADE);
             }
-            job.append(&text, edge, f);
+            if !rm {
+                job.append(&text, edge, f);
+                continue;
+            }
+            prev_kept = true;
+            // Kept text sets its line at 1.2 times its size in read mode
+            // (the desktop's read-mode lines are tighter than the editor's).
+            if f.line_height.is_some() {
+                f.line_height = Some(f.font_id.size * 1.2);
+            }
+            // Collapse: a space after a space takes no room.
+            let mut edge = edge;
+            let mut piece = String::new();
+            let mut piece_tiny = false;
+            for c in text.chars() {
+                let ws = c == ' ' || c == '\t';
+                let t = ws && last_ws;
+                if t != piece_tiny && !piece.is_empty() {
+                    job.append(&std::mem::take(&mut piece), std::mem::take(&mut edge), if piece_tiny { tiny() } else { f.clone() });
+                }
+                piece_tiny = t;
+                piece.push(if t { ' ' } else { c });
+                last_ws = ws || (c == '\n');
+            }
+            if !piece.is_empty() {
+                job.append(&piece, edge, if piece_tiny { tiny() } else { f });
+            }
         }
         job
+    }
+
+    /// Char ranges to draw emphasis boxes around. In read mode only kept
+    /// text is boxed, and hidden text between two kept stretches ends the
+    /// box (the desktop draws no border around hidden emphasis).
+    pub fn emphasis_spans(p: &Para, hidden: Option<&[bool]>) -> Vec<(usize, usize)> {
+        let mut at = 0usize;
+        let mut span: Option<(usize, usize)> = None;
+        let mut boxes = Vec::new();
+        for (ri, r) in p.runs.iter().enumerate() {
+            let n = r.text.chars().count();
+            let hid = hidden.is_some_and(|h| h.get(ri).copied().unwrap_or(false));
+            if hid {
+                boxes.extend(span.take());
+            } else if r.marks.evidence == Some(Evidence::Emphasis) && n > 0 {
+                span = Some(match span {
+                    Some((a, b)) if b == at => (a, at + n),
+                    Some(s) => {
+                        boxes.push(s);
+                        (at, at + n)
+                    }
+                    None => (at, at + n),
+                });
+            }
+            at += n;
+        }
+        boxes.extend(span);
+        // Spaces at a box's ends sit outside it, as the desktop's collapsed
+        // whitespace does.
+        if hidden.is_some() {
+            let chars: Vec<char> = p.runs.iter().flat_map(|r| r.text.chars()).collect();
+            boxes = boxes
+                .into_iter()
+                .filter_map(|(mut a, mut b)| {
+                    while a < b && chars[a] == ' ' {
+                        a += 1;
+                    }
+                    while b > a && chars[b - 1] == ' ' {
+                        b -= 1;
+                    }
+                    (b > a).then_some((a, b))
+                })
+                .collect();
+        }
+        boxes
     }
 
     /// The emphasis box's line: 1 pt, cut to whole pixels as a browser does.

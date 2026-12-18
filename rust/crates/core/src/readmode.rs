@@ -42,8 +42,10 @@ pub fn hidden_runs(paras: &[Para], i: usize, o: &ReadOpts) -> Vec<bool> {
     let cite_para = p.kind == Kind::Normal && p.has_cite();
     let prev = (i > 0).then(|| &paras[i - 1]);
     let bold = o.bold_cites && bold_cite(p, prev);
+    // Pictures are hidden (`.pmd-read-mode img { display: none }`); a
+    // footnote's number stays.
     let kept = |r: &crate::model::Run| {
-        r.is_atom()
+        r.note.is_some()
             || r.marks.is_highlighted()
             || (cite_para && r.marks.evidence == Some(Evidence::Cite))
             || (bold && r.marks.bold)

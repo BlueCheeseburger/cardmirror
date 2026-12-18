@@ -7798,6 +7798,13 @@ impl eframe::App for App {
                 }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
+                // Scroll the paragraph that starts with this text to the top.
+                ("set", Some(("jump", v))) => {
+                    let e = &mut self.tabs[self.active].editor;
+                    if let Some(p) = e.doc.paras.iter().position(|p| p.text().trim_start().starts_with(v)) {
+                        e.scroll_to_para = Some(p);
+                    }
+                }
                 _ => self.exec(&what, ctx),
             }
         }
