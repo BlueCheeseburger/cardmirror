@@ -55,6 +55,7 @@ import {
   LOGOS_IMPORT_SHRINK,
   MAX_CITE_PROMPT_PRESETS,
   TIMER_PRESET_NAMES,
+  settingsImportProblem,
 } from './settings.js';
 import { buildAppThemePicker } from './app-theme-picker.js';
 import { CATEGORY_TABS, visibleCategoryTabs, type SettingsTarget } from './settings-categories.js';
@@ -904,6 +905,17 @@ class SettingsModal {
         : null;
     if (!obj || typeof obj !== 'object') {
       showToast(`“${opened.name}” doesn't look like a settings export.`);
+      return;
+    }
+    // Every key is optional on import, so a file with none of ours would
+    // otherwise "import" as a reset of everything to the defaults.
+    const problem = settingsImportProblem(obj);
+    if (problem) {
+      showToast(
+        problem === 'native'
+          ? `“${opened.name}” was exported from CardMirror Native. Its settings can't be imported here. Nothing was changed.`
+          : `“${opened.name}” doesn't look like a settings export. Nothing was changed.`,
+      );
       return;
     }
     if (

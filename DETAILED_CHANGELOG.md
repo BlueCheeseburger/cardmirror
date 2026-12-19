@@ -84,6 +84,10 @@ The ¶ button (added in 1.19.0-bcb.1) sat in a third row under Table and Insert 
 
 `.pmd-nav-context-menu` went from z-index 210 to 230 (its submenu 211 to 231). The pill trays sit at 220/221, so the Send / Receive pills drew over the outline's right-click menu and its Card submenu. Modals stay far above (1000+).
 
+### Import settings: refuse a file that isn't ours
+
+Every key is optional on import, so any JSON object passed and a file with none of our keys came out as all defaults, with a "Settings imported." toast. `settingsImportProblem` (settings.ts) now runs before the confirm dialog: one known key is enough to import (older, newer and hand-trimmed exports still work); otherwise a file with top-level `display` and `prefs` objects is named as a CardMirror Native export, and anything else as not a settings export. Rejected: converting a Native file, since the two editions' settings don't line up one to one. Not verified by hand: the messages in the running app.
+
 ### Welcome document: "8. Flow a round"
 
 A fork section, in its own `flowBasicsSection()` like `beyondTheBasicsSection()`, so upstream syncs of the rest of the starter stay easy: opening a flow, cells and keys, the flow's styles and F5/F6, sending cards with the backtick key and Mod-J, saving as .xlsx, presets, and where the settings (including other formats) are.

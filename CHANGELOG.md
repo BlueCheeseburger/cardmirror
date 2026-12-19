@@ -49,6 +49,7 @@ This release takes in upstream CardMirror 1.20.1 through 1.21.1. The details are
 
 - **A flow row no longer grows when you click into a cell.** It used to jump to twice its height while you typed.
 - **The Send and Receive pills no longer cover right-click menus.** The outline's right-click menu and its **Card** submenu now draw on top of them.
+- **Importing the wrong settings file no longer resets your settings.** A file from CardMirror Native, or any file with no CardMirror settings in it, used to put everything back to the defaults and say it was imported. Now **Import settings…** says what is wrong and changes nothing.
 
 ## 1.20.0-bcb.1 — 2026-12-13
 

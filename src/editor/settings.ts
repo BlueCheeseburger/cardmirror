@@ -5541,6 +5541,18 @@ export class SettingsStore {
   }
 }
 
+/** Why an object read from a settings file can't be imported; null when it
+ *  can. 'native' is an export from CardMirror Native, which groups its settings
+ *  under its own names (`display`, `prefs`); 'unknown' has no setting of ours. */
+export function settingsImportProblem(raw: object): 'native' | 'unknown' | null {
+  if (Object.keys(raw).some((key) => Object.hasOwn(DEFAULTS, key))) return null;
+  const group = (key: string): boolean => {
+    const v = (raw as Record<string, unknown>)[key];
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+  };
+  return group('display') && group('prefs') ? 'native' : 'unknown';
+}
+
 /** customAutocorrects sanitizer: drop malformed rows, trim keys, forbid
  *  whitespace in keys, cap sizes, and dedupe case-insensitively (first
  *  entry wins — matches the settings table's add-time duplicate refusal). */
