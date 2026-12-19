@@ -6,17 +6,12 @@ Every known bug, missing feature and unfinished job for **CardMirror Native**
 done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
 
-## 1. Started, not finished
+## 1. Pushed, not released or fully checked
 
 ### Shared data folder and the settings-file check
 
-**The code is written but not committed or pushed.** It is only in the user's
-local folder, `~/Downloads/cardmirror-rust/rust`. Don't sync over that folder
-from GitHub first: this would be lost. Files changed: new
-`crates/app/src/shared.rs`; edits in `crates/app/Cargo.toml`, `Cargo.lock`, and
-under `crates/app/src/` in `quick_cards.rs`, `learn.rs`, `plugins.rs`,
-`voice.rs`, `citemodel.rs`, `main.rs`, `app.rs`, `app/settings_page.rs`,
-`app/windows.rs`, `app/aipanels.rs`, `app/accountui.rs`.
+Written and pushed, under `## Unreleased`. The code is mostly in
+`crates/app/src/shared.rs`.
 
 **The bugs**
 - Native looks for quick cards, flashcards, plugins, voice models and the cite
@@ -56,9 +51,6 @@ afterwards with nothing lost, and the Electron app's own code read the result.
 3. Windows and Linux are from reading code only. The folder name comes from
    Electron's own startup code and the packaged Mac app. On Windows, "is it
    open" relies on a `lockfile` in the data folder, which needs a real check.
-4. Update `CHANGELOG.md`, `DETAILED_CHANGELOG.md` and `README.md` (it says the
-   entitlement file is "beside the quick cards", which is no longer true).
-5. Commit and push.
 
 ### Memory fix: pushed, not released
 

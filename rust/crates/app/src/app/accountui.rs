@@ -52,8 +52,10 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// In this app's own folder, not the Electron app's: each app is a seat of
+/// its own, with its own keys, and renews its own link.
 fn file_path() -> Option<std::path::PathBuf> {
-    crate::quick_cards::library_path().and_then(|p| p.parent().map(|d| d.join("pairing-entitlement.json")))
+    crate::shared::own_dir().map(|d| d.join("pairing-entitlement.json"))
 }
 
 /// Machine name for the relay's seat picker: "host (platform)".

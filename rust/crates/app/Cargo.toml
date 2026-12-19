@@ -45,6 +45,10 @@ cpal = "0.15"
 # build script downloads; SHERPA_ONNX_ARCHIVE_DIR points it at local copies).
 sherpa-onnx = "2.0.3"
 
+# Asking whether the Electron app's process is there.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # The macOS menu bar (File, Edit, View, ... as the desktop app has).
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.17", default-features = false }

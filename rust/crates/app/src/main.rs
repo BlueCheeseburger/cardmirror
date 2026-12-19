@@ -45,6 +45,7 @@ mod save_as;
 mod settings_meta;
 mod settings_rows;
 mod sessions;
+mod shared;
 mod testdrive;
 mod update;
 mod voice;
@@ -78,6 +79,7 @@ fn main() -> eframe::Result<()> {
     };
     let viewport = viewport.with_icon(icon);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    shared::adopt_folders();
     eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))))
 }
 

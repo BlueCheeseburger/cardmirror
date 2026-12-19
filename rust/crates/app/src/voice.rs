@@ -87,7 +87,7 @@ pub fn models_root() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("CARDMIRROR_VOICE_DIR") {
         return Some(PathBuf::from(d));
     }
-    crate::quick_cards::library_path().map(|p| p.with_file_name("voice-models"))
+    crate::shared::electron_dir().map(|d| d.join("voice-models"))
 }
 
 pub fn model_present() -> bool {

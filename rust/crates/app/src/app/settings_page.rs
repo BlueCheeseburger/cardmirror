@@ -1054,7 +1054,7 @@ impl App {
     /// machine's API keys and MyMemory email.
     fn import_settings_file(&mut self, ctx: &egui::Context) {
         let Some(path) = rfd::FileDialog::new().set_title("Import settings").add_filter("JSON", &["json"]).pick_file() else { return };
-        let msg = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|j| serde_json::from_str::<super::Settings>(&j).map_err(|e| e.to_string())) {
+        let msg = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|j| read_settings_file(&j)) {
             Ok(mut s) => {
                 let old = &self.settings;
                 s.anthropic_api_key = old.anthropic_api_key.clone();
@@ -1122,5 +1122,44 @@ impl App {
                 *refont = true;
             }
         });
+    }
+}
+
+/// An exported settings file. Unknown and missing keys are fine (another
+/// version's export), so a file with none of this app's settings would read
+/// as all defaults: it is refused instead, with its own message when it is
+/// the Electron app's export (`{"version":1,"settings":{…}}`). That app
+/// knows ours by its top-level "display" and "prefs", so keep those names.
+fn read_settings_file(json: &str) -> Result<super::Settings, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let known = serde_json::to_value(super::Settings::default()).map_err(|e| e.to_string())?;
+    let has_ours = v.as_object().is_some_and(|o| o.keys().any(|k| known.get(k).is_some()));
+    if !has_ours {
+        return Err(if v.get("settings").is_some_and(serde_json::Value::is_object) {
+            "this file is from the Electron app, whose settings CardMirror Native can\u{2019}t read. Nothing was changed.".into()
+        } else {
+            "this isn\u{2019}t a CardMirror Native settings file. Nothing was changed.".into()
+        });
+    }
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::read_settings_file;
+
+    #[test]
+    fn only_this_apps_settings_files_are_read() {
+        let mut s = super::super::Settings::default();
+        s.user_name = "Sam".into();
+        let j = serde_json::to_string(&s).unwrap();
+        assert!(j.contains("\"display\":{") && j.contains("\"prefs\":{"), "the Electron app knows an export by these");
+        assert_eq!(read_settings_file(&j).ok().unwrap().user_name, "Sam");
+        let err = |j: &str| read_settings_file(j).err().unwrap();
+        assert!(err(r#"{"version":1,"settings":{"theme":"dark","navLongHeadings":"wrap"}}"#).contains("Electron app"));
+        for j in ["{}", "[]", "3", r#"{"name":"x","dependencies":{}}"#] {
+            assert!(err(j).contains("isn\u{2019}t a CardMirror Native"), "{j}");
+        }
+        assert!(read_settings_file("{oops").is_err());
     }
 }

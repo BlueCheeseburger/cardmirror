@@ -9,6 +9,8 @@ use std::time::SystemTime;
 use cardmirror_core::learn::{self, Anchor, CardDef, CardState, CardType, Grade, LearnStore, Scope};
 use eframe::egui::{self, Key, RichText};
 
+use crate::shared::Library;
+
 /// What the app should do after the windows drew.
 pub enum LearnAction {
     /// Open a card's source and select its anchored text.
@@ -45,10 +47,7 @@ pub struct Session {
 #[derive(Default)]
 pub struct LearnUi {
     pub store: LearnStore,
-    path: Option<PathBuf>,
-    mtime: Option<SystemTime>,
-    /// The file exists but couldn't be read: set aside before the first write.
-    unreadable: bool,
+    lib: Option<Library>,
     /// Bumped on every change (the app re-resolves highlights).
     pub generation: u64,
     pub editor: Option<CardEditor>,
@@ -61,14 +60,6 @@ pub struct LearnUi {
     pub session: Option<Session>,
     /// Keys the review took this frame (before the document could see them).
     keys: Vec<Key>,
-}
-
-/// The desktop's data folder + learn-store.json (next to quick-cards.json).
-pub fn store_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CARDMIRROR_LEARN_STORE") {
-        return Some(PathBuf::from(p));
-    }
-    crate::quick_cards::library_path().map(|p| p.with_file_name("learn-store.json"))
 }
 
 /// Today in local time, `YYYY-MM-DD` (`localToday`).
@@ -92,64 +83,46 @@ fn now_s() -> f64 {
 
 impl LearnUi {
     pub fn load() -> LearnUi {
-        let mut ui = LearnUi { path: store_path(), ..Default::default() };
+        // Testing hook: CARDMIRROR_LEARN_STORE is the library's own path.
+        let lib = match std::env::var_os("CARDMIRROR_LEARN_STORE").map(PathBuf::from) {
+            Some(p) => Some(Library::at(p.clone(), p.with_extension("unsaved.json"))),
+            None => Library::shared("learn-store.json"),
+        };
+        let mut ui = LearnUi { lib, ..Default::default() };
         ui.reload();
         ui
     }
 
-    fn file_mtime(&self) -> Option<SystemTime> {
-        self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok())
-    }
-
-    /// Read the file again if it changed on disk (the desktop app or
+    /// Read the library again if it changed on disk (the Electron app or
     /// another window wrote it).
     pub fn reload(&mut self) {
-        let m = self.file_mtime();
-        if m.is_some() && m == self.mtime {
+        let Some(l) = &mut self.lib else { return };
+        if !l.refresh() {
             return;
         }
-        self.mtime = m;
-        let Some(p) = &self.path else { return };
-        match std::fs::read_to_string(p) {
-            Ok(text) => match LearnStore::from_json(&text) {
-                Ok(s) => {
-                    self.store = s;
-                    self.unreadable = false;
-                }
-                Err(_) => self.unreadable = true,
-            },
-            Err(_) => self.unreadable = false,
+        if let Ok(s) = LearnStore::from_json(&l.view().to_string()) {
+            self.store = s;
         }
         self.generation += 1;
+    }
+
+    /// Cards changed here are waiting for the Electron app to close.
+    pub fn waiting(&self) -> bool {
+        self.lib.as_ref().is_some_and(Library::waiting)
     }
 
     /// Change the library: re-read first (so another app's cards aren't
-    /// lost), apply, write (temp file, then rename).
+    /// lost), apply, save what changed.
     pub fn mutate<R>(&mut self, f: impl FnOnce(&mut LearnStore) -> R) -> R {
         self.reload();
+        let json = |s: &LearnStore| serde_json::to_value(s).unwrap_or_default();
+        let before = json(&self.store);
         let r = f(&mut self.store);
-        self.write();
+        if let Some(l) = &mut self.lib {
+            l.change(&before, &json(&self.store));
+        }
         self.generation += 1;
         r
-    }
-
-    fn write(&mut self) {
-        let Some(p) = self.path.clone() else { return };
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if self.unreadable {
-            // `learn-store-owner.ts`: never overwrite a file we couldn't read.
-            let ts = chrono::Utc::now().format("%Y%m%dT%H%M%S");
-            let aside = p.with_file_name(format!("learn-store.json.unreadable-{ts}"));
-            let _ = std::fs::rename(&p, aside);
-            self.unreadable = false;
-        }
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, self.store.to_json()).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
-        }
-        self.mtime = self.file_mtime();
     }
 
     /// Create Flashcard From Selection: the dialog, seeded from the quote.
@@ -362,6 +335,9 @@ impl LearnUi {
                     }
                 });
             });
+            if self.waiting() {
+                ui.label(RichText::new(crate::shared::WAITING).size(12.5).weak());
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 let mut show = !self.hide_suspended;

@@ -6,13 +6,14 @@
 //! JSON), so both apps share one library. Fields this app doesn't use
 //! (a card's file link, for one) are kept as-is when it writes.
 
-use std::path::PathBuf;
 use std::time::SystemTime;
 
 use cardmirror_core::native::{paras_from_slice_json, slice_json};
 use cardmirror_core::Para;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::shared::Library;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,60 +173,40 @@ pub fn parse_tags(s: &str) -> Vec<String> {
 #[derive(Default)]
 pub struct Store {
     pub cards: Vec<QuickCard>,
-    path: Option<PathBuf>,
-    stamp: Option<SystemTime>,
+    lib: Option<Library>,
     pub error: Option<String>,
 }
 
 impl Store {
     pub fn load() -> Self {
-        let mut s = Store { path: library_path(), ..Default::default() };
-        s.reload();
+        let mut s = Store { lib: Library::shared("quick-cards.json"), ..Default::default() };
+        s.refresh();
         s
     }
 
     /// Re-read the file if another app (or window) changed it.
     pub fn refresh(&mut self) {
-        let m = self.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
-        if m != self.stamp {
-            self.reload();
+        let Some(l) = &mut self.lib else { return };
+        if l.refresh() {
+            self.cards = l.view().get("cards").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect()).unwrap_or_default();
         }
+        self.error.clone_from(&l.error);
     }
 
-    fn reload(&mut self) {
-        let Some(p) = &self.path else { return };
-        self.stamp = std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
-        match std::fs::read_to_string(p) {
-            Ok(text) => match serde_json::from_str::<Value>(&text) {
-                Ok(v) => {
-                    self.cards = v
-                        .get("cards")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect())
-                        .unwrap_or_default();
-                    self.error = None;
-                }
-                Err(e) => self.error = Some(format!("quick-cards.json is damaged: {e}")),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.cards.clear(),
-            Err(e) => self.error = Some(e.to_string()),
-        }
+    /// Cards changed here are waiting for the Electron app to close.
+    pub fn waiting(&self) -> bool {
+        self.lib.as_ref().is_some_and(Library::waiting)
     }
 
-    /// Apply a change and write the library back (atomically).
+    /// Apply a change and save it to the library.
     pub fn update(&mut self, f: impl FnOnce(&mut Vec<QuickCard>)) {
         self.refresh();
+        let json = |c: &[QuickCard]| serde_json::json!({ "version": 1, "cards": c });
+        let before = json(&self.cards);
         f(&mut self.cards);
-        let Some(p) = &self.path else { return };
-        let body = serde_json::json!({ "version": 1, "cards": self.cards }).to_string();
-        let res = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| crate::persist::write_atomic(p, body.as_bytes()));
-        match res {
-            Ok(()) => {
-                self.stamp = std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
-                self.error = None;
-            }
-            Err(e) => self.error = Some(format!("Couldn't save quick cards: {e}")),
-        }
+        let Some(l) = &mut self.lib else { return };
+        l.change(&before, &json(&self.cards));
+        self.error.clone_from(&l.error);
     }
 
     /// A name may repeat only with a different set of tags.
@@ -240,20 +221,6 @@ impl Store {
         let n = name.trim().to_lowercase();
         self.cards.iter().any(|c| Some(c.id.as_str()) != except && c.name_lower == n && key(&c.tags) == k)
     }
-}
-
-/// The Electron app's userData folder + quick-cards.json.
-pub fn library_path() -> Option<PathBuf> {
-    let base = if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    Some(base.join("CardMirror").join("quick-cards.json"))
 }
 
 // ---------------------------------------------------------------------------

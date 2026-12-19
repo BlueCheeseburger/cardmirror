@@ -63,7 +63,7 @@ pub fn plugins_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("CARDMIRROR_PLUGINS_DIR") {
         return Some(PathBuf::from(d));
     }
-    crate::quick_cards::library_path().map(|p| p.with_file_name("plugins"))
+    crate::shared::electron_dir().map(|d| d.join("plugins"))
 }
 
 fn id_ok(id: &str) -> bool {
@@ -123,7 +123,7 @@ pub fn bridge_dir() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
         return Some(base.join("cardmirror-bridge"));
     }
-    crate::quick_cards::library_path().and_then(|p| p.parent().and_then(Path::parent).map(|d| d.join("cardmirror-bridge")))
+    crate::shared::app_data().map(|d| d.join("cardmirror-bridge"))
 }
 
 fn read_json_capped(p: &Path) -> Option<Value> {

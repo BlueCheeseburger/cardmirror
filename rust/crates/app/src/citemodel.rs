@@ -58,9 +58,9 @@ struct Dirs {
 }
 
 fn dirs() -> Option<Dirs> {
-    let data = crate::quick_cards::library_path()?;
-    let root = std::env::var_os("CARDMIRROR_CITE_DIR").map(PathBuf::from).unwrap_or_else(|| data.parent().unwrap_or(Path::new(".")).to_path_buf());
-    let models = std::env::var_os("CARDMIRROR_TEXT_MODELS_DIR").map(PathBuf::from).unwrap_or_else(|| data.with_file_name("text-models"));
+    let data = crate::shared::electron_dir()?;
+    let root = std::env::var_os("CARDMIRROR_CITE_DIR").map(PathBuf::from).unwrap_or_else(|| data.clone());
+    let models = std::env::var_os("CARDMIRROR_TEXT_MODELS_DIR").map(PathBuf::from).unwrap_or_else(|| data.join("text-models"));
     Some(Dirs { models, adapter: root.join("cite-adapter"), engine: root.join("cite-engine") })
 }
 
@@ -195,22 +195,13 @@ fn sha256(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// Remove everything in `root` but `keep`.
-fn sweep(root: &Path, keep: &str) {
-    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        if e.file_name() != keep {
-            let _ = std::fs::remove_dir_all(e.path());
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-}
-
+/// The folders are the Electron app's too, and it may run on another version
+/// of the engine or adapter, so other versions are left alone.
 /// Smallest first, so an unreachable host fails in seconds, not after 2 GB.
 fn download_all(st: &Mutex<Progress>) -> Result<(), String> {
     let d = dirs().ok_or("no data folder")?;
     let e = engine().ok_or("The local cite model is not available for this kind of computer.")?;
     fetch(&d.adapter.join(ADAPTER_VERSION), &adapter(), "adapter", st)?;
-    sweep(&d.adapter, ADAPTER_VERSION);
     let home = d.engine.join(ENGINE_BUILD);
     if server_in(&home, 3).is_none() {
         let stage = d.engine.join(format!("{ENGINE_BUILD}.extract"));
@@ -231,7 +222,6 @@ fn download_all(st: &Mutex<Progress>) -> Result<(), String> {
         let _ = std::fs::remove_file(d.engine.join(&e.file));
         let _ = std::fs::remove_dir_all(&stage);
         r?;
-        sweep(&d.engine, ENGINE_BUILD);
     }
     fetch(&d.models, &base_model(), "model", st)?;
     if ready() { Ok(()) } else { Err("The download finished but the files are incomplete.".into()) }

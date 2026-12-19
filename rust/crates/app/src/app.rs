@@ -2283,7 +2283,10 @@ impl App {
                 if let Some(e) = &self.qc.error {
                     ui.colored_label(Color32::RED, e);
                 }
-                ui.label(RichText::new(format!("{} quick card(s), shared with the CardMirror desktop app", self.qc.cards.len())).small().weak());
+                ui.label(RichText::new(format!("{} quick card(s), shared with the Electron app", self.qc.cards.len())).small().weak());
+                if self.qc.waiting() {
+                    ui.label(RichText::new(crate::shared::WAITING).small().weak());
+                }
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
                     let mut order: Vec<usize> = (0..self.qc.cards.len()).collect();
@@ -2408,7 +2411,7 @@ impl App {
         }
         let path = if self.settings.card_cutter_engine_path.trim().is_empty() {
             // Same place the Electron app looks: {userData}/plugins/cardcutter.global.js.
-            crate::quick_cards::library_path().and_then(|p| p.parent().map(|d| d.join("plugins").join("cardcutter.global.js")))
+            crate::shared::electron_dir().map(|d| d.join("plugins").join("cardcutter.global.js"))
         } else {
             Some(PathBuf::from(self.settings.card_cutter_engine_path.trim()))
         };

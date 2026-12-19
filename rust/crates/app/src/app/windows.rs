@@ -227,6 +227,10 @@ impl App {
         self.recovery_due = t - self.last_recovery_tick > 20.0;
         if self.recovery_due {
             self.last_recovery_tick = t;
+            // Cards changed while the Electron app was open go into the shared
+            // libraries once it has closed.
+            self.learn.reload();
+            self.qc.refresh();
         }
     }
 

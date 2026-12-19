@@ -87,7 +87,7 @@ pub struct Panels {
 }
 
 fn store_path() -> Option<std::path::PathBuf> {
-    crate::quick_cards::library_path().and_then(|p| p.parent().map(|d| d.join("ai-panels.json")))
+    crate::shared::own_dir().map(|d| d.join("ai-panels.json"))
 }
 
 fn now_ms() -> u64 {

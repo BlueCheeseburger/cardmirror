@@ -43,6 +43,38 @@ selection, Select All, the end, read mode and the Reading view. **Not
 verified:** Windows and Linux, wheel scrolling by hand, documents with many
 tables (a table's cells still stay drawn) and co-editing cursors.
 
+### Shared data folder
+
+Electron names its data folder after `productName`, else `name`, in the
+packaged package.json. Ours has `productName` only in the electron-builder
+block, so the folder is `@cardmirror/desktop`, not `CardMirror`. New
+`app/src/shared.rs` holds both paths. `ai-panels.json` and
+`pairing-entitlement.json` stay in `CardMirror/`: they are Native's own, and
+each app is its own seat. The cite model no longer sweeps other versions, as
+the Electron app may be using one.
+
+The Electron app reads each library once and writes all of it back on every
+change, so a write made while it runs would be lost. Changes are therefore
+edits to single records (`was`, `now`), kept in `CardMirror/unsaved-<name>`
+while its `SingletonLock` (Windows: `lockfile`) is live, and merged with the
+file as it stands once it isn't. The later review or quick card wins; comments
+from both sides are kept. An old library in `CardMirror/` goes through the same
+merge and is kept as `<name>.moved`. Libraries are backed up before the day's
+first write.
+
+**Rejected:** only changing the path (loses cards), and refusing to save while
+the Electron app is open.
+
+**Not verified:** beside the real Electron app (a stand-in lock was used, on a
+scratch copy), Windows and Linux, and how the "Electron app is open" line looks.
+
+### Settings import
+
+A file with none of `Settings`' top-level keys is refused, with its own message
+for the Electron app's `{"version":1,"settings":{…}}`. The Electron app knows
+ours by `display` and `prefs`; a test holds those names. **Not verified:** the
+file picker itself was not clicked through.
+
 ## 0.4.0 — 2026-12-18
 
 ### Read mode and the Reading view against the Electron app
