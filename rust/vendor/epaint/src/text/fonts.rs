@@ -609,6 +609,14 @@ impl Fonts {
         self.lock().layout_job(job)
     }
 
+    /// CardMirror: lay out without keeping the result in the cache, for
+    /// measuring a long document (the cache holds a whole frame's galleys).
+    /// The same steps as [`Self::layout_job`], so the result is the same.
+    pub fn layout_job_uncached(&self, job: LayoutJob) -> Arc<Galley> {
+        let mut inner = self.lock();
+        GalleyCache::default().layout(&mut inner.fonts, job, true)
+    }
+
     pub fn num_galleys_in_cache(&self) -> usize {
         self.lock().galley_cache.num_galleys_in_cache()
     }

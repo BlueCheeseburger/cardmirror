@@ -19,6 +19,9 @@ needed.
 
 ## Unreleased
 
+### Fixed
+- **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.
+
 ## 0.4.0 — 2026-12-18
 
 This release fixes read mode, ports every setting the Electron app has, and brings a long list of look-and-feel fixes from a side-by-side check against the Electron app.

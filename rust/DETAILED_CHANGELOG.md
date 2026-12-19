@@ -10,6 +10,39 @@ Electron app.
 
 ## Unreleased
 
+### Memory with large documents open
+
+`Editor.layouts` held an egui `Galley` (glyphs and mesh, over 100 bytes a
+letter) for every paragraph of every document that had been shown. A layout now
+always keeps its height, size, alignment and row heights, and keeps its galley
+only within a screen of the view (a page either side in the Reading view), plus
+the cursor's paragraph. `Editor::galley` lays a paragraph out again when
+something needs it. Measuring a whole document goes through a new
+`Fonts::layout_job_uncached` in the vendored epaint, since the normal text cache
+holds every galley made in a frame and so kept the peak high.
+
+Freeing only hidden documents' layouts was rejected: it leaves the cost of the
+document on screen, and coming back to a tab would need a full layout.
+
+Measured on an M2 with 16 GB, copies of one 5.8 MB .docx (about 5.5M
+characters), each shown once, physical footprint about 35 s after the last one:
+
+| Files | Before | After |
+|---|---|---|
+| 1 | 1.68 GB | 0.32 GB |
+| 4 | 4.34 GB | 0.48 GB |
+| 7 | 7.89 GB | 0.67 GB |
+| 50 | not possible | 2.94 GB |
+| 100 | not possible | 5.66 GB |
+| 145 | not possible | 7.95 GB |
+
+Frame times for switching tabs, paging, jumping to either end and typing were
+the same as before (about 9 ms median, with two of these files open). Pictures
+of the old and new builds were identical for the top of a file, a jump, a
+selection, Select All, the end, read mode and the Reading view. **Not
+verified:** Windows and Linux, wheel scrolling by hand, documents with many
+tables (a table's cells still stay drawn) and co-editing cursors.
+
 ## 0.4.0 — 2026-12-18
 
 ### Read mode and the Reading view against the Electron app

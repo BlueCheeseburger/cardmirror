@@ -185,7 +185,19 @@ struct Layout {
     unread: Vec<(usize, usize)>,
     /// Extra left indent from the card numbering indent options.
     ind: f32,
-    galley: Arc<Galley>,
+    /// The width the text wraps at, whether the number is bold, and where the
+    /// paragraph sits: what `galley_job` needs besides the paragraph.
+    w: f32,
+    number_bold: bool,
+    place: crate::display::Place,
+    /// The laid-out text, only for paragraphs near the view (`trim_galleys`):
+    /// it takes over 100 bytes a letter, so a long document's would fill
+    /// memory. `Editor::galley` lays it out again when something needs it.
+    galley: std::sync::OnceLock<Arc<Galley>>,
+    /// What is kept of it: its size, its alignment and each row's height.
+    size: Vec2,
+    halign: egui::Align,
+    rows: Box<[f32]>,
     /// Space above the text.
     above: f32,
     /// Total height including `above` and decoration padding.
@@ -305,6 +317,9 @@ pub struct Editor {
     redo: Vec<Snapshot>,
     last_edit: Option<(EditKind, Instant)>,
     layouts: Vec<Option<Layout>>,
+    /// The display settings the layouts were made with, and the context whose
+    /// fonts lay out more.
+    lay_with: Option<(u64, Arc<Display>, egui::Context)>,
     /// Read mode flows a card's body paragraphs into one: for each paragraph in
     /// such a group, the paragraph that owns the galley and where this one's text
     /// starts in it.
@@ -519,6 +534,7 @@ impl Editor {
             redo: Vec::new(),
             last_edit: None,
             layouts: Vec::new(),
+            lay_with: None,
             fused: Vec::new(),
             fuse_groups: std::collections::HashMap::new(),
             tops: Vec::new(),
@@ -798,8 +814,10 @@ impl Editor {
                 continue;
             }
             let Some(l) = self.layouts.get(i).and_then(|l| l.as_ref()) else { continue };
-            let start: usize = l.galley.rows[..r].iter().map(|x| x.char_count_including_newline()).sum();
-            let end = start + l.galley.rows[r].char_count_including_newline();
+            let g = self.galley(i);
+            let Some(row) = g.rows.get(r) else { continue };
+            let start: usize = g.rows[..r].iter().map(|x| x.char_count_including_newline()).sum();
+            let end = start + row.char_count_including_newline();
             let pre = l.prefix;
             let (a, b) = (start.saturating_sub(pre), end.saturating_sub(pre));
             c = c.add(cardmirror_core::readtime::para_range_counts(&self.doc.paras[i], a, b));
@@ -2863,6 +2881,12 @@ impl Editor {
             self.font_epoch.hash(&mut h);
             h.finish()
         };
+        if self.lay_with.as_ref().is_none_or(|l| l.0 != key) {
+            self.lay_with = Some((key, Arc::new(display.clone()), ui.ctx().clone()));
+        }
+        // How many paragraphs laid out this time also keep their galley. An
+        // edit's few do; a whole document's are measured and dropped.
+        let mut keep = 200usize;
         self.layouts.resize_with(self.doc.paras.len(), || None);
         self.layouts.truncate(self.doc.paras.len());
         self.tops.clear();
@@ -2920,7 +2944,6 @@ impl Editor {
         let n = self.doc.paras.len();
         self.fused = vec![None; n];
         self.fuse_groups.clear();
-        let mut fuse_members: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
         if self.read_mode && !self.reader_view && !display.read.paragraph_integrity {
             let body = |k: usize| self.doc.paras[k].kind == Kind::Normal && !self.doc.paras[k].has_cite() && !(k > 0 && cardmirror_core::export::bold_cite(&self.doc.paras[k], Some(&self.doc.paras[k - 1])));
             // A table inside a card flows its highlighted cell text inline.
@@ -2972,7 +2995,6 @@ impl Editor {
                             seen |= vis;
                         }
                         self.fuse_groups.insert(lead, bases);
-                        fuse_members.insert(lead, (lead..=e).collect());
                     }
                     k = e + 1;
                 } else {
@@ -2996,11 +3018,11 @@ impl Editor {
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
             let member_of = self.fused[i].map(|(l, _)| l);
-            let rev = match fuse_members.get(&i) {
+            let rev = match self.fuse_groups.get(&i) {
                 Some(ms) => {
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
-                    for &m in ms {
+                    for &(m, _) in ms {
                         (m, self.doc.paras[m].rev, &unread[m]).hash(&mut h);
                     }
                     h.finish()
@@ -3010,27 +3032,9 @@ impl Editor {
             let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i]);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
-                let red;
-                let shown = if unread[i].is_empty() || !display.mark_unread {
-                    p
-                } else {
-                    red = redden(p, &unread[i]);
-                    &red
-                };
-                let mut hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
-                let fused_para;
-                let mut faded = if display.marker_pill { runs_in(p, &unread[i]) } else { Vec::new() };
-                let mut shown = shown;
-                if let Some(ms) = fuse_members.get(&i) {
-                    let (sp, h, f) = self.fuse_para(p, ms, &display.read, &unread, display.mark_unread);
-                    faded = if display.marker_pill { f } else { Vec::new() };
-                    fused_para = sp;
-                    shown = &fused_para;
-                    hid = Some(h);
-                }
-                let job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i]);
+                let (job, hid) = self.galley_job(i, display, w, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i], &|k| &unread[k]);
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
-                let galley = ui.fonts(|f| f.layout_job(job));
+                let galley = ui.fonts(|f| f.layout_job_uncached(job));
                 let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
                 // The desktop's 12 px editor padding, then CSS-style collapsed margins.
                 let above = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
@@ -3055,7 +3059,31 @@ impl Editor {
                     }
                 }
                 let height = if collapsed { 0.0 } else { above + body_h + pad };
-                self.layouts[i] = Some(Layout { rev, key, number, prefix, zone_start, unread: std::mem::take(&mut unread[i]), galley, above, height, ind: self.num_indent[i] });
+                let (size, halign) = (galley.size(), galley.job.halign);
+                let rows = galley.rows.iter().map(|r| r.size.y).collect();
+                let kept = std::sync::OnceLock::new();
+                if keep > 0 {
+                    keep -= 1;
+                    let _ = kept.set(galley);
+                }
+                self.layouts[i] = Some(Layout {
+                    rev,
+                    key,
+                    number,
+                    prefix,
+                    zone_start,
+                    unread: std::mem::take(&mut unread[i]),
+                    galley: kept,
+                    size,
+                    halign,
+                    rows,
+                    w,
+                    number_bold: numbers[i].as_ref().is_some_and(|n| n.1),
+                    place: places[i],
+                    above,
+                    height,
+                    ind: self.num_indent[i],
+                });
             }
             self.tops.push(y);
             y += self.layouts[i].as_ref().unwrap().height;
@@ -3064,6 +3092,55 @@ impl Editor {
         if self.tbl_layouts.len() > 64 {
             let live: std::collections::HashSet<u64> = self.doc.paras.iter().map(|p| p.rev).collect();
             self.tbl_layouts.retain(|r, _| live.contains(r));
+        }
+    }
+
+    /// What to lay out for paragraph `i` (with its group, where read mode
+    /// flows a card into one), and which runs read mode hides.
+    fn galley_job<'a>(&'a self, i: usize, display: &Display, w: f32, number: Option<(&str, bool)>, place: crate::display::Place, unread: &dyn Fn(usize) -> &'a [(usize, usize)]) -> (egui::text::LayoutJob, Option<Vec<bool>>) {
+        let p = &self.doc.paras[i];
+        if let Some(ms) = self.fuse_groups.get(&i) {
+            let (sp, h, f) = self.fuse_para(p, ms, &display.read, unread, display.mark_unread);
+            let faded = if display.marker_pill { f } else { Vec::new() };
+            let job = display.layout_job_numbered(&sp, w, self.read_mode, Some(&h), &faded, number, place);
+            return (job, Some(h));
+        }
+        let red;
+        let shown = if unread(i).is_empty() || !display.mark_unread {
+            p
+        } else {
+            red = redden(p, unread(i));
+            &red
+        };
+        let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
+        let faded = if display.marker_pill { runs_in(p, unread(i)) } else { Vec::new() };
+        (display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, number, place), hid)
+    }
+
+    /// Paragraph `i`'s laid-out text: kept while it is near the view, laid out
+    /// again when it isn't. Call after `ensure_layouts`.
+    fn galley(&self, i: usize) -> Arc<Galley> {
+        let l = self.layouts[i].as_ref().unwrap();
+        l.galley
+            .get_or_init(|| {
+                let (_, display, ctx) = self.lay_with.as_ref().unwrap();
+                let unread = |k: usize| self.layouts.get(k).and_then(|l| l.as_ref()).map_or(&[][..], |l| &l.unread[..]);
+                let (job, _) = self.galley_job(i, display, l.w, l.number.as_deref().map(|t| (t, l.number_bold)), l.place, &unread);
+                ctx.fonts(|f| f.layout_job(job))
+            })
+            .clone()
+    }
+
+    /// Drop the laid-out text of every paragraph outside `first..=last`, but
+    /// for the cursor's.
+    fn trim_galleys(&mut self, first: usize, last: usize) {
+        let caret = self.lead(self.sel.head.para);
+        // Read mode can flow the first one into a paragraph above it.
+        let first = self.lead(first);
+        for (i, l) in self.layouts.iter_mut().enumerate() {
+            if let Some(l) = l.as_mut().filter(|_| (i < first || i > last) && i != caret) {
+                l.galley.take();
+            }
         }
     }
 
@@ -3082,13 +3159,17 @@ impl Editor {
     /// The flowed paragraph for a fused group (its first paragraph's properties,
     /// every member's runs, a space between those with something to read) and
     /// its hidden flags.
-    fn fuse_para(&self, lead: &Para, members: &[usize], o: &cardmirror_core::readmode::ReadOpts, unread: &[Vec<(usize, usize)>], red_on: bool) -> (Para, Vec<bool>, Vec<bool>) {
+    fn fuse_para<'a>(&'a self, lead: &Para, members: &[(usize, usize)], o: &cardmirror_core::readmode::ReadOpts, unread: &dyn Fn(usize) -> &'a [(usize, usize)], red_on: bool) -> (Para, Vec<bool>, Vec<bool>) {
         let mut sp = lead.clone();
         sp.runs.clear();
         let mut hid = Vec::new();
         let mut fade = Vec::new();
         let mut seen = false;
-        for &k in members {
+        for &(k, _) in members {
+            // An edit this frame can have taken it out already.
+            if k >= self.doc.paras.len() {
+                continue;
+            }
             if let Some(t) = self.fuse_tables.get(&k) {
                 if !t.is_empty() {
                     if seen {
@@ -3110,14 +3191,14 @@ impl Editor {
             }
             // Text after the reading marker turns red here too.
             let red;
-            let src = if unread[k].is_empty() || !red_on {
+            let src = if unread(k).is_empty() || !red_on {
                 &self.doc.paras[k]
             } else {
-                red = redden(&self.doc.paras[k], &unread[k]);
+                red = redden(&self.doc.paras[k], unread(k));
                 &red
             };
             fade.resize(sp.runs.len(), false);
-            fade.extend(runs_in(&self.doc.paras[k], &unread[k]));
+            fade.extend(runs_in(&self.doc.paras[k], unread(k)));
             for (r, hh) in src.runs.iter().zip(h) {
                 sp.runs.push(r.clone());
                 hid.push(hh);
@@ -3179,7 +3260,7 @@ impl Editor {
         };
         // Centered / right-aligned galleys are laid out around x = 0 / x = wrap.
         let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
-        let shift = match l.galley.job.halign {
+        let shift = match l.halign {
             egui::Align::Center => (self.wrap - ind) / 2.0,
             egui::Align::Max => self.wrap - ind,
             _ => 0.0,
@@ -3239,7 +3320,7 @@ impl Editor {
         if self.doc.paras[i].kind == Kind::Raw {
             return Pos::new(i, 0);
         }
-        let g = &self.layouts[i].as_ref().unwrap().galley;
+        let g = self.galley(i);
         let c = g.cursor_from_pos(pt - o);
         self.pos_in(i, c.index)
     }
@@ -3248,11 +3329,10 @@ impl Editor {
     fn cursor_rect(&self, p: Pos, display: &Display) -> Rect {
         let (li, ci) = self.loc(p);
         let o = self.text_origin(li, display);
-        let l = self.layouts[li].as_ref().unwrap();
         if self.doc.paras[p.para].kind == Kind::Raw {
-            return Rect::from_min_size(o, Vec2::new(1.0, l.galley.size().y));
+            return Rect::from_min_size(o, Vec2::new(1.0, self.layouts[li].as_ref().unwrap().size.y));
         }
-        caret_rect(&l.galley, CCursor::new(ci)).translate(o.to_vec2())
+        caret_rect(&self.galley(li), CCursor::new(ci)).translate(o.to_vec2())
     }
 
     // ---------- the widget ----------
@@ -3673,7 +3753,7 @@ impl Editor {
                 // A paragraph flowed into its card's galley draws there.
                 let (li, pre) = self.fused[i].unwrap_or((i, l.prefix));
                 let o = origin + self.text_origin(li, display).to_vec2();
-                let g = self.layouts[li].as_ref().unwrap().galley.clone();
+                let g = self.galley(li);
                 // Decorations.
                 match p.kind {
                     Kind::Pocket => {
@@ -4033,11 +4113,11 @@ impl Editor {
                             continue;
                         }
                         let (lk, pk) = self.fused[k].unwrap_or((k, self.prefix(k)));
-                        let l = self.layouts[lk].as_ref().unwrap();
+                        let lg = self.galley(lk);
                         let o = origin + self.text_origin(k, display).to_vec2();
                         let x0 = if k == sf.para { sf.offset } else { 0 };
                         let x1 = if k == st.para { st.offset } else { self.doc.paras[k].len() };
-                        for r in range_rects(&l.galley, x0 + pk, x1 + pk) {
+                        for r in range_rects(&lg, x0 + pk, x1 + pk) {
                             painter.rect_filled(r.translate(o.to_vec2()), 0.0, tint);
                         }
                     }
@@ -4139,6 +4219,12 @@ impl Editor {
                 let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2()).expand(24.0);
                 ui.scroll_to_rect(r, None);
             }
+
+            // Keep the text a screen either side of the view, so scrolling
+            // has it ready, and let the rest go.
+            let h = viewport.height();
+            let (a, b) = (self.para_at_y(vis_top - h), self.para_at_y(vis_bot + h));
+            self.trim_galleys(a, b);
         });
     }
 
@@ -5192,7 +5278,7 @@ impl Editor {
 
     fn vertical(&mut self, p: Pos, down: bool, display: &Display) -> Pos {
         let (li, ci) = self.loc(p);
-        let g = self.layouts[li].as_ref().unwrap().galley.clone();
+        let g = self.galley(li);
         let o = self.text_origin(li, display);
         let cur = CCursor::new(ci);
         let gx = self.goal_x.map(|x| x - o.x);
@@ -5209,7 +5295,7 @@ impl Editor {
             return if down { self.doc.end() } else { self.doc.start() };
         }
         let nl = self.lead(np);
-        let ng = self.layouts[nl].as_ref().unwrap().galley.clone();
+        let ng = self.galley(nl);
         let no = self.text_origin(nl, display);
         let row = if down { 0 } else { ng.rows.len().saturating_sub(1) };
         let y = ng.rows.get(row).map(|r| r.rect().center().y).unwrap_or(0.0);
@@ -5219,7 +5305,7 @@ impl Editor {
 
     fn row_edge(&self, p: Pos, end: bool) -> Pos {
         let (li, ci) = self.loc(p);
-        let g = &self.layouts[li].as_ref().unwrap().galley;
+        let g = self.galley(li);
         let c = CCursor::new(ci);
         let e = if end { g.cursor_end_of_row(&c) } else { g.cursor_begin_of_row(&c) };
         self.pos_in(li, e.index)
@@ -5466,13 +5552,12 @@ impl Editor {
         let n = self.doc.paras.len();
         for i in 0..n {
             let l = self.layouts[i].as_ref().unwrap();
-            let g = l.galley.clone();
             let above = if y > 0.0 { l.above } else { 0.0 };
             if keep_with_next(&self.doc.paras[i]) && y > 0.0 {
-                let own: f32 = g.rows.iter().map(|r| r.size.y).sum::<f32>() + above;
+                let own: f32 = l.rows.iter().sum::<f32>() + above;
                 let next_first = (i + 1 < n)
                     .then(|| self.layouts[i + 1].as_ref().unwrap())
-                    .map(|nl| nl.above + nl.galley.rows.first().map_or(0.0, |r| r.size.y))
+                    .map(|nl| nl.above + nl.rows.first().copied().unwrap_or(0.0))
                     .unwrap_or(0.0);
                 if y + own + next_first > col_h {
                     col += 1;
@@ -5483,8 +5568,7 @@ impl Editor {
             // A pocket's box: 8 px padding inside a 3 px border, above and below.
             let pad = if self.doc.paras[i].kind == Kind::Pocket { 11.0 * display.zoom } else { 0.0 };
             y += pad;
-            for (r, row) in g.rows.iter().enumerate() {
-                let h = row.size.y;
+            for (r, &h) in l.rows.iter().enumerate() {
                 if y + h > col_h && y > 0.0 {
                     col += 1;
                     y = 0.0;
@@ -5612,7 +5696,7 @@ impl Editor {
                 continue;
             }
             let l = self.layouts[i].as_ref().unwrap();
-            let (g, prefix) = (l.galley.clone(), l.prefix);
+            let (g, prefix) = (self.galley(i), l.prefix);
             let g = &g;
             let row = &g.rows[r];
             let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
@@ -5722,6 +5806,13 @@ impl Editor {
                 }
             }
         }
+        // Keep the text of the pages either side, ready to flip to.
+        let near = |c: usize| c / count + 1 >= lo && c / count <= hi + 1;
+        let mut shown = reader_rows.iter().filter(|r| near(r.2)).map(|r| r.0);
+        if let Some(a) = shown.next() {
+            let b = shown.last().unwrap_or(a);
+            self.trim_galleys(a, b);
+        }
         // Opaque gutters, the page indicator (`.pmd-reader-page-indicator`)
         // and the edge flip buttons, shown while the pointer is over the view.
         let t = crate::chrome::tokens_ui(ui);
@@ -5763,7 +5854,7 @@ impl Editor {
             if pt.x < x0 - READER_GAP / 2.0 || pt.x > x0 + self.wrap + READER_GAP / 2.0 {
                 continue;
             }
-            let h = self.layouts[i].as_ref()?.galley.rows[r].size.y;
+            let h = *self.layouts[i].as_ref()?.rows.get(r)?;
             let (t, b) = (top + y, top + y + h);
             let d = if pt.y < t { t - pt.y } else if pt.y > b { pt.y - b } else { 0.0 };
             if best.is_none_or(|bb| d < bb.0) {
@@ -5772,17 +5863,18 @@ impl Editor {
         }
         let (_, i, r, c, y) = best?;
         let l = self.layouts[i].as_ref()?;
-        let row = &l.galley.rows[r];
+        let g = self.galley(i);
+        let row = g.rows.get(r)?;
         let x0 = col_x(c);
         let ind = (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0));
-        let shift = match l.galley.job.halign {
+        let shift = match l.halign {
             egui::Align::Center => (self.wrap - ind) / 2.0,
             egui::Align::Max => self.wrap - ind,
             _ => 0.0,
         };
         let dy = (pt.y - top - y).clamp(0.0, row.size.y - 1.0);
         let local = Vec2::new(pt.x - (x0 + ind + shift), row.pos.y + dy);
-        let cc = l.galley.cursor_from_pos(local);
+        let cc = g.cursor_from_pos(local);
         Some(Pos::new(i, cc.index.saturating_sub(l.prefix).min(self.doc.paras[i].len())))
     }
 }
