@@ -842,6 +842,13 @@ paragraphs), TypeScript run through Node 22:
 | Save .docx  | ~340 ms    | ~100 ms |
 | Save .cmir  | ~240 ms    | ~70 ms  |
 | Open .cmir  | ~150–200 ms | ~145–185 ms |
+| Documents open at once in 8 GB | 41 | ~145 |
+
+The last row is a separate test, with the real apps on a Mac: copies of one
+5.8 MB .docx opened in a single window, each shown once, until the app's
+memory reached 8 GB. The TypeScript figure is the Electron app's three-pane
+window (23 with a window per file). One copy takes about 0.32 GB in Native
+and 0.45–0.49 GB in the Electron app.
 
 The 5,000-card file opens to a ready window in about a third of a second,
 and a frame while typing in it takes about 0.7 ms (median). `cargo run
