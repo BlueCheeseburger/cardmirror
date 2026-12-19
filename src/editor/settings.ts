@@ -24,6 +24,7 @@ import { DEFAULT_ATTACK_WORDS, PREVIOUS_DEFAULT_ATTACK_WORDS } from './author-se
  *  fields and the tooltips on the timer's preset buttons. The first is always
  *  Cross-ex, the one with no blue reading bar. */
 export const TIMER_PRESET_NAMES: readonly string[] = ['Cross-ex', 'Rebuttal', 'Constructive', 'Preset 4'];
+import { DEFAULT_APP_THEME, sanitizeAppTheme, type AppTheme } from './app-theme.js';
 
 /** Body-text zoom bounds (percent). The live per-window / per-pane zoom AND the
  *  default-open zoom setting all clamp to these — one source of truth so
@@ -727,6 +728,16 @@ export interface Settings {
    *  overrides off this same attribute so they track the document's own
    *  surface rather than the chrome's. */
   docTheme: 'followApp' | 'light' | 'dark';
+  /** Desktop on macOS and Windows: use the system title bar in place
+   *  of the app's own title strip (title-bar.ts). A window's title bar
+   *  is fixed when it is created, so main keeps a copy of this and it
+   *  applies to windows opened afterwards. */
+  systemTitleBar: boolean;
+  /** Seed colors and intensity for the generated chrome palette (see
+   *  app-theme.ts). No colors means the built-in palette. The
+   *  generated values sit under `customColorOverrides`: an override
+   *  wins, and clearing one falls back to the generated value. */
+  appTheme: AppTheme;
   /** Icon style for the app chrome (ribbon buttons, banners,
    *  dialog glyphs). `'modern'` (default) uses the Untitled UI
    *  line-icon set, painted in `currentColor` via CSS masks;
@@ -916,6 +927,12 @@ export interface Settings {
   timerShowFourthPreset: boolean;
   /** Flow (Settings → Flow). Which tabs a new flow starts with. */
   flowDefaultLayout: 'advantage' | 'stockIssues';
+  /** Which speeches a new flow's columns are: policy's seven (default),
+   *  Public Forum's eight, or `flowCustomColumns`. A flow keeps the columns
+   *  it started with. */
+  flowFormat: 'policy' | 'pf' | 'custom';
+  /** Column names for the custom format, comma-separated (2 to 12). */
+  flowCustomColumns: string;
   /** Text color of the aff speech columns (1AC, 2AC, 1AR, 2AR). */
   flowAffColor: string;
   /** Text color of the neg speech columns (1NC, 2NC/1NR, 2NR). */
@@ -2129,6 +2146,8 @@ const DEFAULTS: Settings = {
   starredDocNumbering: 'freeze',
   theme: 'system',
   docTheme: 'light',
+  systemTitleBar: false,
+  appTheme: { ...DEFAULT_APP_THEME, colors: [] },
   iconSet: 'modern',
   showExtraFormattingButtons: true,
   checkForUpdatesOnLaunch: true,
@@ -2165,6 +2184,8 @@ const DEFAULTS: Settings = {
   timerSpeechPresets: [3, 6, 9, 12],
   timerShowFourthPreset: false,
   flowDefaultLayout: 'advantage',
+  flowFormat: 'policy',
+  flowCustomColumns: '',
   flowAffColor: '#2563eb',
   flowNegColor: '#16a34a',
   flowFontSize: 13,
@@ -2579,6 +2600,7 @@ export interface SettingMeta {
     | 'colorOverrides'
     | 'theme'
     | 'docTheme'
+    | 'appTheme'
     | 'iconSet'
     | 'reduceMotion'
     | 'timerProfile'
@@ -3114,6 +3136,31 @@ export const SETTING_METADATA: SettingMeta[] = [
     kind: 'toggle',
     category: 'flow',
     section: 'Files',
+  },
+  {
+    key: 'flowFormat',
+    label: 'Speech columns',
+    description:
+      'For debaters in other events. Policy (default) gives a new flow the 1AC through 2AR. Public Forum gives AC, NC, AR, NR, AS, NS, AFF and NFF, with Pro and Con tabs; a button on the flow’s bar switches to neg first. Custom uses the names below. Flows you already have keep their columns.',
+    kind: 'choice',
+    choices: [
+      { value: 'policy', label: 'Policy' },
+      { value: 'pf', label: 'Public Forum' },
+      { value: 'custom', label: 'Custom' },
+    ],
+    category: 'flow',
+    section: 'Other debate formats',
+    aliases: ['public forum', 'pf', 'pf flow', 'columns', 'flow columns', 'number of columns', 'speech names', 'lincoln douglas', 'ld', 'parli', 'debate format'],
+  },
+  {
+    key: 'flowCustomColumns',
+    label: 'Custom column names',
+    description: 'Comma-separated, left to right, 2 to 12 of them. For example: AC, NC, 1AR, NR, 2AR.',
+    kind: 'text',
+    category: 'flow',
+    section: 'Other debate formats',
+    dependsOn: { key: 'flowFormat', equals: 'custom' },
+    aliases: ['custom columns', 'column names', 'speech names'],
   },
   {
     key: 'showOnboardingStarter',
@@ -3656,7 +3703,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'customColorOverrides',
     label: 'Color overrides',
     description:
-      "Override any color in the interface. Explicit overrides here always win over the defaults and over future accessibility presets (high-contrast, dark mode, colorblind-friendly, etc.) — pick a color to override it; reset a row to fall back to whichever preset is active.",
+      "Override any color in the interface. Explicit overrides here always win over the defaults, over your theme colors (Appearance → Theme colors) and over accessibility presets (dark mode, colorblind-friendly, etc.) — pick a color to override it; reset a row to fall back to what your theme gives it. To go back to the built-in colors entirely, use Default colors under Appearance → Theme colors.",
     kind: 'colorOverrides',
     category: 'accessibility',
   },
@@ -3774,6 +3821,16 @@ export const SETTING_METADATA: SettingMeta[] = [
     aliases: ['light mode', 'dark mode', 'toggle theme', 'system theme', 'color scheme'],
   },
   {
+    key: 'appTheme',
+    label: 'Theme colors',
+    description:
+      "Tint the app with up to three colors. The first colors the toolbars, panels and text; a second becomes the accent for buttons and focus rings; with two or three, the toolbars fade between them. Depth makes the selected color deeper or paler, Intensity sets how strong the tint is, and Grain adds a film-grain texture. Colors that carry meaning (highlights, status, aff/neg) won't change. To change one color only, use Accessibility → Color overrides, which override the theme.",
+    kind: 'appTheme',
+    category: 'appearance',
+    section: 'Theme & chrome',
+    aliases: ['custom theme', 'accent color', 'color theme', 'tint', 'gradient', 'grain', 'noise', 'texture', 'app color', 'personalize'],
+  },
+  {
     key: 'docTheme',
     label: 'Document background',
     description:
@@ -3782,6 +3839,17 @@ export const SETTING_METADATA: SettingMeta[] = [
     category: 'appearance',
     section: 'Theme & chrome',
     aliases: ['dark document', 'dark paper', 'dark mode document', 'document background', 'doc theme'],
+  },
+  {
+    key: 'systemTitleBar',
+    label: 'Use the system title bar',
+    description:
+      "Off by default: on macOS and Windows, CardMirror draws its own title bar, the same height as the system one, in your theme colors. Turn this on to get the plain system title bar back. Takes effect after restarting CardMirror.",
+    kind: 'toggle',
+    category: 'appearance',
+    section: 'Theme & chrome',
+    electronOnly: true,
+    aliases: ['title bar', 'titlebar', 'window frame', 'window border', 'traffic lights', 'native title bar'],
   },
   {
     key: 'iconSet',
@@ -5473,6 +5541,18 @@ export class SettingsStore {
   }
 }
 
+/** Why an object read from a settings file can't be imported; null when it
+ *  can. 'native' is an export from CardMirror Native, which groups its settings
+ *  under its own names (`display`, `prefs`); 'unknown' has no setting of ours. */
+export function settingsImportProblem(raw: object): 'native' | 'unknown' | null {
+  if (Object.keys(raw).some((key) => Object.hasOwn(DEFAULTS, key))) return null;
+  const group = (key: string): boolean => {
+    const v = (raw as Record<string, unknown>)[key];
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+  };
+  return group('display') && group('prefs') ? 'native' : 'unknown';
+}
+
 /** customAutocorrects sanitizer: drop malformed rows, trim keys, forbid
  *  whitespace in keys, cap sizes, and dedupe case-insensitively (first
  *  entry wins — matches the settings table's add-time duplicate refusal). */
@@ -5626,6 +5706,8 @@ function sanitize(s: Settings): Settings {
         ? s.docTheme
         : 'light';
     })(),
+    systemTitleBar: s.systemTitleBar === true,
+    appTheme: sanitizeAppTheme(s.appTheme),
     // Default-on (modern): only an explicit `'classic'` reverts to the
     // original emoji/text glyphs (survives upgrades from before this existed).
     iconSet: s.iconSet === 'classic' ? 'classic' : 'modern',
@@ -5687,6 +5769,8 @@ function sanitize(s: Settings): Settings {
     timerSpeechPresets: sanitizeSpeechPresets(s.timerSpeechPresets, [3, 6, 9, 12]),
     timerShowFourthPreset: !!s.timerShowFourthPreset,
     flowDefaultLayout: s.flowDefaultLayout === 'stockIssues' ? 'stockIssues' : 'advantage',
+    flowFormat: s.flowFormat === 'pf' || s.flowFormat === 'custom' ? s.flowFormat : 'policy',
+    flowCustomColumns: typeof s.flowCustomColumns === 'string' ? s.flowCustomColumns.slice(0, 400) : '',
     flowAffColor: /^#[0-9a-f]{6}$/i.test(String(s.flowAffColor)) ? s.flowAffColor : '#2563eb',
     flowNegColor: /^#[0-9a-f]{6}$/i.test(String(s.flowNegColor)) ? s.flowNegColor : '#16a34a',
     flowFontSize: typeof s.flowFontSize === 'number' ? clamp(Math.round(s.flowFontSize), 10, 20) : 13,
@@ -6286,7 +6370,7 @@ function sanitizeCustomColorOverrides(raw: unknown): Record<string, string> {
     if (!known.has(k)) continue;
     // Document-text colors are backed by `displayColors`; legacy
     // values migrate there (see `sanitizeDisplayColors`) and must not
-    // linger here, or `applyCustomColorOverrides` would re-clobber
+    // linger here, or `applyColorTokens` would re-clobber
     // the `displayColors` write.
     if (k in DISPLAY_COLOR_TOKEN_TO_KEY) continue;
     if (typeof v !== 'string' || v.trim() === '') continue;
@@ -6431,7 +6515,7 @@ export const DISPLAY_COLOR_TOKEN_TO_KEY: Readonly<Record<string, keyof DisplayCo
 
 /** Token names actually managed by `customColorOverrides` — every
  *  CUSTOMIZABLE_COLOR_TOKENS name EXCEPT the displayColors-backed ones.
- *  Passed to `applyCustomColorOverrides` so it never `removeProperty`s
+ *  Passed to `applyColorTokens` so it never `removeProperty`s
  *  the document-text vars, which would wipe the `displayColors` write
  *  and leave the Appearance picker with no effect. */
 export const CUSTOM_OVERRIDE_TOKEN_NAMES: readonly string[] = CUSTOMIZABLE_COLOR_TOKENS

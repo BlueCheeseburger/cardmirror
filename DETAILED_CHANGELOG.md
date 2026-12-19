@@ -21,6 +21,93 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.21.1-bcb.1 — 2026-12-19
+
+### From upstream: 1.20.1 to 1.21.1
+
+Merged upstream tag `v1.21.1` (31 commits). Upstream's own entries are under **Upstream Releases**. Merge choices:
+
+- **Document theme.** Upstream keeps its boolean "Apply theme to the document area"; this fork keeps its three-way **Document background** (`docTheme`). Upstream's new Theme colors (`appTheme`) and system title bar (`systemTitleBar`) settings came in; `applyColorTokens` treats the document as themed only when `docTheme` is `followApp`.
+- **Ribbon doc-name chip.** Upstream calls `applyShowDocNameChip`; the fork removed that chip (see CLAUDE.md), so the calls were dropped.
+- **Search Everything placement.** Kept the fork's window-centered palette over upstream's pane-centered one.
+- **Relay.** Upstream's reconnect-reclaims-its-slot eviction runs before the fork's threadpool room check; the cap is checked again on the loop before registration as before.
+- **Window placement** (fork) and the custom title bar (upstream) both apply to new windows.
+- **Tests.** Took upstream's stale-outline-row tests; left out the multi-select "Select" and live-view tests the fork had already removed.
+
+Not verified by hand: the custom title bar on Windows, theme colors with a dark Document background, the relay eviction against a real proxy.
+
+### Merge fix: the desktop main process compiles
+
+The 1.21.1 merge dropped the closing brace of `trackWindowState` where the fork's window-placement block met upstream's title-bar helpers, and upstream's edition handoff (`passLaunchOnMac`, the refused-lock path) used the singular `pendingLaunchFile` / `pickFileFromArgv` the fork had already made plural. The root `npm run typecheck` doesn't reach `apps/desktop/src/main.ts`, so only `tsc -p apps/desktop` caught it. The handoff now passes the first launch file (`pendingLaunchFiles[0]`, `pickFilesFromArgv(...)[0]`), which is what upstream passed. Not verified: an actual wrong-edition handoff.
+
+### Flow: speech columns for other formats (Public Forum, custom)
+
+`FLOW_COLUMNS` stays as policy's list; a flow can now carry its own `FlowDoc.columns` (absent means policy's, so every existing flow, preset and file is unchanged). `flowColumns(doc)` is read everywhere the count or names were: the grid, keyboard bounds, paste (`pasteTsv` takes the column count), `coerceFlowDoc` (drops cells past the last column), the .xlsx header and `<cols>`, and the hidden data sheet (`columns`). Reading a spreadsheet with no CardMirror data: a header row naming exactly PF's eight speeches, in either order, opens as PF. Sharing: a new `cols` sync op (stamp key `k`), sent with the first diff from `emptyDoc()`, so a joiner gets the host's columns.
+
+Settings: **Settings → Flow → Other debate formats**: `flowFormat` (`policy` default, `pf`, `custom`) and `flowCustomColumns` (comma-separated, 2 to 12, each cut to 24 characters, shown only for Custom). Kept at the bottom of the Flow tab so a policy debater never meets it. A PF flow starts with Pro (aff) and Con (neg) tabs instead of the layout setting's tabs, and its first column is never dimmed on a Con tab (either side can speak first in PF). PF's columns are named by side (`PF_COLUMNS`: AC, NC, AR, NR, AS, NS, AFF, NFF).
+
+Who speaks first: either side can in PF, so a PF flow's bar has an **Aff first** / **Neg first** button (hidden on every other flow). The order isn't a new field: it is which of two lists `FlowDoc.columns` holds (`PF_COLUMNS` or `PF_COLUMNS_NEG_FIRST`, read by `pfFirstSide`), so saving, sharing, presets and other windows carry it already. `swapPfOrder` trades each pair of columns, moving cells and arrow ends with their speech; the tint follows the speech's side (`isAffColumn` takes the columns), and a tab opens in its side's first speech (`firstColumn`). `revertChange` handles the switch itself, and turns an older change around when someone else has switched since, so undo hits the right cell. Selection and a cell being typed in stay on their speech when the switch comes from undo, another window or a partner. Rejected: changing only the headings, which would put what is already written under the other side's speech. Known limit: a partner's edit made in the same moment as the switch, before it reaches them, lands one column over.
+
+Reading a spreadsheet: the hidden data is now read first, and its column names mark the header row. Before, a custom flow's headings matched no known speech, so they came back as row 1 and pushed everything down.
+
+Rejected: changing the format of a flow that already exists. It would need undo, revert and co-flowing rules for cells past a removed column; a flow keeps the columns it started with. No PR for this existed in either repo (searched both). Not verified by hand: a PF flow opened in Excel or Google Sheets, co-flowing a PF flow between two machines.
+
+### Flow: Join a shared flow moved to Search Everything
+
+At the user's request the **New flow** pop-up lost its Join button. Removing it outright would have left no way to join, so `joinFlow` became the exported `joinSharedFlow` and a palette command, **Join a Shared Flow…** (`joinSharedFlow`, in the General/app group next to Downfile). `FORK_FEATURES.md` and `MANUAL.md` point there now.
+
+### Flow: a cell no longer grows taller when you edit it
+
+The cell editor is a `<textarea>`, whose default `rows` is 2, and `grow()` sizes it to `scrollHeight`, so an empty or one-line cell became two lines tall (41px against the 26px row in the web build). `rows = 1` now; `grow()` still adds lines as text wraps. Measured in the browser before and after.
+
+### .xlsx: "Open With CardMirror"
+
+Declared per platform, the way `.docx` is (never top-level `fileAssociations`, which would stamp a default): macOS `CFBundleDocumentTypes` with the `org.openxmlformats.spreadsheetml.sheet` UTI and `LSHandlerRank` **Alternate**, so Excel keeps the double-click; the Linux block; and on Windows `CardMirror.xlsx` under `.xlsx\OpenWithProgids` only, with the app's own icon, removed again on uninstall. Main routes an OS-opened `.xlsx` (macOS `open-file`, argv on Windows and Linux via `pickFilesFromArgv`) to the focused editor window as `host:open-flow`, or makes a window and hands it over through `host:take-pending-flow` once that window's flow dock is up. The dock opens it with `openFlowFromPath`. Not verified: an installed build on any of the three systems (Launch Services and Explorer caches mean only a real install shows the menu entry).
+
+### Co-editing: follow a partner
+
+Clicking a partner's presence dot follows them. The cursor plugin's memoized caret element now carries `data-peer`, and `CursorsHandle.caretOf(peer)` returns it while it is on the page. Every 200 ms the view scrolls the caret's scrolling box to center it, only when it has left the middle half, so a partner typing in place doesn't jiggle the page. Stops on `wheel`, `touchmove`, Page Up/Down, Mod-Home/End, Esc, a press on a scrollbar, clicking the dot again, or the partner leaving; programmatic scrolling fires none of those. Indicator: a ring in their color and a small eye above the dot (the chip and pane footer lose `overflow: hidden` only while following, so the eye isn't clipped). One delegated click listener serves the status-bar chip and the three-pane footers; the footers get `peer` and `following` through the copresence provider since `multi-pane-shell.ts` can't import the lazy collab module.
+
+Rejected: smooth scrolling (a partner moving fast leaves the view always catching up), and following across documents (it waits until they are back in this one, and the toast says so). Not verified: a real two-machine session.
+
+### Downfile window: merging only, with outlines that fold together
+
+At the user's request: no ribbon and no status bar (`--ribbon-height` drops to the title strip's height, `--status-bar-height` to 0), and your copy is not editable (`editable: () => !active` on the Downfile plugin for your copy): changes come only from the Accept menu and each difference's buttons. With no ribbon, **Undo**, **Redo** and **Save** moved to the bar, and Mod-Z, Mod-Shift-Z / Mod-Y and Mod-S are caught on the window, since a non-editable view doesn't take keyboard focus. The two outlines move as one, borrowed from Compare: `NavigationPanel.setMirrorHooks` (the main outline exists before the window knows it has a partner), and `mountVersionPreview` hands back its outline through `onNav`. Partners come from the live comparison's `partnerOfFrom` / `partnerOfTo`, so they follow your merges. This reverses upstream's "everything an editor window can do still works on your copy" for this fork.
+
+### Compare documents in the Downfile window (desktop)
+
+Compare and Downfile now share one layout. From the home screen on the desktop app, with both files on disk, **Compare** opens a Downfile window in compare mode: the first file read-only on the left, an **unsaved copy** of the second on the right (named `… (merged)`, no file handle), so merging changes neither file and **Save as…** keeps the result. In compare mode the left file is only read, never claimed, so a window that already has it open keeps it. Downfile's wording goes through `dfText` (the left file for "the canon", the merged copy for "your copy"). The old Compare dialog stays for the web edition, for a side with no file, and for the disk-conflict "See what changed" flows, which hand in both sides already; that dialog already covered the ribbon and status bar.
+
+Not verified by hand: the compare window end to end in a desktop build (the window and its Downfile logic are shared with Downfile; the routing is unit-tested), and how a `.docx` second file round-trips through Save as.
+
+### Ribbon: Paragraph Integrity beside Insert image
+
+The ¶ button (added in 1.19.0-bcb.1) sat in a third row under Table and Insert image, past the ribbon's two rows. It now takes the second cell of the second row (Insert image no longer spans both), at the same 1.45rem as the cells next to it. Checked in the web build: every ribbon button inside the 64px ribbon, two rows only (tops at 7/8 and 33/34px), none clipped.
+
+### Right-click menus above the pill trays
+
+`.pmd-nav-context-menu` went from z-index 210 to 230 (its submenu 211 to 231). The pill trays sit at 220/221, so the Send / Receive pills drew over the outline's right-click menu and its Card submenu. Modals stay far above (1000+).
+
+### Flow: a share code works in "Join or rejoin a session"
+
+The box behind the Receive pill's **Join session** (and the Join or Rejoin command) sends a `cmflow1.` code to the flow dock's `joinSharedFlow(code)` instead of refusing it as a bad document code. Checked against a local relay: join from the pill, the host's cells show, a later edit arrives.
+
+### Flow: cell lines worked out from the colors in use
+
+The lines were fixed theme greys over cells tinted with the user's aff and neg colors, so some pairs hid them (the row line on the default green in dark mode was about 1 to 1). `flow-lines.ts` starts from the tint and moves toward black or white until the line reaches 1.5 to 1 between rows and 2 to 1 between columns and headings; a column line is checked against both tints beside it. It reruns when a color, the theme or the theme colors change. Rejected: one stronger fixed grey, which is too heavy on some colors and still lost on others. Checked in dark, light, yellow / purple and light yellow / green.
+
+### Dev server: the app no longer starts twice in one window
+
+`index.ts` is the page's entry and is also imported by the three-pane shell, which loads on demand. On the dev server, a source change between the two gave the window a second copy of the app: two flow docks, so a new flow came up grey and the drag handle did nothing. `claimSingleBoot()` stops the second copy and reloads the window (once; a repeat within ten seconds only reports the error). Builds have one file for both and were not affected. Reproduced by holding back the panes' module while a source file changed, before and after.
+
+### Import settings: refuse a file that isn't ours
+
+Every key is optional on import, so any JSON object passed and a file with none of our keys came out as all defaults, with a "Settings imported." toast. `settingsImportProblem` (settings.ts) now runs before the confirm dialog: one known key is enough to import (older, newer and hand-trimmed exports still work); otherwise a file with top-level `display` and `prefs` objects is named as a CardMirror Native export, and anything else as not a settings export. Rejected: converting a Native file, since the two editions' settings don't line up one to one. Not verified by hand: the messages in the running app.
+
+### Welcome document: "8. Flow a round"
+
+A fork section, in its own `flowBasicsSection()` like `beyondTheBasicsSection()`, so upstream syncs of the rest of the starter stay easy: opening a flow, cells and keys, the flow's styles and F5/F6, sending cards with the backtick key and Mod-J, saving as .xlsx, presets, and where the settings (including other formats) are.
+
 ## 1.20.0-bcb.1 — 2026-12-13
 
 ### From upstream
@@ -4352,6 +4439,275 @@ history.
 *The sections below are upstream CardMirror's own detailed release notes,
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
+
+## 1.21.1 — 2026-12-16
+
+### Toasts stay clear of the title strip
+
+A toast is placed by the pointer's last known position
+(`src/editor/toast.ts` tracks it with a passive `mousemove` listener).
+The title strip added in 1.21.0 is a window-drag region, and a drag
+region reports no mouse moves to the page. A pointer resting on the
+strip, or one that had not moved in the window yet, therefore left the
+tracked position at or near the window's top edge, and the toast was
+drawn there: underneath the strip, which sits above every other layer.
+
+`showToast` now reads where the strip ends (`#title-bar`'s bottom edge;
+zero when there is no strip: the web app, a system title bar, full
+screen) and never places a toast above that line plus its usual margin.
+The existing clamps to the window's right and bottom edges are
+unchanged.
+
+### Nearly full-window dialogs allow for the title strip
+
+Full-window overlays start under the title strip (`top:
+var(--titlebar-h)`), so the area they center a dialog in is the window
+less the strip. Two dialogs were still sized against the whole window
+(`calc(100vh - 24px)`): the Inbox (`.pmd-inbox-dialog`) and Quick Cards
+(`.pmd-qc-manage-inner`). Each came out taller than its overlay by the
+strip's height and, being centered, overflowed by half of that at the
+top (behind the strip) and half at the bottom (off the window). Both
+now subtract `--titlebar-h`, which is zero wherever there is no strip.
+Dialogs sized as a share of the window (Settings and the rest) were
+never affected. `tests/editor/title-bar.test.ts` fails if a rule is
+again sized to nearly the whole window without the strip.
+
+## 1.21.0 — 2026-12-15
+
+### Theme colors
+
+A new `appTheme` setting (`{ colors: [{ h, c, l? }], intensity, grain }`)
+and a picker for it under Settings → Appearance.
+
+- **Generation** (`src/editor/app-theme.ts`): `generateAppTheme(theme,
+  mode)` derives the interface color tokens from one to three colors, in
+  OKLCH with sRGB gamut clipping, for light and for dark. The first
+  color tints surfaces and text; the accent comes from the second color
+  (or the first, when it is vivid enough to carry one). Every text token
+  has a WCAG contrast floor against its surface, and lightness is moved
+  until the floor is met, so no pick produces unreadable interface text.
+- **Depth** is stored per color (`l`; the standard depth is stored as no
+  value) and shifts that color's surfaces deeper or paler. Presets do
+  not set a depth.
+- **Fade**: with two or three colors the ribbon, status bar and title
+  strip carry a horizontal gradient between them
+  (`--pmd-c-surface-wash`, `background-attachment: fixed`, so the bands
+  line up across elements).
+- **Grain** (`--pmd-c-surface-grain`, `data-theme-grain` on the root):
+  an SVG turbulence texture blended over bare background. Rules in
+  `style.css` keep it off anything that holds text or icons: ribbon
+  buttons are opaque in every state while grain is on, the status bar
+  has none, and the home screen has it only in the margins.
+- **Layering** (`applyColorTokens` in `src/editor/index.ts`): a token
+  resolves to the Accessibility override if there is one, else the
+  generated value, else the stylesheet's. Generated values are written
+  inline on the root, as overrides are.
+- **Document area**: with "Apply theme to the document area" off,
+  `data-custom-theme="chrome"` re-pins the editor's tokens to the
+  stylesheet's paper values, carrying any user override through
+  `--pmd-user-c-*` mirrors. In dark mode, or with the setting on, the
+  document takes the theme too.
+- **Tokens left alone**: highlight colors, status colors, aff/neg and
+  the other semantic tokens are not generated.
+- **Picker** (`src/editor/app-theme-picker.ts`): a hue × vividness
+  field with one handle per color (drag, or arrow keys), add/remove,
+  preset pages (Vivid, Pairs, Trios, Soft, Muted), and Depth, Intensity
+  and Grain sliders. Drags write the setting once per animation frame.
+- Not in the mobile settings sheet yet.
+
+### Color overrides sit on top of the theme
+
+Resetting a row under Accessibility → Color overrides removes the
+override, and the token falls back to the layer below: the theme's
+value when theme colors are set, the built-in one otherwise. The rows'
+swatches and reset buttons refresh when the theme or light/dark mode
+changes. "Default colors" in the picker clears the theme.
+
+### The app's own title strip (macOS, Windows)
+
+- **Main process** (`apps/desktop/src/main.ts`): windows are created
+  with `titleBarStyle: 'hidden'` and a title bar overlay, which hides
+  the system title bar, keeps the system window buttons, and exposes
+  their bounds to the page (Window Controls Overlay). Linux is
+  unchanged.
+- **Page** (`src/editor/title-bar.ts`): when the overlay is present,
+  `#title-bar` is mounted across the top at the height the system
+  reports (`env(titlebar-area-height)`), showing `document.title` and
+  acting as the drag region. `style.css` adds that height to
+  `--ribbon-height`, which the rest of the layout already uses for
+  "where the ribbon ends", so nothing below needed to change. The strip
+  hides in full screen and dims its title while the window is in the
+  background.
+- **Windows button box**: the system draws minimize / maximize / close
+  in a box over the strip's right end. The page sends it a fully
+  transparent color (carrying the matching hue, for a system that draws
+  it opaque anyway) so the strip's fade and grain continue behind the
+  buttons, and a symbol color that follows the theme and dims with the
+  title.
+- **Grain** runs across the strip and fades out behind the title text,
+  feathered on all four sides.
+- **Way back**: "Use the system title bar" is a normal setting,
+  mirrored to `title-bar-pref.json` in the app's data folder because
+  the main process needs it before any window exists. It takes
+  effect on the next start.
+- The web app is unaffected: no overlay, no strip, zero added height.
+
+### Bridge session files survive another copy quitting
+
+Starting a second copy of the desktop app hands off to the running one
+and quits. On its way out the second copy deleted the session files
+companion apps use to find CardMirror
+(`cardmirror-bridge/cardmirror.session.json` and the legacy
+`fast-paste-bridge.json`), although they described the first copy. A
+quitting process now reads the file first and leaves it if it names
+another process that is still running
+(`removeSessionFileUnlessHeld` in `apps/desktop/src/bridge-handshake.ts`).
+
+## 1.20.2 — 2026-12-13
+
+### Local cite model: retrained adapter (version 3)
+
+Contributed by Tyler Vergho (@tvergho): a retrained adapter for the same
+base model and engine build, a compact instruction it was trained under
+(`LOCAL_CITE_PROMPT`, now carrying today's date), and rewritten pre- and
+post-processing in `src/editor/ai/local-cite.ts`.
+
+- **Same reply format as the cloud path.** The model now writes the
+  `[[CITE]]` / `[[TOKENS]]` / `[[END]]` block, parsed by
+  `parseCiteResponse`; the cite marks come from the model and are
+  checked against the cite, not derived from the lead.
+- **`cleanLocalCiteInput`** runs on the selection before the model sees
+  it: HTML entities decoded, smart quotes straightened, PDF soft hyphens
+  rejoined, invisible characters and non-breaking spaces removed.
+- **`finishLocalCiteBlock`** runs on the reply: honorifics stripped from
+  the lead, full dates normalized to MM/DD/YYYY outside quoted titles
+  and links, all-caps titles re-cased with known acronyms kept, the
+  input's own URL/DOI restored, bare trailing initials after the link trimmed,
+  one-edit copy typos repaired from the input, and the short date in the
+  lead and marks corrected against the body date (m/d within a month,
+  one digit for 2001–2009, four before 1950).
+- **Refusals** (the user's cite is left unchanged): a reply that is not
+  "Name Date, …"; an author word that is not in the input's text (a name
+  that only appears inside the link does not count); a lead year or a
+  four-digit year in the body that the input does not show; a reply
+  with no mark that is found in the cite. Marks not found in the cite
+  are dropped.
+- **Guards added during review:** an issue or page number before a
+  month is not read as a day ("No. 3 March 2019"); an "accessed" date is
+  removed unless the input mentions one (the model sometimes writes
+  today's date, which is in its instruction); a doubled apostrophe the
+  input does not have is undone.
+- **Cost:** the adapter is 38 MB (was 13 MB) and a cite takes about
+  0.3 s longer, mostly the extra marks block.
+- A custom cite prompt still does not apply to the local model.
+
+### Model updates without an interruption
+
+A build pins exact versions of the cite adapter, the engine build and
+the base model. A build that pinned something newer used to treat the
+model as not installed until the new files were downloaded.
+
+- **`earlierSet` / `pinnedSet`** (`apps/desktop/src/cite-model/runtime.ts`):
+  the server runs on the pinned set once it is complete, and until then
+  on what an earlier build left — each piece the earlier one where there
+  is one, the pinned one where it did not change. A first download cut
+  short is still "not installed".
+- **`base.json`** beside each installed adapter records the base model
+  file it loads on, so an adapter kept in use across a base change still
+  finds its base. Adapters installed before the note use the first base.
+- **Cleanup** (`retireEarlier`) runs when the pinned set is complete and
+  no request is in flight: a server still on the earlier files is
+  stopped, then older adapter and engine folders (and a superseded base
+  file) are removed. The next request starts a server on the new set.
+- **Model update pills** (`apps/desktop/src/model-update-chip.ts`,
+  `src/editor/model-update-chip.ts`): main holds one pill per model, by
+  id, and broadcasts the list; the editor renders them after the
+  app-update chip in the status bar and after the home screen's copy.
+  States are `available` (click downloads) and `downloading` (percent).
+  A failed download from the pill shows a dialog and the pill returns.
+- The Settings row shows the same state with a "Download update" button.
+
+## 1.20.1 — 2026-12-13
+
+### Contributed fixes (Ethan Wu, @EthanWu1)
+
+Nine small changes taken from `EthanWu1/cardmirror`, each with its own
+test; his commits are kept as written.
+
+- **Search phrase tiers** (`file-search.ts` `matchTier`): two tiers
+  between prefix and word-start for the query's words together and in
+  order (at a word start, then anywhere). Multi-word queries only.
+- **Search palette placement** (`paletteHorizontalPlacement`): same
+  centring and width, then clamped 8px inside the window.
+- **Stale outline rows** (`NavigationPanel.liveEntry`): a row's `pos` is
+  trusted only while the heading there still carries the row's id;
+  otherwise the id is looked up in the live doc, and the action is a
+  no-op when it is gone. Covers Delete, Cut, Copy, Select, live view and
+  linked copy creation, and nav drags.
+- **Synced headings fold without painting**
+  (`NavigationPanel.foldSyncedHeadings`): a sync-origin transaction that
+  cannot have added a heading skips the heading walk; one that can folds
+  only the headings it carried and leaves the paint to the debounced
+  update already queued.
+- **`body.pmd-comments-open`** replaces three
+  `body:has(#comments-column:not([hidden]))` rules, which made Chromium
+  re-style the body subtree on every `hidden` change anywhere
+  (`visibility-classes.ts` mirrors the attribute with a
+  MutationObserver).
+- **Cite and emphasis marks are stripped from structural textblocks**
+  (tag, analytic, pocket, hat, block, undertag) by the named-style
+  normalizer, live and in the static helper the importer and HTML paste
+  use.
+- **Maximum wait on the heavy update** (`scheduleIdle(cb, delay, prev,
+  maxWait)`): a caller that passes the handle it replaces keeps that
+  burst's deadline (1s). Changed from the contributed version: the
+  single-pane and three-pane heavy updates and
+  `CommentsColumn.scheduleRender` pass `prev` ONLY for a burst that
+  includes a sync-origin (partner) transaction. A burst of local typing
+  passes none and waits for a real pause, as before: this work is the
+  dominant per-edit cost on a large document and was moved off the
+  typing path on purpose.
+- **Reading-view overlays** live on the slot body, not in the view.
+  `disposeReaderView(view)` (no dispatch) now runs before `view.destroy()`
+  on both three-pane close paths and in single-doc `mountView`, which
+  also clears `readerViewOn` so the button matches the new document;
+  `ReaderController.reattach()` re-homes the overlays when a document
+  moves slots; `relayout()` hides them once the strip is gone.
+- **Reference relay (`relay/server.py`)**: a stream opened with a `sid`
+  the room already holds evicts that older stream before the cap check
+  (`_room_stream_owners`), and any one room stream closes after
+  `MAX_STREAM_LIFETIME_SECONDS` (default 1800, 0 disables).
+  `relay/test_server.py` runs the endpoint in a real uvicorn against
+  SQLite. The production relay is separate code and already replaced a
+  same-`sid` stream; it has no lifetime cap and none was added.
+
+### Fixed: a launch that lands on the wrong edition is passed to the running one
+
+- Editions that share a data folder exclude each other through the
+  single-instance lock, but Electron only forwards a launch between
+  two runs of the SAME program. A file associated with the edition that
+  was not running was dropped: on Windows the two do not see each other
+  as the same application, and on macOS the path arrives as an
+  `open-file` event that a refused process never receives (a process
+  whose `requestSingleInstanceLock()` fails never becomes ready; checked
+  with a minimal app).
+- `apps/desktop/src/instance-handoff.ts`. The lock holder writes
+  `running-instance.json` (its program path, and whether it is
+  packaged) into the data folder. A process that finds a different,
+  packaged program recorded starts that program with the file, then
+  quits; that start is same-program, so the usual `second-instance` /
+  `open-file` path delivers it.
+  - Windows, Linux: after the lock is refused, with the file from argv.
+  - macOS: decided BEFORE asking for the lock (`holderAlive` reads the
+    pid from the `SingletonLock` link). The process moves `userData`
+    and `sessionData` to a scratch folder in the temp directory so it
+    can finish launching without touching the shared profile, takes
+    `open-file`, runs `open -a <bundle> <file>`, and quits. Scratch
+    folders are removed on exit and swept on the next normal start.
+  - A development run is never a target (it cannot be started by path).
+- Tried for real on macOS with two packaged copies on a throwaway data
+  folder: with a file, and with none (the running copy comes forward).
+  Not run on Windows or Linux.
 
 ## 1.20.0 — 2026-12-13
 

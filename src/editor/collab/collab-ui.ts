@@ -83,6 +83,7 @@ import { decodeShareCode } from './collab-crypto.js';
 import { CollabSession } from './collab-session.js';
 import { compareAppVersions } from '../relay-protocol.js';
 import { appVersion } from '../install-info.js';
+import { isFlowCode } from '../flow/flow-session.js';
 
 /** The largest reorder (in moves) a session can undo. A multi-move edit
  *  is one undo step per move, and undoing it costs more than linearly:
@@ -224,7 +225,14 @@ setCollabCopresenceProvider((uid) => {
     // the flows also stamp lastStatus so an offline join/resume reads correctly.
     connected: sess.lastStatus?.connected ?? true,
     queued: sess.lastStatus?.queuedUpdates ?? 0,
-    peers: sess.cursors.presence().map((p) => ({ name: p.name, color: p.color, self: p.self, focused: p.focused })),
+    peers: sess.cursors.presence().map((p) => ({
+      name: p.name,
+      color: p.color,
+      self: p.self,
+      focused: p.focused,
+      peer: p.peer,
+      following: isFollowing(uid ?? null, p.peer),
+    })),
     watchers: sess.watchers,
   };
 });
@@ -414,28 +422,164 @@ function renderPresenceDots(container: HTMLElement): void {
   const peers = chipSession()?.cursors.presence() ?? [];
   // Skip the DOM rebuild when the roster is unchanged (the 3s presence
   // timer and every chip update land here).
+  const uid = chipSession()?.ownerUid ?? null;
   const sig = peers
-    .map((p) => `${p.peer}\u0000${p.name}\u0000${p.color}\u0000${p.self ? 1 : 0}\u0000${p.focused ? 1 : 0}`)
+    .map(
+      (p) =>
+        `${p.peer}\u0000${p.name}\u0000${p.color}\u0000${p.self ? 1 : 0}\u0000${p.focused ? 1 : 0}\u0000${isFollowing(uid, p.peer) ? 1 : 0}`,
+    )
     .join('\n');
   if (container.dataset['sig'] === sig) return;
   container.dataset['sig'] = sig;
-  container.replaceChildren(...peers.map((p) => presenceDot(p)));
+  container.replaceChildren(
+    ...peers.map((p) => presenceDot({ ...p, uid, following: isFollowing(uid, p.peer) })),
+  );
 }
 
 /** One person's dot: their color, dimmed while they're working in another
  *  document or window (fork, 2026-12-07); hover for the name. Shared with the
  *  three-pane footers. */
-export function presenceDot(p: { name: string; color: string; self: boolean; focused?: boolean }): HTMLElement {
+export function presenceDot(p: {
+  name: string;
+  color: string;
+  self: boolean;
+  focused?: boolean;
+  peer?: string;
+  uid?: string | null;
+  following?: boolean;
+}): HTMLElement {
   const dot = document.createElement('span');
   dot.className = 'pmd-collab-presence-dot' + (p.self ? ' pmd-collab-presence-dot-self' : '');
   if (p.focused === false) dot.classList.add('pmd-collab-presence-dot-away');
+  // A partner's dot follows them on click (collab-follow below).
+  if (!p.self && p.peer) {
+    dot.dataset['peer'] = p.peer;
+    if (p.uid) dot.dataset['uid'] = p.uid;
+    dot.classList.add('pmd-collab-presence-dot-followable');
+    if (p.following) dot.classList.add('pmd-collab-presence-dot-following');
+  }
   // Away: a faint fill and a dashed ring in their color (CSS, from
       // currentColor); here: the solid fill.
       dot.style.color = p.color;
       if (p.focused !== false) dot.style.background = p.color;
-  dot.title = p.self ? `${p.name} (you)` : p.focused === false ? `${p.name} (in another document right now)` : p.name;
+  dot.title = p.self
+    ? `${p.name} (you)`
+    : p.following
+      ? `Following ${p.name}. Scroll, or click again, to stop.`
+      : p.focused === false
+        ? `${p.name} (in another document right now). Click to follow them.`
+        : `${p.name}. Click to follow them.`;
   return dot;
 }
+
+// ── Follow a partner (fork, 2026-12-17) ────────────────────────────────────
+// Click a partner's dot (status bar or a pane's footer) and your view keeps
+// their caret on screen as they move. Scrolling yourself, in any direction,
+// stops it; so do Esc, clicking the dot again, and the partner leaving.
+
+let follow: { uid: string | null; peer: string; name: string; timer: ReturnType<typeof setInterval> } | null = null;
+
+function isFollowing(uid: string | null, peer: string): boolean {
+  return !!follow && follow.peer === peer && follow.uid === uid;
+}
+
+/** The nearest scrolling box around `el`. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const oy = getComputedStyle(n).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight) return n;
+  }
+  return null;
+}
+
+/** Bring the followed caret into the middle of its pane when it has left
+ *  the middle half; leave the view alone while it stays there. */
+function followTick(): void {
+  if (!follow) return;
+  const sess = sessionFor(follow.uid) ?? chipSession();
+  if (!sess || !sess.cursors.presence().some((p) => p.peer === follow!.peer)) {
+    const name = follow.name;
+    stopFollowing();
+    showToast(`Stopped following ${name}: they left the session.`);
+    return;
+  }
+  const caret = sess.cursors.caretOf(follow.peer);
+  if (!caret) return; // in another document for now: wait for them
+  const box = scrollerOf(caret);
+  if (!box) return;
+  const c = caret.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  const top = b.top + b.height * 0.25;
+  const bottom = b.top + b.height * 0.75;
+  if (c.top >= top && c.bottom <= bottom) return;
+  box.scrollTop += c.top + c.height / 2 - (b.top + b.height / 2);
+}
+
+function onFollowEscape(e: Event): void {
+  if (!follow) return;
+  if (e instanceof KeyboardEvent) {
+    const scrollKeys = ['PageUp', 'PageDown', 'Escape'];
+    if (!scrollKeys.includes(e.key) && !((e.metaKey || e.ctrlKey) && (e.key === 'Home' || e.key === 'End'))) return;
+  }
+  // A drag on a scrollbar: the press lands on the scrolling box itself.
+  if (e.type === 'mousedown') {
+    const t = e.target as HTMLElement | null;
+    if (!t || t.scrollHeight <= t.clientHeight || (e as MouseEvent).offsetX < t.clientWidth) return;
+  }
+  const name = follow.name;
+  stopFollowing();
+  showToast(`Stopped following ${name}.`);
+}
+
+function stopFollowing(): void {
+  if (!follow) return;
+  clearInterval(follow.timer);
+  follow = null;
+  window.removeEventListener('wheel', onFollowEscape, true);
+  window.removeEventListener('touchmove', onFollowEscape, true);
+  window.removeEventListener('keydown', onFollowEscape, true);
+  window.removeEventListener('mousedown', onFollowEscape, true);
+  refreshPresenceDots();
+  notifyCollabCopresenceChange();
+}
+
+function startFollowing(uid: string | null, peer: string): void {
+  stopFollowing();
+  const sess = sessionFor(uid) ?? chipSession();
+  const who = sess?.cursors.presence().find((p) => p.peer === peer);
+  if (!sess || !who) return;
+  follow = { uid: sess.ownerUid, peer, name: who.name, timer: setInterval(followTick, 200) };
+  window.addEventListener('wheel', onFollowEscape, { capture: true, passive: true });
+  window.addEventListener('touchmove', onFollowEscape, { capture: true, passive: true });
+  window.addEventListener('keydown', onFollowEscape, true);
+  window.addEventListener('mousedown', onFollowEscape, true);
+  refreshPresenceDots();
+  notifyCollabCopresenceChange();
+  followTick();
+  showToast(
+    who.focused === false
+      ? `Following ${who.name}. They're in another document; your view moves once they're back here.`
+      : `Following ${who.name}. Scroll to stop.`,
+  );
+}
+
+// One listener for every partner dot, the status bar's and the panes'.
+document.addEventListener('click', (e) => {
+  const dot = (e.target as HTMLElement | null)?.closest?.('.pmd-collab-presence-dot-followable');
+  if (!(dot instanceof HTMLElement)) return;
+  const peer = dot.dataset['peer'];
+  if (!peer) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const uid = dot.dataset['uid'] ?? chipSession()?.ownerUid ?? null;
+  if (follow && follow.peer === peer && follow.uid === uid) {
+    const name = follow.name;
+    stopFollowing();
+    showToast(`Stopped following ${name}.`);
+  } else {
+    startFollowing(uid, peer);
+  }
+});
 
 /** Re-render just the dots (peers join/leave/expire between chip updates). */
 function refreshPresenceDots(): void {
@@ -1203,6 +1347,12 @@ export async function joinSessionFlow(deps: CollabUiDeps): Promise<void> {
     return;
   }
   const entered = pick.text;
+  // A shared flow's code goes to the flow dock, not into a document.
+  if (isFlowCode(entered)) {
+    const { joinSharedFlow } = await import('../flow/flow-dock.js');
+    await joinSharedFlow(entered);
+    return;
+  }
   // A full invite link pastes here too (the Chromebook path: link
   // received in a chat, app already open). Extract code + guest pass.
   const hashIdx = entered.indexOf('#');

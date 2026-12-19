@@ -19,6 +19,39 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.21.1-bcb.1 — 2026-12-19
+
+### From upstream
+
+This release takes in upstream CardMirror 1.20.1 through 1.21.1. The details are in [1.21.1](#1211--2026-12-16), [1.21.0](#1210--2026-12-15), [1.20.2](#1202--2026-12-13) and [1.20.1](#1201--2026-12-13) under **Upstream Releases**.
+
+- **Theme colors.** **Settings → Appearance → Theme colors** tints the app with up to three colors of your own, with Depth, Intensity and Grain sliders. In this fork the document area still follows **Document background** (Light, Dark or Follow app theme).
+- **A title bar in your theme colors** on macOS and Windows. **Use the system title bar** in **Settings → Appearance** brings the plain one back after a restart.
+- **The local cite model is more accurate**, and a newer one downloads in the background without stopping the one you have.
+- **Search ranks an exact phrase first.**
+- **Fixed:** deleting from the outline while co-editing could remove the wrong section; typing lagged while a partner typed; companion apps lost CardMirror when a second copy started; pop-up messages hid behind the title bar.
+
+### Added
+
+- **Flows for Public Forum and other events.** **Settings → Flow → Other debate formats → Speech columns** gives a new flow Public Forum's speeches (**AC**, **NC**, **AR**, **NR**, **AS**, **NS**, **AFF**, **NFF**) with **Pro** and **Con** tabs, or columns you name yourself. If neg speaks first, click **Aff first** on the flow's bar to switch the order; what you've written moves with its speech. Policy stays the default, and flows you already have keep their columns. A flow saved this way keeps its columns in the .xlsx file and when you share it.
+- **Follow a partner while co-editing.** Click a partner's colored dot (in the status bar or a pane's footer) and your view keeps their cursor on screen as they move. An eye over the dot shows who you are following. Scrolling yourself, **Esc**, or clicking the dot again stops it.
+- **Open .xlsx flows from Finder or Explorer.** CardMirror is now listed under **Open With** for .xlsx files, and opening one there opens it as the flow. Excel stays the default for double-clicks.
+- **Compare documents opens in a window like Downfile's** in the desktop app: the first file read-only on the left, a copy of the second on the right where you take the differences you want, with the same Add, Use, Keep both and Move buttons. Neither file changes; **Save as…** keeps the merged copy.
+- **A "Flow a round" section in the Welcome document** covers the basics of the flow.
+
+### Changed
+
+- **Join a shared flow moved to Search Everything.** The **New flow** pop-up no longer has a Join button; run **Join a Shared Flow…** from Search Everything instead, or paste the flow's code under **Join session** on the **Receive** pill.
+- **The lines between flow cells are easy to see in any colors.** CardMirror now picks them to stand out from your aff and neg colors and the theme. They were nearly invisible on the green columns.
+- **The Downfile window is just for merging.** It has no toolbar ribbon or status bar, your copy changes only through the merge buttons, and **Undo**, **Redo** and **Save** sit on its bar. Its two outlines now fold and change depth together.
+- **The Paragraph Integrity button sits beside Insert image**, so the toolbar keeps its two rows.
+
+### Fixed
+
+- **A flow row no longer grows when you click into a cell.** It used to jump to twice its height while you typed.
+- **The Send and Receive pills no longer cover right-click menus.** The outline's right-click menu and its **Card** submenu now draw on top of them.
+- **Importing the wrong settings file no longer resets your settings.** A file from CardMirror Native, or any file with no CardMirror settings in it, used to put everything back to the defaults and say it was imported. Now **Import settings…** says what is wrong and changes nothing.
+
 ## 1.20.0-bcb.1 — 2026-12-13
 
 ### From upstream
@@ -1545,6 +1578,128 @@ user report, but each was a real race with a real bad outcome if hit:
 
 *The sections below are upstream CardMirror's own release notes, synced into
 this fork. This fork's own changes are the release sections above.*
+
+## 1.21.1 — 2026-12-16
+
+### Fixed
+
+- **Pop-up messages no longer hide behind the title bar.** The small
+  messages that appear by the pointer ("Copied", "Saved" and the like)
+  could appear underneath the new title bar when the pointer was on it
+  or near the top of the window. They now always appear below it.
+- **The Inbox and Quick Cards windows fit under the title bar.** With
+  the new title bar, these nearly full-window dialogs were a little
+  taller than the space they had, so their top and bottom edges were
+  cut off. They now leave room for it.
+
+## 1.21.0 — 2026-12-15
+
+### Added
+
+- **Theme colors.** Settings → Appearance has a new Theme colors
+  picker that tints the app with up to three colors of your own, in
+  light or dark mode. Drag a color on the field or pick a preset
+  (singles, pairs and trios). The first color tints the toolbars and
+  panels, a second becomes the accent for buttons and focus rings, and
+  with two or three the ribbon and status bar fade between them. Three
+  sliders adjust the result: Depth makes the selected color deeper or
+  paler, Intensity sets how strong the tint is, and Grain adds a
+  film-grain texture to bare background (never behind text or icons).
+  Interface text stays readable whatever you pick, the document stays
+  paper-white unless "Apply theme to the document area" is on, and
+  colors that carry meaning (highlights, status, aff/neg) don't change.
+- **A title bar in your theme colors.** On macOS and Windows, the
+  desktop app now draws its own title bar in place of the system one,
+  so it takes your theme colors along with the ribbon. It is the same
+  height as the system title bar, shows the same title, and keeps the
+  system's window buttons where they were; drag it to move the window.
+  "Use the system title bar" under Settings → Appearance brings the
+  plain one back after a restart. Linux keeps the system title bar.
+
+### Changed
+
+- **Resetting a color override returns to your theme colors.** In
+  Settings → Accessibility → Color overrides, an override still wins
+  over everything, and resetting a row now falls back to what your
+  theme colors give it. "Default colors" under Theme colors returns to
+  the built-in look.
+
+### Fixed
+
+- **Companion apps no longer lose CardMirror when a second copy
+  starts.** Starting CardMirror while it was already running (for
+  example by double-clicking a file on Windows) could leave Fast Debate
+  Paste, Ebb and other companion apps reporting that CardMirror wasn't
+  running, until you restarted it.
+
+## 1.20.2 — 2026-12-13
+
+### Changed
+
+- **The local cite model is more accurate.** A retrained model handles
+  two authors, "et al." for three or more, organization authors,
+  undated cites, all-caps titles and titles in other languages much
+  better, and keeps access dates and page numbers. It is a 38 MB
+  download and takes about a third of a second longer per cite. If you
+  already use the local cite model, the status bar will offer the
+  update. Thanks to Tyler Vergho (@tvergho) for training it.
+- **Updates to the local cite model no longer interrupt it.** When a
+  new version of CardMirror comes with a newer cite model, the one you
+  already downloaded keeps working. A "Cite model update available"
+  button appears next to the app-update button in the status bar and on
+  the home screen; click it to download the update in the background.
+  Settings shows the same update. Before, the cite tools would have
+  stopped until you downloaded the new model from Settings.
+
+## 1.20.1 — 2026-12-13
+
+Thanks to Ethan Wu (@EthanWu1) for the search, outline, co-editing,
+Reading view and tag fixes in this release.
+
+### Changed
+
+- **Search ranks an exact phrase first.** Searching for "nuclear war"
+  now puts "Escalation to nuclear war" above "War with Russia goes
+  nuclear", which only has both words somewhere. One-word searches rank
+  as before.
+
+### Fixed
+
+- **Deleting from the outline could remove the wrong section while
+  co-editing.** If a partner deleted or moved a heading and you used its
+  old row in the outline before the outline refreshed (Delete, Cut, Copy,
+  a drag), the action landed on the section that had taken its place.
+  The row now finds its own heading, and does nothing if it is gone.
+- **Typing lagged while a co-editing partner typed** in a large shared
+  document. Each batch of the partner's edits rebuilt the whole outline.
+- **The outline, word count and comments stayed stale for as long as a
+  partner kept typing.** They now catch up about once a second during a
+  partner's edits. Your own typing still waits for a pause, as before.
+- **Showing or hiding any menu or panel was slow with a large document
+  open.** The browser was restyling the whole document each time.
+- **Tags and headings pasted or imported from Word could look like
+  cites or emphasis.** Some Word files put Cite or Emphasis styling on a
+  whole tag; that styling no longer comes along.
+- **The search bar could hang off the edge of the window** when opened
+  from a narrow pane, such as the right pane in three-pane.
+- **Reading view left its page arrows, margins and page counter
+  behind** when you closed the document, opened another file over it, or
+  moved it to another pane. The Reading view button also stayed lit over
+  a document that was not in Reading view.
+- **Self-hosted relay: a full co-editing session could turn its own
+  people away.** If someone's connection dropped without the server
+  noticing, their old place stayed taken and their reconnect was refused
+  as "room is full". A reconnect now takes back its own place. The
+  self-hosted relay also closes any one session stream after 30 minutes
+  (the app reconnects by itself); set `MAX_STREAM_LIFETIME_SECONDS=0` to
+  turn that off. The official relay already handled reconnects this way.
+- **Double-clicking a file did nothing when a different edition of
+  CardMirror was already open** (desktop). Two editions installed on one
+  computer, such as CardMirror and CardMirror Lite, share their settings
+  and only one can be open at a time. If the file was set to open with
+  the one that wasn't running, nothing happened. Now the file opens in
+  the one that is running, and starting the second edition by itself
+  brings the running one to the front.
 
 ## 1.20.0 — 2026-12-13
 

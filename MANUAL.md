@@ -1776,8 +1776,13 @@ window, and neither can be opened elsewhere while the Downfile window is up.
 
 The two open side by side in a **window of their own**, whatever your
 workspace setting: the canon on the left with its outline, read-only, and
-your copy on the right with its outline. Your copy is a full editor there —
-type, format, undo and save as you would anywhere.
+your copy on the right with its outline. **(Fork)** The window has no
+toolbar ribbon and no status bar, and your copy changes only through the
+merges: the buttons on each difference and the **Accept…** menu. You can't
+type in it there. **Undo**, **Redo** and **Save** are on the bar (with
+**Mod-Z**, **Mod-Shift-Z** and **Mod-S**). The two outlines move as one:
+folding a heading folds the matching one on the other side, and a depth
+picked with the level buttons applies to both.
 
 **What is compared.** Files are compared by structure, not line by line:
 each heading, card, analytic and loose paragraph is one item. Items are
@@ -1804,7 +1809,7 @@ inside, so a collapsed section still tells you there is something in it.
 **Dismiss** hides a difference until the window closes. Click a bar's text
 to bring the same spot into view in the other file.
 
-The bar under the ribbon counts the differences, steps through them
+The bar at the top counts the differences, steps through them
 (**Previous** / **Next**), and has an **Accept…** menu to take everything
 new, everything changed, everything moved, all of those, or all of those in
 the section at your cursor. **What is only in your copy is never removed in
@@ -2508,8 +2513,8 @@ Everything finds them by name (CardMirror's own flows first).
   row, **Mod-[** and **Mod-]** switch tabs, **Mod-Alt-[** / **Mod-Alt-]** indent.
 - **Co-flowing:** the link button on the flow's bar shares it over the same
   relay document co-editing uses (**Settings → Collaboration**) and copies a
-  share code. Anyone with the code joins from **New flow → Join a shared
-  flow**. Everyone edits at once; each person's cell is outlined in their
+  share code. Anyone with the code joins it: **(Fork)** run **Join a Shared Flow…** from
+  Search Everything, or **Join session** on the Receive pill, and paste the code. Everyone edits at once; each person's cell is outlined in their
   color. The code is encrypted end to end, so the relay can't read the flow.
   Two people writing the same cell at the same moment keep one version, while
   different cells never clash. **Mod-Z** takes back only your own change. The
@@ -2533,6 +2538,18 @@ Everything finds them by name (CardMirror's own flows first).
   Sheets open it; styles, arrows and jump-backs are only guaranteed in
   CardMirror. A spreadsheet made by another app opens with autosave off, and
   the first save over it asks first.
+- **Other debate formats (Fork):** **Settings → Flow → Other debate formats →
+  Speech columns** sets the columns a new flow gets. **Policy** (default) is
+  the seven above. **Public Forum** gives **AC**, **NC**, **AR**, **NR**,
+  **AS**, **NS**, **AFF** and **NFF**, and starts with **Pro** and **Con**
+  tabs. If neg speaks first, click **Aff first** on the flow's bar: it changes
+  to **Neg first**, each pair of columns trades places (**NC**, **AC**, **NR**,
+  **AR** …), and anything already written moves with its speech. Click again to
+  switch back. Only Public Forum flows have the button. **Custom** uses the names you type (2 to 12, separated by commas). A
+  flow keeps the columns it started with, in its .xlsx file and when shared.
+- **Opening from Finder or Explorer (Fork):** CardMirror is listed under
+  **Open With** for `.xlsx` files; opening one there opens it as the flow.
+  Excel stays the default app.
 - **Settings:** **Settings → Flow**.
 
 ### Round Mode
@@ -2881,6 +2898,13 @@ another document right now". Partners on CardMirror without this fork still
 work in the same sessions: they see you with their own colors, and you see
 them at full strength while they have the document open.
 
+**Follow someone (fork).** Click a partner's dot to follow them: your view
+keeps their cursor on screen as they move through the document. A ring and a
+small eye over their dot show who you are following. Scroll yourself (any
+direction), press **Esc**, or click the dot again to stop; it also stops if
+they leave the session. If they are in another document, your view moves
+once they come back to this one.
+
 When you join, your copy of CardMirror tells the session who you are: your
 display name and a **machine id**, a one-way hash of your personal code
 (the code itself is not shared). It travels inside the session's encrypted
@@ -2972,7 +2996,8 @@ or just forget your copy; as guest, forgets your copy.
 Receive pill, or on a Mac **File → Rejoin Recent Session**, which lists the
 same saved sessions as the home screen — **File → Open Recent** does the
 same for files) opens with a box for a share code or invite link, ready to
-paste into: paste and press Enter to join a new session. Below it are the
+paste into: paste and press Enter to join a new session. **(Fork)** A shared
+flow's code works here too, and opens the flow. Below it are the
 sessions you can get back into: saved copies (the same ones as the home
 screen's Sessions list; rejoining syncs your offline edits) and sessions you
 left in the last week, while they are still running. Click one to rejoin. A
@@ -3292,6 +3317,11 @@ model** in the row below it. Things to know:
 - It is a one-time download of about 2.1 GB, kept on your computer.
   An interrupted download resumes where it stopped. **Delete model**
   in the same row reclaims the space.
+- A new version of CardMirror sometimes comes with a newer cite model.
+  The one you have keeps working; a **Cite model update available**
+  button appears in the status bar and on the home screen (and in this
+  settings row). Click it to download the update in the background,
+  usually a few dozen megabytes. No restart is needed.
 - Only the cite tools use it. Every other AI feature keeps using the
   provider you picked above, and still needs that provider's key.
 - CardMirror starts the model when a cite tool needs it, so the first
@@ -3772,6 +3802,16 @@ yours, or a file before and after cutting.
    **Choose…** a `.cmir` or `.docx` file for **First document** and
    **Second document**. The picker lets you select two files at once to fill
    both rows.
+
+   **In the desktop app**, clicking **Compare** with two files on disk opens
+   them in a window laid out like [Downfile](#downfile-bringing-a-canon-files-changes-into-your-copy)'s:
+   the first file read-only on the left, and a **copy** of the second on the
+   right, where each difference gets the same tints and buttons (**Add**,
+   **Use the left file's**, **Keep both**, **Move it**, **Dismiss**) and the
+   **Accept…** menu. The outlines fold together, and there is no ribbon or
+   status bar. Neither file changes: **Save as…** on the bar saves the merged
+   copy as a new file. The steps below describe the comparison as it shows
+   in the web edition, and when a side has no file on disk.
 2. Click **Compare**. The comparison opens full-screen: the first file on
    the left, the second on the right, line by line, like a code diff.
    Lines only in the first file are red, lines only in the second are
@@ -4388,13 +4428,20 @@ How things look. None of these change the file — only your view (see
 
 **Theme & chrome**
 
-- **Theme** — light, dark, or follow the system. Controls the chrome
-  (ribbon, nav, status bar).
+- **Theme** — light, dark, or follow the system.
+- **Theme colors** — tint the app with up to three colors (see
+  [Appearance and accessibility](#18-appearance-and-accessibility)).
 - **Document background** — the document area's own light/dark surface,
   independent of the chrome theme above. **Light** (default): the
   document stays paper-like even with a dark chrome. **Dark**: the
   document is dark even with a light chrome. **Follow app theme**: the
   document tracks whichever theme the chrome is currently showing.
+- **Use the system title bar** — off by default. On macOS and Windows,
+  CardMirror draws its own title bar in your theme colors, the same
+  height as the system one and with the system's window buttons in their
+  usual place. Turn this on to get the plain system title bar back; it
+  takes effect after restarting CardMirror. Linux always uses the system
+  title bar.
 - **Icon style** — modern line icons (default) or classic glyphs;
   interface only.
 - **Show extra formatting buttons** — the general word-processor buttons:
@@ -4833,7 +4880,9 @@ use the Control key show as **⌃** and Command shortcuts as **⌘**.
   are hard to tell apart, or alongside the overrides above. Works in the
   three-pane workspace too (it follows the focused pane).
 - **Color overrides** — override any interface color (and document text);
-  your picks win over the built-in themes and presets.
+  your picks win over the built-in themes, your theme colors, and presets.
+  Resetting a row returns it to what your theme colors give it; **Default
+  colors** under Appearance → Theme colors returns to the built-in look.
 - **Interface font** — the font for the app's interface (ribbon, dialogs,
   navigation, comments), separate from the body font; includes
   dyslexia-friendly options.
@@ -4854,6 +4903,22 @@ everyone, apply direct formatting in the document itself).
 
 - **Themes.** Light, dark, or follow the system. *Cycle Theme* rotates
   through them.
+- **Theme colors.** Tint the interface with your own colors, in light or
+  dark mode. Drag a color on the field (hue across, vividness up), or pick
+  a preset. **+** adds a second and third color near the first; dragging
+  the first moves them together. The first color tints the toolbars,
+  panels and interface text; a second becomes the accent for buttons and
+  focus rings; with two or three, the ribbon and status bar fade between
+  them. **Depth** makes the selected color deeper or paler (click a color
+  on the field to select it), which darkens or lightens its tint and
+  accent. **Intensity** sets how strong the tint is, and **Grain** lays a
+  film-grain texture on bare background only: the title bar (fading out
+  behind the title), the ribbon between its buttons and the home screen's
+  margins, never behind text or icons.
+  Text is kept readable whatever you pick, and colors that carry meaning
+  (highlights, status, aff/neg) are left alone. The document stays paper-white unless **Apply
+  theme to the document area** is on. **Default colors** removes the
+  theme.
 - **Icon sets.** Modern line icons (default) or classic emoji/text
   glyphs.
 - **Per-style colors.** Set the color of Analytics, Undertags, and other

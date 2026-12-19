@@ -160,7 +160,12 @@ Find out exactly what changed between two files: this season's file against last
 season's, your partner's edit against yours, or a file before and after cutting.
 
 1. On the Home screen, click **Compare documents** (or press **3**).
-2. Choose two `.cmir` or `.docx` files and click **Compare**.
+2. Choose two `.cmir` or `.docx` files and click **Compare**. In the desktop
+   app this opens a window laid out like Downfile's: the first file read-only
+   on the left, a copy of the second on the right where you take the
+   differences you want with each one's buttons, outlines that fold together,
+   and no ribbon or status bar. **Save as…** keeps the merged copy. The steps
+   below are the web edition's view.
 3. The two files appear side by side, line by line. Lines only in the first are
    red, lines only in the second are green, and edited lines show the changed
    words struck through on the left and underlined on the right. Each side has an
@@ -398,6 +403,10 @@ you'll see "Close this dialog first."
 
 ## 19. Smaller things
 
+- **Follow a partner while co-editing.** Click someone's colored dot (status bar
+  or a pane's footer) and your view keeps their cursor on screen. An eye over the
+  dot shows who you follow; scroll yourself, press **Esc** or click the dot again
+  to stop. Nothing to turn on: it works in any co-editing session.
 - **A notice when you send to the speech doc.** Press the backtick (or Alt-backtick
   for the end) and a small notice near the pointer shows the speech mic, **Sent to
   speech doc**, the tag that was sent and a pill saying **at cursor** or **at end**.
@@ -469,8 +478,8 @@ A debate flow inside CardMirror, along the bottom of the window.
   bottom edge that inserts a cell below. Columns are tinted aff or neg, rows
   are numbered, and the zoom buttons apply while you are in the flow.
 - **Co-flowing.** The link button on the flow's bar shares it over the
-  collaboration relay and copies a code; others paste it in **New flow →
-  Join a shared flow**. Edits show for everyone as they happen, and **Mod-Z**
+  collaboration relay and copies a code; others run **Join a Shared Flow…**
+  from Search Everything, or **Join session** on the Receive pill, and paste it. Edits show for everyone as they happen, and **Mod-Z**
   only takes back your own. Needs **Settings → Collaboration** set up.
 - **Find** with **Mod-F**: searches every tab, with the same bar as a
   document's Find.
@@ -493,6 +502,14 @@ A debate flow inside CardMirror, along the bottom of the window.
   or block brings every card under it. **Mod-J** (or right-click) jumps back
   from a sent row to its card.
 - **Save it** as an `.xlsx` file, which opens in Excel or Google Sheets.
+  CardMirror is also under **Open With** for `.xlsx` files in Finder and
+  Explorer, and opens them as the flow.
+- **Other debate formats.** **Settings → Flow → Other debate formats →
+  Speech columns**: **Public Forum** gives a new flow AC, NC, AR, NR,
+  AS, NS, AFF and NFF, with Pro and Con tabs and an **Aff first** / **Neg
+  first** button on its bar; **Custom** takes your own
+  column names. Policy is the default.
 
 **Settings:** **Settings → Flow** (tabs for a new flow, side colors, text size,
-row height, typeface, row numbers, section titles, autosave).
+row height, typeface, row numbers, section titles, autosave, other debate
+formats).

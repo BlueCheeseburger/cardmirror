@@ -406,6 +406,11 @@ interface ElectronAPI {
   /** Main forwards an OS-opened file (absolute path) to this window
    *  when it's an existing multi-pane workspace. Returns unsubscribe. */
   onExternalOpen(handler: (payload: { path: string }) => void): () => void;
+  /** Main forwards an OS-opened flow (.xlsx). Optional — an older preload
+   *  lacks the channel. Returns unsubscribe. */
+  onOpenFlow?(handler: (payload: { path: string }) => void): () => void;
+  /** The OS-opened flow this window was made for, if any. Optional. */
+  takePendingFlow?(): Promise<string | null>;
   /** Route a New Document request through main's "which window?"
    *  chooser. Optional — an older preload lacks the channel. */
   pickNewDocTarget?(): Promise<'sent' | 'new-window' | 'cancel'>;
@@ -452,6 +457,12 @@ interface ElectronAPI {
   /** macOS title-bar proxy icon (draggable document icon). Optional
    *  so a renderer against an older packaged shell skips it. */
   setRepresentedFile?(path: string | null): Promise<void>;
+  /** The page's own title strip (title-bar.ts). Optional so a
+   *  renderer against an older packaged shell skips them. */
+  isFullScreen?(): Promise<boolean>;
+  onFullScreenChanged?(handler: (fullScreen: boolean) => void): () => void;
+  setTitleBarOverlay?(colors: { color: string; symbolColor: string }): Promise<void>;
+  setSystemTitleBar?(on: boolean): Promise<void>;
   /** Cross-window dropzone shelf. List returns current items;
    *  add/remove/clear mutate and broadcast via onDropzoneChanged. */
   dropzoneList(): Promise<
@@ -777,7 +788,10 @@ interface ElectronAPI {
 export interface CiteModelInfo {
   /** False where no model engine is published for this OS/CPU. */
   supported: boolean;
+  /** A model is on disk and answers, current or not. */
   present: boolean;
+  /** The one on disk works and this build pins a newer one. */
+  updateAvailable?: boolean;
   downloading: boolean;
   /** What a download would still fetch. */
   sizeMB: number;
@@ -1327,6 +1341,17 @@ export class ElectronHost implements Host {
     return typeof fn === 'function' ? fn(handler) : () => {};
   }
 
+  /** An OS-opened flow (.xlsx) for the flow dock. No-op on an older preload. */
+  onOpenFlow(handler: (payload: { path: string }) => void): () => void {
+    const fn = api().onOpenFlow;
+    return typeof fn === 'function' ? fn(handler) : () => {};
+  }
+
+  /** The OS-opened flow this window was made for, if any. */
+  async takePendingFlow(): Promise<string | null> {
+    return (await api().takePendingFlow?.()) ?? null;
+  }
+
   /** Ask main which window should take a New Document. Resolves
    *  'unavailable' on an older preload (no channel) so the caller
    *  falls back to its own local routing rather than assuming either
@@ -1431,6 +1456,26 @@ export class ElectronHost implements Host {
 
   async setRepresentedFile(path: string | null): Promise<void> {
     await api().setRepresentedFile?.(path);
+  }
+
+  async isFullScreen(): Promise<boolean> {
+    return (await api().isFullScreen?.()) === true;
+  }
+
+  onFullScreenChanged(handler: (fullScreen: boolean) => void): () => void {
+    return api().onFullScreenChanged?.(handler) ?? (() => {});
+  }
+
+  /** Windows: colors for the system window buttons over the title
+   *  strip. Main ignores it elsewhere. */
+  async setTitleBarOverlay(colors: { color: string; symbolColor: string }): Promise<void> {
+    await api().setTitleBarOverlay?.(colors);
+  }
+
+  /** Mirror the `systemTitleBar` setting to main, which reads it when
+   *  it creates a window. */
+  async setSystemTitleBar(on: boolean): Promise<void> {
+    await api().setSystemTitleBar?.(on);
   }
 
   async dropzoneList(): Promise<

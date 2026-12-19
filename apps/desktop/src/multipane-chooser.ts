@@ -139,14 +139,15 @@ export function externalOpenMessage(names: readonly string[]): string {
   return `Open "${first}" + ${more} more ${more === 1 ? 'doc' : 'docs'} in:`;
 }
 
-/** Every CardMirror document path in a command line (Windows / Linux hand the
- *  clicked files over as plain arguments), in order, without repeats. */
+/** Every CardMirror document or flow (.xlsx) path in a command line
+ *  (Windows / Linux hand the clicked files over as plain arguments), in
+ *  order, without repeats. */
 export function pickFilesFromArgv(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (const a of argv) {
     if (typeof a !== 'string') continue;
     const lower = a.toLowerCase();
-    if ((lower.endsWith('.cmir') || lower.endsWith('.docx')) && !out.includes(a)) out.push(a);
+    if ((lower.endsWith('.cmir') || lower.endsWith('.docx') || lower.endsWith('.xlsx')) && !out.includes(a)) out.push(a);
   }
   return out;
 }

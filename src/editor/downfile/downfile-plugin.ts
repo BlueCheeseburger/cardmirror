@@ -14,6 +14,7 @@ import { Plugin, PluginKey, type EditorState } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import type { DownfileChange } from './downfile-diff.js';
 import type { DownfileSession } from './downfile-session.js';
+import { dfText } from './downfile-flag.js';
 
 export interface DownfileActions {
   session: DownfileSession;
@@ -45,8 +46,8 @@ function button(label: string, title: string, run: () => void, cls = ''): HTMLBu
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `pmd-df-btn ${cls}`.trim();
-  b.textContent = label;
-  b.title = title;
+  b.textContent = dfText(label);
+  b.title = dfText(title);
   // mousedown, so the editor never takes the click as a caret move.
   b.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -65,8 +66,8 @@ function bar(change: DownfileChange, pane: 'from' | 'to', a: DownfileActions): H
   text.type = 'button';
   text.className = 'pmd-df-bar-text';
   const more = change.count > 1 ? ` (+${change.count - 1} more)` : '';
-  text.textContent = `${TITLE[change.kind]}: ${change.label}${more}`;
-  text.title = pane === 'from' ? 'Show where this goes in your copy' : 'Show this in the canon';
+  text.textContent = `${dfText(TITLE[change.kind])}: ${change.label}${more}`;
+  text.title = dfText(pane === 'from' ? 'Show where this goes in your copy' : 'Show this in the canon');
   text.addEventListener('mousedown', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -158,6 +159,9 @@ function plugin(key: PluginKey<DecorationSet>, build: (state: EditorState, a: Do
     },
     props: {
       decorations: (state) => key.getState(state) ?? null,
+      // In a Downfile window your copy changes only through the merges (the
+      // bar and the markers' buttons), never by typing (fork, 2026-12-17).
+      ...(key === downfileToKey ? { editable: () => !active } : {}),
     },
     view: () => ({
       update(view, prev) {

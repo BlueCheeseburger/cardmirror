@@ -5,6 +5,7 @@ import {
   CUSTOM_OVERRIDE_TOKEN_NAMES,
   CYCLABLE_SETTINGS,
   DISPLAY_COLOR_TOKEN_TO_KEY,
+  settingsImportProblem,
 } from '../../src/editor/settings.js';
 
 // SettingsStore tolerates the absence of localStorage / window (its
@@ -272,5 +273,24 @@ describe('preset filename prefixes', () => {
     expect(s.get('sendDocPrefix')).toBe('OUT-');
     expect(s.get('readDocPrefix')).toBe('');
     expect(s.get('markedDocPrefix')).toBe('MK_');
+  });
+});
+
+describe('which files can be imported', () => {
+  it('takes a full export, a partial one, and one with unknown keys beside ours', () => {
+    expect(settingsImportProblem(new SettingsStore().exportObject())).toBeNull();
+    expect(settingsImportProblem({ navWidth: 300 })).toBeNull();
+    expect(settingsImportProblem({ navWidth: 300, fromTheFuture: 1 })).toBeNull();
+  });
+
+  it('names a CardMirror Native export', () => {
+    const native = { display: { zoom: 1.2 }, prefs: { nav_font_pct: 100 }, outline_max_level: 3 };
+    expect(settingsImportProblem(native)).toBe('native');
+  });
+
+  it('refuses JSON with none of our settings', () => {
+    expect(settingsImportProblem({})).toBe('unknown');
+    expect(settingsImportProblem([1, 2])).toBe('unknown');
+    expect(settingsImportProblem({ display: 'x', prefs: null, toString: 1 })).toBe('unknown');
   });
 });

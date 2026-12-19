@@ -10,9 +10,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const openFileMock = vi.fn();
 const openFilesMock = vi.fn();
+const spawnWindowMock = vi.fn(() => Promise.resolve());
 let multiPicker = false;
+/** Desktop: the home screen's Compare opens the Downfile-style window. */
+let desktop = false;
 vi.mock('../../src/editor/host/index.js', () => ({
-  getHost: () => (multiPicker ? { openFile: openFileMock, openFiles: openFilesMock } : { openFile: openFileMock }),
+  getHost: () =>
+    multiPicker
+      ? { openFile: openFileMock, openFiles: openFilesMock, spawnWindow: spawnWindowMock }
+      : { openFile: openFileMock, spawnWindow: spawnWindowMock },
+  getElectronHost: () => (desktop ? {} : null),
 }));
 
 import { openDocDiff } from '../../src/editor/doc-diff-ui.js';
@@ -70,7 +77,9 @@ beforeEach(() => {
   document.body.innerHTML = '';
   openFileMock.mockReset();
   openFilesMock.mockReset();
+  spawnWindowMock.mockClear();
   multiPicker = false;
+  desktop = false;
 });
 
 afterEach(() => {
@@ -570,5 +579,47 @@ describe('Compare documents — the outlines move as one', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('Compare documents — the desktop window (fork, 2026-12-17)', () => {
+  it('two files on disk open in a window of their own: the first read-only, a copy of the second for the merges', async () => {
+    desktop = true;
+    const bytesB = cardBytes('Tag', 'New body');
+    openFileMock
+      .mockResolvedValueOnce({ name: 'Old.cmir', bytes: cardBytes('Tag', 'Old body'), handle: '/a/Old.cmir' })
+      .mockResolvedValueOnce({ name: 'New.cmir', bytes: bytesB, handle: '/a/New.cmir' });
+    const done = openDocDiff();
+    pickerButtons()[0]!.click();
+    await flush();
+    pickerButtons()[1]!.click();
+    await flush();
+    compareBtn().click();
+    await done;
+    expect(spawnWindowMock).toHaveBeenCalledTimes(1);
+    expect(spawnWindowMock).toHaveBeenCalledWith({
+      filename: 'New (merged).cmir',
+      bytes: bytesB,
+      handle: null,
+      format: 'cmir',
+      uid: null,
+      downfile: { fromPath: '/a/Old.cmir', fromName: 'Old.cmir', compare: true },
+    });
+    expect(q('.pmd-doc-diff-overlay')).toBeNull();
+  });
+
+  it('a side with no file on disk compares in the dialog as before', async () => {
+    desktop = true;
+    openFileMock
+      .mockResolvedValueOnce({ name: 'a.cmir', bytes: cardBytes('T', 'A') })
+      .mockResolvedValueOnce({ name: 'b.cmir', bytes: cardBytes('T', 'B') });
+    openDocDiff();
+    pickerButtons()[0]!.click();
+    await flush();
+    pickerButtons()[1]!.click();
+    await flush();
+    compareBtn().click();
+    await waitForResults();
+    expect(spawnWindowMock).not.toHaveBeenCalled();
   });
 });

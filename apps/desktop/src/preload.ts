@@ -510,6 +510,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('host:external-open', listener);
     return () => ipcRenderer.removeListener('host:external-open', listener);
   },
+  /** Main forwards an OS-opened flow (.xlsx) for the flow dock to open. */
+  onOpenFlow(handler: (payload: { path: string }) => void): () => void {
+    const listener = (_evt: unknown, payload: { path: string }): void => handler(payload);
+    ipcRenderer.on('host:open-flow', listener);
+    return () => ipcRenderer.removeListener('host:open-flow', listener);
+  },
+  /** The OS-opened flow this window was made for, if any (asked once at boot). */
+  takePendingFlow: (): Promise<string | null> => ipcRenderer.invoke('host:take-pending-flow'),
 
   /** Ask main to route a New Document request through the same
    *  "which window?" chooser an OS-opened file uses. Resolves 'sent'
@@ -845,6 +853,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setRepresentedFile: (path: string | null) =>
     ipcRenderer.invoke('host:set-represented-file', path),
 
+  /** The page's own title strip (title-bar.ts): whether the window is
+   *  in native full screen, changes to that, and (Windows) the colors
+   *  for the system window buttons drawn over the strip. */
+  isFullScreen: (): Promise<boolean> => ipcRenderer.invoke('host:is-full-screen'),
+  onFullScreenChanged(handler: (fullScreen: boolean) => void): () => void {
+    const listener = (_evt: unknown, fullScreen: boolean): void => handler(fullScreen === true);
+    ipcRenderer.on('host:full-screen-changed', listener);
+    return () => ipcRenderer.removeListener('host:full-screen-changed', listener);
+  },
+  setTitleBarOverlay: (colors: { color: string; symbolColor: string }) =>
+    ipcRenderer.invoke('host:set-title-bar-overlay', colors),
+  /** Mirror the `systemTitleBar` setting to main, which reads it when
+   *  it creates a window. */
+  setSystemTitleBar: (on: boolean) => ipcRenderer.invoke('host:set-system-title-bar', on),
+
   /** Dropzone shelf — cross-window in-memory scratch space for
    *  dragged content. List returns the current items; add/remove/
    *  clear mutate and broadcast via `dropzone:changed`. Cleared on
@@ -975,6 +998,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('pairing:mirror-changed', listener);
     return () => ipcRenderer.removeListener('pairing:mirror-changed', listener);
   },
+  /** Status-bar pills for updates to downloaded models
+   *  (model-update-chip.ts). */
+  modelUpdateChips: () => ipcRenderer.invoke('host:model-update-chips') as Promise<unknown[]>,
+  modelUpdateChipAction: (id: string) => ipcRenderer.invoke('host:model-update-chip-action', id) as Promise<void>,
+  onModelUpdateChips(handler: (chips: unknown[]) => void): () => void {
+    const listener = (_evt: unknown, chips: unknown[]): void => handler(chips);
+    ipcRenderer.on('model-update:chips', listener);
+    return () => ipcRenderer.removeListener('model-update:chips', listener);
+  },
   /** The local cite model (see cite-model/ipc.ts): a one-time download
    *  into userData, then chat completions answered by a model server
    *  main starts and stops on its own. */
@@ -982,6 +1014,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('host:cite-model-info') as Promise<{
       supported: boolean;
       present: boolean;
+      updateAvailable: boolean;
       downloading: boolean;
       sizeMB: number;
     }>,

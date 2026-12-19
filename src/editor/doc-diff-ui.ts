@@ -18,7 +18,7 @@
  */
 
 import type { Node as PMNode } from 'prosemirror-model';
-import { getHost } from './host/index.js';
+import { getElectronHost, getHost } from './host/index.js';
 import type { FileFilter } from './host/types.js';
 import { alertDialog } from './text-prompt.js';
 import { showToast } from './toast.js';
@@ -125,6 +125,10 @@ class DocDiffModal {
   /** The parsed pair behind the current results, kept for "Merge into new file". */
   private parsed: { docA: PMNode; docB: PMNode } | null = null;
   private closed = false;
+  /** The user picked the files here (not the disk-conflict dialogs, which
+   *  hand both in). Only then does the desktop app compare in a window of
+   *  its own. */
+  private picked = false;
   /** Names the window "Compare documents" and keeps documents from opening
    *  into it while this is open. */
   private readonly releaseTakeover: () => void;
@@ -169,6 +173,7 @@ class DocDiffModal {
     });
     this.a = preload.a ?? null;
     this.b = preload.b ?? null;
+    this.picked = !(this.a && this.b);
     this.overlay = document.createElement('div');
     this.overlay.className = 'pmd-doc-diff-overlay';
     this.dialog = document.createElement('div');
@@ -320,6 +325,7 @@ class DocDiffModal {
   private async runCompare(): Promise<void> {
     if (!this.a || !this.b) return;
     const { a, b } = this;
+    if (this.picked && this.openCompareWindow(a, b)) return;
     this.renderWorking();
     let docA: PMNode;
     let docB: PMNode;
@@ -342,6 +348,32 @@ class DocDiffModal {
     }
     this.parsed = { docA, docB };
     this.renderResults(a.name, b.name, docA, docB, lines);
+  }
+
+  /** Desktop, two files on disk: compare them in the Downfile window's
+   *  layout (fork, 2026-12-17): the first file read-only on the left, an
+   *  unsaved copy of the second on the right where the merges go, outlines
+   *  that fold together, and no ribbon or status bar. Neither file changes;
+   *  Save as keeps the merged copy. False when that isn't possible (the web
+   *  edition, a side with no file), so the comparison shows here instead. */
+  private openCompareWindow(a: PickedFile, b: PickedFile): boolean {
+    const electron = getElectronHost();
+    if (!electron || !a.path || !b.path || !b.bytes) return false;
+    const format = /\.cmir$/i.test(b.name) ? 'cmir' : /\.docx$/i.test(b.name) ? 'docx' : null;
+    if (!format) return false;
+    const merged = b.name.replace(/(\.[^.]+)$/, ' (merged)$1');
+    void getHost()
+      .spawnWindow({
+        filename: merged,
+        bytes: b.bytes,
+        handle: null,
+        format,
+        uid: null,
+        downfile: { fromPath: a.path, fromName: a.name, compare: true },
+      })
+      .catch((err: unknown) => showToast(`Couldn't open the comparison: ${err instanceof Error ? err.message : String(err)}`));
+    this.close();
+    return true;
   }
 
   private renderMerge(): void {
