@@ -84,6 +84,18 @@ The ¶ button (added in 1.19.0-bcb.1) sat in a third row under Table and Insert 
 
 `.pmd-nav-context-menu` went from z-index 210 to 230 (its submenu 211 to 231). The pill trays sit at 220/221, so the Send / Receive pills drew over the outline's right-click menu and its Card submenu. Modals stay far above (1000+).
 
+### Flow: a share code works in "Join or rejoin a session"
+
+The box behind the Receive pill's **Join session** (and the Join or Rejoin command) sends a `cmflow1.` code to the flow dock's `joinSharedFlow(code)` instead of refusing it as a bad document code. Checked against a local relay: join from the pill, the host's cells show, a later edit arrives.
+
+### Flow: cell lines worked out from the colors in use
+
+The lines were fixed theme greys over cells tinted with the user's aff and neg colors, so some pairs hid them (the row line on the default green in dark mode was about 1 to 1). `flow-lines.ts` starts from the tint and moves toward black or white until the line reaches 1.5 to 1 between rows and 2 to 1 between columns and headings; a column line is checked against both tints beside it. It reruns when a color, the theme or the theme colors change. Rejected: one stronger fixed grey, which is too heavy on some colors and still lost on others. Checked in dark, light, yellow / purple and light yellow / green.
+
+### Dev server: the app no longer starts twice in one window
+
+`index.ts` is the page's entry and is also imported by the three-pane shell, which loads on demand. On the dev server, a source change between the two gave the window a second copy of the app: two flow docks, so a new flow came up grey and the drag handle did nothing. `claimSingleBoot()` stops the second copy and reloads the window (once; a repeat within ten seconds only reports the error). Builds have one file for both and were not affected. Reproduced by holding back the panes' module while a source file changed, before and after.
+
 ### Import settings: refuse a file that isn't ours
 
 Every key is optional on import, so any JSON object passed and a file with none of our keys came out as all defaults, with a "Settings imported." toast. `settingsImportProblem` (settings.ts) now runs before the confirm dialog: one known key is enough to import (older, newer and hand-trimmed exports still work); otherwise a file with top-level `display` and `prefs` objects is named as a CardMirror Native export, and anything else as not a settings export. Rejected: converting a Native file, since the two editions' settings don't line up one to one. Not verified by hand: the messages in the running app.

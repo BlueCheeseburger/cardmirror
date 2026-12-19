@@ -479,7 +479,7 @@ A debate flow inside CardMirror, along the bottom of the window.
   are numbered, and the zoom buttons apply while you are in the flow.
 - **Co-flowing.** The link button on the flow's bar shares it over the
   collaboration relay and copies a code; others run **Join a Shared Flow…**
-  from Search Everything and paste it. Edits show for everyone as they happen, and **Mod-Z**
+  from Search Everything, or **Join session** on the Receive pill, and paste it. Edits show for everyone as they happen, and **Mod-Z**
   only takes back your own. Needs **Settings → Collaboration** set up.
 - **Find** with **Mod-F**: searches every tab, with the same bar as a
   document's Find.

@@ -73,6 +73,7 @@ import { relayClient, ensureBakedRelay } from '../collab/collab-relay.js';
 import { collabEnabled } from '../collab/collab-gate.js';
 import { RoomsError } from '../collab/room-client.js';
 import { closeFlowFind, openFlowFind, refreshFlowFind } from './flow-find.js';
+import { flowLineColors } from './flow-lines.js';
 import { FlowSession, decodeFlowCode, type FlowPeer, type FlowSessionStatus } from './flow-session.js';
 import { revertChange } from './flow-sync-ops.js';
 import { planFlowSend } from './flow-receive.js';
@@ -1735,7 +1736,30 @@ function scrollCellIntoView(p: CellPos): void {
 
 // ── Rendering ───────────────────────────────────────────────────────────────
 
+/** What the cell lines were last worked out for. */
+let linesFor = '';
+
+/** Pick the lines between cells for the colors in use (flow-lines.ts). */
+function applyLineColors(): void {
+  const aff = settings.get('flowAffColor');
+  const neg = settings.get('flowNegColor');
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--pmd-c-bg');
+  const key = `${aff}|${neg}|${bg}`;
+  if (key === linesFor) return;
+  linesFor = key;
+  const lines = flowLineColors(aff, neg, bg);
+  const set = (name: string, value: string | undefined): void => {
+    if (value) dockEl.style.setProperty(name, value);
+    else dockEl.style.removeProperty(name);
+  };
+  set('--pmd-flow-line-aff', lines?.affRow);
+  set('--pmd-flow-line-neg', lines?.negRow);
+  set('--pmd-flow-line-col', lines?.col);
+  set('--pmd-flow-line-head', lines?.head);
+}
+
 function applyAppearance(): void {
+  applyLineColors();
   const s = dockEl.style;
   s.setProperty('--pmd-flow-aff', settings.get('flowAffColor'));
   s.setProperty('--pmd-flow-neg', settings.get('flowNegColor'));
@@ -2761,19 +2785,26 @@ async function stopSharing(forEveryone: boolean): Promise<void> {
   leaveSharing();
 }
 
-/** The Join a Shared Flow command (Search Everything): join someone's
- *  shared flow by its code. */
-export async function joinSharedFlow(): Promise<void> {
+/** Join someone's shared flow by its code: the one given (the Receive pill's
+ *  Join or rejoin a session box), or one asked for (the Join a Shared Flow
+ *  command in Search Everything). */
+export async function joinSharedFlow(code?: string): Promise<void> {
+  if (!deps) {
+    showToast('This screen is too small for the flow. Join it on a computer.');
+    return;
+  }
   if (presetBusy()) return;
   if (!collabEnabled()) {
     showToast('Turn on Enable collaboration in Settings → Collaboration first.');
     return;
   }
-  const typed = await promptForText({
-    message: 'Join a shared flow',
-    detail: 'Paste the share code they sent you.',
-    okLabel: 'Join',
-  });
+  const typed =
+    code ??
+    (await promptForText({
+      message: 'Join a shared flow',
+      detail: 'Paste the share code they sent you.',
+      okLabel: 'Join',
+    }));
   if (!typed) return;
   const decoded = decodeFlowCode(typed);
   if (!decoded) {
@@ -2942,6 +2973,12 @@ export function installFlowDock(d: FlowDockDeps): void {
   settings.subscribe(() => {
     applyAppearance();
     if (doc) render();
+  });
+  // The theme sets its colors on the root element (light / dark, theme colors,
+  // the system changing): the lines follow.
+  new MutationObserver(applyLineColors).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'style'],
   });
   d.onSpeechChange(() => {
     // A document marked as speech doc takes the role from the flow.

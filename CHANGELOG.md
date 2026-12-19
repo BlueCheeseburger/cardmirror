@@ -41,7 +41,8 @@ This release takes in upstream CardMirror 1.20.1 through 1.21.1. The details are
 
 ### Changed
 
-- **Join a shared flow moved to Search Everything.** The **New flow** pop-up no longer has a Join button; run **Join a Shared Flow…** from Search Everything instead.
+- **Join a shared flow moved to Search Everything.** The **New flow** pop-up no longer has a Join button; run **Join a Shared Flow…** from Search Everything instead, or paste the flow's code under **Join session** on the **Receive** pill.
+- **The lines between flow cells are easy to see in any colors.** CardMirror now picks them to stand out from your aff and neg colors and the theme. They were nearly invisible on the green columns.
 - **The Downfile window is just for merging.** It has no toolbar ribbon or status bar, your copy changes only through the merge buttons, and **Undo**, **Redo** and **Save** sit on its bar. Its two outlines now fold and change depth together.
 - **The Paragraph Integrity button sits beside Insert image**, so the toolbar keeps its two rows.
 

@@ -83,6 +83,7 @@ import { decodeShareCode } from './collab-crypto.js';
 import { CollabSession } from './collab-session.js';
 import { compareAppVersions } from '../relay-protocol.js';
 import { appVersion } from '../install-info.js';
+import { isFlowCode } from '../flow/flow-session.js';
 
 /** The largest reorder (in moves) a session can undo. A multi-move edit
  *  is one undo step per move, and undoing it costs more than linearly:
@@ -1346,6 +1347,12 @@ export async function joinSessionFlow(deps: CollabUiDeps): Promise<void> {
     return;
   }
   const entered = pick.text;
+  // A shared flow's code goes to the flow dock, not into a document.
+  if (isFlowCode(entered)) {
+    const { joinSharedFlow } = await import('../flow/flow-dock.js');
+    await joinSharedFlow(entered);
+    return;
+  }
   // A full invite link pastes here too (the Chromebook path: link
   // received in a chat, app already open). Extract code + guest pass.
   const hashIdx = entered.indexOf('#');

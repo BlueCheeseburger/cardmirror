@@ -43,6 +43,12 @@ export function encodeFlowCode(roomId: string, keyBytes: Uint8Array): string {
   return `${CODE_PREFIX}.${roomId}.${toBase64Url(keyBytes)}`;
 }
 
+/** Whether text pasted as a share code is meant for a flow (it may still be
+ *  cut short; decodeFlowCode says). */
+export function isFlowCode(text: string): boolean {
+  return text.trim().startsWith(`${CODE_PREFIX}.`);
+}
+
 export function decodeFlowCode(code: string): { roomId: string; keyBytes: Uint8Array } | null {
   const parts = code.trim().split('.');
   if (parts.length !== 3 || parts[0] !== CODE_PREFIX || !/^[0-9a-f]{16,64}$/.test(parts[1]!)) return null;

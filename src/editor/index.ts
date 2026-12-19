@@ -476,6 +476,11 @@ import {
   installFlowDock,
 } from './flow/flow-dock.js';
 import { mirrorHiddenToBodyClass } from './visibility-classes.js';
+import { claimSingleBoot } from './single-boot.js';
+
+// Before anything is wired: a second copy of this file must not start the app
+// again in the same window.
+claimSingleBoot();
 
 // Install the last-resort error hooks before ANY app wiring — an exception
 // during boot or in a fire-and-forget flow must never be invisible again.

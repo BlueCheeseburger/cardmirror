@@ -126,8 +126,8 @@ export function pickSessionToJoin(candidates: RejoinCandidate[]): Promise<Rejoin
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'pmd-text-prompt-input pmd-rejoin-input';
-    input.placeholder = 'Paste a share code or invite link';
-    input.setAttribute('aria-label', 'Share code or invite link');
+    input.placeholder = 'Paste a share code, flow code or invite link';
+    input.setAttribute('aria-label', 'Share code, flow code or invite link');
     input.autocomplete = 'off';
     input.spellcheck = false;
     entry.appendChild(input);

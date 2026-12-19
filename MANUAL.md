@@ -2514,7 +2514,7 @@ Everything finds them by name (CardMirror's own flows first).
 - **Co-flowing:** the link button on the flow's bar shares it over the same
   relay document co-editing uses (**Settings → Collaboration**) and copies a
   share code. Anyone with the code joins it: **(Fork)** run **Join a Shared Flow…** from
-  Search Everything and paste the code. Everyone edits at once; each person's cell is outlined in their
+  Search Everything, or **Join session** on the Receive pill, and paste the code. Everyone edits at once; each person's cell is outlined in their
   color. The code is encrypted end to end, so the relay can't read the flow.
   Two people writing the same cell at the same moment keep one version, while
   different cells never clash. **Mod-Z** takes back only your own change. The
@@ -2994,7 +2994,8 @@ or just forget your copy; as guest, forgets your copy.
 Receive pill, or on a Mac **File → Rejoin Recent Session**, which lists the
 same saved sessions as the home screen — **File → Open Recent** does the
 same for files) opens with a box for a share code or invite link, ready to
-paste into: paste and press Enter to join a new session. Below it are the
+paste into: paste and press Enter to join a new session. **(Fork)** A shared
+flow's code works here too, and opens the flow. Below it are the
 sessions you can get back into: saved copies (the same ones as the home
 screen's Sessions list; rejoining syncs your offline edits) and sessions you
 left in the last week, while they are still running. Click one to rejoin. A
