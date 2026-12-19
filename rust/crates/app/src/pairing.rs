@@ -403,6 +403,14 @@ impl Mailbox {
     }
 }
 
+/// `pairingPollSeconds` (5–3600): the poll against relays without push, and
+/// (at most every 5 minutes) the catch-up behind a live stream.
+pub static POLL_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30);
+
+fn poll_secs() -> u64 {
+    POLL_SECS.load(std::sync::atomic::Ordering::Relaxed).clamp(5, 3600)
+}
+
 fn worker(url: String, token: String, name_machine: bool, keys: Keystore, gen: Arc<AtomicU64>, mine: u64, tx: Sender<Event>, ctx: eframe::egui::Context) {
     let current = || gen.load(Ordering::SeqCst) == mine;
     let me = keys.own_routing_id();
@@ -448,7 +456,7 @@ fn worker(url: String, token: String, name_machine: bool, keys: Keystore, gen: A
                         }
                     }
                     // A slow catch-up behind the stream, in case a push was missed.
-                    if last_catch_up.elapsed() > Duration::from_secs(300) {
+                    if last_catch_up.elapsed() > Duration::from_secs(poll_secs().min(300)) {
                         let _ = catch_up(&mut seen);
                         last_catch_up = Instant::now();
                     }
@@ -459,7 +467,7 @@ fn worker(url: String, token: String, name_machine: bool, keys: Keystore, gen: A
                 // An older relay without /stream: poll.
                 send(Event::Link(Link::Polling));
                 while current() {
-                    sleep_while(current, 30);
+                    sleep_while(current, poll_secs());
                     if catch_up(&mut seen).is_err() {
                         break;
                     }

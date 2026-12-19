@@ -677,6 +677,17 @@ pub const CLASSIC: &[(&str, &str)] = &[
     ("compass", "\u{1f9ed}"),
 ];
 
+static COLOR_VISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The color-vision friendly palette is on (`colorVisionFriendly`).
+pub fn color_vision() -> bool {
+    COLOR_VISION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_color_vision(on: bool) {
+    COLOR_VISION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 static CLASSIC_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Draw the classic glyphs instead of the line icons (`iconSet`).

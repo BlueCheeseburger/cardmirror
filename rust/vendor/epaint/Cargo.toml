@@ -80,6 +80,10 @@ version = "0.2.11"
 [dependencies.ttf-parser]
 version = "0.25"
 
+# CardMirror: color emoji (sbix / CBDT PNG strikes).
+[dependencies.png]
+version = "0.17"
+
 [dependencies.ahash]
 version = "0.8.11"
 features = [

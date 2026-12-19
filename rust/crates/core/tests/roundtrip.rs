@@ -305,6 +305,37 @@ fn raw_table_round_trips_verbatim() {
 }
 
 #[test]
+fn table_with_a_link_and_a_picture_keeps_its_grid() {
+    let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+    let doc = format!(
+        r#"<w:document {W}><w:body><w:tbl><w:tr><w:tc><w:p><w:hyperlink r:id="rId7"><w:r><w:t>site</w:t></w:r></w:hyperlink></w:p></w:tc><w:tc><w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId8"/></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a?b=1&amp;c=2" TargetMode="External"/><Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#;
+    let mut media = std::collections::HashMap::new();
+    media.insert("word/media/image1.png".to_string(), png.clone());
+    let mut report = ImportReport::default();
+    let d = cardmirror_core::docx_import::import_parts(&doc, None, Some(rels), &media, &mut report).unwrap();
+    assert_eq!(report.tables_flattened, 0);
+    assert_eq!(d.paras[0].kind, Kind::Raw);
+    // .cmir keeps the grid in its own table form.
+    let n = parse_native(&serialize_native(&d, "test")).unwrap().doc;
+    assert_eq!(n.paras[0].table, d.paras[0].table);
+    let bytes = export_docx(&d, &ExportOptions::default());
+    let xml = read_docx_part(&bytes, "word/document.xml").unwrap();
+    assert!(xml.contains("<w:tbl>") && !xml.contains("cmlink-") && !xml.contains("cmimg-"));
+    let rels = read_docx_part(&bytes, "word/_rels/document.xml.rels").unwrap();
+    assert!(rels.contains("https://example.com/a?b=1&amp;c=2"), "{rels}");
+    assert!(rels.contains("media/image1.png"));
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(&mut z.by_name("word/media/image1.png").unwrap(), &mut got).unwrap();
+    assert_eq!(got, png);
+    let (back, rep) = import_docx(&bytes).unwrap();
+    assert_eq!(rep.tables_flattened, 0);
+    assert_eq!(back.paras[0].kind, Kind::Raw);
+}
+
+#[test]
 fn cmir_round_trip() {
     let mut doc = sample();
     doc.doc_id = Some("doc-123".into());

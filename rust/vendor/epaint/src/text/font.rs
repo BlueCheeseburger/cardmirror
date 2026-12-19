@@ -26,6 +26,9 @@ pub struct UvRect {
 
     /// Bottom right corner (exclusive).
     pub max: [u16; 2],
+
+    /// CardMirror: a color glyph (emoji), painted untinted.
+    pub color: bool,
 }
 
 impl UvRect {
@@ -373,7 +376,9 @@ impl FontImpl {
         let mut ink = (f32::INFINITY, f32::NEG_INFINITY);
         let exact = self.is_exact();
 
-        let uv_rect = self.ab_glyph_font.outline_glyph(glyph).map(|glyph| {
+        // CardMirror: a bitmap emoji (its outline is blank) in color.
+        let color = self.color_glyph(glyph_id);
+        let uv_rect = if color.is_some() { color } else { self.ab_glyph_font.outline_glyph(glyph).map(|glyph| {
             let bb = glyph.px_bounds();
             let glyph_width = bb.width() as usize;
             let glyph_height = bb.height() as usize;
@@ -412,9 +417,10 @@ impl FontImpl {
                         (glyph_pos.0 + glyph_width) as u16,
                         (glyph_pos.1 + glyph_height) as u16,
                     ],
+                    color: false,
                 }
             }
-        });
+        }) };
         let uv_rect = uv_rect.unwrap_or_default();
 
         let advance_width_in_points = self
@@ -430,6 +436,98 @@ impl FontImpl {
             uv_rect,
             css_ink: if ink.0 < ink.1 { [ink.0 / self.pixels_per_point, ink.1 / self.pixels_per_point] } else { [0.0; 2] },
         }
+    }
+}
+
+impl FontImpl {
+    /// CardMirror: a glyph's PNG strike (Apple Color Emoji, Noto Color Emoji),
+    /// scaled to the text and put in the atlas in color, sitting on the
+    /// baseline like Chromium's emoji.
+    fn color_glyph(&self, glyph_id: ab_glyph::GlyphId) -> Option<UvRect> {
+        use ab_glyph::{Font as _, ScaleFont as _};
+        let font = &self.ab_glyph_font;
+        let upem = font.units_per_em()?;
+        let em_px = self.scale_in_pixels * upem / font.height_unscaled();
+        let want = em_px.ceil().clamp(1.0, 512.0) as u16;
+        let img = font.glyph_raster_image2(glyph_id, want);
+        let img = img?;
+        if !matches!(img.format, ab_glyph::GlyphImageFormat::Png) {
+            return None;
+        }
+        let mut dec = png::Decoder::new(std::io::Cursor::new(img.data));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = dec.read_info().ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).ok()?;
+        let (sw, sh) = (info.width as usize, info.height as usize);
+        let chans = match info.color_type {
+            png::ColorType::Rgba => 4,
+            png::ColorType::Rgb => 3,
+            png::ColorType::GrayscaleAlpha => 2,
+            png::ColorType::Grayscale => 1,
+            png::ColorType::Indexed => return None,
+        };
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let px = |x: usize, y: usize| -> [f32; 4] {
+            let i = (y * sw + x) * chans;
+            let b = &buf[i..i + chans];
+            match chans {
+                4 => [b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32],
+                3 => [b[0] as f32, b[1] as f32, b[2] as f32, 255.0],
+                2 => [b[0] as f32, b[0] as f32, b[0] as f32, b[1] as f32],
+                _ => [b[0] as f32, b[0] as f32, b[0] as f32, 255.0],
+            }
+        };
+        // The strike's size at this text size.
+        let k = em_px / img.pixels_per_em.max(1) as f32;
+        let (dw, dh) = (((sw as f32) * k).round().max(1.0) as usize, ((sh as f32) * k).round().max(1.0) as usize);
+        let glyph_pos = {
+            let atlas = &mut self.atlas.lock();
+            let (glyph_pos, image) = atlas.allocate((dw, dh));
+            // Box filter: each target pixel averages the source pixels it covers
+            // (premultiplied, so edges don't darken).
+            for ty in 0..dh {
+                let (y0, y1) = ((ty as f32 / k) as usize, (((ty + 1) as f32 / k).ceil() as usize).clamp(1, sh));
+                for tx in 0..dw {
+                    let (x0, x1) = ((tx as f32 / k) as usize, (((tx + 1) as f32 / k).ceil() as usize).clamp(1, sw));
+                    let mut acc = [0.0f32; 4];
+                    let mut n = 0.0;
+                    for y in y0.min(sh - 1)..y1.max(y0 + 1).min(sh) {
+                        for x in x0.min(sw - 1)..x1.max(x0 + 1).min(sw) {
+                            let p = px(x, y);
+                            let a = p[3] / 255.0;
+                            acc[0] += p[0] * a;
+                            acc[1] += p[1] * a;
+                            acc[2] += p[2] * a;
+                            acc[3] += p[3];
+                            n += 1.0;
+                        }
+                    }
+                    if n > 0.0 {
+                        let c = |v: f32| (v / n).round().clamp(0.0, 255.0) as u8;
+                        image[(glyph_pos.0 + tx, glyph_pos.1 + ty)] = crate::Color32::from_rgba_premultiplied(c(acc[0]), c(acc[1]), c(acc[2]), c(acc[3]));
+                    }
+                }
+            }
+            glyph_pos
+        };
+        // The strike's origin is its bottom-left, offset from the baseline.
+        let scaled = font.as_scaled(self.scale_in_pixels);
+        let descent = -scaled.descent();
+        let left = img.origin.x * k;
+        let bottom = -img.origin.y * k;
+        let top = bottom - dh as f32;
+        let _ = descent;
+        let offset = vec2(left, top) / self.pixels_per_point + self.y_offset_in_points * Vec2::Y;
+        Some(UvRect {
+            offset,
+            size: vec2(dw as f32, dh as f32) / self.pixels_per_point,
+            min: [glyph_pos.0 as u16, glyph_pos.1 as u16],
+            max: [(glyph_pos.0 + dw) as u16, (glyph_pos.1 + dh) as u16],
+            color: true,
+        })
     }
 }
 
@@ -624,6 +722,8 @@ fn invisible_char(c: char) -> bool {
         '\u{200B}' // ZERO WIDTH SPACE
             | '\u{200C}' // ZERO WIDTH NON-JOINER
             | '\u{200D}' // ZERO WIDTH JOINER
+            | '\u{FE0E}' // TEXT PRESENTATION SELECTOR (CardMirror)
+            | '\u{FE0F}' // EMOJI PRESENTATION SELECTOR (CardMirror)
             | '\u{200E}' // LEFT-TO-RIGHT MARK
             | '\u{200F}' // RIGHT-TO-LEFT MARK
             | '\u{202A}' // LEFT-TO-RIGHT EMBEDDING

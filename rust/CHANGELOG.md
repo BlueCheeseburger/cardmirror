@@ -19,6 +19,30 @@ needed.
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-18
+
+This release fixes read mode, ports every setting the Electron app has, and brings a long list of look-and-feel fixes from a side-by-side check against the Electron app.
+
+### Added
+- **Every setting from the Electron app now works.** The rows marked **Not in CardMirror Native yet** are gone: style typography, line and paragraph spacing, style colors, text alignment, color overrides, the interface font, smart paste, the cursor after pasting a card, condense after **Paste Text**, inserting headings after the current section, Redo repeating your last command, the Logos condense, shrink and highlight choices, the color-vision friendly palette, annotation underline shapes, highlight and background color names in the status bar, the Undo button after saving a Send or Read doc, the nav pane and ribbon options, and the rest.
+- **Linked copies look like the Electron app's.** Point at one and a teal bar with a link icon shows at its left (dotted for a live view; amber when the source can't be found). Click the bar for the Electron app's menu: the source file and section, when it last synced, **Open source file**, **Refresh from source**, **Check for updates**, **Re-pick source…**, **Unlink** and **Delete**.
+- **The grey bar beside a card** shows when you point at the card, as in the Electron app.
+- **Copy Dropbox file path** on the file badge's right-click menu, for a document in your Dropbox folder.
+- **Calibri and other Office fonts show correctly** even when they aren't installed: CardMirror Native now carries the same metric-compatible fonts as the Electron app (Carlito for Calibri, Caladea for Cambria, Tinos for Times New Roman, Arimo for Arial, and others).
+
+### Changed
+- **Read mode matches the Electron app line for line.** Pictures are hidden, words no longer run together where hidden text was, underlines and emphasis boxes no longer show on hidden text or land in the wrong place, and lines are spaced as in the Electron app.
+- **The Reading view turns pages like the Electron app:** a short slide between pages, the page number pill at the bottom, arrows at the edges when you point there, and the same margins. A trackpad swipe left or right turns one page.
+- **Scrolling feels like the Electron app's:** trackpad scrolling follows your fingers instead of gliding on.
+- **Save As looks like the Electron app's dialog,** with its headings, radio buttons, key badges and footer buttons, and the file name already selected.
+- **The pane's stack button sits left of the document name,** right of the speech mark, and its list marks the speech document with a microphone, shows the open one in bold, and has a close button on each row.
+- **Open in New Window opens a real window** on a Mac instead of a tab in the same window.
+- **Color emoji draw in color** (on macOS and Linux), and the small empty box that followed some emoji is gone.
+- **Long links break at hyphens,** as in the Electron app.
+
+### Fixed
+- **Word tables with links or pictures keep their rows and columns.** Opening such a .docx used to turn the table into plain paragraphs, and saving lost the table for good; now the table, its links and its pictures save back to Word.
+
 ## 0.3.0 — 2026-12-13
 
 This release brings in what was new in the Electron app up to 1.19.0-bcb.1, and is the first with a Windows installer and a Mac app that runs on both Apple Silicon and Intel.

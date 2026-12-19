@@ -10,6 +10,69 @@ Electron app.
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-18
+
+### Read mode and the Reading view against the Electron app
+
+Read mode was compared with the Electron app on the 1NC test file (ECON DA and
+"Thumped" cards), pictures laid side by side. Hidden runs now keep a
+transparent separator space where the Electron app's collapsed whitespace
+would be, are drawn at 0.1 pt with zero advance (a "ghost" glyph in the
+vendored epaint, so they take no width), and kept text uses a 1.2 line height.
+Pictures are hidden like other non-text runs (only notes are kept).
+Emphasis boxes and underlines are drawn only between kept runs. Row pitch and
+line breaks then matched on both cards. The Reading view's margins, page pill,
+edge arrows and a 120 ms ease-out slide were measured from the Electron app's
+CSS; `readerReduceMotion` and the system's reduce-motion turn the slide off.
+
+### Settings
+
+All 63 dimmed rows are now working settings, stored in one `Prefs` struct
+(serde defaults, so old settings files load) and applied each frame by
+`apply_prefs`. Most change display or editor options already present in some
+fixed form; new behavior was added for Redo repeating the last command (Native
+repeats commands, not typed text), Logos condense/shrink (the chosen command is
+run on the inserted card), auto-pin (recent and pinned .cmir files are parsed
+in the background and kept in memory for Search's dive into a file), the
+pairing poll interval, annotation shapes, the color-vision palette (Okabe-Ito
+colors for search matches, comments and the Aff/Neg timers) and the Undo after
+a preset save (moves the copy to the trash). **Inserts from external apps**
+is stored but has no effect: Native has no local bridge for other apps to call.
+**Not verified by eye:** most of these were checked by building and by unit
+tests only, not clicked through one by one.
+
+### Linked copies, card bar, fonts, windows
+
+The purple zone header was replaced by the Electron app's hover rail and menu.
+The Office font fallbacks are the Electron app's bundled fonts (50 TTFs, zlib
+compressed into the binary, licenses in `crates/app/assets/fonts`). Windows on
+macOS turn off automatic window tabbing, which had grouped new windows as tabs.
+The trackpad change applies point-unit wheel deltas at once instead of easing
+them. The new-window fix and the scroll feel were not checked by eye.
+
+### Word tables with links or pictures
+
+A table's XML points at the source file's relationships for its links
+(`r:id`) and pictures (`r:embed`). On import each id is now replaced inside the
+kept XML by what it points at, base64url encoded (`cmlink-` for a link target,
+`cmimg-<ext>-` for picture bytes); on export these become fresh relationships
+and media parts. Linked (not embedded) pictures and other relationship types
+still flatten the table, as before. Saving to .cmir keeps the grid in the .cmir
+table form (links in cells become plain text there, as before). Checked with a
+round-trip test and on "Semester 2 Final Study Guide.docx": 4 of 4 tables
+saved, none flattened on reopen.
+
+### Color emoji
+
+epaint's atlas is RGBA, so a glyph with a PNG strike (Apple Color Emoji's sbix,
+Noto Color Emoji's CBDT) is decoded, box-filtered to the text size and stored in
+color; the tessellator paints such glyphs white times the text's alpha, so
+hidden text stays hidden. The bitmap is tried before the outline, because
+Apple's emoji have blank outlines. The emoji font is memory-mapped (Apple's is
+about 180 MB). The variation selectors U+FE0E/FE0F are now invisible. Not done:
+emoji sequences that need shaping (skin tones, flags, families) show as their
+parts, and Windows' Segoe UI Emoji (COLR) stays one color.
+
 ## 0.3.0 — 2026-12-13
 
 ### Parity with the Electron app at 1.19.0-bcb.1

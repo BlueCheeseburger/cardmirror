@@ -909,7 +909,9 @@ fn tessellate_glyphs(point_scale: PointScale, job: &LayoutJob, row: &Row, mesh: 
 
             let format = &job.sections[glyph.section_index as usize].format;
 
-            let color = format.color;
+            // CardMirror: a color emoji keeps its own colors (only the text's
+            // alpha applies, so hidden text stays hidden).
+            let color = if uv_rect.color { Color32::WHITE.gamma_multiply(format.color.a() as f32 / 255.0) } else { format.color };
 
             if format.italics {
                 let idx = mesh.vertices.len() as u32;

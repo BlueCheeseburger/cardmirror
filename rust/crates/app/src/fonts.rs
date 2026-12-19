@@ -237,6 +237,7 @@ pub fn load(preferred: Option<&str>, ui_font: Option<&str>) -> Loaded {
     let mut defs = FontDefinitions::default();
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
+    color_emoji(&mut defs);
 
     let mut order: Vec<&str> = Vec::new();
     if let Some(p) = preferred {
@@ -367,6 +368,37 @@ pub fn load(preferred: Option<&str>, ui_font: Option<&str>) -> Loaded {
     Loaded { defs, family: found_family }
 }
 
+/// The system's color emoji font (Apple Color Emoji, Noto Color Emoji) ahead
+/// of egui's one-color emoji, so emoji draw in color as in the Electron app.
+/// Mapped, not read: Apple's file is about 180 MB and only the pages of the
+/// emoji in use are touched.
+fn color_emoji(defs: &mut FontDefinitions) {
+    const PATHS: &[&str] = &[
+        "/System/Library/Fonts/Apple Color Emoji.ttc",
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+        "/usr/share/fonts/TTF/NotoColorEmoji.ttf",
+    ];
+    static MAPPED: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
+    let data = MAPPED.get_or_init(|| {
+        PATHS.iter().find_map(|p| {
+            let f = std::fs::File::open(p).ok()?;
+            // SAFETY: a system font file, not written while the app runs.
+            let map = unsafe { memmap2::Mmap::map(&f) }.ok()?;
+            Some(&**Box::leak(Box::new(map)))
+        })
+    });
+    let Some(data) = *data else { return };
+    defs.font_data.insert("cm-color-emoji".into(), Arc::new(eframe::egui::FontData::from_static(data)));
+    for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+        let list = defs.families.entry(fam).or_default();
+        let at = list.iter().position(|n| n.contains("Emoji") || n.contains("emoji")).unwrap_or(list.len());
+        list.insert(at, "cm-color-emoji".into());
+    }
+}
+
 /// Load `fam` as the interface font (installed, else bundled); false if
 /// neither has it.
 fn ui_family(defs: &mut FontDefinitions, db: &fontdb::Database, fam: &str) -> bool {
@@ -425,7 +457,7 @@ mod tests {
     fn text_is_as_wide_as_the_browsers() {
         use eframe::egui::{Color32, Context, FontId};
         let ctx = Context::default();
-        ctx.set_fonts(load(None).defs);
+        ctx.set_fonts(load(None, None).defs);
         ctx.set_pixels_per_point(2.0);
         let _ = ctx.run(Default::default(), |_| {});
         let w = |t: &str, f: FontId| ctx.fonts(|x| x.layout_no_wrap(t.into(), f, Color32::BLACK));

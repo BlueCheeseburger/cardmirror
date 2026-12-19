@@ -228,6 +228,9 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
     for (pi, p) in doc.paras.iter().enumerate() {
         if p.kind == Kind::Raw {
             match &p.raw {
+                Some(raw) if raw.contains(crate::docx_import::CARRIED_LINK) || raw.contains(crate::docx_import::CARRIED_IMAGE) => {
+                    out.push_str(&restore_rels(raw, &mut links, &mut images));
+                }
                 Some(raw) => out.push_str(raw),
                 None => out.push_str(&simple_table_xml(&p.table, &p.table_spans, &p.table_frag)),
             }
@@ -506,6 +509,54 @@ fn drawing_xml(rid: &str, img: &Image, id: u32) -> String {
 #[cfg(test)]
 pub fn table_xml_for_test(g: &crate::tablegrid::Grid) -> String {
     simple_table_xml(&g.text, &g.spans, &g.frag)
+}
+
+/// A kept table's carried relationships back as this file's own: each
+/// `cmlink-` target and `cmimg-` picture gets a relationship id.
+fn restore_rels(raw: &str, links: &mut Vec<(String, String)>, images: &mut Vec<ImagePart>) -> String {
+    use base64::Engine;
+    use crate::docx_import::{CARRIED_IMAGE, CARRIED_LINK};
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    loop {
+        let next = [CARRIED_LINK, CARRIED_IMAGE].into_iter().filter_map(|k| rest.find(&format!("\"{k}")).map(|i| (i, k))).min_by_key(|x| x.0);
+        let Some((i, key)) = next else { break };
+        out.push_str(&rest[..=i]);
+        rest = &rest[i + 1 + key.len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        let val = &rest[..end];
+        rest = &rest[end..];
+        if key == CARRIED_LINK {
+            let target = b64.decode(val).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+            let rid = match links.iter().find(|(_, t)| *t == target) {
+                Some((id, _)) => id.clone(),
+                None => {
+                    let id = format!("rId{}", links.len() + 10);
+                    links.push((id.clone(), target));
+                    id
+                }
+            };
+            out.push_str(&rid);
+        } else {
+            let (ext, data) = val.split_once('-').unwrap_or(("bin", val));
+            let data = b64.decode(data).unwrap_or_default();
+            let content_type = Image::content_type_for(&format!("x.{ext}")).unwrap_or("application/octet-stream").to_string();
+            let rid = match images.iter().find(|(_, _, im)| im.data == data) {
+                Some((id, _, _)) => id.clone(),
+                None => {
+                    let img = std::sync::Arc::new(Image { data, content_type, width_emu: 0, height_emu: 0, alt: String::new() });
+                    let id = format!("rIdImg{}", images.len() + 1);
+                    let target = format!("media/image{}.{}", images.len() + 1, img.extension());
+                    images.push((id.clone(), target, img));
+                    id
+                }
+            };
+            out.push_str(&rid);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn simple_table_xml(rows: &[Vec<String>], spans: &crate::tablegrid::Spans, frag: &crate::tablegrid::Frags) -> String {

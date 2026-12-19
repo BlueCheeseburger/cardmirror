@@ -20,8 +20,19 @@ pub const ORDERS: [(&str, &str); 6] = [
     ("remaining-container-doc", "Left · Card · Doc"),
 ];
 
-pub const AFF: Color32 = Color32::from_rgb(0x1E, 0x6F, 0xCC);
-pub const NEG: Color32 = Color32::from_rgb(0xC5, 0x30, 0x30);
+const AFF_STD: Color32 = Color32::from_rgb(0x1E, 0x6F, 0xCC);
+const NEG_STD: Color32 = Color32::from_rgb(0xC5, 0x30, 0x30);
+
+/// The Aff / Neg prep colors; Okabe-Ito blue and vermillion with the
+/// color-vision palette on.
+#[allow(non_snake_case)]
+pub fn AFF() -> Color32 {
+    if crate::chrome::color_vision() { Color32::from_rgb(0x00, 0x72, 0xB2) } else { AFF_STD }
+}
+#[allow(non_snake_case)]
+pub fn NEG() -> Color32 {
+    if crate::chrome::color_vision() { Color32::from_rgb(0xD5, 0x5E, 0x00) } else { NEG_STD }
+}
 
 /// Read-time and timer settings, with the TS defaults.
 #[derive(Clone, Serialize, Deserialize)]
@@ -338,7 +349,7 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
     let expired = t.expired.is_some() && t.expired == Some(t.mode);
     let mut col = tk.text;
     if prep && rs.prep_label != "text" {
-        col = if t.mode == Mode::AffPrep { AFF } else { NEG };
+        col = if t.mode == Mode::AffPrep { AFF() } else { NEG() };
     }
     if expired {
         col = Color32::WHITE;
@@ -368,11 +379,11 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
             rs.flash_text = None;
         }
     } else {
-        p.rect(r, 3.0, if expired { NEG } else { tk.bg }, Stroke::new(1.0_f32, tk.border), egui::StrokeKind::Inside);
+        p.rect(r, 3.0, if expired { NEG() } else { tk.bg }, Stroke::new(1.0_f32, tk.border), egui::StrokeKind::Inside);
         // The alert: a red pulse behind the time, 0.6 s each.
         if rs.flash && t.in_flash_window(now, &rs.flash_secs) && !expired {
             let k = (now % 600) as f32 / 600.0;
-            p.rect_filled(r.shrink(1.0), 2.0, NEG.gamma_multiply((k * std::f32::consts::PI).sin().powi(2)));
+            p.rect_filled(r.shrink(1.0), 2.0, NEG().gamma_multiply((k * std::f32::consts::PI).sin().powi(2)));
         }
         let mut tip = if up { "Counting up \u{2014} click to edit when paused".to_string() } else { "Click to edit when paused".to_string() };
         let dy = if let Some((left, _, about)) = &pace {
@@ -415,7 +426,7 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
     let wide = if rs.prep_label == "color" { 42.6 } else { 56.4 };
     for (row, aff, mode) in [(0, true, Mode::AffPrep), (1, false, Mode::NegPrep)] {
         let r = Rect::from_min_size(pos2(x, y + row as f32 * (ROW + 2.0)), vec2(wide, ROW));
-        let col = if rs.prep_label == "text" { tk.text } else if aff { AFF } else { NEG };
+        let col = if rs.prep_label == "text" { tk.text } else if aff { AFF() } else { NEG() };
         let active = t.mode == mode;
         let border = if rs.prep_label == "text" { tk.border } else { col };
         let resp = face(ui, r, if aff { "Affirmative prep" } else { "Negative prep" }, border, if active { tk.surface } else { tk.bg });

@@ -56,6 +56,10 @@ pub struct EditorOpts {
     pub cite_preview: bool,
     /// `findCategoryOrder`: heading, tag, analytic, undertag, cite, other.
     pub find_order: Vec<String>,
+    /// `smartPasteConversion`: Word / web HTML becomes structure.
+    pub smart_paste: bool,
+    /// `insertHeadingsAfterSection`: inserts snap forward only.
+    pub insert_after_section: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -940,6 +944,11 @@ impl Editor {
         }
     }
 
+    /// Something to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub fn redo(&mut self) {
         if let Some(s) = self.redo.pop() {
             let threads = std::mem::replace(&mut self.doc.threads, s.threads);
@@ -1364,13 +1373,13 @@ impl Editor {
                 let mut paras = r.paras.clone();
                 self.doc.adopt_pasted_threads(&mut paras, &r.threads);
                 let end = self.doc.insert_slice(at, &paras);
-                self.sel = Selection::caret(end);
+                self.sel = Selection::caret(self.paste_landing(at, end, &paras));
                 self.moved();
             }
             None => {
                 // From another app: its HTML, if it offers some (Word, web
                 // pages), keeps formatting and debate structure.
-                let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty());
+                let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty() && self.opts.smart_paste);
                 match html.map(|h| cardmirror_core::html_paste::convert_with_threads(&h)).filter(|(p, _)| !p.is_empty()) {
                     Some((paras, threads)) => self.paste_paras_with(paras, &threads),
                     None => self.paste_plain(text),
@@ -1464,8 +1473,22 @@ impl Editor {
         let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
         self.doc.adopt_pasted_threads(&mut paras, threads);
         let end = self.doc.insert_slice(at, &paras);
-        self.sel = Selection::caret(end);
+        self.sel = Selection::caret(self.paste_landing(at, end, &paras));
         self.moved();
+    }
+
+    /// `pasteCursor`: after a whole card or heading pasted into a card body,
+    /// the cursor can land at the end of the first pasted heading.
+    fn paste_landing(&self, at: Pos, end: Pos, paras: &[Para]) -> Pos {
+        if !self.opts.paste_cursor_tag {
+            return end;
+        }
+        let Some(k) = paras.iter().position(|p| p.kind.outline_level().is_some()) else { return end };
+        // Where that heading went: the paste begins at `at` (a new paragraph
+        // when it starts with a heading pasted mid-text).
+        let first = if at.offset == 0 || paras[0].kind.outline_level().is_none() { at.para } else { at.para + 1 };
+        let i = (first + k).min(self.doc.paras.len() - 1);
+        if self.doc.paras[i].kind.outline_level().is_some() { Pos::new(i, self.doc.paras[i].len()) } else { end }
     }
 
     pub fn paste_paras(&mut self, paras: &[Para]) {
@@ -3690,7 +3713,12 @@ impl Editor {
                             let resolved = r.marks.comments.iter().all(|id| self.doc.threads.iter().any(|t| &t.id == id && t.resolved()));
                             let c = if resolved { pal.comment.gamma_multiply(0.4) } else { pal.comment };
                             for rr in range_rects(&g, at + pre, at + n + pre) {
-                                painter.rect_filled(rr.translate(o.to_vec2()).expand2(Vec2::new(0.0, 1.0)), 0.0, c);
+                                let rr = rr.translate(o.to_vec2()).expand2(Vec2::new(0.0, 1.0));
+                                painter.rect_filled(rr, 0.0, c);
+                                // Comments dotted.
+                                if display.annotation_shapes {
+                                    shape_line(&painter, rr, 1, egui::Color32::from_rgb(0xB0, 0x80, 0x00));
+                                }
                             }
                         }
                         at += n;
@@ -3782,7 +3810,7 @@ impl Editor {
                     let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
                     let boxes = display.emphasis_spans(p, hid.as_deref());
                     let line = display.box_line();
-                    let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+                    let stroke = Stroke::new(line, crate::chrome::override_color("pmd-c-emphasis-box").unwrap_or(egui::Color32::from_rgb(0x33, 0x33, 0x33)));
                     for (a, b) in boxes {
                         for rr in ink_rects(&g, a + pre, b + pre) {
                             painter.rect_stroke(rr.translate(o.to_vec2()).expand(line), 0.0, stroke, egui::StrokeKind::Inside);
@@ -3797,8 +3825,10 @@ impl Editor {
                     for r in range_rects(&g, x + pre, y + pre) {
                         let r = r.translate(o.to_vec2());
                         painter.rect_filled(r, 2.0, egui::Color32::from_rgba_unmultiplied(0x40, 0x90, 0xF0, 50));
-                        let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 2.0), r.right_bottom());
-                        painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(0x30, 0x70, 0xE0));
+                        // `annotationShapes`: flashcards solid.
+                        if display.annotation_shapes {
+                            shape_line(&painter, r, 0, egui::Color32::from_rgb(0x30, 0x70, 0xE0));
+                        }
                     }
                 }
                 // Private notes' anchors: a green wash, doubled underline.
@@ -3809,8 +3839,9 @@ impl Editor {
                         let r = r.translate(o.to_vec2());
                         let green = egui::Color32::from_rgb(0x2E, 0xA0, 0x43);
                         painter.rect_filled(r, 2.0, green.gamma_multiply(0.22));
-                        for dy in [2.0, 4.0] {
-                            painter.line_segment([egui::pos2(r.left(), r.bottom() - dy + 1.0), egui::pos2(r.right(), r.bottom() - dy + 1.0)], Stroke::new(1.0_f32, green));
+                        // Private notes doubled.
+                        if display.annotation_shapes {
+                            shape_line(&painter, r, 3, green);
                         }
                     }
                 }
@@ -3822,8 +3853,9 @@ impl Editor {
                         let r = r.translate(o.to_vec2());
                         let purple = egui::Color32::from_rgb(0x8B, 0x5C, 0xF6);
                         painter.rect_filled(r, 2.0, purple.gamma_multiply(0.22));
-                        for dy in [2.0, 4.0] {
-                            painter.line_segment([egui::pos2(r.left(), r.bottom() - dy + 1.0), egui::pos2(r.right(), r.bottom() - dy + 1.0)], Stroke::new(1.0_f32, purple));
+                        // AI threads dashed.
+                        if display.annotation_shapes {
+                            shape_line(&painter, r, 2, purple);
                         }
                     }
                 }
@@ -4184,7 +4216,7 @@ impl Editor {
         // A blank document's one empty line is replaced rather than left
         // above the insert.
         let blank = self.doc.paras.len() == 1 && self.doc.paras[0].kind == Kind::Normal && self.doc.paras[0].is_empty();
-        let end = match self.doc.insert_slot(at, paras, false) {
+        let end = match self.doc.insert_slot(at, paras, self.opts.insert_after_section) {
             None => self.doc.insert_slice(at, paras),
             Some(_) if blank => self.doc.insert_blocks(at, paras),
             Some(i) => self.doc.insert_blocks_before(i, paras),
@@ -4479,7 +4511,7 @@ impl Editor {
                     let (top, _) = self.para_box(r.start, display);
                     let (_, bot) = self.para_box(r.end - 1, display);
                     if p.y >= top && p.y < bot {
-                        let c = if ui.visuals().dark_mode { egui::Color32::from_rgb(0x55, 0x55, 0x55) } else { egui::Color32::from_rgb(0xC0, 0xC0, 0xC0) };
+                        let c = crate::chrome::override_color("pmd-c-card-hover").unwrap_or(if ui.visuals().dark_mode { egui::Color32::from_rgb(0x55, 0x55, 0x55) } else { egui::Color32::from_rgb(0xC0, 0xC0, 0xC0) });
                         painter.rect_filled(Rect::from_min_max(Pos2::new(rail_x, origin.y + top), Pos2::new(rail_x + 2.0, origin.y + bot)), 0.0, c);
                     }
                 }
@@ -5293,6 +5325,30 @@ pub fn hsl(hue: u32, s: f32, l: f32) -> egui::Color32 {
 
 /// Rectangles covering chars `[a, b)` of a galley, one per row.
 /// The same, as tall as the letters (a browser's inline box), not the line.
+/// An annotation's shape-coded underline: 0 solid, 1 dotted, 2 dashed, 3 double.
+fn shape_line(p: &egui::Painter, r: Rect, shape: u8, c: egui::Color32) {
+    let y = r.bottom() - 1.0;
+    let st = Stroke::new(1.5_f32, c);
+    match shape {
+        1 | 2 => {
+            let (on, off) = if shape == 1 { (1.5, 2.0) } else { (5.0, 3.0) };
+            let mut x = r.left();
+            while x < r.right() {
+                p.line_segment([egui::pos2(x, y), egui::pos2((x + on).min(r.right()), y)], st);
+                x += on + off;
+            }
+        }
+        3 => {
+            for dy in [0.0, 3.0] {
+                p.line_segment([egui::pos2(r.left(), y - dy), egui::pos2(r.right(), y - dy)], Stroke::new(1.0_f32, c));
+            }
+        }
+        _ => {
+            p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], st);
+        }
+    }
+}
+
 fn ink_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -5599,7 +5655,7 @@ impl Editor {
             {
                 let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
                 let line = display.box_line();
-                let stroke = Stroke::new(line, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+                let stroke = Stroke::new(line, crate::chrome::override_color("pmd-c-emphasis-box").unwrap_or(egui::Color32::from_rgb(0x33, 0x33, 0x33)));
                 for (a, b) in display.emphasis_spans(para, hid.as_deref()) {
                     for rr in ink_rects(g, a + prefix, b + prefix) {
                         if (rr.center().y - row.rect().center().y).abs() < row.size.y / 2.0 {

@@ -953,13 +953,7 @@ impl Palette {
     /// Tab on a file (or Enter while picking a header): read it and search
     /// inside it.
     fn dive(&mut self, path: PathBuf, name: String, src: &Sources) {
-        let Ok(bytes) = std::fs::read(&path) else { return };
-        let doc = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
-            cardmirror_core::import_docx(&bytes).ok().map(|d| d.0)
-        } else {
-            cardmirror_core::parse_native(&bytes).ok().map(|d| d.doc)
-        };
-        let Some(doc) = doc else { return };
+        let Some(doc) = warm::read(&path) else { return };
         let (outline, objects) = extract_file(&doc, src.dive_kinds);
         // Headings at or deeper than the default depth start folded.
         let collapsed = outline.iter().enumerate().filter(|(_, e)| e.level >= src.dive_depth).map(|(i, _)| i).collect();
@@ -1170,5 +1164,71 @@ mod window_tests {
         p.open = false;
         p.query = "w ".into();
         assert!(!p.in_window_mode());
+    }
+}
+
+/// Files kept parsed in memory (`pinAutoEnabled`): recent and pinned .cmir
+/// files are read in the background so diving into one from Search is
+/// instant. A file whose time or size changed is read again.
+pub mod warm {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+
+    type Key = (u128, u64);
+    fn cache() -> &'static Mutex<HashMap<PathBuf, (Key, cardmirror_core::Doc)>> {
+        static C: OnceLock<Mutex<HashMap<PathBuf, (Key, cardmirror_core::Doc)>>> = OnceLock::new();
+        C.get_or_init(Default::default)
+    }
+
+    fn key(p: &Path) -> Option<Key> {
+        let m = std::fs::metadata(p).ok()?;
+        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        Some((t, m.len()))
+    }
+
+    fn parse(p: &Path) -> Option<cardmirror_core::Doc> {
+        let bytes = std::fs::read(p).ok()?;
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+            cardmirror_core::import_docx(&bytes).ok().map(|d| d.0)
+        } else {
+            cardmirror_core::parse_native(&bytes).ok().map(|d| d.doc)
+        }
+    }
+
+    /// The document at `p`, from memory when it is still current.
+    pub fn read(p: &Path) -> Option<cardmirror_core::Doc> {
+        let k = key(p);
+        if let (Some(k), Ok(c)) = (k, cache().lock()) {
+            if let Some((ck, d)) = c.get(p) {
+                if *ck == k {
+                    return Some(d.clone());
+                }
+            }
+        }
+        parse(p)
+    }
+
+    /// Keep these files warm (at most 24 .cmir files), and drop any others;
+    /// an empty list (auto-pin off, nothing pinned) empties the cache.
+    pub fn keep(files: Vec<PathBuf>) {
+        let files: Vec<PathBuf> = files.into_iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmir"))).take(24).collect();
+        if let Ok(mut c) = cache().lock() {
+            c.retain(|p, _| files.contains(p));
+        }
+        std::thread::spawn(move || {
+            for p in files {
+                let Some(k) = key(&p) else { continue };
+                let fresh = cache().lock().ok().is_some_and(|c| c.get(&p).is_some_and(|(ck, _)| *ck == k));
+                if fresh {
+                    continue;
+                }
+                if let Some(d) = parse(&p) {
+                    if let Ok(mut c) = cache().lock() {
+                        c.insert(p, (k, d));
+                    }
+                }
+            }
+        });
     }
 }

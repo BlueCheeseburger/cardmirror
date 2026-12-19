@@ -586,6 +586,8 @@ pub struct App {
     timer_was_running: bool,
     /// The folder of the last preset copy, for "Show in folder".
     last_copy_folder: Option<PathBuf>,
+    /// The last preset copy itself, for its Undo.
+    last_copy_file: Option<PathBuf>,
     /// The last send to the speech doc: (its tab, its change count after).
     sent_undo: Option<(u64, u64)>,
     dropzone: crate::dropzone::Dropzone,
@@ -691,6 +693,10 @@ pub struct App {
     outline_followed: Option<(u64, usize)>,
     /// Tabs already looked at for `autoMarkSpeechSlotDoc`.
     seen_tabs: std::collections::HashSet<u64>,
+    /// The last command run, for Redo's repeat.
+    last_command: Option<String>,
+    /// When the warm file list was last refreshed.
+    warm_at: f64,
     /// Panes whose outline section is closed.
     slot_nav_hidden: [bool; 3],
     outline_anchor: Option<usize>,
@@ -1003,6 +1009,7 @@ impl App {
             auto_scroll_tab: None,
             timer_was_running: false,
             last_copy_folder: None,
+            last_copy_file: None,
             sent_undo: None,
             dropzone: Default::default(),
             clean: Default::default(),
@@ -1077,6 +1084,8 @@ impl App {
             outline_stash: Default::default(),
             outline_followed: None,
             seen_tabs: Default::default(),
+            last_command: None,
+            warm_at: 0.0,
             slot_nav_hidden: [false; 3],
             outline_anchor: None,
             collab_join: None,
@@ -1507,7 +1516,8 @@ impl App {
         }
         self.settings.save_locations.record(&folder.to_string_lossy());
         self.record_export(&folder.join(&file_name));
-        self.last_copy_folder = Some(folder);
+        self.last_copy_folder = Some(folder.clone());
+        self.last_copy_file = Some(folder.join(&file_name));
         self.say(format!("Saved to {folder_name}: {file_name}"), ctx);
     }
 
@@ -2385,7 +2395,9 @@ impl App {
             self.say("A card is already being cut.", ctx);
             return;
         }
-        self.cut_panel = Some((String::new(), String::new()));
+        // `cardCutterReadTimeSec`: the read length the panel opens with (0 = Efficient).
+        let secs = self.settings.prefs.cut_read_secs;
+        self.cut_panel = Some((String::new(), if secs == 0 { String::new() } else { secs.to_string() }));
     }
 
     fn start_cut(&mut self, intent: String, read_secs: Option<u32>, ctx: &egui::Context) {
@@ -4145,6 +4157,16 @@ impl App {
         if self.on_shadow(id) {
             return;
         }
+        // `repeatWithModY`: Redo with nothing to redo runs the last command again.
+        if id == "redo" && self.settings.prefs.repeat_with_redo && !self.tabs[a].editor.can_redo() {
+            if let Some(last) = self.last_command.clone() {
+                return self.exec(&last, ctx);
+            }
+            return;
+        }
+        if !matches!(id, "undo" | "redo" | "save" | "saveAs") && !id.starts_with("open") && !id.starts_with("toggle") {
+            self.last_command = Some(id.to_string());
+        }
         // In a co-editing session undo and redo are the session's own: a step
         // never removes a card a partner has edited (`undo-guard.ts`).
         if matches!(id, "undo" | "redo") {
@@ -4327,7 +4349,12 @@ impl App {
             "pasteAsText" => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
                     if let Ok(t) = cb.get_text() {
-                        self.tabs[a].editor.paste_plain(&t);
+                        // `condenseOnPaste`: Paste Text condenses as it pastes.
+                        if self.settings.prefs.condense_on_paste {
+                            self.tabs[a].editor.paste_condensed(&t);
+                        } else {
+                            self.tabs[a].editor.paste_plain(&t);
+                        }
                     }
                 }
             }
@@ -7576,7 +7603,15 @@ impl App {
             }
             let e = &self.tabs[self.active].editor;
             let h = e.sel.head;
-            let _ = h;
+            // `showCursorColorNames`: the stored highlight and background at the cursor.
+            if self.settings.prefs.cursor_color_names {
+                let m = e.doc.paras[h.para].marks_at(h.offset.saturating_sub(if h.offset > 0 { 1 } else { 0 }));
+                let name = |v: &Option<String>| v.as_deref().filter(|x| !x.is_empty()).map_or("none".to_string(), |x| {
+                    let mut c = x.chars();
+                    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+                });
+                ui.label(format!("Hl: {} \u{b7} Sh: {}", name(&m.highlight), name(&m.shading)));
+            }
             if e.read_mode {
                 ui.separator();
                 ui.label(RichText::new("Read mode").strong());
@@ -7647,7 +7682,19 @@ impl App {
                         self.undo_send(ui.ctx());
                         return;
                     }
-                    if msg.contains(" saved: ") || msg.starts_with("Saved to ") {
+                    // `exportSaveUndo`: Undo moves the new copy to the trash (in place of Show in folder).
+                    if msg.starts_with("Saved to ") && self.settings.prefs.export_save_undo && self.last_copy_file.is_some() {
+                        if ui.small_button("Undo").clicked() {
+                            if let Some(f) = self.last_copy_file.take() {
+                                let m = match trash::delete(&f) {
+                                    Ok(()) => "Moved the saved copy to the trash.".to_string(),
+                                    Err(e) => format!("Couldn't move it to the trash: {e}"),
+                                };
+                                self.say(m, ui.ctx());
+                                return;
+                            }
+                        }
+                    } else if msg.contains(" saved: ") || msg.starts_with("Saved to ") {
                         if let Some(dir) = self.last_copy_folder.clone() {
                             if ui.small_button("Show in folder").clicked() {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
@@ -7774,6 +7821,7 @@ impl App {
         let pr = &self.settings.prefs;
         crate::chrome::set_overrides(&pr.color_overrides);
         crate::chrome::set_classic_icons(pr.icon_set == "classic");
+        crate::chrome::set_color_vision(self.settings.display.color_vision);
         let reduce = match pr.reduce_motion.as_str() {
             "on" => true,
             "off" => false,
@@ -7789,11 +7837,24 @@ impl App {
             paste_cursor_tag: pr.paste_cursor == "tag",
             cite_preview: pr.cite_preview,
             find_order: pr.find_order.clone(),
+            smart_paste: pr.smart_paste,
+            insert_after_section: pr.insert_after_section,
         };
         for t in self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut())) {
             t.editor.opts = opts.clone();
         }
         self.settings.reading.timer_compact = self.settings.prefs.timer_compact;
+        // `pinAutoEnabled`: recent files and pins kept warm (checked once a minute).
+        let now = ctx.input(|i| i.time);
+        if now - self.warm_at > 60.0 || self.warm_at == 0.0 {
+            self.warm_at = now.max(0.001);
+            let mut files: Vec<PathBuf> = self.settings.file_search_pins.iter().map(PathBuf::from).collect();
+            if self.settings.prefs.pin_auto {
+                files.extend(self.settings.recent.iter().cloned());
+            }
+            crate::palette::warm::keep(files);
+        }
+                crate::pairing::POLL_SECS.store(self.settings.prefs.poll_secs as u64, std::sync::atomic::Ordering::Relaxed);
         // `autoMarkSpeechSlotDoc`: with no speech doc, the first document opened
         // or made in the speech doc side's slot becomes it (moving one there doesn't).
         let fresh: Vec<u64> = self.tabs.iter().map(|t| t.uid).filter(|u| !self.seen_tabs.contains(u)).collect();
@@ -8701,6 +8762,23 @@ impl App {
                         e.sel = cardmirror_core::Selection::caret(end);
                     }
                     e.insert_paras(&paras);
+                    // `logosImportCondense` / `logosImportShrink`: run on the card just inserted.
+                    let (cond, shr) = (self.settings.prefs.logos_condense.clone(), self.settings.prefs.logos_shrink.clone());
+                    if cond != "none" || shr != "none" {
+                        let e = &mut self.tabs[self.active].editor;
+                        let end = e.sel.head;
+                        let first = end.para.saturating_sub(paras.len().saturating_sub(1));
+                        let saved = e.sel.clone();
+                        e.sel = cardmirror_core::Selection { anchor: cardmirror_core::Pos::new(first, 0), head: end };
+                        if cond != "none" {
+                            self.exec(&cond, ctx);
+                        }
+                        if shr != "none" {
+                            self.exec(&shr, ctx);
+                        }
+                        let e = &mut self.tabs[self.active].editor;
+                        e.sel = cardmirror_core::Selection { anchor: e.doc.clamp(saved.anchor), head: e.doc.clamp(saved.head) };
+                    }
                     self.say("Inserted the card from Logos.", ctx);
                 }
                 Ok(_) => self.say("That Logos card came back empty.", ctx),
@@ -8746,6 +8824,11 @@ impl App {
             tab_of: |s| SETTINGS_TABS[settings_tab_of(s)],
             pasted: &pasted,
         };
+        // Logos previews show the Logos highlight color.
+        let mut display = display;
+        if !self.settings.prefs.logos_highlight.is_empty() {
+            display.highlight = self.settings.prefs.logos_highlight.clone();
+        }
         match self.palette.ui(ctx, &src, &display) {
             Action::None | Action::Close => {}
             Action::Insert { paras, at_end } => {
@@ -8758,7 +8841,8 @@ impl App {
                 e.insert_paras(&paras);
             }
             Action::Logos(id, at_end) => {
-                let hl = self.settings.display.highlight.clone();
+                // `logosImportHighlight`: its color, else the default highlight.
+                let hl = if self.settings.prefs.logos_highlight.is_empty() { self.settings.display.highlight.clone() } else { self.settings.prefs.logos_highlight.clone() };
                 self.palette.logos.start_fetch(&id, &hl, ctx);
                 self.logos_at_end = at_end;
                 self.say("Fetching the card from Logos\u{2026}", ctx);

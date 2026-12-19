@@ -296,12 +296,13 @@ impl Display {
             muted: Color32::from_rgb(0x88, 0x88, 0x88),
             link: Color32::from_rgb(0x05, 0x63, 0xC1),
             selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
-            find: Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70),
-            find_current: Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0),
+            // The color-vision palette: sky blue matches, the current one orange.
+            find: if self.color_vision { Color32::from_rgba_unmultiplied(0x56, 0xB4, 0xE9, 0x80) } else { Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70) },
+            find_current: if self.color_vision { Color32::from_rgba_unmultiplied(0xE6, 0x9F, 0x00, 0xC0) } else { Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0) },
             border: if dark { Color32::from_rgb(0xD0, 0xD0, 0xD0) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
             raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
             cursor: if dark { Color32::WHITE } else { Color32::BLACK },
-            comment: Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55),
+            comment: if self.color_vision { Color32::from_rgba_unmultiplied(0xF0, 0xE4, 0x42, 0x70) } else { Color32::from_rgba_unmultiplied(0xF5, 0xC5, 0x42, 0x55) },
         }
     }
 
@@ -418,7 +419,7 @@ impl Display {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
                 font_id: FontId::new(base.font_id.size, fonts::family(bold, false)),
-                color: Color32::from_rgb(0x1F, 0x4E, 0x9C),
+                color: crate::chrome::override_color("pmd-c-card-number").unwrap_or(Color32::from_rgb(0x1F, 0x4E, 0x9C)),
                 background: Color32::TRANSPARENT,
                 ..base
             };

@@ -287,10 +287,12 @@ fn walk_body(parent: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
 }
 
 fn parse_table(n: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
-    let raw = &src[n.range()];
-    // A table that points at relationships (hyperlinks, images) can't be
-    // re-emitted verbatim without its rels; flatten it to paragraphs.
-    let self_contained = !raw.contains("r:id=") && !raw.contains("r:embed=") && !raw.contains("r:link=");
+    // A table that points at relationships (hyperlinks, pictures) keeps them
+    // inside its XML (`carry_rels`), so it saves with its grid; one whose
+    // relationships can't be carried is flattened to paragraphs.
+    let carried = carry_rels(&src[n.range()], ctx);
+    let self_contained = carried.is_some();
+    let raw = carried.as_deref().unwrap_or("");
     let mut cells: Vec<Vec<String>> = Vec::new();
     for row in n.children().filter(|d| is_w(d, "tr")) {
         let texts: Vec<String> = row
@@ -316,6 +318,49 @@ fn parse_table(n: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
             }
         }
     }
+}
+
+/// Prefix of a carried hyperlink target in kept table XML (`r:id`).
+pub const CARRIED_LINK: &str = "cmlink-";
+/// Prefix of a carried picture (`r:embed`): `cmimg-<ext>-<bytes>`.
+pub const CARRIED_IMAGE: &str = "cmimg-";
+
+/// The table's XML with each relationship id replaced by what it points at
+/// (base64url): hyperlink targets and picture bytes. None when one can't be
+/// carried (a linked picture, a chart, a missing part).
+fn carry_rels(raw: &str, ctx: &Ctx) -> Option<String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    if raw.contains("r:link=") {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    loop {
+        let next = [("r:id=\"", false), ("r:embed=\"", true)].into_iter().filter_map(|(k, img)| rest.find(k).map(|i| (i, k, img))).min_by_key(|x| x.0);
+        let Some((i, key, img)) = next else { break };
+        out.push_str(&rest[..i + key.len()]);
+        rest = &rest[i + key.len()..];
+        let end = rest.find('"')?;
+        let id = &rest[..end];
+        let target = ctx.rels.get(id)?;
+        if img {
+            let t = target.trim_start_matches('/');
+            let path = if t.starts_with("word/") { t.to_string() } else { format!("word/{}", t.trim_start_matches("./")) };
+            let data = ctx.media.get(&path)?;
+            let ext = t.rsplit('.').next().unwrap_or("bin").to_ascii_lowercase();
+            out.push_str(&format!("{CARRIED_IMAGE}{ext}-{}", b64.encode(data)));
+        } else {
+            // Only hyperlinks (a URL, a file, or a mailto) are carried.
+            if ctx.media.contains_key(&format!("word/{target}")) || target.ends_with(".xml") {
+                return None;
+            }
+            out.push_str(&format!("{CARRIED_LINK}{}", b64.encode(target.as_bytes())));
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 fn para_plain_text(p: Node) -> String {
