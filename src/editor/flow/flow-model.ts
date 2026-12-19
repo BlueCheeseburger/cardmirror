@@ -16,18 +16,17 @@
  *  its own (`FlowDoc.columns`). */
 export const FLOW_COLUMNS: readonly string[] = ['1AC', '1NC', '2AC', '2NC/1NR', '1AR', '2NR', '2AR'];
 
-/** Public Forum's speeches in speaking order. Either side can speak first,
- *  so they are named by order, not by side. */
-export const PF_COLUMNS: readonly string[] = [
-  '1st Case',
-  '2nd Case',
-  '1st Rebuttal',
-  '2nd Rebuttal',
-  '1st Summary',
-  '2nd Summary',
-  '1st FF',
-  '2nd FF',
-];
+/** Public Forum's speeches in speaking order when aff speaks first. */
+export const PF_COLUMNS: readonly string[] = ['AC', 'NC', 'AR', 'NR', 'AS', 'NS', 'AFF', 'NFF'];
+/** The same when neg speaks first. */
+export const PF_COLUMNS_NEG_FIRST: readonly string[] = ['NC', 'AC', 'NR', 'AR', 'NS', 'AS', 'NFF', 'AFF'];
+
+/** Who speaks first in a Public Forum flow with these columns; null when they
+ *  aren't Public Forum's. */
+export function pfFirstSide(columns: readonly string[] | null | undefined): FlowSide | null {
+  const is = (c: readonly string[]): boolean => columns?.length === c.length && c.every((n, i) => n === columns[i]);
+  return is(PF_COLUMNS) ? 'aff' : is(PF_COLUMNS_NEG_FIRST) ? 'neg' : null;
+}
 
 /** Tabs a new Public Forum flow starts with. */
 export const SHEETS_PF = ['Pro', 'Con'];
@@ -64,10 +63,50 @@ export function flowColumns(doc: FlowDoc | null | undefined): readonly string[] 
   return doc?.columns && doc.columns.length >= MIN_COLUMNS ? doc.columns : FLOW_COLUMNS;
 }
 
-/** Aff speeches sit in the even columns (1AC, 2AC, 1AR, 2AR); in other
- *  formats the first speaker's. */
-export function isAffColumn(col: number): boolean {
-  return col % 2 === 0;
+/** Aff speeches sit in the even columns (1AC, 2AC, 1AR, 2AR); in a custom
+ *  format the first speaker's, and in a neg-first PF flow the odd ones. */
+export function isAffColumn(col: number, columns: readonly string[]): boolean {
+  return (col % 2 === 0) !== (pfFirstSide(columns) === 'neg');
+}
+
+/** The column a tab starts in: its side's first speech. */
+export function firstColumn(doc: FlowDoc, side: FlowSide): number {
+  return isAffColumn(0, flowColumns(doc)) === (side === 'aff') ? 0 : 1;
+}
+
+/** Where a column goes when a PF flow's speaking order is switched: each pair
+ *  of speeches trades places. */
+export function swapPfColumn(col: number): number {
+  return col ^ 1;
+}
+
+/** Switch who speaks first in a Public Forum flow. What is written moves with
+ *  its speech, and so do arrow ends. `gutter`: the share of the grid's width
+ *  the row numbers take (arrow ends are fractions of that width). Mutates
+ *  `doc`; does nothing to a flow that isn't PF. */
+export function swapPfOrder(doc: FlowDoc, gutter = 0): void {
+  const first = pfFirstSide(doc.columns);
+  if (!first) return;
+  const columns = first === 'aff' ? PF_COLUMNS_NEG_FIRST : PF_COLUMNS;
+  doc.columns = [...columns];
+  const width = (1 - gutter) / columns.length;
+  const swapX = (fx: number): number => {
+    const col = Math.floor((fx - gutter) / width);
+    if (col < 0 || col >= columns.length) return fx;
+    return Math.min(1, Math.max(0, fx + (swapPfColumn(col) - col) * width));
+  };
+  for (const sheet of doc.sheets) {
+    const cells: Record<string, FlowCell> = {};
+    for (const [k, cell] of Object.entries(sheet.cells)) {
+      const p = parseCellKey(k);
+      if (p) cells[cellKey(p.row, swapPfColumn(p.col))] = cell;
+    }
+    sheet.cells = cells;
+    for (const a of sheet.arrows) {
+      a.fx1 = swapX(a.fx1);
+      a.fx2 = swapX(a.fx2);
+    }
+  }
 }
 
 export const DEFAULT_ROWS = 100;
@@ -171,7 +210,7 @@ export function newFlowDoc(
   columns: readonly string[] | null = null,
 ): FlowDoc {
   const cols = columns ? cleanColumns([...columns]) : null;
-  const pf = !!cols && cols.join('|') === PF_COLUMNS.join('|');
+  const pf = pfFirstSide(cols) !== null;
   const names = pf ? SHEETS_PF : layout === 'stockIssues' ? SHEETS_STOCK_ISSUES : SHEETS_ADVANTAGE;
   const sheets = names.map((n, i) => makeSheet(n, pf ? (i === 0 ? 'aff' : 'neg') : guessSide(n)));
   const doc: FlowDoc = { v: 1, sheets, activeSheet: sheets[0]!.id };

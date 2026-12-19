@@ -2540,10 +2540,12 @@ Everything finds them by name (CardMirror's own flows first).
   the first save over it asks first.
 - **Other debate formats (Fork):** **Settings → Flow → Other debate formats →
   Speech columns** sets the columns a new flow gets. **Policy** (default) is
-  the seven above. **Public Forum** gives eight in speaking order (**1st
-  Case**, **2nd Case**, **1st Rebuttal**, **2nd Rebuttal**, **1st Summary**,
-  **2nd Summary**, **1st FF**, **2nd FF**) and starts with **Pro** and **Con**
-  tabs. **Custom** uses the names you type (2 to 12, separated by commas). A
+  the seven above. **Public Forum** gives **AC**, **NC**, **AR**, **NR**,
+  **AS**, **NS**, **AFF** and **NFF**, and starts with **Pro** and **Con**
+  tabs. If neg speaks first, click **Aff first** on the flow's bar: it changes
+  to **Neg first**, each pair of columns trades places (**NC**, **AC**, **NR**,
+  **AR** …), and anything already written moves with its speech. Click again to
+  switch back. Only Public Forum flows have the button. **Custom** uses the names you type (2 to 12, separated by commas). A
   flow keeps the columns it started with, in its .xlsx file and when shared.
 - **Opening from Finder or Explorer (Fork):** CardMirror is listed under
   **Open With** for `.xlsx` files; opening one there opens it as the flow.

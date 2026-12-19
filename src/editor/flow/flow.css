@@ -111,6 +111,23 @@ body.pmd-nav-hidden .pmd-flow-dock { left: 0; }
   cursor: pointer;
 }
 .pmd-flow-tabstep:hover { background: rgba(127, 127, 127, 0.25); }
+/* Public Forum: who speaks first. */
+.pmd-flow-order {
+  flex: 0 0 auto;
+  height: 18px;
+  margin-right: 4px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.7rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pmd-flow-order[hidden] { display: none; }
+.pmd-flow-order:hover { background: rgba(127, 127, 127, 0.25); }
 /* Unsaved changes: a dot on the save button. */
 .pmd-pane-chip-save.pmd-flow-unsaved { position: relative; }
 .pmd-pane-chip-save.pmd-flow-unsaved::after {

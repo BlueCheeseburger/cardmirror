@@ -3141,7 +3141,7 @@ export const SETTING_METADATA: SettingMeta[] = [
     key: 'flowFormat',
     label: 'Speech columns',
     description:
-      'For debaters in other events. Policy (default) gives a new flow the 1AC through 2AR. Public Forum gives eight columns in speaking order (1st Case through 2nd FF) and Pro and Con tabs. Custom uses the names below. Flows you already have keep their columns.',
+      'For debaters in other events. Policy (default) gives a new flow the 1AC through 2AR. Public Forum gives AC, NC, AR, NR, AS, NS, AFF and NFF, with Pro and Con tabs; a button on the flow’s bar switches to neg first. Custom uses the names below. Flows you already have keep their columns.',
     kind: 'choice',
     choices: [
       { value: 'policy', label: 'Policy' },

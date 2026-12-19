@@ -45,6 +45,10 @@ import {
   reindentUnderHat,
   underHat,
   isAffColumn,
+  firstColumn,
+  pfFirstSide,
+  swapPfColumn,
+  swapPfOrder,
   lastUsedRow,
   makeSheet,
   moveCells,
@@ -222,6 +226,7 @@ let contentEl!: HTMLElement;
 let gridEl!: HTMLElement;
 let arrowsSvg!: SVGSVGElement;
 let formatPanel: HTMLElement | null = null;
+let orderBtn!: HTMLButtonElement;
 let tabsEl!: HTMLElement;
 let tabsListEl!: HTMLElement;
 
@@ -282,6 +287,16 @@ function buildDom(): void {
   tabNav.appendChild(tabNameEl);
   tabNav.appendChild(chipButton('pmd-flow-tabstep', 'chevron-right', 'Next tab (⌘])', () => stepSheet(1)));
   chip.appendChild(tabNav);
+  // Public Forum only: who speaks first (updateHeader shows and labels it).
+  orderBtn = el('button', 'pmd-flow-order');
+  orderBtn.type = 'button';
+  orderBtn.hidden = true;
+  orderBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  orderBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    switchPfOrder();
+  });
+  chip.appendChild(orderBtn);
   saveBtn = chipButton('pmd-pane-chip-save', 'save', 'Save the flow (⌘S)', () => void saveFlow(false));
   chip.appendChild(saveBtn);
   autosaveBtn = chipButton('pmd-pane-chip-autosave', 'autosave', 'Autosave', () => void toggleAutosave());
@@ -818,7 +833,38 @@ function markDirty(stack: StackOp): void {
 /** Take back or redo one change on the flow as it is now. */
 function replay(from: string, to: string): void {
   if (!doc) return;
-  doc = revertChange(doc, JSON.parse(from) as FlowDoc, JSON.parse(to) as FlowDoc);
+  const was = doc.columns;
+  doc = revertChange(doc, JSON.parse(from) as FlowDoc, JSON.parse(to) as FlowDoc, gutterShare());
+  followPfOrder(was);
+}
+
+/** The share of the grid's width the row numbers take. */
+function gutterShare(): number {
+  const corner = gridEl.querySelector<HTMLElement>('.pmd-flow-corner');
+  return corner && gridEl.offsetWidth ? corner.offsetWidth / gridEl.offsetWidth : 0;
+}
+
+/** The PF bar button: switch who speaks first. */
+function switchPfOrder(): void {
+  if (!doc) return;
+  if (editing) commitEdit();
+  const was = doc.columns;
+  change(() => {
+    swapPfOrder(doc!, gutterShare());
+    followPfOrder(was);
+  });
+}
+
+/** The speaking order may have been switched (here, by undo, in another
+ *  window or by someone else): keep the selection and the cell being typed in
+ *  on the speech they were on. `was`: the columns before. */
+function followPfOrder(was: readonly string[] | undefined): void {
+  const before = pfFirstSide(was);
+  const now = pfFirstSide(doc?.columns);
+  if (!before || !now || before === now) return;
+  anchor = { ...anchor, col: swapPfColumn(anchor.col) };
+  head = { ...head, col: swapPfColumn(head.col) };
+  if (editing) editing.col = swapPfColumn(editing.col);
 }
 
 function undo(): void {
@@ -929,7 +975,10 @@ function onSyncMessage(e: MessageEvent): void {
     window.clearTimeout(autosaveTimer);
     autosaveTimer = null;
   }
+  const wasColumns = doc?.columns;
   applyShared(msg.shared);
+  // A different flow ('reset') starts its own selection.
+  if (msg.stack.op !== 'reset') followPfOrder(wasColumns);
   // This window held a file the flow no longer uses (another flow opened,
   // or it was renamed or saved elsewhere there): let it go.
   if (heldHere && prevHandle && prevHandle !== fileHandle) releasePath(prevHandle);
@@ -955,7 +1004,7 @@ function onSyncMessage(e: MessageEvent): void {
       if (editing) {
         editing = null; // a different flow: the edit in progress has no cell
       }
-      if (doc) anchor = head = { row: 0, col: activeSheet(doc).side === 'neg' ? 1 : 0 };
+      if (doc) anchor = head = { row: 0, col: firstColumn(doc, activeSheet(doc).side) };
       break;
     case 'none':
       break;
@@ -1032,7 +1081,7 @@ function restoreState(): void {
   isSpeech = !!doc && local.isSpeech === true;
   showTabs = local.showTabs !== false;
   zoom = typeof local.zoom === 'number' ? clampFlowZoom(local.zoom) : 100;
-  if (doc) anchor = head = { row: 0, col: activeSheet(doc).side === 'neg' ? 1 : 0 };
+  if (doc) anchor = head = { row: 0, col: firstColumn(doc, activeSheet(doc).side) };
   if (sharedPending) persistNow();
   syncCoflow();
 }
@@ -1267,7 +1316,7 @@ function adopt(next: FlowDoc, name: string | null, handle: unknown, opts: { dirt
   undoStack.length = 0;
   redoStack.length = 0;
   claimer = null; // whoever opens it claims it next (loadFlowBytes, saveFlow)
-  anchor = head = { row: 0, col: activeSheet(next).side === 'neg' ? 1 : 0 };
+  anchor = head = { row: 0, col: firstColumn(next, activeSheet(next).side) };
   if (mode === 'hidden' || mode === 'min') mode = 'open';
   applyLayout();
   render();
@@ -1351,7 +1400,7 @@ function enterPreset(from: FlowPreset | null): void {
   autosaveOn = false;
   foreignFile = false;
   isSpeech = false;
-  anchor = head = { row: 0, col: activeSheet(doc).side === 'neg' ? 1 : 0 };
+  anchor = head = { row: 0, col: firstColumn(doc, activeSheet(doc).side) };
   document.body.classList.add('pmd-flow-preset');
   showPresetPill();
   if (mode === 'hidden' || mode === 'min') mode = 'open';
@@ -1390,7 +1439,7 @@ function exitPreset(): void {
   redoStack.splice(0, redoStack.length, ...(unchanged ? back.redo : []));
   isSpeech = !!next && back.isSpeech;
   mode = next ? back.mode : 'hidden';
-  if (next) anchor = head = { row: 0, col: activeSheet(next).side === 'neg' ? 1 : 0 };
+  if (next) anchor = head = { row: 0, col: firstColumn(next, activeSheet(next).side) };
   applyLayout();
   if (next) render();
   else updateHeader();
@@ -1493,7 +1542,7 @@ function selectSheet(id: string): void {
   if (!doc || doc.activeSheet === id) return;
   if (editing) commitEdit();
   doc.activeSheet = id;
-  anchor = head = { row: 0, col: activeSheet(doc).side === 'neg' ? 1 : 0 };
+  anchor = head = { row: 0, col: firstColumn(doc, activeSheet(doc).side) };
   persistSoon();
   render();
 }
@@ -1521,7 +1570,7 @@ function addSheet(side: FlowSide): void {
     }
     doc!.activeSheet = sheet.id;
   });
-  anchor = head = { row: 0, col: side === 'neg' ? 1 : 0 };
+  anchor = head = { row: 0, col: firstColumn(doc!, side) };
   render();
 }
 
@@ -1781,11 +1830,12 @@ function render(): void {
   // A neg tab starts in the 1NC, so its 1AC column is dimmed. Only in a
   // policy flow: in Public Forum either side can speak first.
   const dimFirst = sheet.side === 'neg' && !doc.columns;
-  gridEl.style.setProperty('--pmd-flow-cols', String(flowColumns(doc).length));
+  const columns = flowColumns(doc);
+  gridEl.style.setProperty('--pmd-flow-cols', String(columns.length));
   const frag = document.createDocumentFragment();
   if (numbers) frag.appendChild(el('div', 'pmd-flow-corner'));
-  flowColumns(doc).forEach((name, c) => {
-    const h = el('div', `pmd-flow-colhead ${isAffColumn(c) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
+  columns.forEach((name, c) => {
+    const h = el('div', `pmd-flow-colhead ${isAffColumn(c, columns) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
     h.dataset['c'] = String(c);
     if (dimFirst && c === 0) h.classList.add('is-unused');
     h.appendChild(el('span', 'pmd-flow-colname', name));
@@ -1793,9 +1843,9 @@ function render(): void {
   });
   for (let r = 0; r < sheet.rows; r++) {
     if (numbers) frag.appendChild(el('div', 'pmd-flow-rownum', String(r + 1)));
-    for (let c = 0; c < flowColumns(doc).length; c++) {
+    for (let c = 0; c < columns.length; c++) {
       const cell = getCell(sheet, r, c);
-      const d = el('div', `pmd-flow-cell ${isAffColumn(c) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
+      const d = el('div', `pmd-flow-cell ${isAffColumn(c, columns) ? 'pmd-flow-aff' : 'pmd-flow-neg'}`);
       d.dataset['r'] = String(r);
       d.dataset['c'] = String(c);
       if (dimFirst && c === 0) d.classList.add('is-unused');
@@ -1845,6 +1895,13 @@ function updateHeader(): void {
     nameEl.textContent = fileName ? fileName.replace(/\.xlsx$/i, '') : preset ? 'New preset' : UNNAMED;
   }
   tabNameEl.textContent = doc ? activeSheet(doc).name : '';
+  const first = pfFirstSide(doc?.columns);
+  orderBtn.hidden = !first;
+  if (first) {
+    orderBtn.textContent = first === 'aff' ? 'Aff first' : 'Neg first';
+    orderBtn.title = `${first === 'aff' ? 'Aff' : 'Neg'} speaks first: click to switch to ${first === 'aff' ? 'neg' : 'aff'} first`;
+    orderBtn.setAttribute('aria-label', orderBtn.title);
+  }
   speechChip.setState(isSpeech);
   // No hover text on the flow's mic.
   speechChip.el.removeAttribute('title');
@@ -2667,7 +2724,9 @@ async function followRoom(code: string): Promise<void> {
  *  place or what is being typed. */
 function applyRemote(next: FlowDoc): void {
   if (preset) return;
+  const was = doc?.columns;
   doc = keepLocalSheet(next);
+  followPfOrder(was);
   // A flow with a file keeps that file current.
   if (fileHandle) {
     dirty = true;

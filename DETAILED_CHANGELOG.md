@@ -21,7 +21,7 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
-## Unreleased
+## 1.21.1-bcb.1 — 2026-12-19
 
 ### From upstream: 1.20.1 to 1.21.1
 
@@ -42,11 +42,15 @@ The 1.21.1 merge dropped the closing brace of `trackWindowState` where the fork'
 
 ### Flow: speech columns for other formats (Public Forum, custom)
 
-`FLOW_COLUMNS` stays as policy's list; a flow can now carry its own `FlowDoc.columns` (absent means policy's, so every existing flow, preset and file is unchanged). `flowColumns(doc)` is read everywhere the count or names were: the grid, keyboard bounds, paste (`pasteTsv` takes the column count), `coerceFlowDoc` (drops cells past the last column), the .xlsx header and `<cols>`, and the hidden data sheet (`columns`). Reading a spreadsheet with no CardMirror data: a header row naming exactly PF's eight speeches opens as PF; header detection accepts PF names as well as policy's. Sharing: a new `cols` sync op (stamp key `k`), sent with the first diff from `emptyDoc()`, so a joiner gets the host's columns.
+`FLOW_COLUMNS` stays as policy's list; a flow can now carry its own `FlowDoc.columns` (absent means policy's, so every existing flow, preset and file is unchanged). `flowColumns(doc)` is read everywhere the count or names were: the grid, keyboard bounds, paste (`pasteTsv` takes the column count), `coerceFlowDoc` (drops cells past the last column), the .xlsx header and `<cols>`, and the hidden data sheet (`columns`). Reading a spreadsheet with no CardMirror data: a header row naming exactly PF's eight speeches, in either order, opens as PF. Sharing: a new `cols` sync op (stamp key `k`), sent with the first diff from `emptyDoc()`, so a joiner gets the host's columns.
 
-Settings: **Settings → Flow → Other debate formats**: `flowFormat` (`policy` default, `pf`, `custom`) and `flowCustomColumns` (comma-separated, 2 to 12, each cut to 24 characters, shown only for Custom). Kept at the bottom of the Flow tab so a policy debater never meets it. A PF flow starts with Pro (aff) and Con (neg) tabs instead of the layout setting's tabs, and its first column is never dimmed on a Con tab (either side can speak first in PF). The aff/neg tint stays by column parity, so in PF it marks first and second speaker. PF names are by speaking order (`1st Case`, `2nd Case`, …), not by side, for the same reason.
+Settings: **Settings → Flow → Other debate formats**: `flowFormat` (`policy` default, `pf`, `custom`) and `flowCustomColumns` (comma-separated, 2 to 12, each cut to 24 characters, shown only for Custom). Kept at the bottom of the Flow tab so a policy debater never meets it. A PF flow starts with Pro (aff) and Con (neg) tabs instead of the layout setting's tabs, and its first column is never dimmed on a Con tab (either side can speak first in PF). PF's columns are named by side (`PF_COLUMNS`: AC, NC, AR, NR, AS, NS, AFF, NFF).
 
-Rejected: changing columns on a flow that already exists. It would need undo, revert and co-flowing rules for cells past a removed column; a flow keeps the columns it started with. No PR for this existed in either repo (searched both). Not verified by hand: a PF flow opened in Excel or Google Sheets, co-flowing a PF flow between two machines.
+Who speaks first: either side can in PF, so a PF flow's bar has an **Aff first** / **Neg first** button (hidden on every other flow). The order isn't a new field: it is which of two lists `FlowDoc.columns` holds (`PF_COLUMNS` or `PF_COLUMNS_NEG_FIRST`, read by `pfFirstSide`), so saving, sharing, presets and other windows carry it already. `swapPfOrder` trades each pair of columns, moving cells and arrow ends with their speech; the tint follows the speech's side (`isAffColumn` takes the columns), and a tab opens in its side's first speech (`firstColumn`). `revertChange` handles the switch itself, and turns an older change around when someone else has switched since, so undo hits the right cell. Selection and a cell being typed in stay on their speech when the switch comes from undo, another window or a partner. Rejected: changing only the headings, which would put what is already written under the other side's speech. Known limit: a partner's edit made in the same moment as the switch, before it reaches them, lands one column over.
+
+Reading a spreadsheet: the hidden data is now read first, and its column names mark the header row. Before, a custom flow's headings matched no known speech, so they came back as row 1 and pushed everything down.
+
+Rejected: changing the format of a flow that already exists. It would need undo, revert and co-flowing rules for cells past a removed column; a flow keeps the columns it started with. No PR for this existed in either repo (searched both). Not verified by hand: a PF flow opened in Excel or Google Sheets, co-flowing a PF flow between two machines.
 
 ### Flow: Join a shared flow moved to Search Everything
 

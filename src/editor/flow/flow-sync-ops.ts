@@ -19,6 +19,8 @@ import {
   cloneDoc,
   coerceArrows,
   coerceCell,
+  pfFirstSide,
+  swapPfOrder,
   type FlowArrow,
   type FlowCell,
   type FlowDoc,
@@ -230,9 +232,23 @@ export function emptyDoc(): FlowDoc {
 /** Take back one change (`before` → `after`) on top of `current`, which may
  *  have other people's edits since: only what that change touched goes back,
  *  and only those cells. With no one else editing it simply returns
- *  `before`. Redo is the same call with the two swapped. */
-export function revertChange(current: FlowDoc, before: FlowDoc, after: FlowDoc): FlowDoc {
+ *  `before`. Redo is the same call with the two swapped. `gutter`: see
+ *  `swapPfOrder`. */
+export function revertChange(current: FlowDoc, before: FlowDoc, after: FlowDoc, gutter = 0): FlowDoc {
   const out = cloneDoc(current);
+  const order = pfFirstSide(after.columns);
+  if (order && pfFirstSide(before.columns) && !same(before.columns, after.columns)) {
+    // The change switched a PF flow's speaking order, and nothing else.
+    if (pfFirstSide(out.columns) === order) swapPfOrder(out, gutter);
+    return out;
+  }
+  if (order && pfFirstSide(out.columns) && !same(out.columns, after.columns)) {
+    // Someone else has switched it since: look at the change in today's order.
+    before = cloneDoc(before);
+    after = cloneDoc(after);
+    swapPfOrder(before, gutter);
+    swapPfOrder(after, gutter);
+  }
   const was = new Map(before.sheets.map((s) => [s.id, s]));
   const now = new Map(after.sheets.map((s) => [s.id, s]));
   const find = (id: string): FlowSheet | undefined => out.sheets.find((s) => s.id === id);

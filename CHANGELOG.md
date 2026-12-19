@@ -19,7 +19,7 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
-## Unreleased
+## 1.21.1-bcb.1 — 2026-12-19
 
 ### From upstream
 
@@ -33,7 +33,7 @@ This release takes in upstream CardMirror 1.20.1 through 1.21.1. The details are
 
 ### Added
 
-- **Flows for Public Forum and other events.** **Settings → Flow → Other debate formats → Speech columns** gives a new flow Public Forum's eight speeches (**1st Case** through **2nd FF**) with **Pro** and **Con** tabs, or columns you name yourself. Policy stays the default, and flows you already have keep their columns. A flow saved this way keeps its columns in the .xlsx file and when you share it.
+- **Flows for Public Forum and other events.** **Settings → Flow → Other debate formats → Speech columns** gives a new flow Public Forum's speeches (**AC**, **NC**, **AR**, **NR**, **AS**, **NS**, **AFF**, **NFF**) with **Pro** and **Con** tabs, or columns you name yourself. If neg speaks first, click **Aff first** on the flow's bar to switch the order; what you've written moves with its speech. Policy stays the default, and flows you already have keep their columns. A flow saved this way keeps its columns in the .xlsx file and when you share it.
 - **Follow a partner while co-editing.** Click a partner's colored dot (in the status bar or a pane's footer) and your view keeps their cursor on screen as they move. An eye over the dot shows who you are following. Scrolling yourself, **Esc**, or clicking the dot again stops it.
 - **Open .xlsx flows from Finder or Explorer.** CardMirror is now listed under **Open With** for .xlsx files, and opening one there opens it as the flow. Excel stays the default for double-clicks.
 - **Compare documents opens in a window like Downfile's** in the desktop app: the first file read-only on the left, a copy of the second on the right where you take the differences you want, with the same Add, Use, Keep both and Move buttons. Neither file changes; **Save as…** keeps the merged copy.

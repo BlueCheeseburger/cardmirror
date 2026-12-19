@@ -22,6 +22,7 @@ import {
   MAX_COLUMNS,
   MAX_ROWS,
   PF_COLUMNS,
+  PF_COLUMNS_NEG_FIRST,
   coerceArrows,
   coerceCell,
   coerceFlowDoc,
@@ -188,7 +189,7 @@ function inlineCell(ref: string, text: string, xf: number): string {
 
 function sheetXml(sheet: FlowSheet, columns: readonly string[], styles: StyleTable, colors: XlsxColors): string {
   // Each column is tinted its side's color; the text stays black.
-  const sideOf = (c: number) => (isAffColumn(c) ? colors.aff : colors.neg);
+  const sideOf = (c: number) => (isAffColumn(c, columns) ? colors.aff : colors.neg);
   const black = 'FF000000';
   const colStyle = (c: number) =>
     styles.xf({ b: false, i: false, u: '', s: false, sz: 11, color: black }, 0, tint(sideOf(c), 0.14));
@@ -405,7 +406,10 @@ export function xlsxToFlow(bytes: Uint8Array): FlowDoc {
   /** Each flow sheet's header row, for a spreadsheet with no CardMirror data. */
   const sheetHeaders: string[][] = [];
   let meta: Meta | null = null;
-  for (const s of byLocal(workbook, 'sheet')) {
+  // CardMirror's own data first: it says what the columns are called.
+  const listed = byLocal(workbook, 'sheet');
+  const isMeta = (s: Element): boolean => s.getAttribute('name') === META_SHEET;
+  for (const s of [...listed.filter(isMeta), ...listed.filter((x) => !isMeta(x))]) {
     const name = s.getAttribute('name') ?? 'Sheet';
     const rid =
       s.getAttribute('r:id') ??
@@ -448,14 +452,18 @@ export function xlsxToFlow(bytes: Uint8Array): FlowDoc {
       }
       continue;
     }
-    // Row 1 is the speech header when it names a speech (policy's or Public
-    // Forum's). Columns past the last speech are trimmed once the flow's
-    // own columns are known (coerceFlowDoc).
-    const speeches = new Set([...FLOW_COLUMNS, ...PF_COLUMNS].map((n) => n.toLowerCase()));
-    const hasHeader = cells.some((c) => c.row === 0 && speeches.has(c.text.trim().toLowerCase()));
-    if (hasHeader) {
-      sheetHeaders.push(cells.filter((c) => c.row === 0).sort((a, b) => a.col - b.col).map((c) => c.text.trim()));
-    }
+    // Row 1 is the speech header when it names one of the flow's own columns
+    // in its place, one of policy's speeches, or all of Public Forum's (AS
+    // or AR alone could be anything). Columns past
+    // the last speech are trimmed once the flow's own are known
+    // (coerceFlowDoc).
+    const top = cells.filter((c) => c.row === 0).sort((a, b) => a.col - b.col).map((c) => c.text.trim());
+    const speeches = new Set(FLOW_COLUMNS.map((n) => n.toLowerCase()));
+    const own = meta?.columns;
+    const hasHeader =
+      (!!own && cells.some((c) => c.row === 0 && c.text.trim() === own[c.col])) ||
+      top.some((n) => speeches.has(n.toLowerCase())) || !!pfHeader([top]);
+    if (hasHeader) sheetHeaders.push(top);
     const sheet = makeSheet(name, guessSide(name));
     for (const c of cells) {
       const row = hasHeader ? c.row - 1 : c.row;
@@ -509,7 +517,8 @@ function pfHeader(headers: string[][]): string[] | undefined {
   const first = headers[0];
   if (!first) return undefined;
   const norm = (a: readonly string[]) => a.map((n) => n.toLowerCase()).join('|');
-  return norm(first) === norm(PF_COLUMNS) ? [...PF_COLUMNS] : undefined;
+  const found = [PF_COLUMNS, PF_COLUMNS_NEG_FIRST].find((c) => norm(first) === norm(c));
+  return found && [...found];
 }
 
 /** Was this .xlsx saved by CardMirror (it carries the hidden data sheet)?

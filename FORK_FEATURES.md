@@ -505,8 +505,9 @@ A debate flow inside CardMirror, along the bottom of the window.
   CardMirror is also under **Open With** for `.xlsx` files in Finder and
   Explorer, and opens them as the flow.
 - **Other debate formats.** **Settings → Flow → Other debate formats →
-  Speech columns**: **Public Forum** gives a new flow PF's eight speeches
-  (1st Case through 2nd FF) and Pro and Con tabs; **Custom** takes your own
+  Speech columns**: **Public Forum** gives a new flow AC, NC, AR, NR,
+  AS, NS, AFF and NFF, with Pro and Con tabs and an **Aff first** / **Neg
+  first** button on its bar; **Custom** takes your own
   column names. Policy is the default.
 
 **Settings:** **Settings → Flow** (tabs for a new flow, side colors, text size,
