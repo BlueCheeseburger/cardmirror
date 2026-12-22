@@ -1,6 +1,7 @@
 //! Everything related to text, fonts, text layout, cursors etc.
 
 pub mod cursor;
+mod emoji;
 mod font;
 mod fonts;
 mod text_layout;
@@ -9,6 +10,7 @@ mod text_layout_types;
 /// One `\t` character is this many spaces wide.
 pub const TAB_SIZE: usize = 4;
 
+pub use emoji::cluster_len as emoji_cluster_len;
 pub use {
     font::css_underline,
     fonts::{

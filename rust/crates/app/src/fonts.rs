@@ -368,7 +368,7 @@ pub fn load(preferred: Option<&str>, ui_font: Option<&str>) -> Loaded {
     Loaded { defs, family: found_family }
 }
 
-/// The system's color emoji font (Apple Color Emoji, Noto Color Emoji) ahead
+/// The system's color emoji font (Apple's, Segoe UI Emoji, Noto) ahead
 /// of egui's one-color emoji, so emoji draw in color as in the Electron app.
 /// Mapped, not read: Apple's file is about 180 MB and only the pages of the
 /// emoji in use are touched.
@@ -383,7 +383,8 @@ fn color_emoji(defs: &mut FontDefinitions) {
     ];
     static MAPPED: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
     let data = MAPPED.get_or_init(|| {
-        PATHS.iter().find_map(|p| {
+        let windows = std::env::var("WINDIR").ok().map(|w| format!("{w}\\Fonts\\seguiemj.ttf"));
+        windows.iter().map(String::as_str).chain(PATHS.iter().copied()).find_map(|p| {
             let f = std::fs::File::open(p).ok()?;
             // SAFETY: a system font file, not written while the app runs.
             let map = unsafe { memmap2::Mmap::map(&f) }.ok()?;
@@ -481,5 +482,63 @@ mod tests {
                 assert_eq!(doc_baseline(size, lh), base);
             }
         }
+    }
+}
+
+/// Emoji joined from several characters and drawn from colored outlines (the
+/// kind Windows has), with two small fonts made for this.
+#[cfg(test)]
+mod color_outline_tests {
+    use eframe::egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId};
+    use std::sync::Arc;
+
+    /// Each character's advance, and the color in the middle of each quarter
+    /// of the first one, left to right.
+    fn draw(font: &'static [u8], text: &str) -> (Vec<f32>, [[u8; 3]; 4]) {
+        let mut defs = FontDefinitions::empty();
+        defs.font_data.insert("cm-color-emoji".into(), Arc::new(FontData::from_static(font)));
+        for f in [FontFamily::Proportional, FontFamily::Monospace] {
+            defs.families.insert(f, vec!["cm-color-emoji".into()]);
+        }
+        let ctx = Context::default();
+        ctx.set_fonts(defs);
+        let _ = ctx.run(Default::default(), |_| {});
+        let g = ctx.fonts(|f| f.layout_no_wrap(text.into(), FontId::proportional(40.0), Color32::BLACK));
+        let glyphs = &g.rows[0].glyphs;
+        let uv = glyphs[0].uv_rect;
+        assert!(uv.color, "{text} isn't in color");
+        let img = ctx.fonts(|f| f.image());
+        let mid = |q: usize| {
+            let x = uv.min[0] as usize + (uv.max[0] - uv.min[0]) as usize * (2 * q + 1) / 8;
+            let c = img[(x, (uv.min[1] + uv.max[1]) as usize / 2)];
+            [c.r(), c.g(), c.b()]
+        };
+        (glyphs.iter().map(|g| g.advance_width).collect(), [0, 1, 2, 3].map(mid))
+    }
+
+    const RED: [u8; 3] = [255, 0, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+    const GREEN: [u8; 3] = [0, 255, 0];
+
+    #[test]
+    fn flat_layers() {
+        let font = include_bytes!("../assets/test-fonts/colr0.ttf");
+        assert_eq!(draw(font, "\u{1F600}").1, [BLUE, BLUE, RED, RED]);
+        let (w, c) = draw(font, "\u{1F44D}\u{1F3FD}");
+        assert_eq!((w[1], c), (0.0, [GREEN; 4]));
+        // Apart, they are two emoji.
+        assert!(draw(font, "\u{1F44D}\u{1F600}").0[1] > 30.0);
+    }
+
+    #[test]
+    fn gradients_and_blends() {
+        let font = include_bytes!("../assets/test-fonts/colr1.ttf");
+        let line = draw(font, "\u{1F600}").1;
+        for (q, t) in line.iter().zip([0.125, 0.375, 0.625, 0.875]) {
+            assert!((q[0] as f32 - 255.0 * (1.0 - t)).abs() < 8.0 && (q[2] as f32 - 255.0 * t).abs() < 8.0, "{line:?}");
+        }
+        // A green disc of radius 200 in red; then blue only inside a right half.
+        assert_eq!(draw(font, "\u{1F44D}").1, [RED, GREEN, GREEN, RED]);
+        assert_eq!(draw(font, "\u{1F44D}\u{1F3FD}").1, [BLUE; 4]);
     }
 }

@@ -284,7 +284,7 @@ GUI testing note: after `xclip` runs, keys stop reaching the app until
 Group 4 leftovers: "AI is editing here" lease ads, a live check with a desktop-app peer and
 the official relay (needs the user's machine). Saved sessions and
 rejoining are done (`sessions.rs`, `collab::resume`, the Join dialog);
-tests set `CARDMIRROR_SESSIONS_DIR` so they don't touch the real store.
+tests use a temporary folder instead, never the real store.
 The self-host relay freeze is fixed on `main` (57bf7c5); this branch's
 `relay/server.py` still has the old handler until `main` is merged in.
 
@@ -312,7 +312,7 @@ client message (python-xlib; there is no window manager).
 **Auto-update: done (2026-12-02),** minus replacing the app in place:
 `core/src/update.rs` (rules), `app/src/update.rs` (check / download / verify
 workers, chip, dialog, Settings → Updates). It reads GitHub Releases for tags
-`native-vX.Y.Z` and refuses an installer with no published SHA-256, counting
+`native-vX.Y.Z-bcb.N` and refuses an installer with no published SHA-256, counting
 GitHub pre-releases and skipping releases with no installer for this OS. The
 first, `native-v0.2.0`, is a Linux-only pre-release from `rust-release.yml`. To try it: serve a `feed.json` shaped like GitHub's releases
 list with a local `python3 -m http.server`, a script named like

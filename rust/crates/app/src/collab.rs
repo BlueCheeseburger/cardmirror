@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Key, Nonce};
 use base64::Engine;
-use cardmirror_core::collab::{config_text_style, doc_from_pm_json, read_doc, update_doc};
+use cardmirror_core::collab::{config_text_style, doc_from_pm_json, read_doc, update_doc, PmMap};
 use cardmirror_core::{Pos, Thread};
 
 use crate::sessions::SessionRecord;
@@ -411,22 +411,29 @@ pub struct LeaseAd {
 
 const FRAME_LEASE: u8 = 0x02;
 
-/// The lease frame. `from`/`to` stay 0 so a desktop partner, which reads them
-/// as ProseMirror positions, ignores the range; `start`/`end` carry ours.
-fn lease_frame(peer: &str, name: &str, ranges: &[(Pos, Pos, String)]) -> Vec<u8> {
-    let rs: Vec<Value> = ranges.iter().map(|(a, b, l)| serde_json::json!({"from": 0, "to": 0, "label": l, "start": [a.para, a.offset], "end": [b.para, b.offset]})).collect();
+fn pm_map(doc: &LoroDoc) -> PmMap {
+    PmMap::build(&read_doc(doc).unwrap_or_default())
+}
+
+/// The lease frame (`LeaseAd`): ranges in ProseMirror's positions, as the
+/// Electron app sends and reads them.
+fn lease_frame(peer: &str, name: &str, ranges: &[(Pos, Pos, String)], map: &PmMap) -> Vec<u8> {
+    let range = |(a, b, l): &(Pos, Pos, String)| Some(serde_json::json!({"from": map.to_pm(a.para, a.offset, false)?, "to": map.to_pm(b.para, b.offset, true)?, "label": l}));
+    let rs: Vec<Value> = ranges.iter().filter_map(range).collect();
     let mut f = vec![FRAME_LEASE];
     f.extend(serde_json::json!({"peer": peer, "name": name, "ranges": rs}).to_string().into_bytes());
     f
 }
 
-fn parse_lease(frame: &[u8]) -> Option<LeaseAd> {
+fn parse_lease(frame: &[u8], map: impl FnOnce() -> PmMap) -> Option<LeaseAd> {
     if frame.first() != Some(&FRAME_LEASE) {
         return None;
     }
     let v: Value = serde_json::from_slice(&frame[1..]).ok()?;
-    let pos = |a: &Value| Some(Pos::new(a.get(0)?.as_u64()? as usize, a.get(1)?.as_u64()? as usize));
-    let ranges = v["ranges"].as_array()?.iter().filter_map(|r| Some((pos(r.get("start")?)?, pos(r.get("end")?)?, r["label"].as_str().unwrap_or("AI").to_string()))).collect();
+    let map = map();
+    let pos = |v: &Value| map.from_pm(v.as_u64()? as usize).map(|(p, o)| Pos::new(p, o));
+    let range = |r: &Value| (r["to"].as_u64() > r["from"].as_u64()).then(|| Some((pos(&r["from"])?, pos(&r["to"])?, r["label"].as_str().unwrap_or("AI").to_string())))?;
+    let ranges = v["ranges"].as_array()?.iter().filter_map(range).collect();
     Some(LeaseAd { peer: v["peer"].as_str()?.to_string(), name: v["name"].as_str().unwrap_or("Partner").trim().to_string(), ranges })
 }
 
@@ -891,7 +898,7 @@ impl Presence {
 
     fn apply_remote(&mut self, frame: &[u8]) -> bool {
         if frame.len() < 2 || frame[0] != FRAME_CURSOR {
-            return false; // 0x02 lease ads: not shown in this edition
+            return false;
         }
         self.store.apply(&frame[1..]).is_ok()
     }
@@ -1084,7 +1091,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
             }
             Ok(ToWorker::Lease(ranges)) => {
                 if !spectator {
-                    let _ = relay.post_presence(&room, &sid, &seal(&key, &lease_frame(&pres.me, &pres.name, &ranges)));
+                    let _ = relay.post_presence(&room, &sid, &seal(&key, &lease_frame(&pres.me, &pres.name, &ranges, &pm_map(&doc))));
                 }
             }
             Ok(ToWorker::Presence { show, name, hue, away }) => {
@@ -1147,7 +1154,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 },
                 StreamEvent::Presence(b) => {
                     if let Ok(f) = open(&key, &b) {
-                        if let Some(ad) = parse_lease(&f) {
+                        if let Some(ad) = parse_lease(&f, || pm_map(&doc)) {
                             if ad.peer != pres.me {
                                 lease_ads.retain(|(a, _)| a.peer != ad.peer);
                                 if !ad.ranges.is_empty() {
@@ -1333,18 +1340,17 @@ impl Drop for StopOnDrop {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_lease_ad_round_trips_and_desktop_ignores_it() {
-        use super::*;
-        let r = vec![(Pos::new(2, 3), Pos::new(4, 0), "AI".to_string())];
-        let f = lease_frame("peer1", "Priya", &r);
-        let ad = parse_lease(&f).unwrap();
-        assert_eq!((ad.peer.as_str(), ad.name.as_str(), ad.ranges.clone()), ("peer1", "Priya", r));
-        // The desktop app reads from/to as its own positions and drops empty ones.
-        let v: Value = serde_json::from_slice(&f[1..]).unwrap();
-        assert_eq!((v["ranges"][0]["from"].as_u64(), v["ranges"][0]["to"].as_u64()), (Some(0), Some(0)));
-        // A desktop ad (no start/end) shows nothing here.
-        let theirs = [vec![FRAME_LEASE], br#"{"peer":"p","name":"N","ranges":[{"from":5,"to":9,"label":"AI"}]}"#.to_vec()].concat();
-        assert!(parse_lease(&theirs).unwrap().ranges.is_empty());
+    fn a_lease_ad_reads_the_same_in_both_editions() {
+        let t = |ty: &str, s: &str| serde_json::json!({"type": ty, "content": [{"type": "text", "text": s}]});
+        let pm = serde_json::json!({"type": "doc", "content": [t("pocket", "1AC"), {"type": "card", "content": [t("tag", "warming"), t("card_body", "is real")]}]});
+        let map = || PmMap::build(&pm);
+        let r = vec![(Pos::new(1, 0), Pos::new(2, 7), "AI".to_string())];
+        let f = lease_frame("peer1", "Priya", &r, &map());
+        let ad = parse_lease(&f, map).unwrap();
+        assert_eq!((ad.peer.as_str(), ad.name.as_str(), ad.ranges), ("peer1", "Priya", r));
+        // `<pocket>` 0..5, `<card>` 5, `<tag>` 6, its text 7..14, `<card_body>` 15, its text 16..23.
+        let theirs = [vec![FRAME_LEASE], br#"{"peer":"p","name":"N","ranges":[{"from":7,"to":23,"label":"AI"},{"from":9,"to":9,"label":"AI"}]}"#.to_vec()].concat();
+        assert_eq!(parse_lease(&theirs, map).unwrap().ranges, [(Pos::new(1, 0), Pos::new(2, 7), "AI".to_string())]);
     }
 
     use super::*;
@@ -1483,8 +1489,6 @@ mod e2e {
     #[test]
     fn a_kept_session_resumes_and_sends_offline_edits() {
         let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
-        let dir = std::env::temp_dir().join(format!("cm-sessions-{}", std::process::id()));
-        std::env::set_var("CARDMIRROR_SESSIONS_DIR", &dir);
         let ctx = eframe::egui::Context::default();
         let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
         let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "My file", ctx.clone()).unwrap();
@@ -1514,7 +1518,6 @@ mod e2e {
         h2.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert!(crate::sessions::list().iter().all(|r| r.room != room), "record gone after End");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1541,7 +1544,8 @@ mod e2e {
             }
             None
         };
-        let p = wait_peers(&host_h, &|p| p.iter().any(|q| q.head.is_some())).expect("host sees the guest's cursor");
+        // It stood at the top when it joined.
+        let p = wait_peers(&host_h, &|p| p.iter().any(|q| q.head.is_some_and(|h| h != Pos::new(0, 0)))).expect("host sees the guest's cursor");
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].name, "Guest");
         assert_eq!((p[0].anchor, p[0].head), (Some(Pos::new(1, 7)), Some(Pos::new(1, 11))));

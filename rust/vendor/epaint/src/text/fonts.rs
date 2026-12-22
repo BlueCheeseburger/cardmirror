@@ -1047,6 +1047,8 @@ struct FontImplCache {
     ab_glyph_fonts: BTreeMap<String, (FontTweak, ab_glyph::FontArc)>,
     /// CardMirror: the variable fonts' static bytes, index and settings.
     variable: BTreeMap<String, (&'static [u8], u32, VariableFont)>,
+    /// CardMirror: the system's color emoji font, for shaping.
+    emoji: Option<(&'static [u8], u32)>,
 
     /// Map font pixel sizes and names to the cached [`FontImpl`].
     cache: ahash::HashMap<(u32, String), Arc<FontImpl>>,
@@ -1074,12 +1076,17 @@ impl FontImplCache {
                 _ => None,
             })
             .collect();
+        let emoji = font_data.get(super::emoji::FONT).and_then(|d| match d.font {
+            std::borrow::Cow::Borrowed(b) => Some((b, d.index)),
+            std::borrow::Cow::Owned(_) => None,
+        });
 
         Self {
             atlas,
             pixels_per_point,
             ab_glyph_fonts,
             variable,
+            emoji,
             cache: Default::default(),
         }
     }
@@ -1142,7 +1149,7 @@ impl FontImplCache {
                     ab_glyph_font,
                     scale_in_pixels,
                     tweak,
-                ))
+                ).emoji(self.emoji.filter(|_| font_name == super::emoji::FONT)))
             })
             .clone()
     }

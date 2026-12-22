@@ -54,12 +54,14 @@ To build locally: `cargo install cargo-packager --locked`, then
 `cd rust/crates/app && cargo packager --release`.
 
 **Preview releases (macOS, Windows and Linux).** Tagged
-`native-vX.Y.Z` on this branch and published as GitHub **pre-releases**
+`native-vX.Y.Z-bcb.N` on this branch and published as GitHub **pre-releases**
 (never "latest", so the Electron app's updater never sees them) with the
 AppImage, .deb, pacman package, the Windows `-setup.exe`, an ad-hoc-signed
 universal `.dmg` (Apple Silicon and Intel; not notarized: right-click → Open
-the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. To cut one: bump
-`[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z`
+the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. The version is that of the
+Electron release Native matches (now **1.19.0-bcb.1**), so the two show the same
+number and "Native" in the name tells them apart. To cut one: set
+`[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z-bcb.N`
 section to `rust/CHANGELOG.md` and push; the **Rust release** workflow
 (`rust-release.yml`) sees a version with no release yet, then tests, builds,
 tags and publishes.
@@ -260,11 +262,11 @@ Once the Rust edition is done testing, its releases move to `main`.
   workspace to offer.
 
 - **Updates** (**Settings → Updates**): a silent check at launch and about
-  every 15 minutes while the app has focus puts an **Update 0.2.0 available**
+  every 15 minutes while the app has focus puts an **Update 1.19.0-bcb.1 available**
   chip in the status bar (never a dialog); click it for the release notes and
   **Download and open installer**. Automatic checks can be turned off or paused
   for a week (tournament mode); **Check for updates** always works. It reads
-  this repository's GitHub Releases for tags named `native-vX.Y.Z` , pre-releases
+  this repository's GitHub Releases for tags named `native-vX.Y.Z-bcb.N`, pre-releases
   included (the Electron app's `v…-bcb.N` releases are ignored), skips any
   that has no installer for your OS and CPU (so the Linux-only previews are
   never offered on a Mac or PC), picks the installer, and **only installs a release that publishes a SHA-256** for it
@@ -812,11 +814,11 @@ hardware that can't be tested here).
 
 **Linked copies** are checked against their sources soon after you edit (copies of this document), when a file opens, and every ten quiet minutes, as in the Electron app; a badge says "source changed" and **Refresh** is still by hand. (The Electron app's live views are only of the same document, which already follow their source.)
 
-**Snapshot compaction** is in: the host of a co-editing session uploads a snapshot of the whole document to the relay every 50 posted updates, so a late joiner downloads one blob instead of the whole log. It only runs once every update the host has been sent is integrated (the relay truncates its log through the snapshot, so one taken while any wait would lose them), and a failed upload is simply retried. Tested against a real local relay: after 55 updates the relay holds a snapshot and a late joiner gets the full document from it. (Some of the older co-editing end-to-end tests don't pass against that local relay, with or without this change, so they were not usable as a regression check here.)
+**Snapshot compaction** is in: the host of a co-editing session uploads a snapshot of the whole document to the relay every 50 posted updates, so a late joiner downloads one blob instead of the whole log. It only runs once every update the host has been sent is integrated (the relay truncates its log through the snapshot, so one taken while any wait would lose them), and a failed upload is simply retried. Tested against a real local relay: after 55 updates the relay holds a snapshot and a late joiner gets the full document from it.
 
-**Undo and redo in a co-editing session** are the room's own now (Ctrl+Z / Ctrl+Y or the Undo / Redo buttons): a partner's edit no longer wipes your undo history. Your steps are undone in the shared document (Loro's undo manager, merging typing within a second), and a step that would delete a card a partner has edited is **skipped** (a notice says so) and the undo carries on with the step before it; a redo that would do the same is reversed and refused. Creating or deleting a card is an undo step of its own. Not ported: the Electron app also rescues a partner's card that an undo removed as collateral (a dragged section, say) and keeps the rest of the undo; here that undo is skipped, so nothing is lost but the undo doesn't happen. Tested with two peers at the document level (a partner types in a card you created, you undo: skipped, their text stays and so does yours on both sides; your own untouched card undoes and redoes). I couldn't test it through a relay with two apps: the local relay available here won't take a second client.
+**Undo and redo in a co-editing session** are the room's own now (Ctrl+Z / Ctrl+Y or the Undo / Redo buttons): a partner's edit no longer wipes your undo history. Your steps are undone in the shared document (Loro's undo manager, merging typing within a second), and a step that would delete a card a partner has edited is **skipped** (a notice says so) and the undo carries on with the step before it; a redo that would do the same is reversed and refused. Creating or deleting a card is an undo step of its own. A card a partner made that an undo takes with it by accident (undoing a dragged section, say) is put back where it was and the rest of the undo stands, as in the Electron app. Tested with two peers at the document level (a partner types in a card you created, you undo: skipped, their text stays and so does yours on both sides; your own untouched card undoes and redoes). Not tried with two real apps.
 
-**"AI is editing here"** shows between Rust partners: while an AI task holds a region of your document, that region gets a purple wash, an edit you make inside it is refused (it flashes amber for a moment), and edits elsewhere shift it along. Partners see a tinted "✦ Name's AI" label over the same region. The notice rides the presence channel and is re-sent every 2 s, and a partner's ad expires after 8 s. Limit: a desktop (Electron) partner's notice isn't shown here and ours isn't shown there, because the Electron app sends editor positions that can't be mapped onto paragraphs. Tested at the unit level (shift outside, refuse inside, a partner's edit releases the lease, one undo step) and the frame round trip; not tried with two real apps.
+**"AI is editing here"** shows between partners, whichever edition each one uses: while an AI task holds a region of your document, that region gets a purple wash, an edit you make inside it is refused (it flashes amber for a moment), and edits elsewhere shift it along. Partners see a tinted "✦ Name's AI" label over the same region. The notice rides the presence channel and is re-sent every 2 s, and a partner's ad expires after 8 s. Positions are sent as the Electron app's own, and checked against its document schema. Tested at the unit level (shift outside, refuse inside, a partner's edit releases the lease, one undo step) and the frame round trip; not tried with two real apps.
 
 **Signed-in relay accounts** are ported from the Electron app's flow: paste a connect code in **Settings → Collaboration**, and the app links this machine as a seat, shows the linked email and a lapse warning, picks which seat to evict when the limit is hit, renews quietly in the last 24 h, and has **Disconnect**. The entitlement lives in `pairing-entitlement.json` in CardMirror Native's own data folder, and on the official relay it is the bearer (with this machine's routing code in a header) unless you've set your own relay token. The browser-only web identity code (WebCrypto key proofs) doesn't apply to a desktop app and isn't ported. Tested at the response-interpretation level only; never run against the live relay.
 

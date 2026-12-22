@@ -18,10 +18,11 @@ without Electron underneath. For what CardMirror is and what it does, see the
 |---|---|---|---|
 | **Upstream CardMirror** | The original, by `ant981228` | [`ant981228/cardmirror`](https://github.com/ant981228/cardmirror) | `vX.Y.Z` |
 | **CardMirror (this fork)** | Upstream plus this fork's features, on Electron | [`main`](https://github.com/BlueCheeseburger/cardmirror/tree/main) here | `vX.Y.Z-bcb.N` |
-| **CardMirror Native** (you are here) | This fork rewritten in Rust, without Electron | [`cardmirror-rust`](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust) here | `native-vX.Y.Z` |
+| **CardMirror Native** (you are here) | This fork rewritten in Rust, without Electron | [`cardmirror-rust`](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust) here | `native-vX.Y.Z-bcb.N` |
 
 Native copies this fork, so it has the fork's features, not just upstream's.
-Each edition has its own version numbers and changelog.
+It has the version number of the fork release it matches, now **1.19.0-bcb.1**,
+with "Native" in the release name. Each edition has its own changelog.
 
 ## Why native
 

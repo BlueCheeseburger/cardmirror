@@ -97,12 +97,18 @@ files = { "../../packaging/cardmirror-mime.xml" = "usr/share/mime/packages/cardm
 
 [package.metadata.packager.nsis]
 installer-icon = "../../packaging/icons/icon.ico"
-# .docx goes under OpenWithProgids only, never the extension's default.
+# .docx goes under OpenWithProgids only, never the extension's default. The
+# `un.` section is part of the uninstaller.
 preinstall-section = """
 Section CardMirrorDocxOpenWith
   WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx" "" "Word Document (CardMirror Native)"
   WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\DefaultIcon" "" "$INSTDIR\\cardmirror-native.exe,0"
   WriteRegStr HKCU "Software\\Classes\\CardMirrorNative.docx\\shell\\open\\command" "" '"$INSTDIR\\cardmirror-native.exe" "%1"'
   WriteRegStr HKCU "Software\\Classes\\.docx\\OpenWithProgids" "CardMirrorNative.docx" ""
+SectionEnd
+
+Section un.CardMirrorDocxOpenWith
+  DeleteRegValue HKCU "Software\\Classes\\.docx\\OpenWithProgids" "CardMirrorNative.docx"
+  DeleteRegKey HKCU "Software\\Classes\\CardMirrorNative.docx"
 SectionEnd
 """

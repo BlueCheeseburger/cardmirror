@@ -53,12 +53,18 @@ pub struct LeftSession {
 
 pub const LEFT_KEEP_MS: u64 = 7 * 24 * 3600 * 1000;
 
+#[cfg(not(test))]
 fn dir() -> Option<PathBuf> {
-    // Tests point this elsewhere.
     if let Some(d) = std::env::var_os("CARDMIRROR_SESSIONS_DIR") {
         return Some(PathBuf::from(d));
     }
     eframe::storage_dir("CardMirror").map(|d| d.join("sessions"))
+}
+
+/// Tests share a folder of their own, never the user's.
+#[cfg(test)]
+fn dir() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("cm-sessions-{}", std::process::id())))
 }
 
 pub fn now_ms() -> u64 {
@@ -169,8 +175,6 @@ mod docid_tests {
 
     #[test]
     fn a_file_finds_the_saved_session_it_came_from() {
-        let dir = std::env::temp_dir().join(format!("cm-sess-docid-{}", std::process::id()));
-        std::env::set_var("CARDMIRROR_SESSIONS_DIR", &dir);
         let rec = SessionRecord { room: "abc123".into(), title: "T".into(), saved_at: 5, ..Default::default() };
         save(&rec, b"x").unwrap();
         assert!(for_doc_id("doc-1").is_none());
@@ -179,6 +183,5 @@ mod docid_tests {
         assert!(for_doc_id("doc-2").is_none());
         delete("abc123");
         assert!(for_doc_id("doc-1").is_none(), "no record, no offer");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -84,6 +84,15 @@ version = "0.25"
 [dependencies.png]
 version = "0.17"
 
+# CardMirror: emoji made of several characters, and COLR emoji (Windows).
+[dependencies.rustybuzz]
+version = "0.20"
+
+[dependencies.tiny-skia]
+version = "0.11"
+default-features = false
+features = ["std"]
+
 [dependencies.ahash]
 version = "0.8.11"
 features = [

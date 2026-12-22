@@ -2,7 +2,7 @@ name: Rust release
 
 # Preview releases of the native Rust edition (macOS, Windows and Linux), cut from the `cardmirror-rust` branch. Raising `[workspace.package] version` in
 # rust/Cargo.toml and pushing to the branch is the whole release: when no
-# `native-vX.Y.Z` release exists for that version yet, this tests, builds the
+# `native-vX.Y.Z-bcb.N` release exists for that version yet, this tests, builds the
 # AppImage, .deb and pacman package, a universal .dmg and a Windows setup, writes SHA256SUMS
 # over all of them, and publishes a
 # GitHub *pre-release* (creating the tag on the pushed commit). It is never
@@ -10,6 +10,8 @@ name: Rust release
 # never sees it. The Rust app's updater reads every `native-v*` release,
 # pre-releases included, that has an installer for its OS. A push whose
 # version already has a release does nothing.
+# The version is that of the Electron release Native matches (see
+# rust/CHANGELOG.md).
 on:
   push:
     branches: [cardmirror-rust]
@@ -112,7 +114,12 @@ jobs:
             [ -e "$f" ] || continue
             cp "$f" "../../../out/${f// /-}"
           done
-          [ -e PKGBUILD ] && cp PKGBUILD ../../../out/
+          # pacman allows no hyphen in a version (1.19.0-bcb.1 -> 1.19.0_bcb.1).
+          if [ -e PKGBUILD ]; then
+            sed -i '/^pkgver=/s/-/_/g' PKGBUILD
+            grep '^pkgver=' PKGBUILD
+            cp PKGBUILD ../../../out/
+          fi
           ls ../../../out/*.AppImage ../../../out/*.deb >/dev/null
       - uses: actions/upload-artifact@v4
         with:
@@ -276,6 +283,6 @@ jobs:
             --target "$GITHUB_SHA" \
             --prerelease \
             --latest=false \
-            --title "CardMirror Native $VERSION (preview)" \
+            --title "CardMirror Native v$VERSION" \
             --notes-file notes.md
           gh release view "$TAG" --json isPrerelease,isDraft,assets --jq '{isPrerelease, isDraft, assets: [.assets[].name]}'

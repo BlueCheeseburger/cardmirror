@@ -17,10 +17,11 @@
 //!  - container-creating and -deleting edits get an undo step of their own,
 //!    so a skipped step doesn't drag along the typing that shared its second.
 //!
-//! Text-only steps never remove a container and are never touched. Not
-//! ported: the desktop's rescue of a collaterally removed partner container
-//! (it writes it back and keeps the undo); here that case is skipped too,
-//! which loses nothing.
+//!  - a container that first came from a partner was made by no step of ours,
+//!    so an undo that takes one away took it as collateral: it is written
+//!    back where it stood and the rest of the undo stays.
+//!
+//! Text-only steps never remove a container and are never touched.
 
 use crate::collab::{move_child, purge_hollow, read_doc, reorder_moves, update_doc};
 use loro::{undo::UndoItemMeta, LoroDoc, LoroValue, UndoManager};
@@ -99,10 +100,41 @@ pub fn fingerprints(pm: &Value) -> Fingerprints {
     out
 }
 
+/// The heading id of a top-level node: a heading's own, a card's tag's.
+fn head_id(n: &Value) -> Option<&str> {
+    let heading = |n: &Value| n["type"].as_str().is_some_and(|t| HEADINGS.contains(&t));
+    let head = if heading(n) { n } else { n["content"].get(0).filter(|h| heading(h))? };
+    head["attrs"]["id"].as_str().filter(|i| !i.is_empty())
+}
+
+/// `after` with the top-level containers `ids` of `before` written back, each
+/// after its nearest earlier sibling that is still there. None when one of
+/// them wasn't at the top level.
+fn rescue(before: &Value, after: &Value, ids: &HashSet<&str>) -> Option<Value> {
+    let kids = before["content"].as_array()?;
+    let mut out = after.clone();
+    let now = out["content"].as_array_mut()?;
+    let mut found = 0;
+    for (i, k) in kids.iter().enumerate() {
+        if !head_id(k).is_some_and(|id| ids.contains(id)) {
+            continue;
+        }
+        found += 1;
+        let at = kids[..i].iter().rev().filter_map(head_id).find_map(|id| now.iter().position(|n| head_id(n) == Some(id))).map_or(0, |p| p + 1);
+        now.insert(at, k.clone());
+    }
+    (found == ids.len()).then_some(out)
+}
+
 pub struct CollabUndo {
     um: UndoManager,
     prev: Fingerprints,
     touched: HashSet<String>,
+    /// Containers a partner made.
+    created: HashSet<String>,
+    /// Redo steps at the bottom of the stack that must not run: they belong to
+    /// undos that didn't stand (the manager can't drop them alone).
+    dead_redo: usize,
     /// The next local edit starts its own step too (it follows an isolated one).
     isolate_next: bool,
     /// The group the steps being recorded belong to; 0 = none. A reorder is one
@@ -125,14 +157,14 @@ impl CollabUndo {
             m
         })));
         let prev = read_doc(doc).map(|v| fingerprints(&v)).unwrap_or_default();
-        CollabUndo { um, prev, touched: HashSet::new(), isolate_next: false, group, groups: 0 }
+        CollabUndo { um, prev, touched: HashSet::new(), created: HashSet::new(), dead_redo: 0, isolate_next: false, group, groups: 0 }
     }
 
     pub fn can_undo(&self) -> bool {
         self.um.can_undo()
     }
     pub fn can_redo(&self) -> bool {
-        self.um.can_redo()
+        self.um.redo_count() > self.dead_redo
     }
 
     /// The document took remote operations: anything they created or changed
@@ -144,8 +176,12 @@ impl CollabUndo {
             if self.prev.get(id) != Some(fp) {
                 self.touched.insert(id.clone());
             }
+            if !self.prev.contains_key(id) {
+                self.created.insert(id.clone());
+            }
         }
         self.touched.retain(|id| now.contains_key(id));
+        self.created.retain(|id| now.contains_key(id));
         self.prev = now;
     }
 
@@ -193,7 +229,10 @@ impl CollabUndo {
         // Our own create / delete covers whatever a partner did by then.
         for id in want.keys().filter(|k| !self.prev.contains_key(*k)).chain(self.prev.keys().filter(|k| !want.contains_key(*k))) {
             self.touched.remove(id);
+            self.created.remove(id);
         }
+        // A new edit empties the redo stack.
+        self.dead_redo = self.dead_redo.min(self.um.redo_count());
         // Text typed into a container we hold stays ours: only remote imports mark it.
         self.prev = want;
     }
@@ -223,7 +262,7 @@ impl CollabUndo {
             }
             ran = true;
             purge_hollow(doc, SKIP_ORIGIN);
-            let more = if redo { self.um.can_redo() } else { self.um.can_undo() };
+            let more = if redo { self.can_redo() } else { self.um.can_undo() };
             if g == 0 || !more || top(&self.um) != g {
                 break;
             }
@@ -235,7 +274,7 @@ impl CollabUndo {
     fn step(&mut self, doc: &LoroDoc, redo: bool) -> Outcome {
         let mut skipped = 0usize;
         loop {
-            let can = if redo { self.um.can_redo() } else { self.um.can_undo() };
+            let can = if redo { self.can_redo() } else { self.um.can_undo() };
             if !can {
                 return if skipped > 0 { Outcome::Done { skipped } } else { Outcome::Nothing };
             }
@@ -259,6 +298,19 @@ impl CollabUndo {
                 self.prev = read_doc(doc).map(|v| fingerprints(&v)).unwrap_or_default();
                 return Outcome::Blocked;
             }
+            // Only things a partner made: put them back and keep the undo. Its
+            // redo would make a second copy of them.
+            let lost: HashSet<&str> = vanished.iter().filter(|id| self.touched.contains(**id)).map(|id| id.as_str()).collect();
+            if lost.iter().all(|id| self.created.contains(*id)) {
+                if let Some(pm) = before_pm.as_ref().and_then(|b| rescue(b, &after_pm, &lost)) {
+                    doc.set_next_commit_origin(SKIP_ORIGIN);
+                    update_doc(doc, &pm);
+                    doc.commit();
+                    self.dead_redo = self.um.redo_count();
+                    self.prev = fingerprints(&pm);
+                    return Outcome::Done { skipped };
+                }
+            }
             // Put the document back with a write the manager doesn't record,
             // drop the step and go on to the one before it.
             if let Some(b) = &before_pm {
@@ -266,6 +318,7 @@ impl CollabUndo {
                 update_doc(doc, b);
                 doc.commit();
             }
+            self.dead_redo = self.um.redo_count();
             self.prev = read_doc(doc).map(|v| fingerprints(&v)).unwrap_or_default();
             skipped += 1;
             if skipped >= MAX_SKIPS {
@@ -395,6 +448,47 @@ mod tests {
         for n in left {
             assert!(x.iter().any(|t| t == n), "{n} is gone: {x:?}");
         }
+    }
+
+    #[test]
+    fn a_partners_card_an_undo_took_goes_back_where_it_was() {
+        let card = |id: &str| serde_json::json!({"type": "card", "content": [{"type": "tag", "attrs": {"id": id}}]});
+        let doc = |ids: &[&str]| serde_json::json!({"type": "doc", "content": ids.iter().map(|i| card(i)).collect::<Vec<_>>()});
+        let before = doc(&["a", "b", "theirs", "theirs2", "c"]);
+        let want = HashSet::from(["theirs", "theirs2"]);
+        // The undo moved `a` last and dropped `b`.
+        assert_eq!(rescue(&before, &doc(&["c", "a"]), &want), Some(doc(&["c", "a", "theirs", "theirs2"])));
+        assert_eq!(rescue(&before, &doc(&["c"]), &want), Some(doc(&["theirs", "theirs2", "c"])));
+        assert_eq!(rescue(&before, &doc(&["c"]), &HashSet::from(["nested"])), None);
+    }
+
+    #[test]
+    fn a_step_that_was_skipped_cannot_be_redone() {
+        let (a, b, mut da) = pair();
+        let mut ua = CollabUndo::new(&a);
+        da.insert_text(Pos::new(1, 0), "first ", &Marks::default());
+        ua.local_edit(&a, &pm_doc_json(&da));
+        let mut p = Para::text_para(Kind::Tag, "New card");
+        p.id = Some("new-card-id".into());
+        da.paras.push(p);
+        da.paras.push(Para::text_para(Kind::Normal, "new body"));
+        ua.local_edit(&a, &pm_doc_json(&da));
+        sync(&a, &b);
+        let mut db = doc_from_pm_json(&read_doc(&b).unwrap());
+        db.insert_text(Pos::new(3, 0), "B was here ", &Marks::default());
+        update_doc(&b, &pm_doc_json(&db));
+        b.commit();
+        sync(&a, &b);
+        ua.remote_applied(&a);
+        // The new card's step is skipped, the typing before it is undone.
+        assert_eq!(ua.undo(&a), Outcome::Done { skipped: 1 });
+        let all = |t: &str| ["Alpha tag", t, "New card", "B was here new body"].map(String::from);
+        assert_eq!(texts(&a), all("body one"));
+        // Redo brings back the typing, and has nothing more to do.
+        assert_eq!(ua.redo(&a), Outcome::Done { skipped: 0 });
+        assert_eq!(texts(&a), all("first body one"));
+        assert_eq!(ua.redo(&a), Outcome::Nothing);
+        assert_eq!(texts(&a), all("first body one"));
     }
 
     #[test]

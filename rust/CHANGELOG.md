@@ -1,8 +1,8 @@
 # CardMirror Native (Rust edition) changelog
 
 Releases of the native Rust edition, cut from the `cardmirror-rust` branch as
-GitHub **pre-releases** tagged `native-vX.Y.Z` (Linux, macOS and, from 0.3.0,
-Windows). The `## X.Y.Z` section matching the tag becomes the release
+GitHub **pre-releases** tagged `native-vX.Y.Z-bcb.N` (Linux, macOS and, from 0.3.0,
+Windows). The `## X.Y.Z-bcb.N` section matching the tag becomes the release
 notes. The reasoning behind each change is in
 [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md).
 
@@ -11,8 +11,14 @@ Only CardMirror Native's changes belong here. The Electron app (this fork's
 [the main changelog](https://github.com/BlueCheeseburger/cardmirror/blob/main/CHANGELOG.md).
 In 0.2.2 and earlier, "the desktop app" means the Electron app.
 
-To cut one: bump `version` under `[workspace.package]` in `rust/Cargo.toml`,
-add its `## X.Y.Z — YYYY-MM-DD` section here, and push to `cardmirror-rust`.
+Native's version is that of the Electron release it matches, so both show the
+same number and "Native" tells them apart: tag `native-v1.19.0-bcb.1`, title
+"CardMirror Native v1.19.0-bcb.1". Another Native release that still matches the
+same Electron release adds a number (`1.19.0-bcb.1.1`, then `.2`). 0.4.0 and
+earlier used Native's own numbers; 0.4.0 also matched 1.19.0-bcb.1.
+
+To cut one: set `version` under `[workspace.package]` in `rust/Cargo.toml`,
+add its `## X.Y.Z-bcb.N — YYYY-MM-DD` section here, and push to `cardmirror-rust`.
 The `Rust release` workflow sees a version with no release yet, builds the
 Linux, Windows and Mac installers, tags the commit and publishes the pre-release. No tag push
 needed.
@@ -24,6 +30,10 @@ needed.
 
 - **Tables show and keep their formatting.** Bold, highlighting, links, pictures, colors, alignment and column widths now show inside table cells, and you can use the ribbon and shortcuts on text in a cell. **Enter** starts a new line in the cell, **Tab** goes to the next cell, and the up and down arrows move between rows and out of the table.
 - **Tables made from an image keep bold and italic.**
+- **Color emoji on Windows.** Emoji there were drawn in one color.
+
+### Changed
+- **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
 - **Editing a table no longer strips its formatting.** Changing a cell used to turn it into plain text, and saving a Word document as .cmir (or the reverse) did that to the whole table. Now only what you change changes, and comments and footnotes in cells are kept.
@@ -31,6 +41,10 @@ needed.
 - **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.
 - **Quick cards, flashcards, plugins and downloaded models are now really shared with the Electron app.** CardMirror Native was looking in the wrong folder, so it showed none of them. Anything you had already saved in CardMirror Native is merged in. While the Electron app is open, cards you add or review here are kept safe and join the shared library once it closes.
 - **Importing the wrong settings file no longer resets your settings.** A settings file from the Electron app, or any file with no CardMirror Native settings in it, used to put nearly everything back to the defaults and say it was imported. Now it says what is wrong and changes nothing.
+- **Emoji with skin tones, flags, families and keycaps show as one emoji.** They used to show as their separate parts. The arrow keys, clicking and Backspace now treat each one as a single character, and emoji on a Mac no longer sit too high on the line.
+- **"AI is editing here" shows between CardMirror Native and the Electron app.** While co-editing, each one only saw it from partners using the same edition.
+- **Undo while co-editing no longer gives up when a partner's card is in the way.** If undoing your own change would also have removed a card your partner made, that card is put back and the rest of your undo goes through. Redo can no longer bring back a step that was skipped.
+- **Uninstalling on Windows removes CardMirror Native from the "Open with" list for Word documents.**
 - **Clicking the title of Manage Quick Cards no longer folds the window up.** The small arrow drawn over its title is gone.
 
 ## 0.4.0 — 2026-12-18

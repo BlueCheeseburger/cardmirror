@@ -1,7 +1,8 @@
 # CardMirror Native: what's left
 
 Every known bug, missing feature and unfinished job for **CardMirror Native**
-(the Rust edition), as of 2026-12-21 (Native 0.4.0). Delete an entry when it is
+(the Rust edition), as of 2026-12-21. Native matches the Electron
+app at **1.19.0-bcb.1**; what came after that is left out on purpose. Delete an entry when it is
 done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
 
@@ -58,13 +59,7 @@ cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-- **Emoji made of several characters** (skin tones, flags) show as their parts.
-- **Emoji on Windows** are one color: Segoe UI Emoji's format isn't drawn yet.
-- **Undo while co-editing** skips a step that would remove a partner's card; the
-  Electron app rescues the card and keeps the rest of the undo.
-- **"AI is editing here"** doesn't show between Native and the Electron app.
-- **The Windows uninstaller** leaves its .docx registry entries behind.
-- Some older co-editing tests that need a local relay don't pass against it.
+None known besides what is under 1 and 4.
 
 ## 3. Missing, from before 1.20
 
@@ -84,53 +79,11 @@ cells still stay drawn, so documents with many tables may save less.
 Left out on purpose: Morph Mode, and shared-session history in Recover Previous
 Version (the Electron app never writes it).
 
-## 4. New in the Electron app since Native last caught up
+## 4. Built, but never tried for real
 
-Native was last matched to the Electron app at **1.19.0-bcb.1**. This list
-comes from the Electron app's changelog. Check each against Native before
-porting: a few fixes may not apply.
-
-### 1.20.0 and 1.20.0-bcb.1
-- **Downfile:** update your copy of a canon file, side by side.
-- **Round Mode:** block AI, keep a log, **Export Round Mode Log**, **Round Mode
-  History**, and the red pill in the status bar.
-- **Which machine each person is on** in a co-editing session.
-- **Tips on the home screen,** with its setting.
-- **An ✕ on each Recent row,** and a different greeting each time.
-- **Check for CardMirror Updates** command, which also brings back a hidden chip.
-- **Keys held to drag from the page** setting.
-- **Highlight underlined text only** should include underlined quotation marks,
-  dashes and commas.
-- **Select Speech Document** could open twice.
-
-### Upstream 1.20.1 to 1.21.1
-- **Theme colors** (Depth, Intensity, Grain), and color overrides falling back
-  to them.
-- **A title bar in your theme colors,** with **Use the system title bar**.
-- **The newer local cite model,** updating in the background while the old one
-  keeps working.
-- **Search ranks an exact phrase first.**
-- **Co-editing:** a stale outline row could delete the wrong section; lag while
-  a partner types; outline, word count and comments going stale.
-- **Tags pasted or imported from Word** that look like cites or emphasis.
-- **The search bar** hanging off the window from a narrow pane.
-- **Reading view** leaving its arrows and page counter behind.
-- **Opening a file** while another edition of CardMirror is already running.
-
-### 1.21.1-bcb.1
-- **Flows for Public Forum and other events:** Speech columns, saved in the
-  .xlsx. The user has said this waits until Native next catches up.
-- **Follow a partner** while co-editing by clicking their dot.
-- **Open .xlsx flows** from Finder or Explorer (**Open With**).
-- **Compare documents in a Downfile-style window,** with merge buttons.
-- **"Flow a round"** in the Welcome document.
-- **Join a Shared Flow…** moved to Search Everything.
-- **The Paragraph Integrity button** beside Insert image.
-- **A flow row growing** when you click a cell.
-- **Send and Receive pills** covering right-click menus.
-
-## 5. Built, but never tried for real
-
+- **"AI is editing here"** with a real Electron partner.
+- **The Windows uninstaller** removing its .docx entries, and **color emoji on
+  Windows** with the real Segoe UI Emoji (tested with small fonts made for it).
 - **Inserts from external apps** with the real ebb and Fast Debate Paste.
 - **AI:** every call with a real key, streaming, and how the Cross-Ex,
   Credibility and deeper-analysis panels look.

@@ -1,7 +1,8 @@
 //! Auto-update, the pure part. The desktop app lets electron-updater read
 //! `latest.yml` from its GitHub Releases; the native edition reads the
-//! Releases list itself. Releases of this edition are tagged `native-vX.Y.Z`
-//! so they sit beside the desktop app's `vX.Y.Z-bcb.N` ones, and an update is
+//! Releases list itself. Releases of this edition are tagged
+//! `native-vX.Y.Z-bcb.N`, after the desktop app's `vX.Y.Z-bcb.N` they match
+//! (up to 0.4.0 they had their own numbers), and an update is
 //! only offered when the release publishes a SHA-256 for its installer.
 //! Scheduling is `auto-check-schedule.ts`.
 
@@ -198,6 +199,17 @@ mod tests {
         assert!(latest(&rs, &v("0.2.1"), "macos", "x86_64").is_none());
         assert!(latest(&rs, &v("1.0.0"), "macos", "x86_64").is_none());
         assert!(latest(&[], &v("0.1.0"), "macos", "x86_64").is_none());
+    }
+
+    /// From 0.4.0 on, Native has the version of the Electron release it matches.
+    #[test]
+    fn releases_numbered_like_the_electron_app_follow_the_old_ones() {
+        let tags = ["native-v0.4.0", "native-v1.19.0-bcb.1", "native-v1.19.0-bcb.1.1", "native-v1.19.0-bcb.2", "native-v1.19.0-bcb.10", "native-v1.20.0-bcb.1"];
+        for w in tags.windows(2) {
+            let rs = vec![rel(w[1], false, &["CardMirror-Native_x64-setup.exe"]), rel(w[0], false, &["CardMirror-Native_x64-setup.exe"])];
+            assert_eq!(latest(&rs, &tag_version(w[0]).unwrap(), "windows", "x86_64").unwrap().tag, w[1]);
+            assert!(latest(&rs, &tag_version(w[1]).unwrap(), "windows", "x86_64").is_none());
+        }
     }
 
     #[test]

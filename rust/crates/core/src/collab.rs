@@ -931,6 +931,64 @@ impl BlockIndex {
     }
 }
 
+/// Where each paragraph sits in ProseMirror's positions, which count UTF-16
+/// units, one for an atom, and one for each node's opening and closing.
+pub struct PmMap(Vec<PmBlock>);
+
+struct PmBlock {
+    /// Its first character's position (a table's own).
+    start: usize,
+    /// Units each of its characters takes.
+    units: Vec<usize>,
+    /// A table's size, which its paragraph stands for whole.
+    table: Option<usize>,
+}
+
+impl PmMap {
+    pub fn build(pm: &Value) -> PmMap {
+        fn size(n: &Value) -> usize {
+            match (n["type"].as_str(), n["text"].as_str()) {
+                (Some("text"), Some(t)) => t.encode_utf16().count(),
+                (Some("image" | "footnote"), _) => 1,
+                _ => 2 + n["content"].as_array().map_or(0, |c| c.iter().map(size).sum()),
+            }
+        }
+        fn walk(n: &Value, mut at: usize, out: &mut Vec<PmBlock>) {
+            for c in n["content"].as_array().into_iter().flatten() {
+                let ty = c["type"].as_str().unwrap_or("");
+                if TEXTBLOCKS.contains(&ty) {
+                    let kids = c["content"].as_array().into_iter().flatten();
+                    let units = kids.flat_map(|k| k["text"].as_str().map_or(vec![1], |t| t.chars().map(char::len_utf16).collect())).collect();
+                    out.push(PmBlock { start: at + 1, units, table: None });
+                } else if ty == "table" {
+                    out.push(PmBlock { start: at, units: Vec::new(), table: Some(size(c)) });
+                } else {
+                    walk(c, at + 1, out);
+                }
+                at += size(c);
+            }
+        }
+        let mut out = Vec::new();
+        walk(pm, 0, &mut out);
+        PmMap(out)
+    }
+
+    /// The position of (paragraph, offset); `end` is a range's end.
+    pub fn to_pm(&self, para: usize, offset: usize, end: bool) -> Option<usize> {
+        let b = self.0.get(para)?;
+        Some(b.start + b.table.map_or_else(|| b.units.iter().take(offset).sum(), |n| if end { n } else { 0 }))
+    }
+
+    /// The paragraph and offset at a position.
+    pub fn from_pm(&self, pos: usize) -> Option<(usize, usize)> {
+        let i = self.0.partition_point(|b| b.start <= pos).checked_sub(1).unwrap_or(0);
+        let b = self.0.get(i)?;
+        let mut left = pos.saturating_sub(b.start);
+        let n = b.units.iter().take_while(|u| left >= **u && { left -= **u; true }).count();
+        Some((i, n))
+    }
+}
+
 fn kids_id(k: &Kids) -> loro::ContainerID {
     match k {
         Kids::List(l) => l.id(),
@@ -983,6 +1041,22 @@ pub fn read_presence(v: &LoroValue) -> (Option<loro::cursor::Cursor>, Option<lor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positions_match_prosemirrors() {
+        let t = |ty: &str, s: &str| serde_json::json!({"type": ty, "content": [{"type": "text", "text": s}]});
+        let pm = serde_json::json!({"type": "doc", "content": [
+            t("pocket", "1AC"),
+            {"type": "card", "content": [t("tag", "a\u{1F600}b"), {"type": "card_body"}]},
+            {"type": "table", "content": [{"type": "table_row", "content": [{"type": "table_cell", "content": [t("paragraph", "x")]}]}]},
+            t("paragraph", "end"),
+        ]});
+        // <pocket>0..5, <card>5 <tag>6 text 7..11 </tag> <card_body>12..14 </card>15, <table>15..24, <paragraph>24
+        let m = PmMap::build(&pm);
+        assert_eq!([m.to_pm(0, 0, false), m.to_pm(1, 2, false), m.to_pm(2, 0, false), m.to_pm(3, 0, false), m.to_pm(3, 0, true), m.to_pm(4, 3, true)], [Some(1), Some(10), Some(13), Some(15), Some(24), Some(28)]);
+        assert_eq!([m.from_pm(1), m.from_pm(10), m.from_pm(13), m.from_pm(19), m.from_pm(26)], [Some((0, 0)), Some((1, 2)), Some((2, 0)), Some((3, 0)), Some((4, 1))]);
+        assert_eq!(m.to_pm(9, 0, false), None);
+    }
     use crate::model::*;
 
     fn sample() -> Doc {

@@ -162,7 +162,49 @@ fn layout_section(
 
     let mut last_glyph_id = None;
 
-    for chr in job.text[byte_range.clone()].chars() {
+    let text = &job.text[byte_range.clone()];
+    // CardMirror: the characters of an emoji already drawn, up to this byte.
+    let mut drawn_to = 0;
+    for (at, chr) in text.char_indices() {
+        if at < drawn_to {
+            continue;
+        }
+        // CardMirror: an emoji of several characters goes on its first ones;
+        // each still has a glyph, as the caret counts them.
+        if chr as u32 >= 0x23 && !ghost {
+            if let Some(n) = super::emoji::cluster_len(&text[at..]) {
+                let s = &text[at..at + n];
+                if let Some((f, joined)) = font.joined(s) {
+                    let start = paragraph.cursor_x;
+                    let (row, asc, desc) = (f.row_height(), f.ascent(), f.css_descent());
+                    let end = font.round_to_pixel(start + joined.advance);
+                    for (i, chr) in s.chars().enumerate() {
+                        let mut uv_rect = joined.glyphs.get(i).copied().unwrap_or_default();
+                        if i > 0 {
+                            uv_rect.offset.x += start - end;
+                        }
+                        paragraph.glyphs.push(Glyph {
+                            chr,
+                            pos: pos2(if i == 0 { start } else { end }, f32::NAN),
+                            advance_width: if i == 0 { end - start } else { 0.0 },
+                            line_height,
+                            font_impl_height: row,
+                            font_impl_ascent: asc,
+                            css_descent: desc,
+                            css_ink: [0.0; 2],
+                            font_height: font.row_height(),
+                            font_ascent: font.ascent(),
+                            uv_rect,
+                            section_index,
+                        });
+                    }
+                    paragraph.cursor_x = end;
+                    last_glyph_id = None;
+                    drawn_to = at + n;
+                    continue;
+                }
+            }
+        }
         if job.break_on_newline && chr == '\n' {
             out_paragraphs.push(Paragraph::from_section_index(section_index));
             paragraph = out_paragraphs.last_mut().unwrap();
@@ -700,7 +742,7 @@ fn galley_from_rows(
         // Now position each glyph vertically:
         for glyph in &mut row.glyphs {
             let format = &job.sections[glyph.section_index as usize].format;
-            if let Some(y) = css_baseline.filter(|_| glyph.css_descent > 0.0 && format.valign != emath::Align::TOP && format.line_height.is_some()) {
+            if let Some(y) = css_baseline.filter(|_| (glyph.css_descent > 0.0 || glyph.uv_rect.color) && format.valign != emath::Align::TOP && format.line_height.is_some()) {
                 glyph.pos.y = point_scale.round_to_pixel(y);
                 continue;
             }

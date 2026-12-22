@@ -97,6 +97,11 @@ pub struct FontImpl {
     /// CardMirror: `tabular-nums`.
     even_digits: bool,
 
+    /// CardMirror: this is the color emoji font.
+    emoji: Option<&'static rustybuzz::Face<'static>>,
+    /// CardMirror: emoji of several characters, by their text.
+    joined: RwLock<ahash::HashMap<String, Option<Arc<Joined>>>>,
+
     height_in_points: f32,
 
     // move each character by this much (hack)
@@ -106,6 +111,13 @@ pub struct FontImpl {
     pixels_per_point: f32,
     glyph_info_cache: RwLock<ahash::HashMap<char, GlyphInfo>>, // TODO(emilk): standard Mutex
     atlas: Arc<Mutex<TextureAtlas>>,
+}
+
+/// CardMirror: an emoji of several characters, drawn as one.
+pub(crate) struct Joined {
+    /// Usually one glyph; a few are drawn as halves.
+    pub glyphs: Vec<UvRect>,
+    pub advance: f32,
 }
 
 impl FontImpl {
@@ -160,6 +172,8 @@ impl FontImpl {
             gpos: None,
             space: None,
             even_digits: false,
+            emoji: None,
+            joined: Default::default(),
             height_in_points: ascent - descent + line_gap,
             y_offset_in_points,
             ascent: ascent + baseline_offset,
@@ -182,6 +196,37 @@ impl FontImpl {
             return 0.0;
         }
         -self.ab_glyph_font.as_scaled(self.scale_in_pixels).descent() / self.pixels_per_point
+    }
+
+    pub(crate) fn emoji(mut self, font: Option<(&'static [u8], u32)>) -> Self {
+        self.emoji = font.and_then(|(bytes, index)| super::emoji::face(bytes, index));
+        self
+    }
+
+    /// CardMirror: an emoji of several characters, if the font draws it as one.
+    fn joined(&self, s: &str) -> Option<Arc<Joined>> {
+        let face = self.emoji?;
+        if let Some(j) = self.joined.read().get(s) {
+            return j.clone();
+        }
+        let made = super::emoji::shape(face, s).map(|(parts, advance)| {
+            let k = self.em_px()? / face.units_per_em() as f32 / self.pixels_per_point;
+            let glyphs = parts.into_iter().map(|(id, x, y)| {
+                let mut uv = self.allocate_glyph(ab_glyph::GlyphId(id)).uv_rect;
+                uv.offset += vec2(x * k, -y * k);
+                uv
+            });
+            Some(Arc::new(Joined { glyphs: glyphs.collect(), advance: advance * k }))
+        });
+        let made = made.flatten();
+        self.joined.write().insert(s.to_owned(), made.clone());
+        made
+    }
+
+    /// Pixels an em.
+    fn em_px(&self) -> Option<f32> {
+        use ab_glyph::Font as _;
+        Some(self.scale_in_pixels * self.ab_glyph_font.units_per_em()? / self.ab_glyph_font.height_unscaled())
     }
 
     /// CardMirror: at exactly this size, spaced and kerned as the OS does.
@@ -448,6 +493,21 @@ impl FontImpl {
         let font = &self.ab_glyph_font;
         let upem = font.units_per_em()?;
         let em_px = self.scale_in_pixels * upem / font.height_unscaled();
+        if let Some((img, left, top)) = self.emoji.and_then(|f| super::emoji::paint(f, glyph_id.0, em_px)) {
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let atlas = &mut self.atlas.lock();
+            let (at, image) = atlas.allocate((w, h));
+            for (i, p) in img.pixels().iter().enumerate() {
+                image[(at.0 + i % w, at.1 + i / w)] = crate::Color32::from_rgba_premultiplied(p.red(), p.green(), p.blue(), p.alpha());
+            }
+            return Some(UvRect {
+                offset: vec2(left, top) / self.pixels_per_point + self.y_offset_in_points * Vec2::Y,
+                size: vec2(w as f32, h as f32) / self.pixels_per_point,
+                min: [at.0 as u16, at.1 as u16],
+                max: [(at.0 + w) as u16, (at.1 + h) as u16],
+                color: true,
+            });
+        }
         let want = em_px.ceil().clamp(1.0, 512.0) as u16;
         let img = font.glyph_raster_image2(glyph_id, want);
         let img = img?;
@@ -517,7 +577,10 @@ impl FontImpl {
         let scaled = font.as_scaled(self.scale_in_pixels);
         let descent = -scaled.descent();
         let left = img.origin.x * k;
-        let bottom = -img.origin.y * k;
+        // macOS draws Apple's emoji an eighth of the text size below the baseline
+        // (measured in Chrome, 12 to 200 px); the font itself doesn't say so.
+        let sbix = self.emoji.is_some_and(|f| f.tables().sbix.is_some());
+        let bottom = -img.origin.y * k + if sbix { em_px / 8.0 } else { 0.0 };
         let top = bottom - dh as f32;
         let _ = descent;
         let offset = vec2(left, top) / self.pixels_per_point + self.y_offset_in_points * Vec2::Y;
@@ -680,6 +743,11 @@ impl Font {
         let (font_index, glyph_info) = self.glyph_info(c);
         let font_impl = &self.fonts[font_index];
         (Some(font_impl), glyph_info)
+    }
+
+    /// CardMirror: an emoji of several characters, if a font here draws it as one.
+    pub(crate) fn joined(&self, s: &str) -> Option<(&FontImpl, Arc<Joined>)> {
+        self.fonts.iter().find_map(|f| Some((&**f, f.joined(s)?)))
     }
 
     pub(crate) fn ascent(&self) -> f32 {

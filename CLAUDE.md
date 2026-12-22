@@ -9,7 +9,7 @@ are the user's standing rules; follow them without being asked again.
 |---|---|---|---|---|
 | 1 | **Upstream CardMirror** | `ant981228/cardmirror` | `vX.Y.Z` | `CHANGELOG.md` and `DETAILED_CHANGELOG.md`, under `## Upstream Releases` (synced text, don't rewrite it) |
 | 2 | **CardMirror (this fork)**, "the Electron app" next to Native | `main` | `vX.Y.Z-bcb.N` | the same two files, under `## Fork Releases` |
-| 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
+| 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z-bcb.N` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
 
 - **Never push anything to upstream** (`ant981228/cardmirror`): no branches, commits, tags, PRs, issues or comments. Only read from it, to sync. Everything goes to `BlueCheeseburger/cardmirror`; pass `-R BlueCheeseburger/cardmirror` to `gh`, which can default to the parent repo in a fork.
 - **One change, one tier.** Never log a Native change in the top-level changelogs, `FORK_FEATURES.md` or `MANUAL.md`, or a fork change in `rust/`. The same feature landing in both editions gets an entry in each.
@@ -68,7 +68,7 @@ resolved. Omit it entirely when nothing is open.
 
 **Standing release decisions:** every release ships Linux installers; no CardMirror Lite builds; releases are never marked pre-release.
 
-**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships Linux and Apple Silicon macOS GitHub **pre-releases** tagged `native-vX.Y.Z`, never marked latest, cut by bumping `[workspace.package] version` in `rust/Cargo.toml` and pushing (`rust-release.yml` makes the tag; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. Once the Rust edition is done testing, its releases move to `main`.
+**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships Linux and Apple Silicon macOS GitHub **pre-releases** tagged `native-vX.Y.Z-bcb.N` and titled "CardMirror Native vX.Y.Z-bcb.N", never marked latest. **The version is always that of the Electron release Native matches (now 1.19.0-bcb.1), with "Native" in the name;** a further Native release matching the same one adds a number (`-bcb.1.1`). Never give Native its own version numbers. Cut one by setting `[workspace.package] version` in `rust/Cargo.toml` and pushing (`rust-release.yml` makes the tag; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. Once the Rust edition is done testing, its releases move to `main`.
 
 ## Upstream syncs
 

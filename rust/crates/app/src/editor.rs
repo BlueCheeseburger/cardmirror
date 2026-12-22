@@ -2926,8 +2926,32 @@ impl Editor {
         self.scroll_to_cursor = true;
     }
 
+    /// Emoji made of several characters in a paragraph (skin tones, flags),
+    /// as ranges: the caret takes each as one.
+    fn joined_emoji(&self, para: usize) -> Vec<(usize, usize)> {
+        let p = &self.doc.paras[para];
+        if !p.runs.iter().any(|r| r.text.chars().any(|c| matches!(c, '\u{200D}' | '\u{20E3}' | '\u{FE0F}' | '\u{1F1E6}'..='\u{1F1FF}' | '\u{1F3FB}'..='\u{1F3FF}'))) {
+            return Vec::new();
+        }
+        let text = p.text();
+        let (mut out, mut at, mut rest) = (Vec::new(), 0, text.as_str());
+        while let Some(c) = rest.chars().next() {
+            let n = egui::epaint::text::emoji_cluster_len(rest);
+            let (s, r) = rest.split_at(n.unwrap_or(c.len_utf8()));
+            let len = s.chars().count();
+            if n.is_some() {
+                out.push((at, at + len));
+            }
+            at += len;
+            rest = r;
+        }
+        out
+    }
+
     fn prev_pos(&self, p: Pos) -> Pos {
-        if p.offset > 0 {
+        if let Some((a, _)) = self.joined_emoji(p.para).into_iter().find(|&(a, b)| a < p.offset && p.offset <= b) {
+            Pos::new(p.para, a)
+        } else if p.offset > 0 {
             Pos::new(p.para, p.offset - 1)
         } else if p.para > 0 {
             Pos::new(p.para - 1, self.doc.paras[p.para - 1].len())
@@ -2937,7 +2961,9 @@ impl Editor {
     }
 
     fn next_pos(&self, p: Pos) -> Pos {
-        if p.offset < self.doc.paras[p.para].len() {
+        if let Some((_, b)) = self.joined_emoji(p.para).into_iter().find(|&(a, b)| a <= p.offset && p.offset < b) {
+            Pos::new(p.para, b)
+        } else if p.offset < self.doc.paras[p.para].len() {
             Pos::new(p.para, p.offset + 1)
         } else if p.para + 1 < self.doc.paras.len() {
             Pos::new(p.para + 1, 0)
@@ -3427,7 +3453,12 @@ impl Editor {
         }
         let g = self.galley(i);
         let c = g.cursor_from_pos(pt - o);
-        self.pos_in(i, c.index)
+        self.off_emoji(self.pos_in(i, c.index))
+    }
+
+    /// `p`, or the end of the emoji it is inside.
+    fn off_emoji(&self, p: Pos) -> Pos {
+        self.joined_emoji(p.para).into_iter().find(|&(a, b)| a < p.offset && p.offset < b).map_or(p, |(_, b)| Pos::new(p.para, b))
     }
 
     /// Cursor rectangle in content coordinates.
@@ -5572,7 +5603,7 @@ impl Editor {
         let rowi = g.layout_from_cursor(cur).row;
         let at_edge = if down { rowi + 1 >= g.rows.len() } else { rowi == 0 };
         if !at_edge {
-            return self.pos_in(li, c.index);
+            return self.off_emoji(self.pos_in(li, c.index));
         }
         let np = if down { self.group_end(li) + 1 } else { li.wrapping_sub(1) };
         if np >= self.doc.paras.len() {
@@ -5584,7 +5615,7 @@ impl Editor {
         let row = if down { 0 } else { ng.rows.len().saturating_sub(1) };
         let y = ng.rows.get(row).map(|r| r.rect().center().y).unwrap_or(0.0);
         let c = ng.cursor_from_pos(Vec2::new(x_abs - no.x, y));
-        self.pos_in(nl, c.index)
+        self.off_emoji(self.pos_in(nl, c.index))
     }
 
     fn row_edge(&self, p: Pos, end: bool) -> Pos {
@@ -6193,7 +6224,7 @@ impl Editor {
         let dy = (pt.y - top - y).clamp(0.0, row.size.y - 1.0);
         let local = Vec2::new(pt.x - (x0 + ind + shift), row.pos.y + dy);
         let cc = g.cursor_from_pos(local);
-        Some(Pos::new(i, cc.index.saturating_sub(l.prefix).min(self.doc.paras[i].len())))
+        Some(self.off_emoji(Pos::new(i, cc.index.saturating_sub(l.prefix).min(self.doc.paras[i].len()))))
     }
 }
 
@@ -6271,6 +6302,23 @@ mod paste_tests {
 mod autocorrect_tests {
     use super::*;
     use cardmirror_core::{Kind, Para};
+
+    #[test]
+    fn the_caret_takes_a_joined_emoji_as_one() {
+        // a, thumbs up in a skin tone, the US flag, b
+        let text = "a\u{1F44D}\u{1F3FD}\u{1F1FA}\u{1F1F8}b";
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, text)]), egui::Id::new("emoji"));
+        let at = |o| Pos::new(0, o);
+        assert_eq!([0, 1, 3, 5].map(|o| e.next_pos(at(o)).offset), [1, 3, 5, 6]);
+        assert_eq!([6, 5, 3, 1].map(|o| e.prev_pos(at(o)).offset), [5, 3, 1, 0]);
+        assert_eq!(e.off_emoji(at(2)), at(3));
+        e.sel = Selection::caret(at(5));
+        e.backspace(false);
+        assert_eq!(e.doc.paras[0].text(), "a\u{1F44D}\u{1F3FD}b");
+        e.sel = Selection::caret(at(1));
+        e.delete_forward(false);
+        assert_eq!(e.doc.paras[0].text(), "ab");
+    }
 
     #[test]
     fn typing_aids_fire_and_backspace_restores() {

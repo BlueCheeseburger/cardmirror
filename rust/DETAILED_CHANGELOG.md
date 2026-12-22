@@ -10,6 +10,64 @@ Electron app.
 
 ## Unreleased
 
+### Version numbers follow the Electron app
+
+A Native release now has the version of the Electron release it matches, tagged
+`native-v1.19.0-bcb.1`. With its own numbers nobody could tell which features
+0.4.0 had. A second Native release that matches the same Electron release adds a
+number (`-bcb.1.1`), the shape the fork uses for bug-fix releases. Rejected:
+`1.19.0-bcb.1-native.2`, which says "native" twice in the tag. Installed copies
+of 0.4.0 compare by semver without filtering pre-release parts, so they are
+offered the new numbers (tested in order, `bcb.2` before `bcb.10`). pacman
+forbids hyphens in `pkgver`, so the workflow writes `1.19.0_bcb.1` there. **Not
+verified:** a workflow run with the new numbers.
+
+### Emoji made of several characters, and emoji on Windows
+
+Our copy of epaint placed one glyph per character. An emoji sequence now goes
+through `rustybuzz`, which reads both Apple's `morx` and everyone else's `GSUB`.
+The result is drawn on the sequence's first glyph and the others take no room,
+so character counts and caret positions are unchanged; the editor then steps over
+the whole sequence. If the font has no joined form, the parts show as before.
+Shaping all text was rejected: it would change every line's width, which is
+matched to Chrome's.
+
+Segoe UI Emoji stores colored outlines (`COLR`), drawn now with `tiny-skia`
+masks: flat layers, all three gradients, transforms and blend modes. Tests use
+two small fonts made for this and check pixels.
+
+Apple's emoji are drawn an eighth of the text size below the baseline, as Chrome
+does (measured from 12 to 200 px; nothing in the font says so), and on the text's
+baseline. **Not verified:** the real Segoe UI Emoji, and Linux.
+
+### "AI is editing here" between editions
+
+Native sent paragraph and offset, and Electron sends ProseMirror positions.
+Native now sends and reads only those (`PmMap`: UTF-16 units, one for an atom,
+one for each node's opening and closing), checked against the Electron app's own
+schema. A Native from 0.4.0 or earlier no longer shows these notices from a newer
+one, or the reverse. **Not verified:** two real apps.
+
+### Undo that takes a partner's card
+
+As in `undo-guard.ts`, a container that first came from a partner was made by no
+step of ours, so when an undo removes only such containers they are written back
+after their nearest surviving neighbor, and the undo stands. The Electron app then
+clears the redo stack, which the Rust library can't do, so redo steps left from
+undos that didn't stand are counted and never run. The rescue is tested on
+documents, not on a real case of Loro removing one.
+
+### Windows uninstaller
+
+The installer's `.docx` "Open with" entries are deleted by an `un.` section beside
+the one that writes them. **Not verified** on Windows.
+
+### Co-editing tests against a relay
+
+They all pass against the Electron repository's relay. One had read the
+partner's starting position as the new one, and two set the same folder variable
+at once; tests now share one temporary sessions folder.
+
 ### Tables hold formatted cells
 
 A table was its original XML or JSON plus a grid of plain strings, so anything
