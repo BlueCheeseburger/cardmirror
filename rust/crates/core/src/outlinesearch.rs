@@ -99,7 +99,7 @@ pub fn search(doc: &Doc, items: &[OutlineItem], query: &str, level: u8, content:
             if own_text || r.hits.contains_key(&o) {
                 continue;
             }
-            let text = if p.kind == Kind::Raw { p.table.iter().map(|row| row.join(" ")).collect::<Vec<_>>().join(" ") } else { p.text() };
+            let text = if p.kind == Kind::Raw { p.table.iter().map(|row| row.join(" ").replace('\n', " ")).collect::<Vec<_>>().join(" ") } else { p.text() };
             if folded_str(&text).contains(&q) {
                 r.hits.insert(o, None);
             }

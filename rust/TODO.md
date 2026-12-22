@@ -60,8 +60,6 @@ cells still stay drawn, so documents with many tables may save less.
 
 - **Emoji made of several characters** (skin tones, flags) show as their parts.
 - **Emoji on Windows** are one color: Segoe UI Emoji's format isn't drawn yet.
-- **A table cell you edit loses its formatting**, and so does the whole table
-  when a .docx is saved as .cmir or the reverse. Cells show plain text on screen.
 - **Undo while co-editing** skips a step that would remove a partner's card; the
   Electron app rescues the card and keeps the rest of the undo.
 - **"AI is editing here"** doesn't show between Native and the Electron app.
@@ -80,7 +78,8 @@ cells still stay drawn, so documents with many tables may save less.
 - **Older ("standard") Office encryption** for password-protected files.
 - **AI comments** box in Custom Save.
 - **Installing a plugin from any repository** (the Electron app's console switch).
-- **Bold and italic inside a table made from an image** by AI.
+- **Tables:** selecting across cells, pasting formatted text into a cell, and
+  dragging column borders.
 
 Left out on purpose: Morph Mode, and shared-session history in Recover Previous
 Version (the Electron app never writes it).

@@ -9,6 +9,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::docx_import::{R_NS, W_NS};
 use crate::model::*;
+use crate::tablegrid::Grid;
 
 const PROLOG: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const STYLES_TEMPLATE: &str = include_str!("../assets/styles.xml");
@@ -181,10 +182,6 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
     // mc:Ignorable makes Word reject the file.
     out.push_str(" mc:Ignorable=\"w14\"><w:body>");
 
-    let mut links: Vec<(String, String)> = Vec::new();
-    let mut images: Vec<ImagePart> = Vec::new();
-    let mut footnotes: Vec<std::sync::Arc<Note>> = Vec::new();
-    let mut endnotes: Vec<std::sync::Arc<Note>> = Vec::new();
     // Card numbering (`assignDocxNumbering`): a fresh numId at the first
     // numbered card after every restart boundary.
     let mut num_ids: Vec<u32> = Vec::new();
@@ -219,23 +216,58 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         }
     }
     let live = doc.live_threads();
-    let live_ids: Vec<&str> = live.iter().map(|t| t.id.as_str()).collect();
-    // Every comment of a thread brackets the thread's text, as Word does.
-    let comment_ids: std::collections::HashMap<&str, Vec<&str>> =
-        live.iter().map(|t| (t.id.as_str(), t.comments.iter().map(|c| c.id.as_str()).collect())).collect();
-    let mut doc_pr = 1u32;
-    let mut bookmark = 0u32;
+    let mut e = Emit {
+        out,
+        live_ids: live.iter().map(|t| t.id.as_str()).collect(),
+        // Every comment of a thread brackets the thread's text, as Word does.
+        comment_ids: live.iter().map(|t| (t.id.as_str(), t.comments.iter().map(|c| c.id.as_str()).collect())).collect(),
+        doc_pr: 1,
+        ..Default::default()
+    };
     for (pi, p) in doc.paras.iter().enumerate() {
-        if p.kind == Kind::Raw {
-            match &p.raw {
-                Some(raw) if raw.contains(crate::docx_import::CARRIED_LINK) || raw.contains(crate::docx_import::CARRIED_IMAGE) => {
-                    out.push_str(&restore_rels(raw, &mut links, &mut images));
-                }
-                Some(raw) => out.push_str(raw),
-                None => out.push_str(&simple_table_xml(&p.table, &p.table_spans, &p.table_frag)),
-            }
+        if p.kind != Kind::Raw {
+            e.para(p, num_of[pi]);
             continue;
         }
+        match (&p.raw, &p.grid) {
+            // A commented table is rebuilt: its comments may have changed.
+            (Some(raw), Some(_)) if !raw.contains("comment") => e.kept(raw),
+            (_, Some(g)) => e.table(g),
+            (Some(raw), None) => e.kept(raw),
+            (None, None) => {}
+        }
+    }
+    let Emit { mut out, links, images, footnotes, endnotes, .. } = e;
+    out.push_str(
+        "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+    );
+    out.push_str("</w:body></w:document>");
+    DocumentParts { xml: out, links, images, footnotes, endnotes, num_ids }
+}
+
+/// What writing the body gathers on the way.
+#[derive(Default)]
+struct Emit<'d> {
+    out: String,
+    links: Vec<(String, String)>,
+    images: Vec<ImagePart>,
+    footnotes: Vec<std::sync::Arc<Note>>,
+    endnotes: Vec<std::sync::Arc<Note>>,
+    live_ids: Vec<&'d str>,
+    comment_ids: std::collections::HashMap<&'d str, Vec<&'d str>>,
+    doc_pr: u32,
+    bookmark: u32,
+}
+
+impl Emit<'_> {
+    /// XML kept from the original file, its links and pictures as this file's.
+    fn kept(&mut self, raw: &str) {
+        let xml = restore_rels(raw, &mut self.links, &mut self.images);
+        self.out.push_str(&xml);
+    }
+
+    fn para(&mut self, p: &Para, num: Option<(u32, u32)>) {
+        let Emit { out, links, images, footnotes, endnotes, live_ids, comment_ids, doc_pr, bookmark } = self;
         out.push_str("<w:p>");
         let mut ppr = String::new();
         if let Some(s) = p.kind.pstyle() {
@@ -254,7 +286,7 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         if let Some(a) = &p.align {
             ppr.push_str(&format!("<w:jc w:val=\"{}\"/>", esc_attr(a)));
         }
-        if let Some((id, lvl)) = num_of[pi] {
+        if let Some((id, lvl)) = num {
             ppr.push_str(&format!("<w:numPr><w:ilvl w:val=\"{lvl}\"/><w:numId w:val=\"{id}\"/></w:numPr>"));
         }
         if !ppr.is_empty() {
@@ -280,7 +312,7 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
                 out.push_str("</w:hyperlink>");
                 open_link = None;
             }
-            close_comments(&mut out, &mut open_comments, &wanted, &comment_ids);
+            close_comments(out, &mut open_comments, &wanted, comment_ids);
             for id in &wanted {
                 if !open_comments.contains(id) {
                     if open_link.is_some() {
@@ -316,7 +348,7 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
                 open_link = link;
             }
             if let Some(note) = &r.note {
-                let list = if note.endnote { &mut endnotes } else { &mut footnotes };
+                let list = if note.endnote { &mut *endnotes } else { &mut *footnotes };
                 list.push(note.clone());
                 let tag = if note.endnote { "w:endnoteReference" } else { "w:footnoteReference" };
                 out.push_str(&format!("<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><{tag} w:id=\"{}\"/></w:r>", list.len()));
@@ -336,11 +368,11 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
                     };
                     out.push_str("<w:r>");
                     out.push_str(&rpr_xml(&Marks { link: None, ..r.marks.clone() }));
-                    out.push_str(&drawing_xml(&rid, img, doc_pr));
+                    out.push_str(&drawing_xml(&rid, img, *doc_pr));
                     out.push_str("</w:r>");
-                    doc_pr += 1;
+                    *doc_pr += 1;
                 }
-                None => emit_run(&mut out, r),
+                None => emit_run(out, r),
             }
         }
         if open_link.is_some() {
@@ -348,18 +380,64 @@ pub fn document_parts(doc: &Doc) -> DocumentParts {
         }
         // Ranges close at the paragraph end (Word handles per-paragraph
         // ranges most predictably); the next paragraph reopens them.
-        close_comments(&mut out, &mut open_comments, &[], &comment_ids);
+        close_comments(out, &mut open_comments, &[], comment_ids);
         if id.is_some() {
             out.push_str(&format!("<w:bookmarkEnd w:id=\"{bookmark}\"/>"));
-            bookmark += 1;
+            *bookmark += 1;
         }
         out.push_str("</w:p>");
     }
-    out.push_str(
-        "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
-    );
-    out.push_str("</w:body></w:document>");
-    DocumentParts { xml: out, links, images, footnotes, endnotes, num_ids }
+
+    /// `emitTable`. A cell a taller one above covers continues it; one beside
+    /// a wider one is not written at all.
+    fn table(&mut self, g: &Grid) {
+        let cols = g.cols().max(1);
+        let width = |c: usize| g.widths.get(c).filter(|w| **w > 0).map_or(9350 / cols, |w| *w as usize * 15);
+        self.out.push_str("<w:tbl><w:tblPr>");
+        self.out.push_str(g.tbl_pr.as_deref().unwrap_or(
+            "<w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>\
+<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
+</w:tblBorders>",
+        ));
+        self.out.push_str("</w:tblPr><w:tblGrid>");
+        for c in 0..cols {
+            self.out.push_str(&format!("<w:gridCol w:w=\"{}\"/>", width(c)));
+        }
+        self.out.push_str("</w:tblGrid>");
+        for r in 0..g.rows() {
+            self.out.push_str("<w:tr>");
+            for c in 0..cols {
+                let (r0, c0) = g.origin(r, c);
+                if c0 != c {
+                    continue;
+                }
+                let (cs, rs) = g.spans[r0][c0];
+                let (cell, below) = (g.cell(r0, c0), r0 < r);
+                let w: usize = (c..(c + cs as usize).min(cols)).map(width).sum();
+                self.out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>"));
+                if cs > 1 {
+                    self.out.push_str(&format!("<w:gridSpan w:val=\"{cs}\"/>"));
+                }
+                if rs > 1 {
+                    self.out.push_str(if below { "<w:vMerge/>" } else { "<w:vMerge w:val=\"restart\"/>" });
+                }
+                if !below {
+                    self.out.push_str(cell.tc_pr.as_deref().unwrap_or(""));
+                }
+                self.out.push_str("</w:tcPr>");
+                match cell.xml.as_deref().filter(|x| !x.contains("comment")) {
+                    _ if below => self.out.push_str("<w:p/>"),
+                    Some(x) => self.kept(x),
+                    None => cell.paras.iter().for_each(|p| self.para(p, None)),
+                }
+                self.out.push_str("</w:tc>");
+            }
+            self.out.push_str("</w:tr>");
+        }
+        self.out.push_str("</w:tbl>");
+    }
 }
 
 /// `word/numbering.xml` (`buildNumberingXml`): one abstractNum (`1.` /
@@ -504,11 +582,11 @@ fn drawing_xml(rid: &str, img: &Image, id: u32) -> String {
     )
 }
 
-/// A plain bordered table rebuilt from cell text (for tables that came from
-/// .cmir, where no original OOXML exists).
 #[cfg(test)]
-pub fn table_xml_for_test(g: &crate::tablegrid::Grid) -> String {
-    simple_table_xml(&g.text, &g.spans, &g.frag)
+pub fn table_xml_for_test(g: &Grid) -> String {
+    let mut e = Emit::default();
+    e.table(g);
+    e.out
 }
 
 /// A kept table's carried relationships back as this file's own: each
@@ -557,60 +635,6 @@ fn restore_rels(raw: &str, links: &mut Vec<(String, String)>, images: &mut Vec<I
     }
     out.push_str(rest);
     out
-}
-
-fn simple_table_xml(rows: &[Vec<String>], spans: &crate::tablegrid::Spans, frag: &crate::tablegrid::Frags) -> String {
-    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-    let w = 9360 / cols;
-    let mut o = String::from(
-        "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>\
-<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
-<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
-<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>\
-</w:tblBorders></w:tblPr><w:tblGrid>",
-    );
-    for _ in 0..cols {
-        o.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
-    }
-    o.push_str("</w:tblGrid>");
-    let grid = crate::tablegrid::Grid { text: rows.to_vec(), spans: if spans.is_empty() { Vec::new() } else { spans.clone() }, frag: Vec::new() };
-    let merged = !grid.spans.is_empty() && grid.spans.len() == rows.len() && grid.spans.iter().all(|r| r.len() == cols);
-    for (ri, row) in rows.iter().enumerate() {
-        o.push_str("<w:tr>");
-        let mut c = 0;
-        while c < cols {
-            let t = row.get(c).map(String::as_str).unwrap_or("");
-            let (cs, rs) = if merged { grid.spans[ri][c] } else { (1, 1) };
-            // A cell a taller one above covers continues it; one beside a
-            // wider one is not written at all.
-            let (cs, vm, t) = if cs == 0 {
-                let (r0, c0) = grid.origin(ri, c);
-                if r0 < ri && c0 == c { (grid.spans[r0][c0].0, "<w:vMerge/>", "") } else { c += 1; continue; }
-            } else if rs > 1 {
-                (cs, "<w:vMerge w:val=\"restart\"/>", t)
-            } else {
-                (cs, "", t)
-            };
-            let gs = if cs > 1 { format!("<w:gridSpan w:val=\"{cs}\"/>") } else { String::new() };
-            o.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/>{gs}{vm}</w:tcPr>", w * cs as usize));
-            match crate::tablegrid::frag_for(frag, ri, c, t).and_then(|f| f.xml.as_deref()) {
-                // Unchanged cell: its original paragraphs, formatting and all.
-                Some(x) => o.push_str(x),
-                None => {
-                    o.push_str("<w:p>");
-                    if !t.is_empty() {
-                        o.push_str(&format!("<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc_text(t)));
-                    }
-                    o.push_str("</w:p>");
-                }
-            }
-            o.push_str("</w:tc>");
-            c += cs.max(1) as usize;
-        }
-        o.push_str("</w:tr>");
-    }
-    o.push_str("</w:tbl>");
-    o
 }
 
 fn emit_run(out: &mut String, r: &Run) {
@@ -805,17 +829,16 @@ const SETTINGS_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalo
 #[cfg(test)]
 mod table_span_tests {
     use super::*;
-    use crate::tablegrid::Grid;
 
     #[test]
     fn merged_cells_survive_a_docx_round_trip() {
         let mut g = Grid::plain((0..3).map(|r| (0..3).map(|c| format!("{r}{c}")).collect()).collect());
         g.merge(0, 0, false).unwrap(); // wide
         g.merge(1, 2, true).unwrap(); // tall
-        let xml = simple_table_xml(&g.text, &g.spans, &Vec::new());
+        let xml = table_xml_for_test(&g);
         let back = Grid::from_xml(&xml).unwrap();
         assert_eq!(back.spans, g.spans);
-        assert_eq!(back.text[0][0], "00 01");
-        assert_eq!(back.text[1][2], "12 22");
+        assert_eq!(back.text[0][0], "00\n01");
+        assert_eq!(back.text[1][2], "12\n22");
     }
 }

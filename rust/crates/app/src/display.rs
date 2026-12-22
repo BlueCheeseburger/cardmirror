@@ -586,6 +586,32 @@ impl Display {
         job
     }
 
+    /// A table cell as one text: its paragraphs, a line break between each. A
+    /// header cell is bold.
+    pub fn cell_job(&self, cell: &cardmirror_core::tablegrid::Cell, wrap: f32) -> LayoutJob {
+        let mut out: Option<LayoutJob> = None;
+        for p in &cell.paras {
+            let mut p = std::borrow::Cow::Borrowed(p);
+            if cell.header {
+                p.to_mut().runs.iter_mut().for_each(|r| r.marks.bold = true);
+            }
+            let job = self.layout_job_inner(&p, wrap, false, None, &[]);
+            let Some(out) = &mut out else {
+                out = Some(LayoutJob { halign: Align::LEFT, ..job });
+                continue;
+            };
+            let f = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
+            out.append("\n", 0.0, TextFormat { background: Color32::TRANSPARENT, underline: Stroke::NONE, strikethrough: Stroke::NONE, ..f });
+            let at = out.text.len();
+            out.text.push_str(&job.text);
+            out.sections.extend(job.sections.into_iter().map(|mut s| {
+                s.byte_range = s.byte_range.start + at..s.byte_range.end + at;
+                s
+            }));
+        }
+        out.unwrap_or_default()
+    }
+
     /// Char ranges to draw emphasis boxes around. In read mode only kept
     /// text is boxed, and hidden text between two kept stretches ends the
     /// box (the desktop draws no border around hidden emphasis).

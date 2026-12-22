@@ -32,7 +32,7 @@ pub fn cells(doc: &Doc, from: Pos, to: Pos, headings_only: bool, single_cell: bo
         if p.kind == Kind::Raw {
             // A table's cell paragraphs are blocks of their own.
             for row in &p.table {
-                for c in row {
+                for c in row.iter().flat_map(|c| c.split('\n')) {
                     let t = clean(c);
                     if !t.is_empty() {
                         blocks.push(t);

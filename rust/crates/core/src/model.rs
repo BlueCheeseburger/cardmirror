@@ -352,14 +352,11 @@ pub struct Para {
     pub raw: Option<String>,
     /// Plain-text label shown for a raw block.
     pub raw_label: String,
-    /// Cell text of a raw table, row by row. Used to rebuild the table in
-    /// the other file format when only one original form is held.
+    /// A table's plain text, row by row (`grid`'s, for whoever only reads).
     pub table: Vec<Vec<String>>,
-    /// Merged cells of an edited table: `(colspan, rowspan)` per cell of
-    /// `table`, `(0, 0)` for a covered one. Empty when no cell is merged.
-    pub table_spans: crate::tablegrid::Spans,
-    /// Original formatted content of an edited table's cells (see `tablegrid::Frag`).
-    pub table_frag: crate::tablegrid::Frags,
+    /// A table's cells with their formatting. `raw` and `raw_json` are the
+    /// original forms, held only while it hasn't been edited.
+    pub grid: Option<std::sync::Arc<crate::tablegrid::Grid>>,
     /// Original ProseMirror JSON of a raw block that came from `.cmir`.
     pub raw_json: Option<String>,
     /// The linked copy (or live view) this paragraph belongs to, if any.
@@ -385,8 +382,7 @@ impl PartialEq for Para {
             && self.runs == o.runs
             && self.raw == o.raw
             && self.raw_json == o.raw_json
-            && self.table == o.table
-            && self.table_spans == o.table_spans
+            && self.grid == o.grid
             && self.num_role == o.num_role
             && self.num_restart == o.num_restart
             && self.zone == o.zone
@@ -406,8 +402,7 @@ impl Para {
             raw: None,
             raw_label: String::new(),
             table: Vec::new(),
-            table_spans: Vec::new(),
-            table_frag: Vec::new(),
+            grid: None,
             raw_json: None,
             num_role: NumRole::None,
             num_restart: kind == Kind::Block,
@@ -426,64 +421,44 @@ impl Para {
         Para::new(kind, vec![Run::plain(text)])
     }
 
-    /// A table kept as-is. `xml` is the original `<w:tbl>` when it came
-    /// from a .docx; `json` the original node when it came from .cmir.
-    pub fn table(xml: Option<String>, json: Option<String>, cells: Vec<Vec<String>>) -> Self {
+    /// A table. `xml` is the original `<w:tbl>` when it came from a .docx;
+    /// `json` the original node when it came from .cmir.
+    pub fn table(xml: Option<String>, json: Option<String>, grid: crate::tablegrid::Grid) -> Self {
         let mut p = Para::new(Kind::Raw, Vec::new());
+        p.set_table_grid(grid);
         p.raw = xml;
         p.raw_json = json;
-        p.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
-        p.table = cells;
         p
     }
 
     /// What read mode keeps of a table: its highlighted cell text, joined by
-    /// spaces. Empty for a table that was edited here (its formatting is gone).
+    /// spaces.
     pub fn table_read_text(&self) -> String {
-        if self.kind != Kind::Raw || self.table.is_empty() {
-            return String::new();
-        }
-        crate::tablegrid::read_text(self.raw.as_deref(), self.raw_json.as_deref()).join(" ")
+        self.grid.as_deref().map(|g| crate::tablegrid::read_text(g).join(" ")).unwrap_or_default()
     }
 
-    /// Replace a table's cells. The original XML / JSON is dropped, so saves
-    /// rebuild the table from this text (formatting inside cells is lost).
-    pub fn set_grid(&mut self, cells: Vec<Vec<String>>) {
-        self.raw = None;
-        self.raw_json = None;
-        self.raw_label = cells.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
-        self.table = cells;
-        self.table_spans.clear();
-        self.table_frag.clear();
-    }
-
-    /// The table with its merged cells: edited ones from `table_spans`, an
-    /// untouched one from its original XML or JSON.
     pub fn table_grid(&self) -> Option<crate::tablegrid::Grid> {
-        use crate::tablegrid::Grid;
-        if self.kind != Kind::Raw || self.table.is_empty() {
-            return None;
-        }
-        let mut g = if !self.table_spans.is_empty() {
-            Grid { text: self.table.clone(), spans: self.table_spans.clone(), frag: Vec::new() }
-        } else {
-            let parsed = self.raw.as_deref().and_then(Grid::from_xml).or_else(|| self.raw_json.as_deref().and_then(Grid::from_json));
-            parsed.unwrap_or_else(|| Grid::plain(self.table.clone()))
-        };
-        if g.frag.is_empty() {
-            g.frag = self.table_frag.clone();
-        }
-        Some(g)
+        self.grid.as_deref().cloned()
     }
 
     /// Replace the table with an edited grid; saves rebuild it from this.
-    pub fn set_table_grid(&mut self, g: crate::tablegrid::Grid) {
+    pub fn set_table_grid(&mut self, mut g: crate::tablegrid::Grid) {
+        g.settle();
         self.raw = None;
         self.raw_json = None;
-        self.raw_label = g.text.iter().map(|r| r.join(" | ")).collect::<Vec<_>>().join("\n");
-        self.table_spans = if g.has_spans() { g.spans } else { Vec::new() };
-        self.table_frag = g.frag;
-        self.table = g.text;
+        self.raw_label = g.label();
+        self.table = g.words();
+        self.grid = Some(std::sync::Arc::new(g));
+    }
+
+    /// Every run of the paragraph, or of all of a table's cells.
+    pub fn each_run(&self, mut f: impl FnMut(&Run)) {
+        self.runs.iter().for_each(&mut f);
+        if let Some(g) = &self.grid {
+            for (_, _, cell) in g.each() {
+                cell.paras.iter().flat_map(|p| &p.runs).for_each(&mut f);
+            }
+        }
     }
 
     pub fn text(&self) -> String {
@@ -863,13 +838,13 @@ impl Doc {
     pub fn thread_order(&self) -> Vec<String> {
         let mut seen: Vec<String> = Vec::new();
         for p in &self.paras {
-            for r in &p.runs {
+            p.each_run(|r| {
                 for id in &r.marks.comments {
                     if !seen.contains(id) {
                         seen.push(id.clone());
                     }
                 }
-            }
+            });
         }
         seen
     }
@@ -885,6 +860,16 @@ impl Doc {
         let mut last = None;
         for (i, p) in self.paras.iter().enumerate() {
             let mut at = 0;
+            // In a table: the table.
+            if p.grid.is_some() {
+                p.each_run(|r| {
+                    if r.marks.comments.iter().any(|c| c == id) {
+                        first = first.or(Some(crate::edit::Pos::new(i, 0)));
+                        last = Some(crate::edit::Pos::new(i, 0));
+                    }
+                });
+                continue;
+            }
             for r in &p.runs {
                 let n = r.text.chars().count();
                 if r.marks.comments.iter().any(|c| c == id) {

@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::model::{Doc, Kind, IMAGE_CHAR};
+use crate::model::{Doc, Kind, Marks, IMAGE_CHAR};
 use crate::tablegrid::Grid;
 
 pub const ALT_TEXT_SYSTEM_PROMPT: &str = "You write short, plain-English alt text for images embedded in debate evidence documents. Keep the description to ONE sentence, under 25 words, factual, no commentary. Do not start with \"An image of\" or similar filler. Just describe what's visible.\n\nYou may also receive surrounding text from the document (the card's tag, cite, and the paragraphs immediately before and after the image) as context. Use it to decide which features of the image are salient enough to mention \u{2014} but the alt text describes the IMAGE itself, not the surrounding text. Do not quote or summarize the context in the alt text.";
@@ -81,6 +81,8 @@ pub struct Cell {
     pub text: String,
     pub colspan: usize,
     pub rowspan: usize,
+    pub bold: bool,
+    pub italic: bool,
 }
 
 fn extract_json(text: &str) -> Option<Value> {
@@ -110,6 +112,7 @@ pub fn parse_table_spec(text: &str) -> Option<Vec<Vec<Cell>>> {
     let v = extract_json(text)?;
     let rows = v.get("rows")?.as_array().filter(|r| !r.is_empty())?;
     let span = |c: &Value, k: &str| c.get(k).and_then(Value::as_f64).filter(|n| *n >= 1.0).map_or(1, |n| (n as usize).min(200));
+    let on = |c: &Value, k: &str| c.get(k).and_then(Value::as_bool).unwrap_or(false);
     let mut out = Vec::new();
     for r in rows {
         let cells = r.get("cells")?.as_array()?;
@@ -118,7 +121,7 @@ pub fn parse_table_spec(text: &str) -> Option<Vec<Vec<Cell>>> {
             if !c.is_object() {
                 return None;
             }
-            row.push(Cell { text: c.get("text").and_then(Value::as_str).unwrap_or("").to_string(), colspan: span(c, "colspan"), rowspan: span(c, "rowspan") });
+            row.push(Cell { text: c.get("text").and_then(Value::as_str).unwrap_or("").to_string(), colspan: span(c, "colspan"), rowspan: span(c, "rowspan"), bold: on(c, "bold"), italic: on(c, "italic") });
         }
         out.push(row);
     }
@@ -126,45 +129,15 @@ pub fn parse_table_spec(text: &str) -> Option<Vec<Vec<Cell>>> {
 }
 
 /// Lay the cells out on a grid: each goes in the next free column of its
-/// row, merges cover the cells they span (`(0, 0)`, no text). Bold and
-/// italic aren't kept (the table editor's cells are plain text).
+/// row, merges cover the cells they span.
 pub fn build_grid(rows: &[Vec<Cell>]) -> Grid {
-    let nrows = rows.len();
-    let mut occupied: Vec<Vec<bool>> = vec![Vec::new(); nrows];
-    let mut origins: Vec<(usize, usize, Cell)> = Vec::new();
-    let mut ncols = 0;
-    for (r, row) in rows.iter().enumerate() {
-        let mut c = 0;
-        for cell in row {
-            while occupied[r].get(c).copied().unwrap_or(false) {
-                c += 1;
-            }
-            let rs = cell.rowspan.min(nrows - r);
-            for dr in 0..rs {
-                let o = &mut occupied[r + dr];
-                if o.len() < c + cell.colspan {
-                    o.resize(c + cell.colspan, false);
-                }
-                for dc in 0..cell.colspan {
-                    o[c + dc] = true;
-                }
-            }
-            origins.push((r, c, Cell { text: cell.text.clone(), colspan: cell.colspan, rowspan: rs }));
-            ncols = ncols.max(c + cell.colspan);
-            c += cell.colspan;
-        }
-    }
-    let mut g = Grid::plain(vec![vec![String::new(); ncols]; nrows]);
-    for (r, c, cell) in origins {
-        for dr in 0..cell.rowspan {
-            for dc in 0..cell.colspan {
-                g.spans[r + dr][c + dc] = (0, 0);
-            }
-        }
-        g.spans[r][c] = (cell.colspan as u16, cell.rowspan as u16);
-        g.text[r][c] = cell.text;
-    }
-    g
+    let cell = |c: &Cell| {
+        let marks = Marks { bold: c.bold, italic: c.italic, ..Default::default() };
+        let mut k = crate::tablegrid::Cell::plain(&c.text);
+        k.paras.iter_mut().flat_map(|p| &mut p.runs).for_each(|r| r.marks = marks.clone());
+        (k, c.colspan as u16, c.rowspan as u16)
+    };
+    Grid::place(rows.iter().map(|r| r.iter().map(cell).collect()).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -176,6 +149,8 @@ mod tests {
     fn table_json_parses_through_fences_and_defaults() {
         let t = parse_table_spec("```json\n{\"rows\":[{\"cells\":[{\"text\":\"A\",\"colspan\":2,\"bold\":true},{\"text\":\"B\"}]},{\"cells\":[{\"text\":\"c\"}]}]}\n```").unwrap();
         assert_eq!((t.len(), t[0][0].colspan, t[0][1].rowspan, t[1][0].text.as_str()), (2, 2, 1, "c"));
+        let g = build_grid(&t);
+        assert!(g.cell(0, 0).paras[0].runs[0].marks.bold && !g.cell(0, 2).paras[0].runs[0].marks.bold);
         assert!(parse_table_spec("| a | b |\n|---|---|").is_none());
         assert!(parse_table_spec("{\"rows\":[]}").is_none());
         assert!(parse_table_spec("{\"rows\":[{\"cells\":[3]}]}").is_none());
@@ -184,7 +159,7 @@ mod tests {
 
     #[test]
     fn merges_cover_the_cells_they_span() {
-        let c = |t: &str, cs, rs| Cell { text: t.into(), colspan: cs, rowspan: rs };
+        let c = |t: &str, cs, rs| Cell { text: t.into(), colspan: cs, rowspan: rs, bold: false, italic: false };
         // Row 1: a (2 wide), b (2 tall). Row 2: c, d under a; b covers the third column.
         let g = build_grid(&[vec![c("a", 2, 1), c("b", 1, 2)], vec![c("c", 1, 1), c("d", 1, 1)]]);
         assert_eq!((g.rows(), g.cols()), (2, 3));

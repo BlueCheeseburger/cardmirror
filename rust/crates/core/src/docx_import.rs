@@ -14,6 +14,7 @@ use std::io::{Cursor, Read};
 use roxmltree::{Document, Node};
 
 use crate::model::*;
+use crate::tablegrid::{Cell, Grid};
 
 pub const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -46,7 +47,6 @@ impl std::error::Error for ImportError {}
 pub struct ImportReport {
     pub images_dropped: usize,
     pub comments_dropped: usize,
-    pub tables_flattened: usize,
     /// `(index in the imported paragraphs, index of its `<w:p>` among the body's own
     /// paragraphs)`: where each paragraph came from, for anchoring a heading in a Word file.
     pub src_paras: Vec<(usize, u32)>,
@@ -287,35 +287,73 @@ fn walk_body(parent: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
 }
 
 fn parse_table(n: Node, src: &str, ctx: &mut Ctx, out: &mut Vec<Para>) {
-    // A table that points at relationships (hyperlinks, pictures) keeps them
-    // inside its XML (`carry_rels`), so it saves with its grid; one whose
-    // relationships can't be carried is flattened to paragraphs.
-    let carried = carry_rels(&src[n.range()], ctx);
-    let self_contained = carried.is_some();
-    let raw = carried.as_deref().unwrap_or("");
-    let mut cells: Vec<Vec<String>> = Vec::new();
-    for row in n.children().filter(|d| is_w(d, "tr")) {
-        let texts: Vec<String> = row
-            .children()
-            .filter(|c| is_w(c, "tc"))
-            .map(|tc| {
-                tc.descendants()
-                    .filter(|d| is_w(d, "p"))
-                    .map(|p| para_plain_text(p))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect();
-        cells.push(texts);
-    }
-    if self_contained {
-        out.push(Para::table(Some(raw.to_string()), None, cells));
-    } else {
-        ctx.report.tables_flattened += 1;
-        for tc in n.descendants().filter(|d| is_w(d, "tc")) {
-            for p in tc.children().filter(|c| is_w(c, "p")) {
-                out.push(parse_paragraph(p, ctx));
+    let Some(g) = table_grid(n, src, ctx) else { return };
+    // Hyperlinks and pictures are kept inside the table's own XML
+    // (`carry_rels`); one with something that can't be is rebuilt on save.
+    out.push(Para::table(carry_rels(&src[n.range()], ctx), None, g));
+}
+
+fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    n.children().find(|c| is_w(c, name))
+}
+
+/// `parseTable`: a `<w:tbl>`'s cells, reading `gridSpan` and `vMerge`.
+fn table_grid(tbl: Node, src: &str, ctx: &mut Ctx) -> Option<Grid> {
+    let inner = |n: Node, skip: &[&str]| -> Option<String> {
+        let s: String = n.children().filter(|c| c.is_element() && !skip.contains(&local(c))).map(|c| &src[c.range()]).collect();
+        (!s.is_empty()).then_some(s)
+    };
+    let mut rows: Vec<Vec<(Cell, u16, u16)>> = Vec::new();
+    // The cell each grid column's vertical merge continues: (row, index in it).
+    let mut open: HashMap<usize, (usize, usize)> = HashMap::new();
+    for tr in tbl.children().filter(|c| is_w(c, "tr")) {
+        let mut row: Vec<(Cell, u16, u16)> = Vec::new();
+        let mut col = 0usize;
+        for tc in tr.children().filter(|c| is_w(c, "tc")) {
+            let pr = child(tc, "tcPr");
+            let span = pr.and_then(|p| child(p, "gridSpan")).and_then(|g| wattr(&g, "val")).and_then(|v| v.parse::<u16>().ok()).unwrap_or(1).clamp(1, 1000);
+            let merge = pr.and_then(|p| child(p, "vMerge")).map(|v| wattr(&v, "val") == Some("restart"));
+            let at = col;
+            col += span as usize;
+            if merge == Some(false) {
+                if let Some(&(r, i)) = open.get(&at) {
+                    if let Some(c) = rows.get_mut(r).and_then(|r| r.get_mut(i)) {
+                        c.2 += 1;
+                        continue;
+                    }
+                }
             }
+            let mut paras = Vec::new();
+            cell_paras(tc, ctx, &mut paras);
+            let xml = inner(tc, &["tcPr"]).and_then(|x| carry_rels(&x, ctx));
+            let tc_pr = pr.and_then(|p| inner(p, &["gridSpan", "vMerge", "tcW", "tcPrChange", "cellIns", "cellDel", "cellMerge"]));
+            if merge == Some(true) {
+                open.insert(at, (rows.len(), row.len()));
+            } else {
+                open.remove(&at);
+            }
+            row.push((Cell { xml, tc_pr, ..Cell::of(paras) }, span, 1));
+        }
+        rows.push(row);
+    }
+    let mut g = Grid::place(rows)?;
+    g.tbl_pr = child(tbl, "tblPr").and_then(|p| inner(p, &["tblPrChange"]));
+    // Twentieths of a point to CSS px.
+    g.widths = child(tbl, "tblGrid").into_iter().flat_map(|t| t.children().filter(|c| is_w(c, "gridCol"))).map(|c| wattr(&c, "w").and_then(|w| w.parse::<f64>().ok()).map_or(0, |w| (w.max(0.0) / 15.0).round() as u32)).take(g.cols()).collect();
+    Some(g)
+}
+
+/// A cell's paragraphs, those of a table inside it included.
+fn cell_paras(n: Node, ctx: &mut Ctx, out: &mut Vec<Para>) {
+    for c in n.children().filter(|c| c.is_element()) {
+        match local(&c) {
+            "p" => {
+                let numbers = ctx.card_num.clone();
+                out.push(parse_paragraph(c, ctx));
+                ctx.card_num = numbers;
+            }
+            "tbl" | "tr" | "tc" | "sdt" | "sdtContent" | "customXml" => cell_paras(c, ctx, out),
+            _ => {}
         }
     }
 }
@@ -361,10 +399,6 @@ fn carry_rels(raw: &str, ctx: &Ctx) -> Option<String> {
     }
     out.push_str(rest);
     Some(out)
-}
-
-fn para_plain_text(p: Node) -> String {
-    p.descendants().filter(|d| is_w(d, "t")).filter_map(|t| t.text()).collect()
 }
 
 fn parse_paragraph(p: Node, ctx: &mut Ctx) -> Para {

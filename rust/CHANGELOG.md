@@ -22,7 +22,12 @@ needed.
 ### Added
 - **Companion apps can send text into CardMirror Native.** Apps like ebb and Fast Debate Paste can add text and headings to your document, update a line they took from it, and jump back to it, as with the Electron app. The first time an app sends, you choose **Always Allow**, **Allow Once** or **Deny**. Your answers are listed under **Settings → Plugins → External apps**.
 
+- **Tables show and keep their formatting.** Bold, highlighting, links, pictures, colors, alignment and column widths now show inside table cells, and you can use the ribbon and shortcuts on text in a cell. **Enter** starts a new line in the cell, **Tab** goes to the next cell, and the up and down arrows move between rows and out of the table.
+- **Tables made from an image keep bold and italic.**
+
 ### Fixed
+- **Editing a table no longer strips its formatting.** Changing a cell used to turn it into plain text, and saving a Word document as .cmir (or the reverse) did that to the whole table. Now only what you change changes, and comments and footnotes in cells are kept.
+- **Line breaks inside a paragraph (Shift+Enter) show in the Electron app.** A .cmir saved in CardMirror Native ran those lines together when opened there. Save the file again to fix it.
 - **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.
 - **Quick cards, flashcards, plugins and downloaded models are now really shared with the Electron app.** CardMirror Native was looking in the wrong folder, so it showed none of them. Anything you had already saved in CardMirror Native is merged in. While the Electron app is open, cards you add or review here are kept safe and join the shared library once it closes.
 - **Importing the wrong settings file no longer resets your settings.** A settings file from the Electron app, or any file with no CardMirror Native settings in it, used to put nearly everything back to the defaults and say it was imported. Now it says what is wrong and changes nothing.

@@ -10,6 +10,43 @@ Electron app.
 
 ## Unreleased
 
+### Tables hold formatted cells
+
+A table was its original XML or JSON plus a grid of plain strings, so anything
+that couldn't reuse the original came out plain. A cell is now a list of
+ordinary paragraphs (`tablegrid::Cell`), read when the file opens; `Para::table`
+is the same text plain, for whoever only reads it. An untouched table still saves
+from its original, and so do the untouched cells of an edited one. The rest is
+written as the Electron app writes it, with `rawTblPr`, `rawTcPr`, `colwidth` and
+`table_header`.
+
+Text edits go through `Grid::settle`, which finds the changed stretch by its
+common start and end and keeps the formatting of what stays. Formatting commands
+swap the cell's paragraphs in for the document while they run (`in_cell`), so
+every one of them works without a second version. Only the commands that work on
+Select Similar's matches, and font size, do this; heading styles do nothing in a
+cell, which can only hold body paragraphs.
+
+A cell is still typed in through a text box, now drawn with the cell's own
+layout. Rejected: making cell paragraphs part of the document's paragraph list,
+which every command that walks it would have to learn about. Consequences: a
+selection can't run across cells or out of the table, and rich text pasted into a
+cell comes in plain. A table wider than the page is shrunk to fit where the
+Electron app scrolls it.
+
+Checked: one Word table with merges, alignment, a link, a picture, a line break
+and seven kinds of formatting, run through both editions' importers and exporters
+(.docx, .cmir, and one to the other, before and after an edit): the Electron app
+reads the same table each time. Typing, formatting, undo, Tab, arrows and adding a
+row tried in the app. Not checked: a table edited by two people at once, and
+files opened in Word itself.
+
+### Line breaks inside a paragraph
+
+Native keeps one as U+2028 and wrote that to .cmir, where the Electron app has
+`\n` and shows U+2028 as nothing. Converted both ways at the file, and in
+flashcard anchors, which match on the text.
+
 ### Inserts from external apps
 
 The setting existed with nothing behind it. `app/src/bridge.rs` is the Electron

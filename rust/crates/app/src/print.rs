@@ -73,8 +73,18 @@ fn para_html(p: &Para, number: Option<String>, d: &Display) -> String {
         inner.push_str(&format!("<span class=\"num\">{} </span>", esc(&n)));
     }
     if p.kind == Kind::Raw {
-        let rows: String = p.table.iter().map(|r| format!("<tr>{}</tr>", r.iter().map(|c| format!("<td>{}</td>", esc(c))).collect::<String>())).collect();
-        return format!("<table>{rows}</table>");
+        let Some(g) = p.grid.as_deref() else { return String::new() };
+        let mut rows = vec![String::new(); g.rows()];
+        for (r, c, cell) in g.each() {
+            let (cs, rs) = g.spans[r][c];
+            let tag = if cell.header { "th" } else { "td" };
+            let paras: String = cell.paras.iter().map(|p| para_html(p, None, d)).collect();
+            rows[r].push_str(&format!("<{tag} colspan=\"{cs}\" rowspan=\"{rs}\">{paras}</{tag}>"));
+        }
+        let known = !g.widths.is_empty() && g.widths.iter().all(|w| *w > 0);
+        let widths: String = if known { g.widths.iter().map(|w| format!("<col style=\"width:{w}px\">")).collect() } else { String::new() };
+        let style = if known { format!(" style=\"table-layout:fixed;max-width:100%;width:{}px\"", g.widths.iter().sum::<u32>()) } else { String::new() };
+        return format!("<table{style}>{widths}{}</table>", rows.iter().map(|r| format!("<tr>{r}</tr>")).collect::<String>());
     }
     for r in &p.runs {
         if let Some(img) = &r.image {
@@ -150,7 +160,7 @@ p {{ margin: 0 0 0.25em; line-height: 1.25; }}
 .pocket, .hat, .block, .tag, .analytic {{ break-after: avoid; page-break-after: avoid; }}
 .card {{ break-inside: avoid; page-break-inside: avoid; }}
 .num {{ color: #1F4E9C; font-weight: 700; }}
-table {{ border-collapse: collapse; margin: 0.4em 0; }} td {{ border: 1px solid #999; padding: 2px 6px; }}
+table {{ border-collapse: collapse; margin: 0.4em 0; }} td, th {{ border: 1px solid #999; padding: 2px 6px; vertical-align: top; }} th {{ background: #f0f0f0; }} td p, th p {{ margin: 0; }}
 @media print {{ body {{ margin: 0; }} }}
 </style></head><body>{body_html}<script>window.addEventListener('load', () => setTimeout(() => window.print(), 200));</script></body></html>"#,
         title = esc(title),

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::model::*;
+use crate::tablegrid::{Cell, Grid};
 
 pub const FORMAT_ID: &str = "cardmirror-doc";
 pub const FORMAT_VERSION: u64 = 1;
@@ -270,34 +271,65 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
             }
         }
         "table" => {
-            let cells = n
-                .content
-                .iter()
-                .map(|row| {
-                    row.content
-                        .iter()
-                        .map(|cell| {
-                            cell.content
-                                .iter()
-                                .map(|p| p.content.iter().filter_map(|t| t.text.as_deref()).collect::<String>())
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        })
-                        .collect()
-                })
-                .collect();
             let raw = serde_json::to_string(n).ok();
-            out.push(Para::table(None, raw, cells));
+            if let Some(g) = read_table(n) {
+                out.push(Para::table(None, raw, g));
+            }
         }
         _ => note_dropped(report, n),
     }
+}
+
+/// A `table` node as a grid. What it can't hold stays in the node's own JSON,
+/// which is what saves until the table is edited.
+fn read_table(n: &InNode) -> Option<Grid> {
+    let num = |a: Option<&Value>, k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000) as u16;
+    let text = |a: Option<&Value>, k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::to_string);
+    let mut widths: Vec<Vec<u32>> = Vec::new();
+    let rows = n
+        .content
+        .iter()
+        .map(|row| {
+            row.content
+                .iter()
+                .map(|cell| {
+                    let a = cell.attrs.as_ref();
+                    let mut lost = NativeReport::default();
+                    let paras = cell.content.iter().map(|p| read_para(p, Kind::Normal, &mut lost)).collect();
+                    let (cs, rs) = (num(a, "colspan"), num(a, "rowspan"));
+                    widths.push(a.and_then(|a| a.get("colwidth")).and_then(Value::as_array).map(|w| w.iter().map(|w| w.as_f64().unwrap_or(0.0).max(0.0) as u32).collect()).unwrap_or_default());
+                    (Cell { header: cell.ty == "table_header", tc_pr: text(a, "rawTcPr"), json: serde_json::to_string(&cell.content).ok(), ..Cell::of(paras) }, cs, rs)
+                })
+                .collect()
+        })
+        .collect();
+    let mut g = Grid::place(rows)?;
+    g.tbl_pr = text(n.attrs.as_ref(), "rawTblPr");
+    let mut cols = vec![0u32; g.cols()];
+    for ((_, c, _), w) in g.each().zip(widths) {
+        for (k, w) in w.into_iter().enumerate() {
+            if let Some(x) = cols.get_mut(c + k).filter(|x| **x == 0) {
+                *x = w;
+            }
+        }
+    }
+    if cols.iter().any(|w| *w > 0) {
+        g.widths = cols;
+    }
+    Some(g)
+}
+
+#[cfg(test)]
+pub fn table_from_json(json: &str) -> Option<Grid> {
+    read_table(&serde_json::from_str::<InNode>(json).ok()?)
 }
 
 fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
     let mut runs = Vec::with_capacity(n.content.len());
     for c in &n.content {
         match c.ty.as_ref() {
-            "text" => runs.push(Run::new(c.text.as_deref().unwrap_or(""), read_marks(&c.marks))),
+            // A line break inside a paragraph is `\n` in the file, U+2028 here.
+            "text" => runs.push(Run::new(c.text.as_deref().unwrap_or("").replace('\n', "\u{2028}"), read_marks(&c.marks))),
             "footnote" => {
                 let a = c.attrs.as_ref();
                 let endnote = a.and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("endnote");
@@ -449,7 +481,7 @@ pub enum OutNode<'a> {
         ty: &'static str,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         marks: Vec<OutMark<'a>>,
-        text: &'a str,
+        text: Cow<'a, str>,
     },
     Image {
         #[serde(rename = "type")]
@@ -773,39 +805,23 @@ fn table_node(p: &Para) -> OutNode<'_> {
     if let Some(raw) = p.raw_json.as_deref().and_then(|s| serde_json::from_str::<&serde_json::value::RawValue>(s).ok()) {
         return OutNode::Raw(raw);
     }
-    let merged = !p.table_spans.is_empty() && p.table_spans.len() == p.table.len();
-    let rows: Vec<Value> = p
-        .table
-        .iter()
-        .enumerate()
-        .map(|(ri, row)| {
-            let cells: Vec<Value> = row
-                .iter()
-                .enumerate()
-                .filter_map(|(ci, t)| {
-                    let (cs, rs) = if merged { p.table_spans[ri].get(ci).copied().unwrap_or((1, 1)) } else { (1, 1) };
-                    if cs == 0 {
-                        return None; // covered: ProseMirror leaves it out
-                    }
-                    let kept = crate::tablegrid::frag_for(&p.table_frag, ri, ci, t).and_then(|f| f.json.as_deref()).and_then(|j| serde_json::from_str::<Value>(j).ok());
-                    let content = kept.unwrap_or_else(|| {
-                        if t.is_empty() {
-                            json!([{ "type": "paragraph" }])
-                        } else {
-                            json!([{ "type": "paragraph", "content": [{ "type": "text", "text": t }] }])
-                        }
-                    });
-                    Some(if (cs, rs) == (1, 1) {
-                        json!({ "type": "table_cell", "content": content })
-                    } else {
-                        json!({ "type": "table_cell", "attrs": { "colspan": cs, "rowspan": rs }, "content": content })
-                    })
-                })
-                .collect();
-            json!({ "type": "table_row", "content": cells })
-        })
-        .collect();
-    OutNode::Owned(json!({ "type": "table", "content": rows }))
+    let Some(g) = p.grid.as_deref() else { return OutNode::Owned(json!({ "type": "table", "content": [] })) };
+    let mut rows: Vec<Vec<Value>> = vec![Vec::new(); g.rows()];
+    // Covered cells are simply absent, as ProseMirror leaves them out.
+    for (r, c, cell) in g.each() {
+        let (cs, rs) = g.spans[r][c];
+        let w: Vec<u32> = g.widths.iter().skip(c).take(cs as usize).copied().collect();
+        let width = (w.len() == cs as usize && w.iter().all(|w| *w > 0)).then_some(w);
+        let kept = cell.json.as_deref().and_then(|j| serde_json::from_str::<Value>(j).ok());
+        let content = kept.unwrap_or_else(|| cell.paras.iter().map(|p| serde_json::to_value(para_node(p, "paragraph")).unwrap_or_default()).collect());
+        rows[r].push(json!({
+            "type": if cell.header { "table_header" } else { "table_cell" },
+            "attrs": { "colspan": cs, "rowspan": rs, "colwidth": width, "rawTcPr": cell.tc_pr },
+            "content": content,
+        }));
+    }
+    let rows: Vec<Value> = rows.into_iter().map(|r| json!({ "type": "table_row", "content": r })).collect();
+    OutNode::Owned(json!({ "type": "table", "attrs": { "rawTblPr": g.tbl_pr }, "content": rows }))
 }
 
 fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
@@ -852,7 +868,7 @@ fn para_node<'a>(p: &'a Para, ty: &'static str) -> OutNode<'a> {
                     marks: out_marks(&r.marks),
                 }
             }
-            (None, None) => OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: &r.text },
+            (None, None) => OutNode::Text { ty: "text", marks: out_marks(&r.marks), text: if r.text.contains('\u{2028}') { Cow::Owned(r.text.replace('\u{2028}', "\n")) } else { Cow::Borrowed(&r.text) } },
         })
         .collect();
     OutNode::Node { ty, attrs: has_attrs.then_some(a), content }
@@ -958,19 +974,26 @@ pub fn paras_from_slice_json(v: &Value) -> Vec<Para> {
 #[cfg(test)]
 mod table_span_tests {
     use super::*;
-    use crate::tablegrid::Grid;
+
+    #[test]
+    fn a_line_break_in_a_paragraph_is_saved_as_the_other_edition_writes_it() {
+        let p = Para::text_para(Kind::Normal, "one\u{2028}two");
+        let out = serde_json::to_value(para_node(&p, "paragraph")).unwrap();
+        assert_eq!(out["content"][0]["text"], "one\ntwo");
+        let back = read_para(&serde_json::from_str(&out.to_string()).unwrap(), Kind::Normal, &mut NativeReport::default());
+        assert_eq!(back.text(), "one\u{2028}two");
+    }
 
     #[test]
     fn merged_cells_survive_a_cmir_round_trip() {
         let mut g = Grid::plain((0..3).map(|r| (0..3).map(|c| format!("{r}{c}")).collect()).collect());
         g.merge(0, 0, false).unwrap();
         g.merge(1, 2, true).unwrap();
-        let mut p = Para::table(None, None, Vec::new());
-        p.set_table_grid(g.clone());
+        let p = Para::table(None, None, g.clone());
         let json = match table_node(&p) {
             OutNode::Owned(v) => v.to_string(),
             _ => panic!("rebuilt"),
         };
-        assert_eq!(Grid::from_json(&json).unwrap(), g);
+        assert_eq!(table_from_json(&json).unwrap(), g);
     }
 }

@@ -71,7 +71,7 @@ fn docx_round_trip_preserves_structure_and_marks() {
     let doc = sample();
     let bytes = export_docx(&doc, &ExportOptions::default());
     let (back, report) = import_docx(&bytes).expect("import");
-    assert_eq!((report.images_dropped, report.comments_dropped, report.tables_flattened), (0, 0, 0));
+    assert_eq!((report.images_dropped, report.comments_dropped), (0, 0));
     assert_eq!(back.paras.len(), doc.paras.len());
     for (a, b) in doc.paras.iter().zip(&back.paras) {
         assert_eq!(a.kind, b.kind, "kind of {:?}", a.text());
@@ -315,7 +315,6 @@ fn table_with_a_link_and_a_picture_keeps_its_grid() {
     media.insert("word/media/image1.png".to_string(), png.clone());
     let mut report = ImportReport::default();
     let d = cardmirror_core::docx_import::import_parts(&doc, None, Some(rels), &media, &mut report).unwrap();
-    assert_eq!(report.tables_flattened, 0);
     assert_eq!(d.paras[0].kind, Kind::Raw);
     // .cmir keeps the grid in its own table form.
     let n = parse_native(&serialize_native(&d, "test")).unwrap().doc;
@@ -331,8 +330,43 @@ fn table_with_a_link_and_a_picture_keeps_its_grid() {
     std::io::Read::read_to_end(&mut z.by_name("word/media/image1.png").unwrap(), &mut got).unwrap();
     assert_eq!(got, png);
     let (back, rep) = import_docx(&bytes).unwrap();
-    assert_eq!(rep.tables_flattened, 0);
     assert_eq!(back.paras[0].kind, Kind::Raw);
+}
+
+/// The runs of a table's cell, as (text, bold, highlight).
+fn cell_runs(d: &Doc, i: usize, r: usize, c: usize) -> Vec<(String, bool, Option<String>)> {
+    d.paras[i].table_grid().unwrap().cell(r, c).paras.iter().flat_map(|p| p.runs.clone()).map(|r| (r.text, r.marks.bold, r.marks.highlight)).collect()
+}
+
+#[test]
+fn an_edited_table_keeps_its_formatting_links_and_pictures_in_both_formats() {
+    let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+    let doc = format!(
+        r#"<w:document {W}><w:body><w:tbl><w:tblPr><w:tblStyle w:val="Fancy"/></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1500"/><w:shd w:fill="00FF00"/></w:tcPr><w:p><w:hyperlink r:id="rId7"><w:r><w:t>site</w:t></w:r></w:hyperlink><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId8"/></w:drawing></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>plain </w:t></w:r><w:r><w:rPr><w:b/><w:highlight w:val="yellow"/></w:rPr><w:t>loud</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/><Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#;
+    let media = std::collections::HashMap::from([("word/media/image1.png".to_string(), png)]);
+    let mut d = cardmirror_core::docx_import::import_parts(&doc, None, Some(rels), &media, &mut ImportReport::default()).unwrap();
+    let mut g = d.paras[0].table_grid().unwrap();
+    g.text[0][1] = "plain louder\ntwo".into();
+    d.paras[0].set_table_grid(g);
+    let want = [("plain ".to_string(), false, None), ("louder".into(), true, Some("yellow".into())), ("two".into(), false, None)];
+    assert_eq!(cell_runs(&d, 0, 0, 1), want);
+    let native = parse_native(&serialize_native(&d, "test")).unwrap().doc;
+    for (d, form) in [(&d, "docx"), (&native, "cmir then docx")] {
+        let bytes = export_docx(d, &ExportOptions::default());
+        let xml = read_docx_part(&bytes, "word/document.xml").unwrap();
+        for part in ["Fancy", "00FF00", r#"<w:gridCol w:w="1500"/>"#] {
+            assert!(xml.contains(part), "{form}: {part}: {xml}");
+        }
+        assert!(!xml.contains("cmlink-") && !xml.contains("cmimg-"), "{form}");
+        assert!(read_docx_part(&bytes, "word/_rels/document.xml.rels").unwrap().contains("https://example.com/"), "{form}");
+        let back = import_docx(&bytes).unwrap().0;
+        assert_eq!(cell_runs(&back, 0, 0, 1), want, "{form}");
+        let first = back.paras[0].table_grid().unwrap().cell(0, 0);
+        assert!(first.paras[0].runs.iter().any(|r| r.marks.link.as_deref() == Some("https://example.com/")), "{form}");
+        assert!(first.paras[0].runs.iter().any(|r| r.image.is_some()), "{form}");
+    }
 }
 
 #[test]

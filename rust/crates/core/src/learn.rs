@@ -608,40 +608,37 @@ pub fn flatten(doc: &Doc) -> Flat {
     let mut text = Vec::new();
     let mut pos = Vec::new();
     for (i, p) in doc.paras.iter().enumerate() {
-        if p.kind == Kind::Raw {
-            for row in &p.table {
-                for cell in row {
-                    for u in cell.encode_utf16() {
-                        text.push(u);
-                        pos.push(Pos::new(i, 0));
-                    }
-                }
-            }
-            continue;
-        }
         let mut at = 0;
-        for r in &p.runs {
-            let n = r.text.chars().count();
+        p.each_run(|r| {
+            // Anywhere in a table is the table's own position.
+            let here = |k: usize| if p.kind == Kind::Raw { Pos::new(i, 0) } else { Pos::new(i, at + k) };
             if let Some(img) = &r.image {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&img.data);
                 let s = format!("{OBJ}{}", image_fingerprint(&b64, &img.content_type));
                 for u in s.encode_utf16() {
                     text.push(u);
-                    pos.push(Pos::new(i, at));
+                    pos.push(here(0));
                 }
             } else if r.note.is_none() {
                 for (k, c) in r.text.chars().enumerate() {
                     let mut b = [0u16; 2];
-                    for u in c.encode_utf16(&mut b) {
+                    // A line break is `\n` in the other edition's text.
+                    for u in (if c == '\u{2028}' { '\n' } else { c }).encode_utf16(&mut b) {
                         text.push(*u);
-                        pos.push(Pos::new(i, at + k));
+                        pos.push(here(k));
                     }
                 }
             }
-            at += n;
-        }
+            at += r.text.chars().count();
+        });
     }
     Flat { text, pos }
+}
+
+/// An anchor's text to match in [`flatten`]'s (one made by an older version may hold
+/// the editor's own line break).
+fn units(s: &str) -> Vec<u16> {
+    s.replace('\u{2028}', "\n").encode_utf16().collect()
 }
 
 fn end_pos(flat: &Flat, idx: usize) -> Pos {
@@ -678,13 +675,13 @@ fn front_match(a: &[u16], b: &[u16]) -> usize {
 /// `resolveDescriptorIn`: the anchored range now, or None when the quote is
 /// gone or its surroundings no longer match. The bool = ambiguous.
 pub fn resolve(flat: &Flat, d: &Anchor) -> Option<(Pos, Pos, bool)> {
-    let q: Vec<u16> = d.quote.encode_utf16().collect();
+    let q: Vec<u16> = units(&d.quote);
     let hits = find_all(&flat.text, &q);
     if hits.is_empty() {
         return None;
     }
-    let prefix: Vec<u16> = d.prefix.encode_utf16().collect();
-    let suffix: Vec<u16> = d.suffix.encode_utf16().collect();
+    let prefix: Vec<u16> = units(&d.prefix);
+    let suffix: Vec<u16> = units(&d.suffix);
     let n = flat.text.len();
     let mut scored: Vec<(usize, usize, f64)> = hits
         .iter()

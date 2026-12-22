@@ -101,7 +101,7 @@ pub fn extract_lines(doc: &Doc) -> Vec<Line> {
             saw_card = true;
         }
         if p.kind == Kind::Raw {
-            for cell in p.table.iter().flatten() {
+            for cell in p.table.iter().flatten().flat_map(|c| c.split('\n')) {
                 let t = js_trim(cell);
                 if !t.is_empty() {
                     lines.push(Line { text: t.to_string(), para: Some(i) });
@@ -655,7 +655,7 @@ pub fn extract_merge_units(doc: &Doc) -> Vec<MergeUnit> {
         let push = |units: &mut Vec<MergeUnit>, k: usize, parent: Option<Kind>, first: bool| {
             let p = &ps[k];
             let text = if p.kind == Kind::Raw {
-                let t = js_trim(&p.table.iter().flatten().map(String::as_str).collect::<String>()).to_string();
+                let t = js_trim(&p.table.iter().flatten().flat_map(|c| c.split('\n')).collect::<String>()).to_string();
                 if t.is_empty() { "[table]".to_string() } else { t }
             } else {
                 para_text(p)

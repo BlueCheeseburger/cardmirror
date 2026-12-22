@@ -217,8 +217,7 @@ impl App {
         };
         self.ai.image.first_reply = None;
         self.tabs[ti].editor.ai_write(|d| {
-            let mut t = Para::table(None, None, grid.text.clone());
-            t.set_table_grid(grid);
+            let t = Para::table(None, None, grid);
             let idx = (at.para + 1).min(d.paras.len());
             d.paras.insert(idx, t);
             // Somewhere to type after it.

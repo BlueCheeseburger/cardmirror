@@ -263,8 +263,12 @@ impl App {
         }
         self.apply_pending_bounds(ctx, now);
         if std::mem::take(&mut self.refocus_editor) {
-            let id = self.tabs[self.active].editor.id;
-            ctx.memory_mut(|m| m.request_focus(id));
+            let e = &mut self.tabs[self.active].editor;
+            if e.cell_at_caret().is_some() {
+                e.request_focus = true;
+            } else {
+                ctx.memory_mut(|m| m.request_focus(e.id));
+            }
         }
         self.frame_inner(ctx, self.win_id == dialogs);
         // A move asked for in this frame happens after it, so a window never

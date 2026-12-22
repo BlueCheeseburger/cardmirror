@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cardmirror_core::edit::clear_marks;
+use cardmirror_core::tablegrid::{Cell, Grid};
 use cardmirror_core::{Doc, Evidence, Kind, Marks, Para, Pos, Selection};
 use eframe::egui::{
     self, text::CCursor, Event, EventFilter, Galley, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
@@ -103,56 +104,97 @@ struct TCell {
     /// Relative to the table's top left.
     rect: Rect,
     galley: Arc<Galley>,
+    cell: Arc<Cell>,
 }
 
 /// A table laid out as a grid (cells keep their merges).
 struct TblLayout {
-    key: u64,
     cells: Vec<TCell>,
     height: f32,
 }
 
 /// The cell being typed in, in the page.
+#[derive(Clone)]
 struct CellEdit {
     para: usize,
     r: usize,
     c: usize,
     text: String,
-    /// The undo snapshot for this editing session has been taken.
-    snapped: bool,
+    /// The selection in the cell, in chars of its text.
+    sel: (usize, usize),
+    /// Formatting chosen with nothing selected, for what is typed next.
+    marks: Option<Marks>,
     focus: bool,
+    /// Where on screen the click that opened it was.
+    click: Option<Pos2>,
 }
 
-fn build_table_layout(ui: &Ui, display: &Display, g: &cardmirror_core::tablegrid::Grid, w: f32, key: u64) -> TblLayout {
-    let pad = 5.0 * display.zoom;
-    let cols = g.cols().max(1);
-    let rows = g.rows();
-    let cw = w / cols as f32;
-    let one_line = display.px(display.body_pt) * 1.3 + 2.0 * pad;
+impl CellEdit {
+    fn new(para: usize, r: usize, c: usize, g: &Grid) -> CellEdit {
+        CellEdit { para, r, c, text: g.text[r][c].clone(), sel: (usize::MAX, usize::MAX), marks: None, focus: true, click: None }
+    }
+}
+
+/// The space between a cell's border and its text (`0.2rem 0.4rem`).
+fn cell_pad(display: &Display) -> Vec2 {
+    Vec2::new(6.4, 3.2) * display.zoom
+}
+
+/// A cell's text laid out in `w`, each paragraph aligned its own way.
+fn cell_galley(ui: &Ui, display: &Display, cell: &Cell, w: f32) -> Arc<Galley> {
+    let mut g = ui.fonts(|f| f.layout_job(display.cell_job(cell, w)));
+    if cell.paras.iter().all(|p| matches!(p.align.as_deref(), None | Some("left" | "start" | "justify"))) {
+        return g;
+    }
+    let out = Arc::make_mut(&mut g);
+    let (mut at, mut k, mut end) = (0usize, 0usize, cell.paras[0].len());
+    for row in &mut out.rows {
+        while at > end && k + 1 < cell.paras.len() {
+            k += 1;
+            end += cell.paras[k].len() + 1;
+        }
+        at += row.char_count_including_newline();
+        let free = (w - row.rect().width()).max(0.0);
+        row.pos.x += match cell.paras[k].align.as_deref() {
+            Some("center") => free / 2.0,
+            Some("right" | "end") => free,
+            _ => 0.0,
+        };
+    }
+    out.rect.max.x = w;
+    out.mesh_bounds.max.x = w;
+    g
+}
+
+fn build_table_layout(ui: &Ui, display: &Display, g: &Grid, w: f32) -> TblLayout {
+    let pad = cell_pad(display);
+    let (rows, cols) = (g.rows(), g.cols().max(1));
+    // The file's column widths, shrunk to fit the page; even ones without any.
+    let mut widths: Vec<f32> = (0..cols).map(|c| g.widths.get(c).copied().unwrap_or(0) as f32 * display.zoom).collect();
+    if widths.iter().all(|x| *x <= 0.0) {
+        widths.fill(w / cols as f32);
+    }
+    widths.iter_mut().filter(|x| **x <= 0.0).for_each(|x| *x = 100.0 * display.zoom);
+    let total: f32 = widths.iter().sum();
+    let mut lefts = vec![0.0f32];
+    for x in &widths {
+        lefts.push(lefts[lefts.len() - 1] + x * (w / total).min(1.0));
+    }
+    let one_line = display.px(display.body_pt) * 1.3 + 2.0 * pad.y;
     let mut row_h = vec![one_line; rows];
     let mut cells = Vec::new();
     let mut tall: Vec<(usize, usize, f32)> = Vec::new();
-    let mut spans = Vec::new();
-    for r in 0..rows {
-        for c in 0..cols {
-            let (cs, rs) = g.spans[r][c];
-            if cs == 0 {
-                continue;
-            }
-            let (cs, rs) = ((cs as usize).min(cols - c).max(1), (rs as usize).min(rows - r).max(1));
-            let mut job = egui::text::LayoutJob::default();
-            job.wrap.max_width = (cw * cs as f32 - 2.0 * pad).max(20.0);
-            job.append(&g.text[r][c], 0.0, display.format(Kind::Normal, &Marks::default(), display.body_pt, false));
-            let galley = ui.fonts(|f| f.layout_job(job));
-            let need = galley.size().y + 2.0 * pad;
-            if rs == 1 {
-                row_h[r] = row_h[r].max(need);
-            } else {
-                tall.push((r, rs, need));
-            }
-            spans.push((r, c, cs, rs));
-            cells.push(galley);
+    for (r, c, cell) in g.each() {
+        let (cs, rs) = g.spans[r][c];
+        let (cs, rs) = ((cs as usize).min(cols - c).max(1), (rs as usize).min(rows - r).max(1));
+        let galley = cell_galley(ui, display, &cell, (lefts[c + cs] - lefts[c] - 2.0 * pad.x).max(20.0));
+        let need = galley.size().y + 2.0 * pad.y;
+        if rs == 1 {
+            row_h[r] = row_h[r].max(need);
+        } else {
+            tall.push((r, rs, need));
         }
+        cells.push((r, c, cs, rs, galley, cell));
     }
     for (r, rs, need) in tall {
         let have: f32 = row_h[r..r + rs].iter().sum();
@@ -164,12 +206,11 @@ fn build_table_layout(ui: &Ui, display: &Display, g: &cardmirror_core::tablegrid
     for r in 0..rows {
         tops[r + 1] = tops[r] + row_h[r];
     }
-    let cells = spans
+    let cells = cells
         .into_iter()
-        .zip(cells)
-        .map(|((r, c, cs, rs), galley)| TCell { r, c, rect: Rect::from_min_max(Pos2::new(c as f32 * cw, tops[r]), Pos2::new((c + cs) as f32 * cw, tops[r + rs])), galley })
+        .map(|(r, c, cs, rs, galley, cell)| TCell { r, c, rect: Rect::from_min_max(Pos2::new(lefts[c], tops[r]), Pos2::new(lefts[c + cs], tops[r + rs])), galley, cell })
         .collect();
-    TblLayout { key, cells, height: tops[rows] }
+    TblLayout { cells, height: tops[rows] }
 }
 
 struct Layout {
@@ -357,9 +398,11 @@ pub struct Editor {
     /// `changes` when the live views were last made to match their sources.
     live_synced: u64,
     /// Tables drawn as grids, by paragraph revision.
-    tbl_layouts: std::collections::HashMap<u64, TblLayout>,
+    tbl_layouts: std::collections::HashMap<u64, Arc<TblLayout>>,
     /// The table cell being edited in the page.
     cell_edit: Option<CellEdit>,
+    /// Edits take no undo snapshot (see `in_cell`).
+    quiet: bool,
     /// Highlighted text of tables by paragraph revision (read mode's flow).
     table_read: std::collections::HashMap<u64, String>,
     /// Highlighted text of the tables flowed into a card, by paragraph.
@@ -556,6 +599,7 @@ impl Editor {
             live_synced: u64::MAX,
             tbl_layouts: std::collections::HashMap::new(),
             cell_edit: None,
+            quiet: false,
             table_read: std::collections::HashMap::new(),
             fuse_tables: std::collections::HashMap::new(),
             note_ranges: Vec::new(),
@@ -929,6 +973,11 @@ impl Editor {
     // ---------- history ----------
 
     fn checkpoint(&mut self, kind: EditKind) {
+        // A cell's own paragraphs stand in for the document: `in_cell` takes
+        // the snapshot.
+        if self.quiet {
+            return;
+        }
         let now = Instant::now();
         let merge = matches!(self.last_edit, Some((k, t)) if k == kind && kind != EditKind::Other && now - t < MERGE_WINDOW);
         if !merge {
@@ -1222,7 +1271,11 @@ impl Editor {
     /// Run a format command once on each shadow range, as one undo step,
     /// when the shadow is up and nothing is selected. False otherwise (the
     /// caller runs the command normally).
+    /// In a table cell being typed in, run it there instead.
     pub fn run_on_shadow(&mut self, mut f: impl FnMut(&mut Editor)) -> bool {
+        if self.cell_edit.is_some() {
+            return self.in_cell(f);
+        }
         if !self.sel.is_empty() || self.shadow.matches.is_empty() || self.locked() {
             return false;
         }
@@ -2096,7 +2149,7 @@ impl Editor {
         }
         self.checkpoint(EditKind::Other);
         let at = self.sel.head.para.min(self.doc.paras.len() - 1);
-        let t = Para::table(None, None, vec![vec![String::new(); cols]; rows]);
+        let t = Para::table(None, None, Grid::plain(vec![vec![String::new(); cols]; rows]));
         let p = &self.doc.paras[at];
         let idx = if p.kind == Kind::Normal && p.is_empty() {
             self.doc.paras[at] = t;
@@ -2114,14 +2167,66 @@ impl Editor {
         Some(idx)
     }
 
+    /// The table cell being typed in: its table's paragraph, row and column.
+    pub fn cell_at_caret(&self) -> Option<(usize, usize, usize)> {
+        self.cell_edit.as_ref().map(|c| (c.para, c.r, c.c))
+    }
+
+    /// Type in another cell of the table (after its rows or columns changed).
+    pub fn enter_cell(&mut self, para: usize, r: usize, c: usize) {
+        if let Some(g) = self.doc.paras.get(para).and_then(|p| p.grid.as_deref()).filter(|g| r < g.rows() && c < g.cols()) {
+            let (r, c) = g.origin(r, c);
+            self.cell_edit = Some(CellEdit::new(para, r, c, g));
+            // Its own undo step.
+            self.last_edit = None;
+        }
+    }
+
+    fn cell_id(&self) -> egui::Id {
+        egui::Id::new(("cell-edit", self.id))
+    }
+
+    /// The keyboard is in this document, a cell of one of its tables included.
+    pub fn owns_focus(&self, id: egui::Id) -> bool {
+        id == self.id || (self.cell_edit.is_some() && id == self.cell_id())
+    }
+
+    /// Run a formatting command on what is selected in the cell being typed
+    /// in: the cell's paragraphs stand in for the document while it runs.
+    /// False when no cell is.
+    pub fn in_cell(&mut self, mut f: impl FnMut(&mut Editor)) -> bool {
+        let Some(mut ce) = self.cell_edit.take() else { return false };
+        let grid = self.doc.paras.get(ce.para).and_then(|p| p.table_grid()).filter(|g| ce.r < g.rows() && ce.c < g.cols());
+        let Some(mut g) = grid.filter(|_| !self.locked()) else { return true };
+        let cell = g.cell(ce.r, ce.c);
+        let (paras, sel) = (std::mem::replace(&mut self.doc.paras, cell.paras.clone()), self.sel);
+        self.sel = Selection { anchor: cell.pos(ce.sel.0), head: cell.pos(ce.sel.1) };
+        self.typing_marks = ce.marks.take();
+        self.quiet = true;
+        f(self);
+        self.quiet = false;
+        ce.marks = self.typing_marks.take();
+        let new = std::mem::replace(&mut self.doc.paras, paras);
+        self.sel = sel;
+        ce.focus = true;
+        if new != cell.paras {
+            self.checkpoint(EditKind::Other);
+            g.set_cell(ce.r, ce.c, Cell { header: cell.header, tc_pr: cell.tc_pr.clone(), ..Cell::of(new) });
+            ce.text = g.text[ce.r][ce.c].clone();
+            self.set_table_grid(ce.para, g, false);
+        }
+        self.cell_edit = Some(ce);
+        true
+    }
+
     /// The cells of the table at paragraph `i`.
-    pub fn table_grid(&self, i: usize) -> Option<cardmirror_core::tablegrid::Grid> {
+    pub fn table_grid(&self, i: usize) -> Option<Grid> {
         self.doc.paras.get(i).and_then(|p| p.table_grid())
     }
 
     /// Set the cells of the table at `i` (`snapshot` once per editing session
     /// so one Undo reverts it all).
-    pub fn set_table_grid(&mut self, i: usize, grid: cardmirror_core::tablegrid::Grid, snapshot: bool) -> bool {
+    pub fn set_table_grid(&mut self, i: usize, grid: Grid, snapshot: bool) -> bool {
         if self.locked() || !self.doc.paras.get(i).is_some_and(|p| p.kind == Kind::Raw) {
             return false;
         }
@@ -3006,7 +3111,7 @@ impl Editor {
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
             self.notes_before.push((fns, ens));
-            for r in &p.runs {
+            p.each_run(|r| {
                 if let Some(n) = &r.note {
                     if n.endnote {
                         ens += 1;
@@ -3014,7 +3119,7 @@ impl Editor {
                         fns += 1;
                     }
                 }
-            }
+            });
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
             let member_of = self.fused[i].map(|(l, _)| l);
@@ -3052,10 +3157,10 @@ impl Editor {
                 // A table is a grid of cells in the page.
                 let mut body_h = galley.size().y;
                 if p.kind == Kind::Raw && !p.table.is_empty() {
-                    if let Some(g) = p.table_grid() {
-                        let tl = build_table_layout(ui, display, &g, w, key);
+                    if let Some(g) = p.grid.as_deref() {
+                        let tl = build_table_layout(ui, display, g, w);
                         body_h = tl.height;
-                        self.tbl_layouts.insert(p.rev, tl);
+                        self.tbl_layouts.insert(p.rev, Arc::new(tl));
                     }
                 }
                 let height = if collapsed { 0.0 } else { above + body_h + pad };
@@ -3390,6 +3495,10 @@ impl Editor {
             let painter = ui.painter_at(ui.clip_rect());
 
             let has_focus = ui.memory(|m| m.has_focus(self.id));
+            if let Some(ce) = self.cell_edit.as_mut().filter(|_| self.request_focus && !resp.clicked() && !resp.drag_started()) {
+                ce.focus = true;
+                self.request_focus = false;
+            }
             if resp.clicked() || resp.drag_started() || self.request_focus {
                 ui.memory_mut(|m| m.request_focus(self.id));
                 self.request_focus = false;
@@ -3404,12 +3513,15 @@ impl Editor {
             // ---- mouse ----
             // A click in a table cell types in that cell (a covered one edits
             // the cell that spans it).
+            if resp.clicked() || resp.drag_started() {
+                self.cell_edit = None;
+            }
             if resp.clicked() && !self.locked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
                 if let Some(pt) = resp.interact_pointer_pos() {
                     if let Some((i, r, c)) = self.table_cell_at((pt - origin).to_pos2(), display) {
-                        if let Some(g) = self.table_grid(i) {
-                            let (r, c) = g.origin(r, c);
-                            self.cell_edit = Some(CellEdit { para: i, r, c, text: g.text[r][c].clone(), snapped: false, focus: true });
+                        self.enter_cell(i, r, c);
+                        if let Some(ce) = &mut self.cell_edit {
+                            ce.click = Some(pt);
                         }
                     }
                 }
@@ -3837,53 +3949,19 @@ impl Editor {
                 // apart, in the fill mixed toward the text color over it.
                 // Not where a highlight covers it.
                 if display.distinguish_shading {
-                    let mut at = 0usize;
-                    for r in &p.runs {
-                        let n = r.text.chars().count();
-                        let visible_hl = r.marks.highlight.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none"));
-                        if let (Some(fill), false) = (r.marks.shading.as_deref().and_then(crate::display::hex), visible_hl) {
-                            let light = crate::display::luma(fill) >= 0.4;
-                            let (fg, k) = if light { (egui::Color32::BLACK, 0.11) } else { (egui::Color32::WHITE, 0.20) };
-                            let mix = |a: u8, b: u8| (a as f32 * (1.0 - k) + b as f32 * k).round() as u8;
-                            let dot = egui::Color32::from_rgb(mix(fill.r(), fg.r()), mix(fill.g(), fg.g()), mix(fill.b(), fg.b()));
-                            let faded = display.marker_pill && self.layouts[i].as_ref().is_some_and(|l| l.unread.iter().any(|&(x, y)| x <= at && at + n <= y));
-                            let (fill, dot) = if faded { (fill.gamma_multiply(crate::display::FADE), dot.gamma_multiply(crate::display::FADE)) } else { (fill, dot) };
-                            let step = 4.0 * display.zoom.max(0.5);
-                            for rr in range_rects(&g, at + pre, at + n + pre) {
-                                let rr = rr.translate(o.to_vec2());
-                                painter.rect_filled(rr, 0.0, fill);
-                                let mut y = (rr.top() / step).floor() * step + step / 2.0;
-                                while y < rr.bottom() {
-                                    let mut x = (rr.left() / step).floor() * step + step / 2.0;
-                                    while x < rr.right() {
-                                        if x >= rr.left() && y >= rr.top() {
-                                            painter.circle_filled(egui::pos2(x, y), 0.65, dot);
-                                        }
-                                        x += step;
-                                    }
-                                    y += step;
-                                }
-                            }
-                        }
-                        at += n;
-                    }
+                    let unread = self.layouts[i].as_ref().filter(|_| display.marker_pill).map(|l| l.unread.clone()).unwrap_or_default();
+                    paint_dots(&painter, &g, &p.runs, pre, o, display, &|a, b| unread.iter().any(|&(x, y)| x <= a && b <= y));
                 }
                 if li == i {
                     match (p.kind == Kind::Raw).then(|| self.tbl_layouts.get(&p.rev)).flatten() {
                         Some(tl) => {
-                            let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
-                            let pad = 5.0 * display.zoom;
-                            for c in &tl.cells {
-                                let r = c.rect.translate(o.to_vec2());
-                                painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
-                                if editing != Some((c.r, c.c)) {
-                                    painter.galley(r.min + Vec2::splat(pad), c.galley.clone(), pal.text);
-                                }
-                            }
+                            let tl = tl.clone();
+                            self.paint_table(ui, &painter, display, &tl, i, o);
                         }
                         None => painter.galley(o, g.clone(), pal.text),
                     }
                 }
+                let p = &self.doc.paras[i];
                 // Emphasis is boxed (the desktop's default `emphasisBox`: a 1 pt
                 // border hugging the text, #333 on the paper-white page).
                 {
@@ -4135,71 +4213,7 @@ impl Editor {
                     painter.galley(tag.min + Vec2::new(3.0, 1.0), galley, egui::Color32::WHITE);
                 }
             }
-            // The table cell being typed in: a text box over it. Tab and
-            // Shift+Tab move between cells, Enter goes down a row, Esc or a
-            // click elsewhere leaves.
-            if let Some(mut ce) = self.cell_edit.take() {
-                let grid = self.doc.paras.get(ce.para).and_then(|p| p.table_grid()).filter(|g| ce.r < g.rows() && ce.c < g.cols() && g.spans[ce.r][ce.c] != (0, 0));
-                let rect = grid.as_ref().and_then(|_| self.tbl_layouts.get(&self.doc.paras[ce.para].rev)).and_then(|tl| tl.cells.iter().find(|c| c.r == ce.r && c.c == ce.c)).map(|c| c.rect.translate((origin + self.text_origin(ce.para, display).to_vec2()).to_vec2()));
-                if let (Some(rect), Some(mut g)) = (rect, grid) {
-                    if !self.locked() {
-                        let id = egui::Id::new(("cell-edit", self.id));
-                        let focused = ui.memory(|m| m.has_focus(id));
-                        let (mut step, mut leave): (isize, bool) = (0, false);
-                        let mut down = false;
-                        if focused {
-                            ui.input_mut(|i| {
-                                if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
-                                    step = -1;
-                                } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
-                                    step = 1;
-                                } else if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
-                                    down = true;
-                                } else if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
-                                    leave = true;
-                                }
-                            });
-                        }
-                        let first = ce.focus;
-                        let te = egui::TextEdit::multiline(&mut ce.text).id(id).desired_width(rect.width()).desired_rows(1).min_size(rect.size()).font(egui::FontId::proportional(display.px(display.body_pt)));
-                        let out = ui.put(rect, te);
-                        if first {
-                            ui.memory_mut(|m| m.request_focus(id));
-                            ce.focus = false;
-                        }
-                        if out.changed() {
-                            g.text[ce.r][ce.c] = ce.text.clone();
-                            self.set_table_grid(ce.para, g.clone(), !ce.snapped);
-                            ce.snapped = true;
-                        }
-                        let (rows, cols) = (g.rows(), g.cols());
-                        let mut next: Option<(usize, usize)> = None;
-                        if step != 0 || down {
-                            let covered = |r: usize, c: usize| g.spans[r][c] == (0, 0);
-                            if down {
-                                let mut r = ce.r + 1;
-                                while r < rows && covered(r, ce.c) {
-                                    r += 1;
-                                }
-                                next = (r < rows).then_some((r, ce.c));
-                            } else {
-                                let mut k = (ce.r * cols + ce.c) as isize + step;
-                                while k >= 0 && (k as usize) < rows * cols && covered(k as usize / cols, k as usize % cols) {
-                                    k += step;
-                                }
-                                next = (k >= 0 && (k as usize) < rows * cols).then(|| (k as usize / cols, k as usize % cols));
-                            }
-                        }
-                        if let Some((r, c)) = next {
-                            self.cell_edit = Some(CellEdit { para: ce.para, r, c, text: g.text[r][c].clone(), snapped: ce.snapped, focus: true });
-                        } else if leave || (!first && !out.has_focus()) || step != 0 || down {
-                            self.request_focus = true;
-                        } else {
-                            self.cell_edit = Some(ce);
-                        }
-                    }
-                }
-            }
+            self.type_in_cell(ui, display, origin, has_focus && !resp.clicked());
             // Cursor.
             if has_focus && !self.read_mode {
                 let blink = self.opts.steady_caret || (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
@@ -5027,6 +5041,231 @@ impl Editor {
         None
     }
 
+    /// A table's borders and what is in its cells. The text box of the cell
+    /// being typed in draws that one's text.
+    fn paint_table(&mut self, ui: &Ui, painter: &egui::Painter, display: &Display, tl: &TblLayout, i: usize, o: Pos2) {
+        let pal = display.palette();
+        let color = |name: &str, light: u8, dark: u8| crate::chrome::override_color(name).unwrap_or(egui::Color32::from_gray(if display.doc_dark() { dark } else { light }));
+        let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
+        let (mut fnum, mut enum_) = self.notes_before[i];
+        for c in &tl.cells {
+            let r = c.rect.translate(o.to_vec2());
+            if c.cell.header {
+                painter.rect_filled(r, 0.0, color("pmd-c-table-header-bg", 0xF0, 0x2A));
+            }
+            let at = r.min + cell_pad(display);
+            let mut pre = 0usize;
+            for p in &c.cell.paras {
+                let mut k = pre;
+                for run in &p.runs {
+                    let n = run.text.chars().count();
+                    if self.show_comments && !run.marks.comments.is_empty() {
+                        let resolved = run.marks.comments.iter().all(|id| self.doc.threads.iter().any(|t| &t.id == id && t.resolved()));
+                        let fill = if resolved { pal.comment.gamma_multiply(0.4) } else { pal.comment };
+                        for rr in range_rects(&c.galley, k, k + n) {
+                            painter.rect_filled(rr.translate(at.to_vec2()).expand2(Vec2::new(0.0, 1.0)), 0.0, fill);
+                        }
+                    }
+                    k += n;
+                }
+                if display.distinguish_shading {
+                    paint_dots(painter, &c.galley, &p.runs, pre, at, display, &|_, _| false);
+                }
+                pre += p.len() + 1;
+            }
+            if editing != Some((c.r, c.c)) {
+                painter.galley(at, c.galley.clone(), pal.text);
+            }
+            let mut pre = 0usize;
+            for p in &c.cell.paras {
+                let line = display.box_line();
+                let stroke = Stroke::new(line, crate::chrome::override_color("pmd-c-emphasis-box").unwrap_or(egui::Color32::from_rgb(0x33, 0x33, 0x33)));
+                for (a, b) in display.emphasis_spans(p, None) {
+                    for rr in ink_rects(&c.galley, a + pre, b + pre) {
+                        painter.rect_stroke(rr.translate(at.to_vec2()).expand(line), 0.0, stroke, egui::StrokeKind::Inside);
+                    }
+                }
+                let mut k = pre;
+                for run in &p.runs {
+                    let glyph = || caret_rect(&c.galley, CCursor::new(k)).translate(at.to_vec2());
+                    if let Some(im) = &run.image {
+                        let g = glyph();
+                        let (w, h) = display.image_size(im, c.rect.width() - 2.0 * cell_pad(display).x);
+                        let r = Rect::from_min_max(Pos2::new(g.min.x - w, g.max.y - h), Pos2::new(g.min.x, g.max.y));
+                        match self.texture(ui.ctx(), im) {
+                            Some(tex) => {
+                                painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+                            }
+                            None => {
+                                painter.rect_filled(r, 2.0, pal.raw_bg);
+                            }
+                        }
+                    }
+                    if let Some(n) = &run.note {
+                        let label = if n.endnote {
+                            enum_ += 1;
+                            roman(enum_)
+                        } else {
+                            fnum += 1;
+                            fnum.to_string()
+                        };
+                        let g = glyph();
+                        painter.text(
+                            Pos2::new(g.min.x - display.note_width() + 1.0, g.min.y),
+                            egui::Align2::LEFT_TOP,
+                            label,
+                            egui::FontId::new(display.px(display.body_pt * 0.7), crate::fonts::family(true, false)),
+                            pal.link,
+                        );
+                    }
+                    k += run.text.chars().count();
+                }
+                pre += p.len() + 1;
+            }
+            // Neighbours share their border.
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, color("pmd-c-table-border", 0x88, 0x55)), egui::StrokeKind::Middle);
+        }
+    }
+
+    /// The table cell being typed in: a text box over it that shows the cell's
+    /// own formatting. Tab and Shift+Tab move between cells, the up and down
+    /// arrows leave by its first and last line, Esc or a click elsewhere
+    /// leaves the table.
+    fn type_in_cell(&mut self, ui: &mut Ui, display: &Display, origin: Pos2, elsewhere: bool) {
+        let Some(mut ce) = self.cell_edit.take() else { return };
+        if self.locked() || elsewhere {
+            return;
+        }
+        let Some(p) = self.doc.paras.get(ce.para) else { return };
+        let Some(g) = p.grid.as_deref().filter(|g| ce.r < g.rows() && ce.c < g.cols() && g.spans[ce.r][ce.c] != (0, 0)) else { return };
+        let Some(tl) = self.tbl_layouts.get(&p.rev).cloned() else {
+            self.cell_edit = Some(ce);
+            return;
+        };
+        let Some(tc) = tl.cells.iter().find(|c| c.r == ce.r && c.c == ce.c) else { return };
+        let rect = tc.rect.translate((origin + self.text_origin(ce.para, display).to_vec2()).to_vec2());
+        // Undo, a command or a partner changed the cell.
+        ce.text.clone_from(&g.text[ce.r][ce.c]);
+        let id = self.cell_id();
+        let pad = cell_pad(display);
+        let wrap = (rect.width() - 2.0 * pad.x).max(20.0);
+        let cell = tc.cell.clone();
+        let mut leave = false;
+        // Which cell to go to next: by reading order, or up and down.
+        let (mut step, mut down) = (0isize, 0isize);
+        if ui.memory(|m| m.has_focus(id)) {
+            let row = |k: usize| tc.galley.layout_from_cursor(CCursor::new(k.min(ce.text.chars().count()))).row;
+            let one = ce.sel.0 == ce.sel.1;
+            ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
+                    step = -1;
+                } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
+                    step = 1;
+                } else if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                    leave = true;
+                } else if one && i.modifiers.is_none() && row(ce.sel.1) == 0 && i.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                    down = -1;
+                } else if one && i.modifiers.is_none() && row(ce.sel.1) + 1 >= tc.galley.rows.len() && i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                    down = 1;
+                }
+            });
+        }
+        let first = std::mem::take(&mut ce.focus);
+        if first {
+            let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            if let Some(pt) = ce.click.take() {
+                let k = tc.galley.cursor_from_pos(pt - rect.min - pad).index;
+                ce.sel = (k, k);
+            }
+            let end = ce.text.chars().count();
+            ce.sel = (ce.sel.0.min(end), ce.sel.1.min(end));
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(CCursor::new(ce.sel.0), CCursor::new(ce.sel.1))));
+            st.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let marks = ce.marks.clone();
+        let mut layouter = |ui: &Ui, t: &dyn egui::TextBuffer, _: f32| {
+            if t.as_str() == cell.text() {
+                cell_galley(ui, display, &cell, wrap)
+            } else {
+                cell_galley(ui, display, &cell.retext(t.as_str(), marks.as_ref()), wrap)
+            }
+        };
+        let margin = egui::Margin::ZERO;
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(rect.min + pad, rect.max - pad)));
+        // The page's own colors, whatever the app's theme.
+        let pal = display.palette();
+        let v = inner.visuals_mut();
+        v.selection.bg_fill = pal.selection;
+        v.text_cursor.stroke = Stroke::new(1.5_f32, pal.cursor);
+        let was = ce.text.clone();
+        let out = egui::TextEdit::multiline(&mut ce.text).id(id).frame(false).margin(margin).desired_width(wrap).desired_rows(1).min_size(rect.size() - 2.0 * pad).layouter(&mut layouter).show(&mut inner);
+        ui.painter_at(ui.clip_rect()).rect_stroke(rect, 0.0, Stroke::new(2.0_f32, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
+        if let Some(r) = out.cursor_range {
+            // In the order the selection was made.
+            let sel = (r.secondary.index, r.primary.index);
+            if sel != ce.sel && ce.text == was {
+                ce.marks = None;
+            }
+            ce.sel = sel;
+        }
+        let mut g = g.clone();
+        if ce.text != was {
+            self.checkpoint(EditKind::Typing);
+            // A new line goes on in the formatting of the one before it.
+            let at = cell.pos(ce.text.chars().count().min(ce.sel.1).saturating_sub(1));
+            let here = ce.marks.take();
+            let new = cell.retext(&ce.text, here.as_ref());
+            if ce.text.chars().nth(ce.sel.1.wrapping_sub(1)) == Some('\n') {
+                ce.marks = Some(here.unwrap_or_else(|| cell.paras[at.para].marks_at(at.offset)));
+            }
+            g.set_cell(ce.r, ce.c, new);
+            ce.text.clone_from(&g.text[ce.r][ce.c]);
+            self.set_table_grid(ce.para, g.clone(), false);
+        }
+        let (rows, cols) = (g.rows() as isize, g.cols() as isize);
+        let covered = |k: isize| g.spans[(k / cols) as usize][(k % cols) as usize] == (0, 0);
+        let mut k = ce.r as isize * cols + ce.c as isize;
+        let by = if down != 0 { down * cols } else { step };
+        if by != 0 {
+            k += by;
+            while (0..rows * cols).contains(&k) && covered(k) && down == 0 {
+                k += by;
+            }
+            if (0..rows * cols).contains(&k) {
+                let (r, c) = ((k / cols) as usize, (k % cols) as usize);
+                let (or, oc) = g.origin(r, c);
+                // Down out of a tall cell lands past it.
+                if (or, oc) == (ce.r, ce.c) {
+                    k = (ce.r + g.spans[ce.r][ce.c].1 as usize) as isize * cols + ce.c as isize;
+                }
+            }
+            if (0..rows * cols).contains(&k) {
+                let (r, c) = g.origin((k / cols) as usize, (k % cols) as usize);
+                self.cell_edit = Some(CellEdit::new(ce.para, r, c, &g));
+                ui.ctx().request_repaint();
+                return;
+            }
+            // Off the table's end: the paragraph there.
+            if down != 0 {
+                let to = if down > 0 { ce.para + 1 } else { ce.para.wrapping_sub(1) };
+                if let Some(p) = self.doc.paras.get(to) {
+                    let at = Pos::new(to, if down > 0 { 0 } else { p.len() });
+                    self.sel = Selection { anchor: at, head: at };
+                    self.moved();
+                }
+                leave = true;
+            }
+        }
+        if leave {
+            ui.memory_mut(|m| m.surrender_focus(id));
+            self.request_focus = true;
+            ui.ctx().request_repaint();
+        } else {
+            self.cell_edit = Some(ce);
+        }
+    }
+
     fn texture(&mut self, ctx: &egui::Context, im: &Arc<cardmirror_core::Image>) -> Option<egui::TextureHandle> {
         let key = Arc::as_ptr(im) as usize;
         if let Some((_, t)) = self.textures.get(&key) {
@@ -5477,6 +5716,40 @@ fn shape_line(p: &egui::Painter, r: Rect, shape: u8, c: egui::Color32) {
         _ => {
             p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], st);
         }
+    }
+}
+
+/// Background color's fill and dots under `runs`, which start at char `pre`.
+fn paint_dots(painter: &egui::Painter, g: &Galley, runs: &[cardmirror_core::model::Run], pre: usize, o: Pos2, display: &Display, faded: &dyn Fn(usize, usize) -> bool) {
+    let mut at = 0usize;
+    for r in runs {
+        let n = r.text.chars().count();
+        let visible_hl = r.marks.highlight.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case("white") && !h.eq_ignore_ascii_case("none"));
+        if let (Some(fill), false) = (r.marks.shading.as_deref().and_then(crate::display::hex), visible_hl) {
+            let light = crate::display::luma(fill) >= 0.4;
+            let (fg, k) = if light { (egui::Color32::BLACK, 0.11) } else { (egui::Color32::WHITE, 0.20) };
+            let mix = |a: u8, b: u8| (a as f32 * (1.0 - k) + b as f32 * k).round() as u8;
+            let dot = egui::Color32::from_rgb(mix(fill.r(), fg.r()), mix(fill.g(), fg.g()), mix(fill.b(), fg.b()));
+            let faded = faded(at, at + n);
+            let (fill, dot) = if faded { (fill.gamma_multiply(crate::display::FADE), dot.gamma_multiply(crate::display::FADE)) } else { (fill, dot) };
+            let step = 4.0 * display.zoom.max(0.5);
+            for rr in range_rects(g, at + pre, at + n + pre) {
+                let rr = rr.translate(o.to_vec2());
+                painter.rect_filled(rr, 0.0, fill);
+                let mut y = (rr.top() / step).floor() * step + step / 2.0;
+                while y < rr.bottom() {
+                    let mut x = (rr.left() / step).floor() * step + step / 2.0;
+                    while x < rr.right() {
+                        if x >= rr.left() && y >= rr.top() {
+                            painter.circle_filled(egui::pos2(x, y), 0.65, dot);
+                        }
+                        x += step;
+                    }
+                    y += step;
+                }
+            }
+        }
+        at += n;
     }
 }
 
@@ -5959,6 +6232,26 @@ mod paste_tests {
         let html = arboard::Clipboard::new().unwrap().get().html().unwrap();
         let paras = cardmirror_core::html_paste::convert(&html);
         assert_eq!(paras.first().map(|p| p.kind), Some(Kind::Tag), "{html}");
+    }
+
+    #[test]
+    fn formatting_in_a_table_cell_acts_on_what_is_selected_there() {
+        let g = Grid::plain(vec![vec!["one two".into(), "x".into()]]);
+        let mut e = Editor::new(Doc::new(vec![Para::text_para(Kind::Normal, "before"), Para::table(None, None, g)]), egui::Id::new("t"));
+        assert!(!e.in_cell(|_| {}));
+        e.enter_cell(1, 0, 0);
+        e.cell_edit.as_mut().unwrap().sel = (4, 7);
+        assert!(e.run_on_shadow(|e| e.toggle_mark(|m| m.bold, |m, on| m.bold = on)));
+        let runs = |e: &Editor| e.table_grid(1).unwrap().cell(0, 0).paras[0].runs.iter().map(|r| (r.text.clone(), r.marks.bold)).collect::<Vec<_>>();
+        assert_eq!(runs(&e), [("one ".to_string(), false), ("two".to_string(), true)]);
+        assert_eq!((e.doc.paras.len(), e.doc.paras[0].text().as_str(), e.undo.len()), (2, "before", 1));
+        // With nothing selected it is for the text typed next.
+        e.cell_edit.as_mut().unwrap().sel = (0, 0);
+        e.in_cell(|e| e.toggle_mark(|m| m.italic, |m, on| m.italic = on));
+        assert!(e.cell_edit.as_ref().unwrap().marks.as_ref().is_some_and(|m| m.italic));
+        assert_eq!(e.undo.len(), 1);
+        e.undo();
+        assert_eq!(runs(&e), [("one two".to_string(), false)]);
     }
 
     #[test]

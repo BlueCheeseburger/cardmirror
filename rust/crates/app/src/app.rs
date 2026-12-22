@@ -1328,9 +1328,6 @@ impl App {
                     if r.comments_dropped > 0 {
                         notes.push(format!("{} comment(s) not imported", r.comments_dropped));
                     }
-                    if r.tables_flattened > 0 {
-                        notes.push(format!("{} table(s) with links turned into paragraphs", r.tables_flattened));
-                    }
                     (doc, notes.join("; "))
                 }
                 Err(e) => {
@@ -2960,7 +2957,7 @@ impl App {
             let tab = &mut self.tabs[i];
             tab.editor.show_comments = !self.settings.hide_comments;
             tab.editor.ui(&mut ed_ui, &display, &mut self.clipboard);
-            if ed_ui.memory(|m| m.has_focus(tab.editor.id)) && !focused {
+            if ed_ui.memory(|m| m.focused()).is_some_and(|f| tab.editor.owns_focus(f)) && !focused {
                 focus = Some(tab.uid);
             }
             // The footer: word count, read times, + New and + Open file.
@@ -3953,7 +3950,7 @@ impl App {
             }
             return;
         }
-        let editor_keys = focused.is_none() || self.tabs.iter().any(|t| Some(t.editor.id) == focused);
+        let editor_keys = focused.is_none() || self.tabs.iter().any(|t| focused.is_some_and(|f| t.editor.owns_focus(f)));
         // Plugin commands: your key, else the plugin's default when free.
         let mut map = map;
         for c in self.plugin_commands() {
@@ -4518,7 +4515,10 @@ impl App {
             }
             "adjustFontSizeUp" | "adjustFontSizeDown" => {
                 let d = self.settings.display.clone();
-                self.tabs[a].editor.adjust_font_size(if id == "adjustFontSizeUp" { 1 } else { -1 }, &d);
+                let (e, by) = (&mut self.tabs[a].editor, if id == "adjustFontSizeUp" { 1 } else { -1 });
+                if !e.in_cell(|e| { e.adjust_font_size(by, &d); }) {
+                    e.adjust_font_size(by, &d);
+                }
             }
             "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4" => {
                 self.settings.outline_max_level = id.as_bytes()[11] - b'0';
@@ -4536,14 +4536,17 @@ impl App {
             "openDocToolsMenu" => self.open_menu = Some(1),
             "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "mergeTableCellsDown" | "splitTableCell" => {
                 let ed = &self.tabs[a].editor;
-                let at = ed.sel.head.para;
+                let typing = ed.cell_at_caret();
+                let at = typing.map_or(ed.sel.head.para, |t| t.0);
                 let Some(mut g) = ed.table_grid(at) else {
                     self.say("Put the cursor on a table first", ctx);
                     return;
                 };
                 let open = self.table_win.as_ref().is_some_and(|w| w.para == at);
                 let (mut r, mut c) = self.table_win.as_ref().filter(|w| w.para == at).map(|w| w.cell).unwrap_or((0, 0));
-                if !open {
+                if let Some((_, tr, tc)) = typing {
+                    (r, c) = (tr, tc);
+                } else if !open {
                     // Not open: "after" and delete act on the last row / column, "before" on the first.
                     r = if id.contains("After") || id.starts_with("delete") { g.rows() - 1 } else { 0 };
                     c = if id.contains("After") || id.starts_with("delete") { g.cols() - 1 } else { 0 };
@@ -4596,6 +4599,10 @@ impl App {
                 }
                 if changed {
                     self.tabs[a].editor.set_table_grid(at, g, !before);
+                }
+                if typing.is_some() && !open && id != "openTableMenu" {
+                    self.tabs[a].editor.enter_cell(at, r, c);
+                    return;
                 }
                 self.table_win = Some(TableWin { para: at, cell: (r, c), snapped: before || changed });
             }
@@ -5840,14 +5847,10 @@ impl App {
             self.table_win = None;
             return;
         };
-        let rebuilt = self.tabs[a].editor.doc.paras[win.para].raw.is_some() || self.tabs[a].editor.doc.paras[win.para].raw_json.is_some();
         let mut open = true;
         let mut changed = false;
         let mut op: Option<&'static str> = None;
         egui::Window::new("Table").open(&mut open).collapsible(false).resizable(true).default_width(420.0).show(ctx, |ui| {
-            if rebuilt {
-                ui.label(RichText::new("Editing rebuilds this table from its text; formatting inside the cells is not kept.").small().weak());
-            }
             ui.horizontal_wrapped(|ui| {
                 for (t, id) in [("Row above", "addRowBefore"), ("Row below", "addRowAfter"), ("Delete row", "deleteTableRow"), ("Column left", "addColumnBefore"), ("Column right", "addColumnAfter"), ("Delete column", "deleteTableColumn"), ("Merge right", "mergeTableCells"), ("Merge down", "mergeTableCellsDown"), ("Split cell", "splitTableCell"), ("Delete table", "deleteTable")] {
                     if ui.small_button(t).clicked() {
@@ -9891,7 +9894,8 @@ impl App {
     fn on_shadow(&mut self, id: &str) -> bool {
         let strip = self.settings.strip_highlight_on_clear;
         let e = &mut self.tabs[self.active].editor;
-        if !e.sel.is_empty() || e.shadow.matches.is_empty() {
+        let cell = e.cell_at_caret().is_some();
+        if !cell && (!e.sel.is_empty() || e.shadow.matches.is_empty()) {
             return false;
         }
         let kind = match id {
@@ -9904,7 +9908,8 @@ impl App {
             _ => None,
         };
         if let Some(k) = kind {
-            return e.reapply_on_shadow(k);
+            // A cell holds body paragraphs only.
+            return cell || e.reapply_on_shadow(k);
         }
         match id {
             "toggleBold" | "toggleItalic" | "toggleStrikethrough" | "toggleSuperscript" | "toggleSubscript" | "applyCite" | "applyUnderline"
