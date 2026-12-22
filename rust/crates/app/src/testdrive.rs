@@ -11,6 +11,7 @@
 //! text Hello           typed text (\n for Enter's character)
 //! key cmd+shift+U      a key (egui's names), with cmd ctrl alt shift
 //! paste some text      a paste (\t and \n work)
+//! html page.html       HTML for the next paste to find
 //! copy                 copy, or cut; kept inside the app
 //! shot out.png         save the window as a picture
 //! set theme light      a setting: theme light|dark, panes on|off; run <command id>
@@ -35,6 +36,13 @@ pub struct TestDrive {
 pub fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CARDMIRROR_SCRIPT").is_some())
+}
+
+static HTML: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What an `html` line put on the pretend clipboard for the next paste.
+pub fn take_html() -> Option<String> {
+    HTML.lock().ok()?.take()
 }
 
 impl TestDrive {
@@ -101,6 +109,7 @@ impl TestDrive {
             "_rup" => press(raw, PointerButton::Secondary, false),
             "text" => raw.events.push(Event::Text(text())),
             "paste" => raw.events.push(Event::Paste(text())),
+            "html" => *HTML.lock().unwrap() = std::fs::read_to_string(rest).ok(),
             "copy" => raw.events.push(Event::Copy),
             "cut" => raw.events.push(Event::Cut),
             "key" => {

@@ -215,6 +215,8 @@ struct RunStyle {
     size_pt: Option<f32>,
     href: Option<String>,
     boxed: bool,
+    /// Inside a `<mark>`.
+    marker: bool,
 }
 
 fn parse_pt(v: &str) -> Option<f32> {
@@ -310,6 +312,7 @@ fn fold_element(el: &ElementRef, rs: &RunStyle, dict: &StyleDict) -> RunStyle {
         "i" | "em" => out.italic = true,
         "u" => out.underline = true,
         "s" | "strike" | "del" => out.strike = true,
+        "mark" => out.marker = true,
         "sup" => out.sup = true,
         "sub" => out.sub = true,
         "a" => {
@@ -347,48 +350,49 @@ fn skip(el: &ElementRef) -> bool {
 
 fn collect_runs(block: &ElementRef, dict: &StyleDict) -> Vec<(String, RunStyle)> {
     let mut runs = Vec::new();
-    fn walk(node: ego_tree::NodeRef<Node>, rs: &RunStyle, dict: &StyleDict, runs: &mut Vec<(String, RunStyle)>) {
-        match node.value() {
-            Node::Text(t) => {
-                let text: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
-                // Keep a single space where the source had whitespace at the edges.
-                let mut s = String::new();
-                if t.starts_with(char::is_whitespace) && !text.is_empty() {
-                    s.push(' ');
-                }
-                s.push_str(&text);
-                if t.ends_with(char::is_whitespace) && !text.is_empty() {
-                    s.push(' ');
-                }
-                if text.is_empty() && !t.is_empty() {
-                    s.push(' ');
-                }
-                let s: String = s.chars().filter(|c| !c.is_control() || *c == '\t').collect();
-                if !s.is_empty() {
-                    runs.push((s, rs.clone()));
-                }
-            }
-            Node::Element(_) => {
-                let el = ElementRef::wrap(node).unwrap();
-                if skip(&el) {
-                    return;
-                }
-                if el.value().name() == "br" {
-                    runs.push((" ".into(), rs.clone()));
-                    return;
-                }
-                let next = fold_element(&el, rs, dict);
-                for c in node.children() {
-                    walk(c, &next, dict, runs);
-                }
-            }
-            _ => {}
-        }
-    }
     for c in block.children() {
-        walk(c, &RunStyle::default(), dict, &mut runs);
+        walk_runs(c, &RunStyle::default(), dict, &mut runs);
     }
     runs
+}
+
+fn walk_runs(node: ego_tree::NodeRef<Node>, rs: &RunStyle, dict: &StyleDict, runs: &mut Vec<(String, RunStyle)>) {
+    match node.value() {
+        Node::Text(t) => {
+            let text: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            // Keep a single space where the source had whitespace at the edges.
+            let mut s = String::new();
+            if t.starts_with(char::is_whitespace) && !text.is_empty() {
+                s.push(' ');
+            }
+            s.push_str(&text);
+            if t.ends_with(char::is_whitespace) && !text.is_empty() {
+                s.push(' ');
+            }
+            if text.is_empty() && !t.is_empty() {
+                s.push(' ');
+            }
+            let s: String = s.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+            if !s.is_empty() {
+                runs.push((s, rs.clone()));
+            }
+        }
+        Node::Element(_) => {
+            let el = ElementRef::wrap(node).unwrap();
+            if skip(&el) {
+                return;
+            }
+            if el.value().name() == "br" {
+                runs.push((" ".into(), rs.clone()));
+                return;
+            }
+            let next = fold_element(&el, rs, dict);
+            for c in node.children() {
+                walk_runs(c, &next, dict, runs);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A paragraph whose first text is bold 13 pt is a cite line: its bold
@@ -436,6 +440,9 @@ fn to_runs(runs: Vec<(String, RunStyle)>, kind: Kind, generic: bool) -> Vec<Run>
             m.superscript = rs.sup;
             m.subscript = rs.sub && !rs.sup;
             m.link = rs.href.filter(|h| crate::docx_import::is_safe_link(h));
+            if generic && rs.marker {
+                m.highlight = Some("yellow".into());
+            }
             if !generic {
                 m.highlight = rs.highlight.clone();
                 m.shading = rs.shading;
@@ -564,25 +571,38 @@ fn collect_paras(html: &str, generic: bool) -> Vec<Para> {
                 return;
             }
         }
-        // Loose inline content directly in a container becomes a paragraph.
-        let has_block_child = el.children().filter_map(ElementRef::wrap).any(|c| BLOCK_TAGS.contains(&c.value().name()) || matches!(c.value().name(), "div" | "table" | "ul" | "ol" | "section" | "article"));
-        let has_text = el.children().any(|c| matches!(c.value(), Node::Text(t) if !t.trim().is_empty()));
-        if !has_block_child && has_text {
-            let runs = collect_runs(&el, dict);
-            let mut p = Para::new(Kind::Normal, to_runs(runs, Kind::Normal, generic));
-            if let Some(r) = p.runs.first_mut() {
-                r.text = r.text.trim_start().to_string();
+        // Loose text and inline elements between the blocks of a container
+        // make paragraphs of their own, a run of them to each.
+        let blocky = |c: &ElementRef| {
+            let block = |n: &str| BLOCK_TAGS.contains(&n) || matches!(n, "div" | "table" | "ul" | "ol" | "section" | "article" | "hr");
+            c.descendants().filter_map(ElementRef::wrap).any(|d| block(d.value().name()))
+        };
+        let mut loose: Vec<(String, RunStyle)> = Vec::new();
+        for c in el.children() {
+            match ElementRef::wrap(c) {
+                Some(c) if blocky(&c) => {
+                    flush_inline(&mut loose, generic, out);
+                    visit(c, dict, generic, out);
+                }
+                _ => walk_runs(c, &RunStyle::default(), dict, &mut loose),
             }
-            if let Some(r) = p.runs.last_mut() {
-                r.text = r.text.trim_end().to_string();
-            }
-            p.normalize();
-            out.push(p);
+        }
+        flush_inline(&mut loose, generic, out);
+    }
+    fn flush_inline(loose: &mut Vec<(String, RunStyle)>, generic: bool, out: &mut Vec<Para>) {
+        let runs = std::mem::take(loose);
+        if runs.iter().all(|r| r.0.trim().is_empty()) {
             return;
         }
-        for c in el.children().filter_map(ElementRef::wrap) {
-            visit(c, dict, generic, out);
+        let mut p = Para::new(Kind::Normal, to_runs(runs, Kind::Normal, generic));
+        if let Some(r) = p.runs.first_mut() {
+            r.text = r.text.trim_start().to_string();
         }
+        if let Some(r) = p.runs.last_mut() {
+            r.text = r.text.trim_end().to_string();
+        }
+        p.normalize();
+        out.push(p);
     }
     visit(root, &dict, generic, &mut out);
     // Drop empty paragraphs at either edge.
@@ -618,7 +638,7 @@ pub fn convert_generic(html: &str) -> Vec<Para> {
 /// styles are ignored, as the schema ignores them. Comment anchors are
 /// dropped: their threads live in the source document.
 pub fn convert_cardmirror(html: &str) -> Vec<Para> {
-    convert_with_threads(html).0
+    convert_with_threads(html, true).0
 }
 
 thread_local! {
@@ -630,9 +650,11 @@ thread_local! {
 /// it (`data-pmd-thread`, `comment-clipboard.ts`). A comment anchor keeps
 /// its mark only when its thread came along; the caller adopts the threads
 /// into the document (`Doc::adopt_pasted_threads`).
-pub fn convert_with_threads(html: &str) -> (Vec<Para>, Vec<Thread>) {
+/// `smart` off (`smartPasteConversion`): Word's styles aren't turned into tags
+/// and cites; its text still pastes with its basic formatting.
+pub fn convert_with_threads(html: &str, smart: bool) -> (Vec<Para>, Vec<Thread>) {
     if detect(html) != Dialect::CardMirror {
-        return (convert(html), Vec::new());
+        return (if smart { convert(html) } else { convert_generic(html) }, Vec::new());
     }
     PASTED_THREADS.with(|t| t.borrow_mut().clear());
     let paras = convert_cardmirror_inner(html);
@@ -947,6 +969,13 @@ span.Emphasis1 {mso-style-name:"Emphasis1"; font-weight:bold;}
 <p class=MsoNormal><span class=Style13ptBold>Smith 24</span> (Professor, MIT)</p>
 <p class=MsoNormal><span style='font-size:8.0pt'>small words </span><span class=StyleUnderline><span style='background:yellow;mso-highlight:yellow'>read this</span></span><span class=Emphasis1> emph</span></p>
 </body></html>"#;
+
+    #[test]
+    fn web_text_between_blocks_stays_one_line_and_marks_are_highlights() {
+        let ps = convert("one <b>two</b> <mark>three</mark><p>four</p>five");
+        assert_eq!(ps.iter().map(|p| p.text()).collect::<Vec<_>>(), ["one two three", "four", "five"]);
+        assert_eq!(ps[0].runs.last().unwrap().marks.highlight.as_deref(), Some("yellow"));
+    }
 
     #[test]
     fn word_paste_keeps_structure() {

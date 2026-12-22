@@ -483,11 +483,11 @@ mod tests {
         e.enter_cell(1, 0, 0);
         e.cell_edit.as_mut().unwrap().sel = (1, 1);
         e.paste_in_table(&clip.text, Some(&clip));
-        assert_eq!(text(&e), [["0bold\ntag0", "01"]]);
+        assert_eq!(text(&e), [["0\nbold\ntag\n0", "01"]]);
         let c = e.table_grid(1).unwrap().cell(0, 0);
-        assert_eq!(c.paras[0].runs.iter().map(|r| (r.text.as_str(), r.marks.bold)).collect::<Vec<_>>(), [("0", false), ("bold", true)]);
+        assert_eq!(c.paras.iter().map(|p| p.runs[0].marks.bold).collect::<Vec<_>>(), [false, true, false, false]);
         assert!(c.paras.iter().all(|p| p.kind == Kind::Normal));
-        assert_eq!(e.cell_edit.as_ref().unwrap().sel, (9, 9), "the caret is after what was pasted");
+        assert_eq!(e.cell_edit.as_ref().unwrap().sel, (11, 11), "the caret is after what was pasted");
         e.undo();
         assert_eq!(text(&e), [["00", "01"]]);
     }

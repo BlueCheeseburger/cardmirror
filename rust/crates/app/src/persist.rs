@@ -118,6 +118,7 @@ pub fn clear_recovery(tab_uid: u64) {
 }
 
 /// A recovery copy left by a session that didn't exit cleanly.
+#[derive(Clone)]
 pub struct Recovered {
     pub cmir: PathBuf,
     pub title: String,

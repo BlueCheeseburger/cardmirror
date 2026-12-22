@@ -658,31 +658,6 @@ impl Doc {
         }
         (Pos::new(p.para, a), Pos::new(p.para, b))
     }
-
-    /// Find all occurrences of `needle` (case-insensitive), within paragraphs.
-    pub fn find_all(&self, needle: &str) -> Vec<(Pos, Pos)> {
-        let mut out = Vec::new();
-        if needle.is_empty() {
-            return out;
-        }
-        let n: Vec<char> = needle.to_lowercase().chars().collect();
-        for (i, p) in self.paras.iter().enumerate() {
-            let hay: Vec<char> = p.text().chars().flat_map(|c| lower1(c)).collect();
-            if hay.len() < n.len() {
-                continue;
-            }
-            let mut k = 0;
-            while k + n.len() <= hay.len() {
-                if hay[k..k + n.len()] == n[..] {
-                    out.push((Pos::new(i, k), Pos::new(i, k + n.len())));
-                    k += n.len();
-                } else {
-                    k += 1;
-                }
-            }
-        }
-        out
-    }
 }
 
 /// Word's red for reading-position markers.
@@ -843,15 +818,6 @@ fn marker_run_at(p: &Para, offset: usize) -> Option<(usize, usize)> {
         off += n;
     }
     None
-}
-
-/// Lowercase keeping a 1:1 char mapping so offsets stay valid.
-fn lower1(c: char) -> Option<char> {
-    let mut l = c.to_lowercase();
-    match (l.next(), l.next()) {
-        (Some(a), None) => Some(a),
-        _ => Some(c),
-    }
 }
 
 /// Verbatim "Clear" (F12): strip direct formatting and named styles,

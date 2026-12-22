@@ -239,7 +239,9 @@ impl Doc {
             return Err("Select the paragraphs to condense first");
         }
         let idx: Vec<usize> = (from.para..=to.para).collect();
-        if !idx.iter().all(|&i| collapsible(&self.paras[i])) {
+        let head = self.card_head(from.para);
+        let one_card = head.is_some_and(|h| self.paras[h].kind == Kind::Tag) && head == self.card_head(to.para);
+        if !one_card || !idx.iter().all(|&i| collapsible(&self.paras[i])) {
             return Err("Condense with warning works on body text inside one card");
         }
         let merged = merge(&self.paras[from.para..=to.para], false);

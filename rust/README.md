@@ -126,7 +126,8 @@ Once the Rust edition is done testing, its releases move to `main`.
   **Open Containing Folder**, **Open Crash-Recovery Journals Folder**.
 - Outline panel with a level filter (also **Navigation Pane: Show Level 1–4**); **Ctrl-click** or **Shift-click** headings to select several (Shift takes the headings at that level in between), right-click for **Cut / Copy / Delete heading and contents** and, with two or more selected, **Alphabetize** (numeric-aware: Card 2 before Card 10; the sections are written back into the places the selected ones held, so unselected ones never move; also a command, **Alphabetize Selected Headings**); click to jump, drag a heading onto
   another to move its section.
-- Find and replace (Ctrl+F), read mode (Ctrl+Shift+R) that locks editing
+- Find and replace (Ctrl+F) with match case, whole word, search within the
+  selection and a list of results, read mode (Ctrl+Shift+R) that locks editing
   and hides everything but the read-aloud text (see below), zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
 - Settings (File → Settings…): sizes per paragraph kind, un-underlined text
   scale, display font, text width, the font written into exported .docx.
@@ -139,7 +140,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   (double-click), resolve and delete; commented text is tinted. Your name
   and initials are in Settings.
 - Footnotes and endnotes: kept through .docx and .cmir, numbered in
-  document order, note text on hover, double-click to edit, File → Insert
+  document order, note text on hover, click to read, edit or delete, File → Insert
   footnote / endnote.
 - Autosave (status bar checkbox per document; Settings → "Turn autosave on
   for documents I open") saves 5 seconds after you stop typing, on a
@@ -156,9 +157,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   .cmir as card attributes; separators, capital and bold substructure letters
   are in Settings.
 
-- Quick cards: **File → Add Quick Card…** saves the selection (or the
-  card / section at the cursor) with a name (prefilled from the nearest
-  heading), tags and a note; **Ctrl+Shift+Space** (or **Quick Card** on the
+- Quick cards: **File → Add Quick Card…** saves the selection, grown to
+  whole cards (or the card / section at the cursor), with a name (prefilled from
+  its block, hat or pocket) and tags; **Ctrl+Shift+Space** (or **Quick Card** on the
   ribbon) searches by name, then content, with tag filters, and inserts with
   Enter; **File → Manage Quick Cards…** renames, retags, notes and deletes.
   The library is the Electron app's own `quick-cards.json`, so both apps

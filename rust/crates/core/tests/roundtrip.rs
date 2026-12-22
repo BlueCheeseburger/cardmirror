@@ -493,12 +493,6 @@ fn outline_and_sections() {
 }
 
 #[test]
-fn find_is_case_insensitive() {
-    let d = doc_of(&[(Kind::Normal, "Nuclear war, NUCLEAR winter")]);
-    assert_eq!(d.find_all("nuclear").len(), 2);
-}
-
-#[test]
 fn word_counts() {
     let mut d = doc_of(&[(Kind::Normal, "one two three four")]);
     d.apply_marks(Pos::new(0, 4), Pos::new(0, 13), |m| m.highlight = Some("yellow".into()));

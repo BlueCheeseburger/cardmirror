@@ -39,8 +39,18 @@ needed.
 - **Password-protected files from Word 2007** open with their password, as newer ones already did.
 - **Custom Save can include your AI comments** as ordinary comments, with the new **Include AI comments (as comments)** box.
 - **Plugins from any repository, for people who ask for it.** Starting CardMirror Native once with `--plugins=community-on` lets the installer accept any GitHub repository, like the Electron app's console switch; `--plugins=community-off` goes back to the curated list. Plugins run with full access to CardMirror and your documents, so only install ones you trust.
+- **A fuller Find bar.** Find now has **Match case**, **Whole word** and **Search within selection**, a list of every result with the words around it, and a dot in the outline on headings with a match. It searches tables, and straight and curly quotes match each other.
+- **Right-click a link** for **Open Link**, **Copy Link Address**, **Edit Link…** and **Remove Link**.
+- **Click a footnote number to read the note.** A small panel shows it with **Edit** and **Delete**. It used to take a double-click.
+- **Choose which drafts to recover after a crash.** A panel lists each unsaved draft with **Save**, **Open** and **Discard**. Drafts you skip are offered again next time. Before, it was all or nothing.
+- **Save As… when you close a document with unsaved changes**, next to **Save** and **Don't save**. Press 1, 2 or 3 to pick.
 
 ### Changed
+- **The everyday pop-ups look like the Electron app's:** adding a link, starting and picking a speech document, adding a quick card, naming a window, and the questions about closing, reloading and files changed on disk.
+- **Add Quick Card has tag buttons.** Type a tag and press Enter, or click one you have used before. Notes are now added in **Manage Quick Cards…**.
+- **Select Speech Document lists the documents of every window**, with the current one on top.
+- **On a Mac, ⌘ and Option with the arrow keys work as in other apps.** ⌘ goes to the ends of the line or document and Option moves by word or paragraph. ⌘+Backspace deletes to the start of the line. Page Up and Page Down go to the previous and next heading.
+- **Tab types a tab.** It indents only when a whole paragraph is selected, and Shift+Tab takes that back.
 - **Updates install themselves.** After **Download update**, click **Update … ready — restart to install** in the status bar, or just quit: the new version takes the old one's place. This covers Mac, Windows and the Linux AppImage. Other Linux installs, and a Mac app run from its disk image, still open the installer. The first update that works this way is the one after this release.
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
@@ -57,6 +67,19 @@ needed.
 - **Undo while co-editing no longer gives up when a partner's card is in the way.** If undoing your own change would also have removed a card your partner made, that card is put back and the rest of your undo goes through. Redo can no longer bring back a step that was skipped.
 - **Uninstalling on Windows removes CardMirror Native from the "Open with" list for Word documents.**
 - **Clicking the title of Manage Quick Cards no longer folds the window up.** The small arrow drawn over its title is gone.
+- **Sending always takes whole cards.** With part of a card selected, sending to the speech document, saving a quick card and the dropzone took only that part. Now the selection grows to the whole card, so you see what goes. A new quick card is named after its block, hat or pocket.
+- **Backspace and Delete no longer break up cards.** At the edge of a tag they could turn a card's text into loose text or join it to the wrong card. Removing an empty line no longer changes the style of the line after it.
+- **Deleting or typing over several paragraphs keeps the rest as it was.** The leftover text could take on the wrong style or lose its card, and typed text now looks like what it replaced.
+- **Pressing a style key twice keeps the style.** Pressing F7 on a tag turned it back into body text. Now it only clears a changed size, color or indent; **Clear** (F12) takes the style off.
+- **Pasting several lines puts each on its own line.** The first and last used to run into the text around them, and lines pasted in a tag each became a new tag. They are now card text. Word cards pasted in the middle of a paragraph keep their tags.
+- **Web pages paste more cleanly.** Sentences with links or bold in them no longer split into several lines, and highlighted words stay highlighted.
+- **Right-clicking moves the cursor there**, so **Paste** in the menu goes where you clicked.
+- **Bold works on analytics.** Pressing ⌘B or Ctrl+B there seemed to do nothing.
+- **Condense, shrink and the font size commands match the Electron app** in what they change and where they leave the cursor. Shrinking no longer skips omissions unless you turn on **Shrink keeps protected text at Normal size** in Settings.
+- **The space above each card matches the Electron app.** Cards sat too close to the line before them.
+- **The bar beside a card is in the right place and color.** It was too far left, and too dark on a white page in dark mode.
+- **Footnote numbers no longer leave a gap after them**, and are the same size as in the Electron app.
+- **The outline highlights where you are even when that heading is folded away.** The nearest heading above it is highlighted instead.
 
 ## 0.4.0 — 2026-12-18
 

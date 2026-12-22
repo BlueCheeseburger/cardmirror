@@ -21,8 +21,10 @@ mod askai;
 mod voiceclean;
 mod imageai;
 mod clodui;
+mod findbar;
 mod flowdock;
 mod pills;
+mod prompts;
 mod timershare;
 mod settings_page;
 mod external;
@@ -114,6 +116,9 @@ pub struct Prefs {
     /// `findRememberLastQuery`, `findCategoryOrder`.
     pub find_remember: bool,
     pub find_order: Vec<String>,
+    /// `findLastQuery`, `findResultsExpanded`.
+    pub find_last: String,
+    pub find_results: bool,
     /// `showOnboardingStarter`, `defaultSaveFormat`, `defaultTextStyle`.
     pub onboarding_starter: bool,
     pub default_format: String,
@@ -184,6 +189,8 @@ impl Default for Prefs {
             repeat_with_redo: false,
             drag_whole_words: true,
             find_remember: false,
+            find_last: String::new(),
+            find_results: false,
             find_order: ["heading", "tag", "analytic", "undertag", "cite", "other"].map(String::from).to_vec(),
             onboarding_starter: true,
             default_format: "docx".into(),
@@ -264,7 +271,7 @@ pub struct Settings {
     /// Autosave starts on for newly opened documents.
     pub autosave_default: bool,
     /// Shrink leaves omission notes and integrity markers full size.
-    pub shrink_unprotected: bool,
+    pub shrink_protects: bool,
     /// Your own text Shrink leaves full size: (pattern, is a regex)
     /// (`shrinkCustomProtections`).
     pub shrink_rules: Vec<(String, bool)>,
@@ -549,7 +556,7 @@ pub struct App {
     plugin_timer_last: Option<String>,
     flow_confirm: Option<(Vec<String>, String)>,
     voice: crate::voice::Voice,
-    find_open: bool,
+    find: findbar::FindBar,
     /// The spellchecker, built the first time spellcheck is on.
     speller: Option<Arc<std::sync::Mutex<cardmirror_core::spell::Speller>>>,
     /// Add Hyperlink dialog: (tab, request, text, address).
@@ -636,9 +643,6 @@ pub struct App {
     /// Settings → Files: the snapshot disk usage readout, and the clear confirmation.
     history_usage: Option<(u64, usize)>,
     history_confirm_clear: bool,
-    find_text: String,
-    replace_text: String,
-    focus_find: bool,
     status: Option<(String, f64)>,
     show_settings: bool,
     font_family: Option<String>,
@@ -662,7 +666,7 @@ pub struct App {
     jobs: crate::persist::Jobs,
     qc: crate::quick_cards::Store,
     /// Add Quick Card dialog: (name, tags, note, content, error).
-    qc_add: Option<(String, String, String, Vec<cardmirror_core::Para>, Option<String>)>,
+    qc_add: Option<prompts::QcAdd>,
     qc_search: Option<QcSearch>,
     qc_manage: bool,
     /// Card being edited in the manager: (id, name, tags, note).
@@ -1002,7 +1006,7 @@ impl App {
             plugin_timer_last: None,
             flow_confirm: None,
             voice: Default::default(),
-            find_open: false,
+            find: Default::default(),
             speller: None,
             link_dialog: None,
             repair_text: String::new(),
@@ -1063,9 +1067,6 @@ impl App {
             versions: Default::default(),
             history_usage: None,
             history_confirm_clear: false,
-            find_text: String::new(),
-            replace_text: String::new(),
-            focus_find: false,
             // Settings that didn't read last launch: say so once.
             status: SETTINGS_TROUBLE.lock().ok().filter(|t| !t.is_empty()).map(|t| {
                 (format!("Some settings couldn't be read and went back to their defaults: {}. The old settings were kept in settings-damaged.ron.", t.join(", ")), f64::MAX)
@@ -1677,7 +1678,7 @@ impl App {
                 return;
             }
         } else {
-            let shrink = (self.settings.display.body_pt, !self.settings.shrink_unprotected);
+            let shrink = (self.settings.display.body_pt, self.settings.shrink_protects);
             b.tick(&mut self.tabs[i].editor, std::time::Instant::now(), shrink);
             let still = match self.settings.prefs.reduce_motion.as_str() {
                 "on" => true,
@@ -1822,7 +1823,6 @@ impl App {
         let dirty = tab.editor.dirty;
         #[derive(PartialEq)]
         enum Pick {
-            None,
             Close,
             Compare,
             Theirs,
@@ -1832,64 +1832,38 @@ impl App {
             CompareOriginal,
             Reveal,
         }
-        let mut pick = Pick::None;
-        egui::Modal::new(Id::new("disk-prompt")).show(ctx, |ui| {
-            ui.set_max_width(460.0);
-            let choice = |ui: &mut egui::Ui, label: &str, blurb: &str| -> bool {
-                let r = ui.add(egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(440.0, 0.0)));
-                ui.weak(blurb);
-                ui.add_space(4.0);
-                r.clicked()
-            };
-            match &state {
-                State::Changed { .. } => {
-                    ui.label(format!("“{name}” was changed by another device or program while you were editing it."));
-                    if hosting {
-                        ui.weak("Keeping their changes is unavailable while you host a co-editing session — end the session first.");
-                    }
-                    ui.add_space(6.0);
-                    if choice(ui, "See what changed", "Compare their version on disk with yours, line by line. Nothing changes.") {
-                        pick = Pick::Compare;
-                    }
-                    if !hosting {
-                        let blurb = format!("Load their changes from disk. {}", if dirty { "Discards your unsaved changes." } else { "You have no unsaved changes." });
-                        if choice(ui, "Keep their changes", &blurb) {
-                            pick = Pick::Theirs;
-                        }
-                    }
-                    if choice(ui, "Keep my changes", "Overwrite their changes with your version.") {
-                        pick = Pick::Mine;
-                    }
-                    if choice(ui, "Keep both", "Saves a conflicted copy in the same folder.") {
-                        pick = Pick::Both;
-                    }
+        let mut cards: Vec<(Pick, &str, String)> = Vec::new();
+        let (question, detail) = match &state {
+            State::Changed { .. } => {
+                cards.push((Pick::Compare, "See what changed", "Compare their version on disk with yours, line by line. Nothing changes.".into()));
+                if !hosting {
+                    cards.push((Pick::Theirs, "Keep their changes", format!("Load their changes from disk. {}", if dirty { "Discards your unsaved changes." } else { "You have no unsaved changes." })));
                 }
-                State::KeptCopy { original } => {
-                    let o = original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    ui.label(format!("You are editing a conflicted copy of “{o}”."));
-                    ui.add_space(6.0);
-                    if choice(ui, "Open the original", "In another tab, alongside this copy.") {
-                        pick = Pick::Original;
-                    }
-                    if choice(ui, "Compare with the original", "See the differences line by line, or merge the two into a new file. Nothing changes.") {
-                        pick = Pick::CompareOriginal;
-                    }
-                    if choice(ui, "Reveal in folder", "Show both files in your file manager.") {
-                        pick = Pick::Reveal;
-                    }
-                }
-                State::Local => pick = Pick::Close,
+                cards.push((Pick::Mine, "Keep my changes", "Overwrite their changes with your version.".into()));
+                cards.push((Pick::Both, "Keep both", "Saves a conflicted copy in the same folder.".into()));
+                (
+                    format!("“{name}” was changed by another device or program while you were editing it."),
+                    if hosting { "Keeping their changes is unavailable while you host a co-editing session — end the session first." } else { "" },
+                )
             }
-            if ui.button("Cancel").clicked() {
-                pick = Pick::Close;
+            State::KeptCopy { original } => {
+                let o = original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                cards.push((Pick::Original, "Open the original", "In another tab, alongside this copy.".into()));
+                cards.push((Pick::CompareOriginal, "Compare with the original", "See the differences line by line, or merge the two into a new file. Nothing changes.".into()));
+                cards.push((Pick::Reveal, "Reveal in folder", "Show both files in your file manager.".into()));
+                (format!("You are editing a conflicted copy of “{o}”."), "")
             }
-        });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            pick = Pick::Close;
-        }
-        if pick == Pick::None {
-            return;
-        }
+            State::Local => {
+                self.disk_prompt = None;
+                return;
+            }
+        };
+        let shown: Vec<(&str, &str)> = cards.iter().map(|(_, t, d)| (*t, d.as_str())).collect();
+        let pick = match crate::chrome::ask(ctx, "disk", &question, detail, &shown, "Cancel") {
+            None => return,
+            Some(None) => Pick::Close,
+            Some(Some(i)) => cards.swap_remove(i).0,
+        };
         self.disk_prompt = None;
         let path = self.tabs[idx].path.clone().unwrap_or_default();
         let live = self.tabs[idx].editor.doc.clone();
@@ -1926,7 +1900,7 @@ impl App {
                     ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", d.display())));
                 }
             }
-            Pick::None | Pick::Close => {}
+            Pick::Close => {}
         }
     }
 
@@ -1961,21 +1935,8 @@ impl App {
             self.confirm_reload = None;
             return;
         };
-        let mut go = None;
-        egui::Modal::new(Id::new("confirm-reload")).show(ctx, |ui| {
-            ui.label(format!("Reload “{}” from disk? Your unsaved changes will be lost.", self.tabs[idx].title));
-            ui.horizontal(|ui| {
-                if ui.button("Reload").clicked() {
-                    go = Some(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    go = Some(false);
-                }
-            });
-        });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            go = Some(false);
-        }
+        let question = format!("Reload “{}” from disk?", self.tabs[idx].title);
+        let go = crate::chrome::confirm(ctx, "confirm-reload", &question, "Your unsaved changes will be lost.", "Reload", "Cancel");
         if let Some(g) = go {
             self.confirm_reload = None;
             if g {
@@ -2061,58 +2022,14 @@ impl App {
         }
     }
 
-    fn recovery_dialog(&mut self, ctx: &egui::Context) {
-        if self.recoverable.is_empty() {
-            return;
-        }
-        let mut recover = false;
-        let mut discard = false;
-        egui::Modal::new(Id::new("recover")).show(ctx, |ui| {
-            ui.heading("Recover unsaved documents?");
-            ui.label("CardMirror didn't close normally last time. These documents had unsaved changes:");
-            for r in &self.recoverable {
-                let from = r.original.as_ref().map(|p| format!(" ({})", p.display())).unwrap_or_default();
-                ui.label(format!("• {}{from}", r.title));
-            }
-            ui.horizontal(|ui| {
-                recover = ui.button("Recover").clicked();
-                discard = ui.button("Discard").clicked();
-            });
-        });
-        if recover {
-            for r in std::mem::take(&mut self.recoverable) {
-                if let Ok(f) = std::fs::read(&r.cmir).map_err(|e| e.to_string()).and_then(|b| parse_native(&b).map_err(|e| e.to_string())) {
-                    let id = self.fresh_id();
-                    let uid = self.next_id;
-                    let mut ed = Editor::new(f.doc, id);
-                    ed.dirty = true;
-                    let format = r.original.as_deref().map(Format::of).unwrap_or(Format::Docx);
-                    self.tabs.push(Tab::new(ed, r.original.clone(), format, format!("{} (recovered)", r.title), uid, false));
-                    self.active = self.tabs.len() - 1;
-                }
-                crate::persist::discard_recovered(&r);
-            }
-            // Drop the blank untitled tab the app started with.
-            if self.tabs.len() > 1 {
-                let blank = |t: &Tab| t.path.is_none() && !t.editor.dirty && t.editor.doc.plain_text().is_empty();
-                self.tabs.retain(|t| !blank(t));
-                self.active = self.tabs.len() - 1;
-            }
-        } else if discard {
-            for r in std::mem::take(&mut self.recoverable) {
-                crate::persist::discard_recovered(&r);
-            }
-        }
-    }
-
     fn open_qc_add(&mut self, ctx: &egui::Context) {
-        let e = &self.tabs[self.active].editor;
+        let e = &mut self.tabs[self.active].editor;
         let paras = e.capture();
         if paras.is_empty() || paras.iter().all(|p| p.is_empty() && p.kind != Kind::Raw) {
             self.say("Select something, or put the cursor in a card or section, to make a quick card.", ctx);
             return;
         }
-        self.qc_add = Some((e.heading_text(), String::new(), String::new(), paras, None));
+        self.qc_add = Some(prompts::QcAdd::new(e.heading_text(), paras));
     }
 
     fn open_qc_search(&mut self) {
@@ -2171,7 +2088,7 @@ impl App {
                 link.heading_id.clear();
             }
             self.qc.refresh();
-            self.qc_add = Some((text, String::new(), String::new(), paras, None));
+            self.qc_add = Some(prompts::QcAdd::new(text, paras));
             self.qc_add_link = Some(QcPendingLink { link, docx });
         } else if !open {
             self.qc_file_pick = None;
@@ -2181,38 +2098,23 @@ impl App {
     fn quick_card_windows(&mut self, ctx: &egui::Context) {
         use crate::quick_cards::{distinct_tags, parse_tags, search, QuickCard};
         // ---- Add ----
-        if let Some((name, tags, note, paras, err)) = self.qc_add.as_mut() {
-            let mut open = true;
-            let mut save = false;
-            egui::Window::new("Add Quick Card").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                ui.label(format!("{} paragraph(s) from the selection or the card at the cursor", paras.len()));
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(280.0));
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        save = true;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Tags");
-                    ui.add(egui::TextEdit::singleline(tags).hint_text("comma separated").desired_width(280.0));
-                });
-                ui.label("Note (not inserted, not searched)");
-                ui.add(egui::TextEdit::multiline(note).desired_rows(2).desired_width(320.0));
-                if let Some(e) = err {
-                    ui.colored_label(Color32::RED, e.as_str());
-                }
-                save |= ui.button("Add").clicked();
-            });
-            if save {
-                let t = parse_tags(tags);
+        if self.qc_add_ui(ctx) {
+            if let Some(add) = self.qc_add.as_mut() {
+                // A tag still being typed counts.
+                let typed = std::mem::take(&mut add.typing);
+                add.commit(&typed);
+                let (name, t) = (add.name.clone(), add.tags.clone());
                 if name.trim().is_empty() {
-                    *err = Some("Give the quick card a name.".into());
-                } else if self.qc.is_duplicate(name, &t, None) {
-                    *err = Some("A quick card with this name and these tags already exists.".into());
+                    add.error = Some("Give the quick card a name.".into());
+                } else if self.qc.is_duplicate(&name, &t, None) {
+                    add.error = Some(if t.is_empty() {
+                        format!("A quick card named “{}” (no tags) already exists — add a tag to keep both.", name.trim())
+                    } else {
+                        format!("A quick card named “{}” with those tags already exists.", name.trim())
+                    });
                 } else {
                     let src = self.tabs[self.active].path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let mut card = QuickCard::new(name, t, paras, &src, note);
+                    let mut card = QuickCard::new(&name, t, &add.paras, &src, "");
                     let label = card.name.clone();
                     if let Some(pl) = self.qc_add_link.take() {
                         card.source_name = String::new();
@@ -2246,9 +2148,6 @@ impl App {
                         self.status = Some((format!("Added quick card \"{label}\""), ctx.input(|i| i.time) + 4.0));
                     }
                 }
-            } else if !open {
-                self.qc_add = None;
-                self.qc_add_link = None;
             }
         }
         self.qc_file_pick_ui(ctx);
@@ -3935,7 +3834,7 @@ impl App {
             self.say("This tab is the speech document.", ctx);
             return;
         }
-        let unit = self.tabs[self.active].editor.current_unit();
+        let unit = self.tabs[self.active].editor.take_unit();
         if unit.is_empty() {
             self.say("Put the cursor in a card or section to send it.", ctx);
             return;
@@ -3959,7 +3858,7 @@ impl App {
             self.say("Turn on the dropzone in Settings → Files first.", ctx);
             return;
         }
-        let unit = self.tabs[self.active].editor.current_unit();
+        let unit = self.tabs[self.active].editor.take_unit();
         if unit.is_empty() {
             self.say("Put the cursor in a card or section to park it.", ctx);
             return;
@@ -4408,7 +4307,7 @@ impl App {
                 return;
             }
             "condenseAndShrink" => {
-                let protect = !self.settings.shrink_unprotected;
+                let protect = self.settings.shrink_protects;
                 say = self.tabs[a].editor.condense_and_shrink(normal, protect).map(Into::into);
             }
             "pasteCondensed" => {
@@ -4424,7 +4323,7 @@ impl App {
                 }
             }
             "shrinkAll" => {
-                let protect = !self.settings.shrink_unprotected;
+                let protect = self.settings.shrink_protects;
                 if !self.tabs[a].editor.shrink_all(normal, protect) {
                     say = Some("Nothing to shrink here".into());
                 }
@@ -4435,7 +4334,7 @@ impl App {
                     "smartShrink" => ShrinkMode::Smart,
                     _ => ShrinkMode::Regrow,
                 };
-                let protect = !self.settings.shrink_unprotected;
+                let protect = self.settings.shrink_protects;
                 say = self.tabs[a].editor.shrink(mode, normal, protect).map(Into::into);
             }
             "sharedTimerLeave" => self.timer_share_menu(ctx),
@@ -4524,19 +4423,7 @@ impl App {
                 self.settings.colors.shading = Some(c.default_shading.clone());
             }
             // Files, view, sending.
-            "openFind" | "openFindReplace" | "openFindByProximity" => {
-                self.tabs[a].editor.find_flat = id == "openFindByProximity";
-                self.find_open = true;
-                self.focus_find = true;
-                // `findRememberLastQuery` off: each search starts clean.
-                if !self.settings.prefs.find_remember {
-                    self.find_text.clear();
-                }
-                let sel = self.tabs[a].editor.selected_text();
-                if !sel.is_empty() && !sel.contains('\n') {
-                    self.find_text = sel;
-                }
-            }
+            "openFind" | "openFindReplace" | "openFindByProximity" => self.open_find(id),
             "zoomIn" if self.flows.zoom_by(self.win_id, Some(10)) => {}
             "zoomOut" if self.flows.zoom_by(self.win_id, Some(-10)) => {}
             "zoomReset" if self.flows.zoom_by(self.win_id, None) => {}
@@ -6148,62 +6035,6 @@ impl App {
         self.shortcuts_open = open;
     }
 
-    fn speech_windows(&mut self, ctx: &egui::Context) {
-        if self.speech_prompt.is_some() {
-            let mut open = true;
-            let mut go = false;
-            if let Some(text) = self.speech_prompt.as_mut() {
-                egui::Window::new("New Speech Document").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 120.0]).show(ctx, |ui| {
-                    ui.label("Which speech? (e.g. 1NC, 2AC Round 3 vs Hogwarts)");
-                    let r = ui.add(egui::TextEdit::singleline(text).hint_text("1NC").desired_width(320.0));
-                    r.request_focus();
-                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button("Create").clicked() || enter {
-                        go = true;
-                    }
-                });
-            }
-            if go {
-                let t = self.speech_prompt.take().unwrap_or_default().trim().to_string();
-                if !t.is_empty() {
-                    // Three panes: the speech doc side (`newSpeechDocInSpeechSlot`),
-                    // else ask which slot.
-                    if self.settings.workspace && self.settings.prefs.new_speech_in_slot {
-                        let side = if self.settings.arrange_speech_left { 0 } else { 2 };
-                        self.place(linked::SlotAsk::Speech(t), Some(side), ctx);
-                    } else if self.settings.workspace && self.tabs.iter().any(|t| t.path.is_some() || t.editor.dirty) {
-                        self.slot_ask = Some(linked::SlotAsk::Speech(t));
-                    } else {
-                        self.create_speech_doc(&t, ctx);
-                    }
-                }
-            } else if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.speech_prompt = None;
-            }
-        }
-        if self.speech_pick {
-            let mut open = true;
-            let mut chosen: Option<Option<u64>> = None;
-            egui::Window::new("Select Speech Document").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 120.0]).show(ctx, |ui| {
-                ui.label("Cards you send to speech land in this document.");
-                for t in &self.tabs {
-                    if ui.selectable_label(self.speech == Some(t.uid), t.label()).clicked() {
-                        chosen = Some(Some(t.uid));
-                    }
-                }
-                if self.speech.is_some() && ui.button("No speech document").clicked() {
-                    chosen = Some(None);
-                }
-            });
-            if let Some(c) = chosen {
-                self.speech = c;
-                self.speech_pick = false;
-            } else if !open {
-                self.speech_pick = false;
-            }
-        }
-    }
-
     /// The picker a command opened (`openHighlightPicker` and friends): the
     /// same choices as the ribbon's drop-downs, in a small window.
     fn picker_window(&mut self, ctx: &egui::Context) {
@@ -6261,7 +6092,7 @@ impl App {
         });
         let a = self.active;
         if let Some(pt) = size {
-            self.tabs[a].editor.set_font_size(pt);
+            self.tabs[a].editor.set_font_size(pt, &self.settings.display);
             chosen = true;
         }
         if let Some(p) = hl {
@@ -6525,48 +6356,6 @@ impl App {
             }
         });
         let _ = ctx;
-    }
-
-    /// Ctrl+K on text with no link: ask for the text to show and the address.
-    fn link_dialog_ui(&mut self, ctx: &egui::Context) {
-        if self.link_dialog.is_none() {
-            if let Some(req) = self.tabs[self.active].editor.link_request.take() {
-                let (t, h) = (req.text.clone(), req.href.clone());
-                self.link_dialog = Some((self.active, req, t, h));
-            }
-        }
-        let Some((_, _, text, href)) = self.link_dialog.as_mut() else { return };
-        let mut done: Option<bool> = None;
-        egui::Window::new("Add Hyperlink").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
-            egui::Grid::new("link-grid").num_columns(2).show(ui, |ui| {
-                ui.label("Text to show");
-                ui.add(egui::TextEdit::singleline(text).desired_width(320.0));
-                ui.end_row();
-                ui.label("Link to");
-                let r = ui.add(egui::TextEdit::singleline(href).hint_text("https://…").desired_width(320.0));
-                if href.is_empty() && !r.has_focus() && !r.lost_focus() {
-                    r.request_focus();
-                }
-                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    done = Some(true);
-                }
-                ui.end_row();
-            });
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!href.trim().is_empty(), egui::Button::new("OK")).clicked() {
-                    done = Some(true);
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    done = Some(false);
-                }
-            });
-        });
-        if let Some(ok) = done {
-            let (tab, req, text, href) = self.link_dialog.take().unwrap();
-            if ok && tab < self.tabs.len() {
-                self.tabs[tab].editor.apply_link(&req, &text, &href);
-            }
-        }
     }
 
     /// Save Send Doc / Read Doc / Marked Cards / Starred Doc: the copy goes
@@ -7264,7 +7053,8 @@ impl App {
                 act = Some(OutlineAct::Jump(ti, items[k].para));
             }
         }
-        let current = ed.current_heading();
+        // The deepest heading shown over the cursor, whatever is folded away.
+        let current = items.iter().rfind(|it| it.para <= ed.sel.head.para).map(|it| it.para);
         let tk = crate::chrome::tokens_ui(ui);
         let mut toggle: Option<(usize, bool)> = None;
         let long = self.settings.nav_long;
@@ -7330,6 +7120,11 @@ impl App {
             ui.set_clip_rect(egui::Rect::from_min_max(egui::pos2(left, ui.clip_rect().min.y), ui.clip_rect().max));
             let first = tops.partition_point(|t| *t <= vp.min.y).saturating_sub(1);
             let last = tops.partition_point(|t| *t < vp.max.y).min(items.len());
+            // The deepest heading shown over each match of the Find bar.
+            let found = |k: usize| {
+                let end = items.get(k + 1).map_or(usize::MAX, |n| n.para);
+                ed.find.matches.iter().any(|m| (items[k].para..end).contains(&m.para))
+            };
             for (k, it) in items.iter().enumerate().take(last).skip(first) {
                 let rect = egui::Rect::from_min_max(egui::pos2(left, area.min.y + tops[k]), egui::pos2(area.max.x, area.min.y + tops[k + 1]));
                 let title = title_of(it);
@@ -7429,6 +7224,11 @@ impl App {
                         let g = painter.layout_job(job);
                         painter.galley(egui::pos2(label.min.x, y(&g)), g, color);
                     }
+                }
+                if found(k) {
+                    let at = egui::pos2(rect.max.x - 7.0, rect.center().y);
+                    let c = crate::chrome::find_colors();
+                    ui.painter().circle(at, 3.0, c.current.to_opaque(), egui::Stroke::new(1.0_f32, c.outline.gamma_multiply(0.6)));
                 }
                 let folds = q.is_empty() && has_kids.contains(&it.para);
                 let shut = if it.level >= max { !self.outline_opened.contains(&it.para) } else { self.outline_folded.contains(&it.para) };
@@ -7605,55 +7405,6 @@ impl App {
             }
         }
         act
-    }
-
-    fn find_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Find");
-            let r = ui.add(egui::TextEdit::singleline(&mut self.find_text).desired_width(220.0));
-            if self.focus_find {
-                r.request_focus();
-                self.focus_find = false;
-                let t = self.find_text.clone();
-                self.tabs[self.active].editor.set_find(&t);
-            }
-            let e = &mut self.tabs[self.active].editor;
-            if r.changed() {
-                e.set_find(&self.find_text);
-            }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let back = ui.input(|i| i.modifiers.shift);
-                e.find_step(back);
-                r.request_focus();
-            }
-            if ui.button("Prev").on_hover_text("Previous (Shift+Enter)").clicked() {
-                e.find_step(true);
-            }
-            if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
-                e.find_step(false);
-            }
-            let count = e.find_matches.len();
-            let cur = e.find_current.map(|c| c + 1).unwrap_or(0);
-            ui.label(if self.find_text.is_empty() { String::new() } else { format!("{cur} of {count}") });
-            ui.separator();
-            ui.label("Replace");
-            ui.add(egui::TextEdit::singleline(&mut self.replace_text).desired_width(160.0));
-            if ui.button("Replace").clicked() {
-                let (w, n) = (self.replace_text.clone(), self.find_text.clone());
-                e.replace_current(&w, &n);
-            }
-            if ui.button("All").clicked() {
-                let n = e.replace_all(&self.find_text.clone(), &self.replace_text.clone());
-                self.status = Some((format!("Replaced {n}"), ui.input(|i| i.time) + 4.0));
-            }
-            if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.find_open = false;
-                let e = &mut self.tabs[self.active].editor;
-                e.find_matches.clear();
-                e.find_current = None;
-                e.request_focus = true;
-            }
-        });
     }
 
     /// Which cloud-sync service holds `path` (cached; symlinks resolved).
@@ -8211,22 +7962,9 @@ impl App {
     /// way out, also on Esc) or leave the session and keep the file as a copy.
     fn rejoin_offer_dialog(&mut self, ctx: &egui::Context) {
         let Some((uid, rec)) = self.rejoin_offer.clone() else { return };
-        let mut choice = None;
-        egui::Modal::new(Id::new("rejoin-offer")).show(ctx, |ui| {
-            ui.heading("This document has a co-editing session");
-            ui.label("It was saved from a live session. Editing it outside the session would split it into two diverging copies with the same name.");
-            ui.horizontal(|ui| {
-                if ui.button("Rejoin session").on_hover_text("Reconnect: this document becomes the live session copy").clicked() {
-                    choice = Some(true);
-                }
-                if ui.button("Leave session").on_hover_text("Forget the session here and keep this file as an independent copy").clicked() {
-                    choice = Some(false);
-                }
-            });
-        });
-        if choice.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            choice = Some(true);
-        }
+        let detail = "It was saved from a live session. Editing it outside the session would split it into two diverging copies with the same name.";
+        let cards = [("Rejoin session", "Reconnect: this document becomes the live session copy."), ("Leave session", "Forget the session here and keep this file as an independent copy.")];
+        let choice = crate::chrome::ask(ctx, "rejoin", "This document has a co-editing session", detail, &cards, "Rejoin session").map(|c| c != Some(1));
         match choice {
             Some(true) => {
                 self.rejoin_offer = None;
@@ -8252,23 +7990,9 @@ impl App {
         let Some(req) = self.confirm_close else { return };
         if let CloseRequest::Session(i) = req {
             let (host, spectator) = self.tabs[i].collab.as_ref().map_or((false, false), |h| (h.host, h.spectator));
-            let mut choice = None;
-            egui::Modal::new(Id::new("confirm-close-session")).show(ctx, |ui| {
-                ui.heading("Keep the session?");
-                ui.label("Keep it to rejoin later from Collaborate, Join or rejoin a session… (your offline edits sync when you do), or leave it now.");
-                ui.horizontal(|ui| {
-                    if ui.button("Keep session").clicked() {
-                        choice = Some(0);
-                    }
-                    let leave = if spectator { "Stop watching" } else if host { "End for everyone" } else { "Leave session" };
-                    if ui.button(leave).clicked() {
-                        choice = Some(1);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(2);
-                    }
-                });
-            });
+            let leave = if spectator { ("Stop watching", "Leave the session and close.") } else if host { ("End for everyone", "Close the session for all of you.") } else { ("Leave session", "Leave it for good, then close.") };
+            let keep = ("Keep session", "Rejoin later from Collaborate, Join or rejoin a session… Offline edits sync when you do.");
+            let choice = crate::chrome::ask(ctx, "close-session", "Keep the session?", "", &[keep, leave], "Cancel").map(|c| c.unwrap_or(2));
             match choice {
                 Some(0) => {
                     // The session copy is saved for rejoining: no save prompt.
@@ -8295,49 +8019,45 @@ impl App {
             CloseRequest::Window => self.tabs.iter().filter(|t| self.holds_up_close(t)).map(|t| t.title.clone()).collect(),
             CloseRequest::Session(_) => Vec::new(),
         };
-        egui::Modal::new(Id::new("confirm-close")).show(ctx, |ui| {
-            ui.heading("Save changes?");
-            ui.label(format!("Unsaved changes in: {}", names.join(", ")));
-            ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
-                    let ok = match req {
-                        CloseRequest::Tab(i) => {
-                            let ok = self.save(i, false, ctx);
-                            if ok {
-                                self.close_tab(i);
-                            }
-                            ok
-                        }
-                        CloseRequest::Window => {
-                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.holds_up_close(&self.tabs[i])).collect();
-                            let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
-                            if all {
-                                self.window_answered(ctx);
-                            }
-                            all
-                        }
-                        CloseRequest::Session(_) => true,
-                    };
-                    if ok {
-                        self.confirm_close = None;
-                    }
-                }
-                if ui.button("Don't save").clicked() {
+        let docs: Vec<usize> = match req {
+            CloseRequest::Tab(i) => vec![i],
+            _ => (0..self.tabs.len()).filter(|&i| self.holds_up_close(&self.tabs[i])).collect(),
+        };
+        let question = match &names[..] {
+            [one] => format!("\"{one}\" has unsaved changes. Save before closing?"),
+            _ => format!("{} documents have unsaved changes. Save before closing?", names.len()),
+        };
+        let one = names.len() == 1;
+        // A document that was never saved has no file to write to.
+        let filed = !one || docs.iter().any(|&i| self.tabs[i].path.is_some());
+        let mut cards = Vec::new();
+        if filed {
+            cards.push((0, "Save", if one { "Write to the existing file, then close." } else { "Write each to its file, then close." }));
+        }
+        if one {
+            cards.push((1, "Save As…", "Pick a location, then close."));
+        }
+        cards.push((2, "Don't save", "Discard changes and close."));
+        let shown: Vec<(&str, &str)> = cards.iter().map(|c| (c.1, c.2)).collect();
+        let list = if one { String::new() } else { names.join(", ") };
+        let Some(pick) = crate::chrome::ask(ctx, "close", &question, &list, &shown, "Cancel") else { return };
+        match pick.map(|i| cards[i].0) {
+            None => {
+                self.confirm_close = None;
+                self.cancel_quit();
+                self.tabs[self.active].editor.request_focus = true;
+            }
+            Some(p) => {
+                // A save that didn't happen leaves the question open.
+                if p == 2 || docs.into_iter().all(|i| self.save(i, p == 1, ctx)) {
                     match req {
                         CloseRequest::Tab(i) => self.close_tab(i),
-                        CloseRequest::Window => {
-                            self.window_answered(ctx);
-                        }
-                        CloseRequest::Session(_) => {}
+                        _ => self.window_answered(ctx),
                     }
                     self.confirm_close = None;
                 }
-                if ui.button("Cancel").clicked() {
-                    self.confirm_close = None;
-                    self.cancel_quit();
-                }
-            });
-        });
+            }
+        }
     }
 
     /// This window's unsaved work is saved or given up: it closes, unless the
@@ -8377,6 +8097,24 @@ impl eframe::App for App {
                     ];
                 }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
+                // Put a document (`{"content": […], "sel": [para, offset, para, offset]}`)
+                // in the tab, and add what became of it to a file.
+                ("set", Some(("doc", path))) => {
+                    if let Some(v) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+                        let e = &mut self.tabs[self.active].editor;
+                        let at = |i: usize| v["sel"][i].as_u64().unwrap_or(0) as usize;
+                        e.start_over(cardmirror_core::native::paras_from_slice_json(&v), (at(0), at(1)), (at(2), at(3)));
+                    }
+                }
+                ("set", Some(("dump", path))) => {
+                    use std::io::Write;
+                    let e = &self.tabs[self.active].editor;
+                    let (s, h) = (e.sel.anchor, e.sel.head);
+                    let out = serde_json::json!({ "content": cardmirror_core::native::doc_json(&e.doc)["content"], "sel": [s.para, s.offset, h.para, h.offset] });
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                        let _ = writeln!(f, "{out}");
+                    }
+                }
                 // Quit from the menu, then from the Dock.
                 ("set", Some(("update", v))) => match v {
                     "check" => self.updater.check(true, ctx),
@@ -8589,9 +8327,6 @@ impl App {
         }
         self.bench_tick(ctx);
         self.collab_sync(ctx);
-        if dialogs {
-            self.recovery_dialog(ctx);
-        }
         let title = windows::window_title(self.win_name.as_deref(), &self.tabs[self.active].label());
         // Only on a change: every viewport command asks for another frame, so
         // sending the title each frame kept the app redrawing nonstop at idle.
@@ -8704,8 +8439,8 @@ impl App {
                 self.say("Copied.", ctx);
             }
         }
-        if !home && self.find_open {
-            egui::TopBottomPanel::top("find").show(ctx, |ui| self.find_bar(ui));
+        if !home {
+            self.find_bar(ctx, ctx.available_rect().min.y);
         }
         if !home && self.tabs[self.active].editor.repair.is_some() {
             egui::TopBottomPanel::top("repair").show(ctx, |ui| self.repair_bar(ui, ctx));
@@ -8742,6 +8477,9 @@ impl App {
                 ui.set_min_width(ui.available_width());
                 self.outline(ui)
             });
+        }
+        if dialogs {
+            self.recovery_panel(ctx);
         }
         // The status bar and the blue document title sit beside the outline,
         // under the ribbon, as on the desktop (the outline runs full height).
@@ -9093,10 +8831,7 @@ impl App {
             }
             AutoScroll => self.toggle_auto_scroll(ctx),
             SendToSpeech => self.send_to_speech(ctx),
-            Find => {
-                self.find_open = true;
-                self.focus_find = true;
-            }
+            Find => self.open_find("openFind"),
             Outline => self.settings.show_outline = !self.settings.show_outline,
             Panes => self.settings.workspace = !self.settings.workspace,
             DarkMode => self.exec("cycleTheme", ctx),
@@ -9193,24 +8928,6 @@ impl App {
         }
     }
 
-    fn note_editor(&mut self, ctx: &egui::Context) {
-        let e = &mut self.tabs[self.active].editor;
-        let Some((pos, endnote, mut text)) = e.editing_note.take() else { return };
-        let mut open = true;
-        let mut done = false;
-        egui::Window::new(if endnote { "Endnote" } else { "Footnote" }).collapsible(false).resizable(true).open(&mut open).show(ctx, |ui| {
-            let r = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(360.0));
-            if !r.has_focus() && text.is_empty() {
-                r.request_focus();
-            }
-            done = ui.button("Done").clicked();
-        });
-        if done || !open {
-            e.set_note_text(pos, &text);
-        } else {
-            e.editing_note = Some((pos, endnote, text));
-        }
-    }
 }
 
 /// Show a folder in the system file manager (Open Containing Folder, Open
@@ -9531,7 +9248,7 @@ fn edit_cmd(e: &mut crate::editor::Editor, id: &str, strip_highlight: bool) -> b
             "undo" => e.undo(),
             "redo" => e.redo(),
             "toggleBold" => {
-                                if e.doc.paras[e.sel.head.para].kind.bold_by_default() {
+                if e.doc.paras[e.sel.from().para].kind.bold_by_default() {
                     e.toggle_mark(|m| m.bold_off, |m, on| m.bold_off = on);
                 } else {
                     e.toggle_mark(|m| m.bold, |m, on| m.bold = on);

@@ -244,7 +244,7 @@ impl Bench {
                         8 => e.toggle_evidence(Evidence::Underline),
                         9 => e.toggle_evidence(Evidence::Emphasis),
                         _ => {
-                            e.toggle_mark(|m| m.highlight.is_some(), |m, on| m.highlight = on.then(|| "yellow".into()));
+                            e.mark_selected(|m| m.highlight = Some("yellow".into()));
                         }
                     }
                     At::MarkTimed { k, m, start }

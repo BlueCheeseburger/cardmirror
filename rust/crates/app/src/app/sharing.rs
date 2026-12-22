@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, Key, RichText};
 use crate::pairing::{self, Contact, InboxItem, Keystore, Link, Mailbox};
 
 use super::App;
+use crate::chrome;
 
 /// The subject dialog: who it goes to, and the subject so far.
 pub struct SubjectPrompt {
@@ -379,7 +380,7 @@ impl App {
     }
 
     /// The card, section or selection at the cursor, with its label and kind.
-    fn unit_to_send(&self) -> Option<(Vec<Para>, String, &'static str)> {
+    fn unit_to_send(&mut self) -> Option<(Vec<Para>, String, &'static str)> {
         let paras = self.tabs[self.active].editor.capture();
         if paras.is_empty() || paras.iter().all(|p| p.text().trim().is_empty()) {
             return None;
@@ -575,36 +576,34 @@ impl App {
 
     fn subject_window(&mut self, ctx: &egui::Context) {
         let Some(p) = self.sharing.subject.as_mut() else { return };
-        let mut go = false;
-        let mut cancel = false;
         let contacts = self.settings.contacts.clone();
-        egui::Modal::new(egui::Id::new("send-subject")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
+        let tk = chrome::tokens(ctx);
+        let answer = chrome::route_dialog(ctx, "send-subject", 420.0, |ui| {
+            let label = |ui: &mut egui::Ui, t: &str| ui.label(RichText::new(t).size(13.6).color(tk.text_muted));
             if p.custom {
-                ui.heading("Send custom");
+                chrome::route_header(ui, "Send custom");
                 for (k, c) in contacts.iter().enumerate() {
                     if let Some(pk) = p.picks.get_mut(k) {
                         ui.checkbox(pk, &c.name);
                     }
                 }
-                ui.label("Or a pairing code (a one-off send; nothing is saved):");
-                ui.add(egui::TextEdit::singleline(&mut p.code).hint_text("cmk1.…").desired_width(400.0));
+                label(ui, "Or a pairing code (a one-off send; nothing is saved)");
+                chrome::prompt_field(ui, &mut p.code, "cmk1.…");
             } else {
-                ui.heading(format!("Send to {}", p.label.as_deref().unwrap_or_else(|| p.targets.first().map(|t| t.0.as_str()).unwrap_or(""))));
+                chrome::route_header(ui, &format!("Send to {}", p.label.as_deref().unwrap_or_else(|| p.targets.first().map(|t| t.0.as_str()).unwrap_or(""))));
             }
-            ui.label("Subject (optional):");
-            let r = ui.add(egui::TextEdit::singleline(&mut p.subject).char_limit(pairing::SUBJECT_MAX).desired_width(400.0));
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                go = true;
+            label(ui, "Subject (optional)");
+            let r = chrome::prompt_field(ui, &mut p.subject, "");
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
             }
+            p.subject = p.subject.chars().take(pairing::SUBJECT_MAX).collect();
             let s = pairing::clean_subject(&p.subject);
-            ui.weak(if s.is_empty() { "They'll see the card's name.".to_string() } else { format!("They'll see “{s}” above the card's name.") });
-            ui.horizontal(|ui| {
-                go |= ui.button("Send").clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
+            label(ui, &if s.is_empty() { "They'll see the card's name.".to_string() } else { format!("They'll see “{s}” above the card's name.") });
+            chrome::route_buttons(ui, "Send", "Cancel")
         });
-        if cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        let go = answer == Some(Some(true));
+        if answer.is_none_or(|a| a == Some(false)) {
             self.sharing.subject = None;
             return;
         }

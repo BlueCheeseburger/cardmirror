@@ -10,9 +10,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::fonts;
 
+/// Footnotes and endnotes counted before the paragraph being laid out. Where
+/// the count stands is no part of how a document looks, so two are always equal.
+#[derive(Clone, Debug, Default)]
+pub struct NotesBefore(pub std::cell::Cell<(u32, u32)>);
+
+impl PartialEq for NotesBefore {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Display {
+    #[serde(skip)]
+    pub notes_before: NotesBefore,
     pub zoom: f32,
     /// The theme actually showing (follows `theme`; not a setting of its own).
     pub dark: bool,
@@ -192,9 +205,30 @@ pub enum Place {
     InAnalyticUnit,
 }
 
+/// The next note's number, counting it: 1, 2, 3 for footnotes, i, ii, iii for
+/// endnotes.
+pub fn next_note(before: &mut (u32, u32), endnote: bool) -> String {
+    let n = if endnote { &mut before.1 } else { &mut before.0 };
+    *n += 1;
+    if endnote { roman(*n) } else { n.to_string() }
+}
+
+fn roman(mut n: u32) -> String {
+    const T: &[(u32, &str)] = &[(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
+    let mut s = String::new();
+    for (v, r) in T {
+        while n >= *v {
+            s.push_str(r);
+            n -= v;
+        }
+    }
+    s
+}
+
 impl Default for Display {
     fn default() -> Self {
         Display {
+            notes_before: NotesBefore::default(),
             zoom: 1.0,
             dark: false,
             theme: "system".into(),
@@ -254,8 +288,9 @@ pub struct Palette {
     pub muted: Color32,
     pub link: Color32,
     pub selection: Color32,
-    pub find: Color32,
-    pub find_current: Color32,
+    pub find: crate::chrome::FindColors,
+    /// Search within selection: its tint and edge.
+    pub find_scope: (Color32, Color32),
     pub border: Color32,
     pub raw_bg: Color32,
     pub cursor: Color32,
@@ -290,15 +325,15 @@ impl Display {
     /// looks the way it prints and highlights read as they do in Word.
     pub fn palette(&self) -> Palette {
         let dark = self.doc_dark();
+        let rgba = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
         Palette {
             text: if dark { Color32::from_rgb(0xE6, 0xE6, 0xE6) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
             page: if dark { Color32::from_rgb(0x1A, 0x1A, 0x1A) } else { Color32::WHITE },
             muted: Color32::from_rgb(0x88, 0x88, 0x88),
             link: Color32::from_rgb(0x05, 0x63, 0xC1),
             selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),
-            // The color-vision palette: sky blue matches, the current one orange.
-            find: if self.color_vision { Color32::from_rgba_unmultiplied(0x56, 0xB4, 0xE9, 0x80) } else { Color32::from_rgba_unmultiplied(0xFF, 0xA5, 0x00, 0x70) },
-            find_current: if self.color_vision { Color32::from_rgba_unmultiplied(0xE6, 0x9F, 0x00, 0xC0) } else { Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 0xB0) },
+            find: crate::chrome::find_colors(),
+            find_scope: if dark { (rgba([107, 143, 238, 31]), rgba([107, 143, 238, 115])) } else { (rgba([40, 103, 216, 15]), rgba([40, 103, 216, 64])) },
             border: if dark { Color32::from_rgb(0xD0, 0xD0, 0xD0) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
             raw_bg: Color32::from_rgb(0xF2, 0xF2, 0xF2),
             cursor: if dark { Color32::WHITE } else { Color32::BLACK },
@@ -478,10 +513,14 @@ impl Display {
         // the hidden text after it (`pmd-rm-separator`).
         let rm = read_mode && hidden.is_some();
         let (mut last_ws, mut prev_kept) = (true, false);
+        let mut notes = self.notes_before.0.get();
         let tiny = || TextFormat { font_id: FontId::new(0.1, fonts::family(false, false)), color: Color32::TRANSPARENT, ..Default::default() };
         for (ri, r) in p.runs.iter().enumerate() {
             let emphasis = r.marks.evidence == Some(Evidence::Emphasis);
             if hidden.is_some_and(|h| h.get(ri).copied().unwrap_or(false)) {
+                if let Some(n) = &r.note {
+                    next_note(&mut notes, n.endnote);
+                }
                 // Read mode hides this text. It stays in the galley (one char
                 // each, so positions line up) at a size too small to see.
                 let n = r.text.chars().count();
@@ -514,11 +553,11 @@ impl Display {
                 job.append(&t, self.pill_width(&r.text), f);
                 continue;
             }
-            if r.note.is_some() {
+            if let Some(n) = &r.note {
                 // Reserve room for a superscript number; the editor paints it.
-                let w = self.note_width();
+                let w = self.note_look(p.kind, &r.marks, &next_note(&mut notes, n.endnote)).1;
                 let f = TextFormat {
-                    font_id: FontId::new(self.px(2.0).max(1.0), fonts::family(false, false)),
+                    font_id: FontId::new(0.1, fonts::family(false, false)),
                     color: Color32::TRANSPARENT,
                     ..Default::default()
                 };
@@ -698,9 +737,14 @@ impl Display {
         em * (0.1 + 0.4 + 0.95 + 0.25 + w + 0.5 + 0.25) + 2.0
     }
 
-    /// Width reserved for a footnote number.
-    pub fn note_width(&self) -> f32 {
-        self.px(self.body_pt * 0.7) * 1.3
+    /// A footnote number's face, and the width kept for it (`<sup>`: the
+    /// text's own weight, `font-size: smaller`, 1 px either side).
+    pub fn note_look(&self, kind: Kind, m: &Marks, label: &str) -> (FontId, f32) {
+        let mut f = self.format(kind, m, self.run_pt(kind, m), false).font_id;
+        f.size *= 0.83;
+        let ems: f32 = label.chars().map(|c| if c == 'i' { 0.29 } else { 0.51 }).sum();
+        let w = ems * f.size + 2.0;
+        (f, w)
     }
 
     /// On-screen size of a picture, scaled down to fit the text column.
@@ -726,10 +770,7 @@ impl Display {
             _ => false,
         };
         let undertag = m.undertag || kind == Kind::Undertag;
-        let mut bold = (structural || m.bold || styled || (undertag && t.undertag_bold)) && !m.bold_off;
-        if kind == Kind::Analytic && !m.bold && !m.bold_off {
-            bold = true;
-        }
+        let bold = (structural || m.bold || styled || (undertag && t.undertag_bold)) && !m.bold_off;
         let italic = m.italic || (undertag && t.undertag_italic) || (m.evidence == Some(Evidence::Emphasis) && t.emphasis_italic);
         let mut pt = match m.evidence {
             Some(Evidence::Cite) if kind == Kind::Normal => self.cite_pt,

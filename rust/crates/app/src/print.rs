@@ -15,7 +15,7 @@ fn esc(s: &str) -> String {
 
 fn run_style(kind: Kind, m: &Marks, d: &Display) -> String {
     let mut css = Vec::new();
-    let bold = (kind.bold_by_default() || kind == Kind::Analytic || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
+    let bold = (kind.bold_by_default() || m.bold || matches!(m.evidence, Some(Evidence::Cite) | Some(Evidence::Emphasis))) && !m.bold_off;
     css.push(format!("font-weight:{}", if bold { 700 } else { 400 }));
     if m.italic || m.undertag || kind == Kind::Undertag {
         css.push("font-style:italic".into());

@@ -8,13 +8,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cardmirror_core::edit::clear_marks;
 use cardmirror_core::tablegrid::{Cell, Grid};
 use cardmirror_core::{Doc, Evidence, Kind, Marks, Para, Pos, Selection};
 use eframe::egui::{
     self, text::CCursor, Event, EventFilter, Galley, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
 
+pub mod find;
 mod tables;
 
 use crate::display::Display;
@@ -234,6 +234,8 @@ fn build_table_layout(ui: &Ui, display: &Display, g: &Grid, w: f32) -> TblLayout
 }
 
 struct Layout {
+    /// The notes counted before it, when it has any of its own.
+    notes: (u32, u32),
     rev: u64,
     key: u64,
     /// Card number drawn before the text, if any.
@@ -313,9 +315,33 @@ impl Shadow {
     }
 }
 
+/// The space between two paragraphs. Margins collapse, as in CSS, except at a
+/// card's edge: a card keeps its own margins inside it (`contain: layout`).
+fn para_gap(display: &Display, above: &Para, p: &Para, was: crate::display::Place, is: crate::display::Place) -> f32 {
+    let (below, over) = (display.space_below(above.kind), display.space_above(p.kind));
+    let head = |p: &Para| matches!(p.kind, Kind::Tag | Kind::Analytic);
+    let left = (was != crate::display::Place::Loose || head(above)) && is == crate::display::Place::Loose;
+    if head(p) || left { below + over } else { below.max(over) }
+}
+
+/// The open footnote or endnote (`footnote-popover.ts`).
+#[derive(Clone, Debug)]
+pub struct OpenNote {
+    pub pos: Pos,
+    pub endnote: bool,
+    pub text: String,
+    /// Being changed, not only read.
+    pub editing: bool,
+    /// Where its number is on screen, once drawn.
+    pub at: Option<Rect>,
+    pub fresh: bool,
+}
+
 /// A pending Add Hyperlink: the trimmed selection and what to prefill.
 #[derive(Clone, Debug)]
 pub struct LinkRequest {
+    /// Only the address of a link that is there (Edit Link…).
+    pub edit: bool,
     pub from: Pos,
     pub to: Pos,
     pub text: String,
@@ -395,12 +421,14 @@ pub struct Editor {
     /// Footnotes / endnotes before each paragraph (for numbering).
     notes_before: Vec<(u32, u32)>,
     /// Note being edited: (position, endnote, text).
-    pub editing_note: Option<(Pos, bool, String)>,
+    pub open_note: Option<OpenNote>,
     goal_x: Option<f32>,
     /// Marks the next typed text gets (after Ctrl+B with no selection etc.).
     typing_marks: Option<Marks>,
     /// The author of the cite right-clicked, for "Search Cards by \u{2026}".
     cite_hit: Option<String>,
+    /// The right-clicked link: paragraph, start, end and address.
+    link_hit: Option<(usize, usize, usize, String)>,
     /// A search for the app to open in Search Everything.
     pub search_request: Option<String>,
     /// Marks are drawn as pills, so the caret treats each as one piece.
@@ -410,11 +438,8 @@ pub struct Editor {
     pub scroll_to_para: Option<usize>,
     /// Scroll this far through the document: 0 is the top, 1 the bottom.
     pub scroll_frac: Option<f32>,
-    pub find_matches: Vec<(Pos, Pos)>,
-    pub find_current: Option<usize>,
-    /// Find Without Category Grouping: matches in document order from the
-    /// cursor, not grouped by heading / tag / analytic / undertag / cite / other.
-    pub find_flat: bool,
+    /// The Find bar's matches (`find`).
+    pub find: find::Find,
     num_indent: Vec<f32>,
     /// Select Similar Formatting's shadow selection.
     pub shadow: Shadow,
@@ -599,6 +624,38 @@ pub struct Editor {
 const MERGE_WINDOW: Duration = Duration::from_millis(1200);
 const MAX_UNDO: usize = 500;
 
+/// A character Condense neither adds nor removes.
+fn solid(c: char) -> bool {
+    !c.is_whitespace() && c != '\u{00B6}'
+}
+
+/// How many of them come before `p`.
+fn solid_before(doc: &Doc, p: Pos) -> usize {
+    let n = |k: usize, upto: usize| doc.paras[k].runs.iter().flat_map(|r| r.text.chars()).take(upto).filter(|c| solid(*c)).count();
+    (0..p.para).map(|k| n(k, usize::MAX)).sum::<usize>() + n(p.para, p.offset)
+}
+
+/// The place after the `n`th of them (before the next one with `start`).
+fn at_solid(doc: &Doc, mut n: usize, start: bool) -> Pos {
+    if n == 0 && !start {
+        return doc.start();
+    }
+    for k in 0..doc.paras.len() {
+        for (o, c) in doc.paras[k].runs.iter().flat_map(|r| r.text.chars()).enumerate() {
+            if solid(c) {
+                if n == 0 {
+                    return Pos::new(k, o);
+                }
+                n -= 1;
+                if n == 0 && !start {
+                    return Pos::new(k, o + 1);
+                }
+            }
+        }
+    }
+    doc.end()
+}
+
 impl Editor {
     pub fn new(doc: Doc, id: Id) -> Self {
         Editor {
@@ -613,7 +670,8 @@ impl Editor {
             fuse_groups: std::collections::HashMap::new(),
             tops: Vec::new(),
             notes_before: Vec::new(),
-            editing_note: None,
+            open_note: None,
+            link_hit: None,
             goal_x: None,
             typing_marks: None,
             pills: false,
@@ -622,9 +680,7 @@ impl Editor {
             scroll_to_cursor: false,
             scroll_to_para: None,
             scroll_frac: None,
-            find_matches: Vec::new(),
-            find_current: None,
-            find_flat: false,
+            find: find::Find::default(),
             num_indent: Vec::new(),
             shadow: Shadow::default(),
             learn_ranges: Vec::new(),
@@ -1026,8 +1082,6 @@ impl Editor {
         self.last_edit = Some((kind, now));
         self.dirty = true;
         self.changes += 1;
-        self.find_matches.clear();
-        self.find_current = None;
         if !self.on_shadow {
             self.shadow = Shadow::default();
         }
@@ -1077,10 +1131,31 @@ impl Editor {
 
     // ---------- edit commands (also used by the ribbon) ----------
 
+    /// The selection as typing replaces it: one that ends at the start of a
+    /// paragraph leaves the line break before it, unless that is all it has.
+    fn typed_over(&self) -> (Pos, Pos) {
+        let (a, b) = (self.sel.from(), self.sel.to());
+        if a.para < b.para && b.offset == 0 {
+            let end = Pos::new(b.para - 1, self.doc.paras[b.para - 1].len());
+            if a < end {
+                return (a, end);
+            }
+        }
+        (a, b)
+    }
+
+    /// The selection out, for what replaces it.
     fn delete_selection(&mut self) -> Pos {
-        let p = self.doc.delete(self.sel.from(), self.sel.to());
+        let p = self.doc.delete_joined(self.sel.from(), self.sel.to());
         self.sel = Selection::caret(p);
         p
+    }
+
+    /// The selection out for good (Backspace, Delete, Cut): whole paragraphs
+    /// go with their line breaks.
+    fn remove_selection(&mut self) {
+        let p = self.doc.delete_selected(self.sel.from(), self.sel.to());
+        self.sel = Selection::caret(p);
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -1088,8 +1163,14 @@ impl Editor {
             return;
         }
         self.checkpoint(if text.contains('\n') { EditKind::Other } else { EditKind::Typing });
-        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
-        let marks = self.typing_marks.take().unwrap_or_else(|| self.doc.paras[at.para].marks_at(at.offset));
+        let (a, b) = self.typed_over();
+        let was = self.typing_marks.take();
+        let (at, marks) = if a < b {
+            let marks = was.unwrap_or_else(|| self.doc.marks_over(a, b));
+            (self.doc.delete_joined(a, b), marks)
+        } else {
+            (a, was.unwrap_or_else(|| self.doc.paras[a.para].marks_at(a.offset)))
+        };
         let end = self.doc.insert_text(at, text, &marks);
         self.sel = Selection::caret(end);
         self.typing_marks = None;
@@ -1105,7 +1186,14 @@ impl Editor {
             return;
         }
         self.checkpoint(EditKind::Other);
-        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        if !self.sel.is_empty() {
+            let (a, b) = self.typed_over();
+            let at = self.doc.delete_joined(a, b);
+            self.sel = Selection::caret(self.doc.split_replaced(at));
+            self.moved();
+            return;
+        }
+        let at = self.sel.head;
         let at_end = at.offset == self.doc.paras[at.para].len();
         let kind = self.doc.paras[at.para].kind;
         let in_card = self.in_card_text(at.para);
@@ -1164,41 +1252,36 @@ impl Editor {
     }
 
     pub fn backspace(&mut self, word: bool) {
-        if self.locked() {
-            return;
-        }
-        self.checkpoint(EditKind::Deleting);
-        if !self.sel.is_empty() {
-            self.delete_selection();
-        } else {
-            let h = self.sel.head;
-            let from = if word { self.doc.word_left(h) } else { self.prev_pos(h) };
-            // Backspace at the start of an indented or styled paragraph first
-            // drops the indent / style, like Word.
-            if h.offset == 0 && from == h {
-                // start of document
-            } else if h.offset == 0 && self.doc.paras[h.para].indent > 0 {
-                self.doc.paras[h.para].indent = 0;
-                self.doc.paras[h.para].touch();
-            } else {
-                let p = self.doc.delete(from, h);
-                self.sel = Selection::caret(p);
-            }
-        }
-        self.moved();
+        let h = self.sel.head;
+        self.erase(if word { self.doc.word_left(h) } else { self.prev_pos(h) });
     }
 
     pub fn delete_forward(&mut self, word: bool) {
+        let h = self.sel.head;
+        self.erase(if word { self.doc.word_right(h) } else { self.next_pos(h) });
+    }
+
+    /// The selection, or what lies between the caret and `to`.
+    fn erase(&mut self, to: Pos) {
         if self.locked() {
             return;
         }
-        self.checkpoint(EditKind::Deleting);
+        let h = self.sel.head;
         if !self.sel.is_empty() {
-            self.delete_selection();
+            self.checkpoint(EditKind::Deleting);
+            self.remove_selection();
+        } else if to.para == h.para {
+            if to == h {
+                return;
+            }
+            self.checkpoint(EditKind::Deleting);
+            self.sel = Selection::caret(self.doc.delete(h, to));
         } else {
-            let h = self.sel.head;
-            let to = if word { self.doc.word_right(h) } else { self.next_pos(h) };
-            let p = self.doc.delete(h, to);
+            // Across a paragraph break: some joins would break up a card.
+            let mut d = self.doc.clone();
+            let Some(p) = (if to < h { d.join_back(h.para) } else { d.join_forward(h.para) }) else { return };
+            self.checkpoint(EditKind::Deleting);
+            self.doc = d;
             self.sel = Selection::caret(p);
         }
         self.moved();
@@ -1210,6 +1293,23 @@ impl Editor {
 
     pub fn selected_text(&self) -> String {
         self.doc.text_in(self.sel.from(), self.sel.to())
+    }
+
+    /// Another document in this one's place, with nothing to undo (scripted runs).
+    pub fn start_over(&mut self, paras: Vec<Para>, anchor: (usize, usize), head: (usize, usize)) {
+        self.doc.paras = paras;
+        self.doc.ensure_nonempty();
+        self.sel = Selection { anchor: self.doc.clamp(Pos::new(anchor.0, anchor.1)), head: self.doc.clamp(Pos::new(head.0, head.1)) };
+        self.undo.clear();
+        self.redo.clear();
+        self.last_edit = None;
+        self.typing_marks = None;
+        self.ac_undo = None;
+        self.cell_edit = None;
+        self.cell_sel = None;
+        self.shadow = Shadow::default();
+        self.request_focus = true;
+        self.moved();
     }
 
     /// The selection as the desktop's clipboard HTML.
@@ -1463,7 +1563,7 @@ impl Editor {
             return Some(c);
         }
         self.checkpoint(EditKind::Other);
-        self.delete_selection();
+        self.remove_selection();
         self.moved();
         Some(c)
     }
@@ -1476,8 +1576,36 @@ impl Editor {
         }
         match self.clipboard_paras(text, rich) {
             Some((paras, threads)) => self.paste_paras_with(paras, &threads),
-            None => self.paste_plain(text),
+            None => self.paste_lines(text.replace("\r\n", "\n").split(['\n', '\r']).filter(|l| !l.is_empty())),
         }
+    }
+
+    /// Pasted text, a paragraph to a line, in the formatting around it.
+    fn paste_lines<'a>(&mut self, lines: impl Iterator<Item = &'a str>) {
+        let lines: Vec<&str> = lines.collect();
+        if self.locked() || lines.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let at = self.clear_for_paste();
+        let marks = self.doc.paras[at.para].marks_at(at.offset);
+        let heading = self.doc.paras[at.para].kind.is_heading();
+        let end = if let [one] = lines[..] {
+            self.doc.insert_text(at, one, &marks)
+        } else {
+            // Under a heading the rest is plain card text.
+            let paras: Vec<Para> = lines.iter().enumerate().map(|(k, l)| Para::new(Kind::Normal, vec![cardmirror_core::Run::new(*l, if heading && k > 0 { Marks::default() } else { marks.clone() })])).collect();
+            self.doc.insert_pasted(at, &paras)
+        };
+        self.sel = Selection::caret(end);
+        self.moved();
+    }
+
+    /// The selection out, for a paste. Returns where that goes.
+    fn clear_for_paste(&mut self) -> Pos {
+        let (a, b) = self.typed_over();
+        self.typing_marks = None;
+        if a < b { self.doc.delete_joined(a, b) } else { a }
     }
 
     /// The formatted paragraphs being pasted, with their comment threads: our
@@ -1485,14 +1613,15 @@ impl Editor {
     /// HTML (Word, web pages). None: plain text only.
     fn clipboard_paras(&self, text: &str, rich: Option<&RichClipboard>) -> Option<(Vec<Para>, Vec<cardmirror_core::Thread>)> {
         let norm = |s: &str| s.replace("\r\n", "\n");
-        if let Some(r) = rich.filter(|r| !r.paras.is_empty() && norm(&r.text) == norm(text)) {
+        if let Some(r) = rich.filter(|r| !r.paras.is_empty() && (norm(&r.text) == norm(text) || crate::testdrive::on() && text == "@own")) {
             return Some((r.paras.clone(), r.threads.clone()));
         }
         if crate::testdrive::on() {
-            return None;
+            let html = crate::testdrive::take_html()?;
+            return Some(cardmirror_core::html_paste::convert_with_threads(&html, self.opts.smart_paste)).filter(|(p, _)| !p.is_empty());
         }
-        let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty() && self.opts.smart_paste)?;
-        Some(cardmirror_core::html_paste::convert_with_threads(&html)).filter(|(p, _)| !p.is_empty())
+        let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty())?;
+        Some(cardmirror_core::html_paste::convert_with_threads(&html, self.opts.smart_paste)).filter(|(p, _)| !p.is_empty())
     }
 
     /// Typed text, through the typing aids (smart quotes, dashes, custom
@@ -1577,9 +1706,9 @@ impl Editor {
             return;
         }
         self.checkpoint(EditKind::Other);
-        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
+        let at = self.clear_for_paste();
         self.doc.adopt_pasted_threads(&mut paras, threads);
-        let end = self.doc.insert_slice(at, &paras);
+        let end = self.doc.insert_pasted(at, &paras);
         self.sel = Selection::caret(self.paste_landing(at, end, &paras));
         self.moved();
     }
@@ -1614,12 +1743,12 @@ impl Editor {
         if self.locked() || text.is_empty() {
             return;
         }
-        self.checkpoint(EditKind::Other);
-        let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
-        let marks = self.doc.paras[at.para].marks_at(at.offset);
-        let end = self.doc.insert_text(at, text, &marks);
-        self.sel = Selection::caret(end);
-        self.moved();
+        let from = &self.doc.paras[self.sel.from().para];
+        let one_line = matches!(from.kind, Kind::Tag | Kind::Analytic | Kind::Undertag) || from.has_cite();
+        let text = cardmirror_core::structure::plain_paste(text, one_line);
+        if !text.is_empty() {
+            self.paste_lines(text.split('\n'));
+        }
     }
 
     /// The range a mark command acts on: the selection, or the word at the
@@ -1649,7 +1778,7 @@ impl Editor {
             self.typing_marks = Some(m);
             return;
         }
-        let (a, b) = self.target_range();
+        let (a, b) = self.fmt_range();
         let on = !self.doc.all_marks(a, b, &has);
         self.checkpoint(EditKind::Other);
         self.doc.apply_marks(a, b, |m| set(m, on));
@@ -1866,8 +1995,8 @@ impl Editor {
         if self.doc.paras.is_empty() {
             self.doc.paras.push(Para::text_para(Kind::Normal, ""));
         }
-        let at = a.min(self.doc.paras.len() - 1);
-        self.sel = Selection::caret(Pos::new(at, 0));
+        // The start of what follows, else the end of what came before.
+        self.sel = Selection::caret(if a < self.doc.paras.len() { Pos::new(a, 0) } else { self.doc.end() });
         self.moved();
         true
     }
@@ -2046,6 +2175,15 @@ impl Editor {
         }
     }
 
+    /// The same after a font size command: the space between two words takes
+    /// their size too.
+    fn bridge_sizes(&mut self, a: Pos, b: Pos, display: &Display) {
+        if self.gap_bridge && a < b {
+            let kind = self.doc.paras[a.para].kind;
+            self.doc.bridge_gaps(&[(a, b)], false, self.gap_class, Some(&|m| display.run_pt(kind, m)));
+        }
+    }
+
     /// F11 / the Highlight button: repaint with `color`, or strip when the
     /// range already wears it. None is the "No highlight" pen: strip.
     pub fn toggle_highlight(&mut self, color: Option<&str>) -> bool {
@@ -2154,8 +2292,11 @@ impl Editor {
     /// Highlight ↔ Background over the selection, or the card at the
     /// cursor (as the Card menu runs it).
     pub fn convert_highlight(&mut self, to_shading: bool) -> bool {
-        self.color_edit(|d, a, b| {
-            let (a, b) = if a == b { match cardmirror_core::colors::card_span(d, a) { Some(r) => r, None => return false } } else { (a, b) };
+        if self.sel.is_empty() {
+            return false;
+        }
+        let (a, b) = self.fmt_range();
+        self.color_edit(|d, _, _| {
             if to_shading { d.highlight_to_shading(a, b) } else { d.shading_to_highlight(a, b) }
         })
     }
@@ -2315,15 +2456,16 @@ impl Editor {
             self.typing_marks = Some(m);
             return true;
         }
-        let (a, b) = (self.sel.from(), self.sel.to());
+        let (a, b) = self.fmt_range();
         self.checkpoint(EditKind::Other);
         self.doc.apply_marks_kind(a, b, |k, m| m.size = Some(nudge(display.run_pt(k, m))));
+        self.bridge_sizes(a, b, display);
         true
     }
 
     /// Font Size picker: every run in the selection (or what is typed next)
     /// becomes exactly `pt` points.
-    pub fn set_font_size(&mut self, pt: f32) -> bool {
+    pub fn set_font_size(&mut self, pt: f32, display: &Display) -> bool {
         if self.locked() {
             return false;
         }
@@ -2335,9 +2477,10 @@ impl Editor {
             self.typing_marks = Some(m);
             return true;
         }
-        let (a, b) = (self.sel.from(), self.sel.to());
+        let (a, b) = self.fmt_range();
         self.checkpoint(EditKind::Other);
         self.doc.apply_marks(a, b, |m| m.size = Some(half));
+        self.bridge_sizes(a, b, display);
         true
     }
 
@@ -2467,8 +2610,18 @@ impl Editor {
         let a = if lead > 0 && from.offset + lead <= self.doc.paras[from.para].len() { Pos::new(from.para, from.offset + lead) } else { from };
         let b = if trail > 0 && to.offset >= trail { Pos::new(to.para, to.offset - trail) } else { to };
         let href = cardmirror_core::cleanup::detect_link_href(&text).unwrap_or_default();
-        self.link_request = Some(LinkRequest { from: a, to: b, text, href });
+        self.link_request = Some(LinkRequest { edit: false, from: a, to: b, text, href });
         None
+    }
+
+    /// Point the link at `from..to` somewhere else, or with no address take it off.
+    pub fn set_link(&mut self, from: Pos, to: Pos, href: &str) {
+        if self.locked() {
+            return;
+        }
+        let href = href.trim();
+        self.checkpoint(EditKind::Other);
+        self.doc.apply_marks(from, to, |m| m.link = (!href.is_empty()).then(|| href.to_string()));
     }
 
     /// Finish Add Hyperlink: unchanged text keeps its formatting; new
@@ -2707,29 +2860,19 @@ impl Editor {
         if self.locked() {
             return;
         }
-        let (a, b) = if self.sel.is_empty() {
-            let p = self.sel.head.para;
-            (Pos::new(p, 0), Pos::new(p, self.doc.paras[p].len()))
-        } else {
-            (self.sel.from(), self.sel.to())
-        };
         self.checkpoint(EditKind::Other);
-        self.doc.apply_marks(a, b, |m| clear_marks(m, !strip_highlight));
-        if self.sel.is_empty() {
-            self.doc.set_kind(a, b, Kind::Normal);
-        }
+        self.doc.clear_to_normal(self.sel.from(), self.sel.to(), strip_highlight);
     }
 
-    /// F4–F7 and friends: set paragraph kind; pressing it again on a
-    /// paragraph that already has that kind turns it back into Normal.
+    /// F4–F7 and friends: the selected paragraphs' style. The same style
+    /// again resets their size, color and indent (F12 takes the style off).
     pub fn set_kind(&mut self, kind: Kind) {
         if self.locked() {
             return;
         }
-        let (a, b) = (self.sel.from(), self.sel.to());
-        let all = (a.para..=b.para).all(|i| self.doc.paras[i].kind == kind);
         self.checkpoint(EditKind::Other);
-        self.doc.set_kind(a, b, if all { Kind::Normal } else { kind });
+        let (a, b) = self.typed_over();
+        self.doc.restyle(a, b, kind);
     }
 
     /// The F3 family. Returns a message when nothing happened.
@@ -2764,9 +2907,17 @@ impl Editor {
             });
         }
         self.checkpoint(EditKind::Other);
+        // The caret stays by the text it was in, whichever paragraph that is
+        // in now.
+        let extra = if mode == CondenseMode::Warning { self.warning_open.chars().chain("PARAGRAPHINTEGRITYPAUSES".chars()).chain(self.warning_close.chars()).filter(|c| solid(*c)).count() } else { 0 };
+        let marks = [self.sel.anchor, self.sel.head].map(|p| (solid_before(&self.doc, p) + extra, p.offset == 0));
         self.doc = d;
-        let keep = self.doc.clamp(self.sel.head);
-        self.sel = if mode == CondenseMode::ToggleCase { Selection { anchor: self.doc.clamp(a), head: self.doc.clamp(b) } } else { Selection::caret(keep) };
+        let [anchor, head] = marks.map(|(n, start)| at_solid(&self.doc, n, start));
+        self.sel = match mode {
+            CondenseMode::ToggleCase => Selection { anchor: self.doc.clamp(self.sel.anchor), head: self.doc.clamp(self.sel.head) },
+            CondenseMode::Default => Selection { anchor, head },
+            _ => Selection::caret(head),
+        };
         self.moved();
         None
     }
@@ -2776,15 +2927,35 @@ impl Editor {
         self.condense_cmd(CondenseMode::Default)
     }
 
+    /// Mark exactly what is selected, spaces and all (the benchmark's sweep).
+    pub fn mark_selected(&mut self, f: impl Fn(&mut Marks)) {
+        if !self.locked() {
+            self.checkpoint(EditKind::Other);
+            self.doc.apply_marks(self.sel.from(), self.sel.to(), f);
+        }
+    }
+
+    /// Tab: a tab, or with whole paragraphs selected, half an inch of indent
+    /// on every paragraph the selection touches. Shift+Tab takes that back.
     pub fn indent(&mut self, out: bool) {
         if self.locked() {
             return;
         }
+        let (a, b) = (self.sel.from(), self.sel.to());
+        let whole = |i: usize| (i > a.para || a.offset == 0) && (i < b.para || b.offset == self.doc.paras[i].len());
+        if !out && (a == b || !(a.para..=b.para).any(whole)) {
+            return self.insert_text("\t");
+        }
+        if out && !(a.para..=b.para).any(|i| self.doc.paras[i].indent > 0) {
+            return;
+        }
         self.checkpoint(EditKind::Other);
-        for i in self.sel.from().para..=self.sel.to().para {
+        for i in a.para..=b.para {
             let p = &mut self.doc.paras[i];
-            p.indent = if out { p.indent.saturating_sub(720) } else { (p.indent + 720).min(720 * 8) };
-            p.touch();
+            if p.kind != Kind::Raw {
+                p.indent = if out { p.indent.saturating_sub(720) } else { p.indent + 720 };
+                p.touch();
+            }
         }
     }
 
@@ -2820,15 +2991,29 @@ impl Editor {
         }
     }
 
-    /// Paragraphs of the card or section at the cursor (or the selection).
-    pub fn current_unit(&self) -> Vec<Para> {
-        if !self.sel.is_empty() {
-            return self.doc.slice(self.sel.from(), self.sel.to());
+    /// What a send takes (`takeSendSlice`): the whole cards and sections of the
+    /// selection, which grows to show them, or of each piece of a split
+    /// selection; else the card or section the cursor is in.
+    pub fn take_unit(&mut self) -> Vec<Para> {
+        let copy = |d: &Doc, r: std::ops::Range<usize>| d.paras[r].iter().map(|p| Para { zone: None, ..p.clone() }).collect::<Vec<_>>();
+        if self.sel.is_empty() && !self.shadow.matches.is_empty() {
+            let mut all: Vec<std::ops::Range<usize>> = self.shadow.matches.iter().filter_map(|&(a, b)| self.doc.send_range(a, b)).collect();
+            all.sort_by_key(|r| r.start);
+            let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+            for r in all {
+                match merged.last_mut() {
+                    Some(l) if r.start <= l.end => l.end = l.end.max(r.end),
+                    _ => merged.push(r),
+                }
+            }
+            return merged.into_iter().flat_map(|r| copy(&self.doc, r)).collect();
         }
-        match self.current_heading() {
-            Some(h) => self.doc.section_range(h).map(|i| self.doc.paras[i].clone()).collect(),
-            None => vec![],
+        if self.sel.is_empty() {
+            return self.doc.enclosing_unit(self.sel.head.para).map_or_else(Vec::new, |r| copy(&self.doc, r));
         }
+        let Some(r) = self.doc.send_range(self.sel.from(), self.sel.to()) else { return Vec::new() };
+        self.sel = Selection { anchor: Pos::new(r.start, 0), head: Pos::new(r.end - 1, self.doc.paras[r.end - 1].len()) };
+        copy(&self.doc, r)
     }
 
     /// Insert whole paragraphs after the cursor's paragraph (send to speech).
@@ -2891,92 +3076,6 @@ impl Editor {
         }
         self.doc.ensure_nonempty();
         self.jump_to(dest);
-    }
-
-    pub fn set_find(&mut self, needle: &str) {
-        self.find_matches = self.doc.find_all(needle);
-        // Both orders walk from the cursor to the end, then wrap (`sortMatches`).
-        // Categorized (the default) puts headings first, then tags, analytics,
-        // undertags, cites (cite-marked text before the rest of a cite
-        // paragraph) and everything else.
-        let h = self.sel.head;
-        let doc = &self.doc;
-        let key = |m: &(Pos, Pos)| {
-            let after = m.0 >= h;
-            let (cat, sub) = if self.find_flat {
-                (0u8, 0u8)
-            } else {
-                let p = &doc.paras[m.0.para];
-                // The groups' order is Settings → Find's.
-                let rank = |name: &str, dflt: u8| self.opts.find_order.iter().position(|c| c == name).map_or(dflt, |k| k as u8);
-                let (c, sub) = match p.kind {
-                    Kind::Pocket | Kind::Hat | Kind::Block => (rank("heading", 0), 0),
-                    Kind::Tag => (rank("tag", 1), 0),
-                    Kind::Analytic => (rank("analytic", 2), 0),
-                    Kind::Undertag => (rank("undertag", 3), 0),
-                    Kind::Normal if p.has_cite() => {
-                        let (mut at, mut marked) = (0usize, false);
-                        for r in &p.runs {
-                            let n = r.text.chars().count();
-                            if at < m.1.offset.max(m.0.offset + 1) && at + n > m.0.offset && r.marks.evidence == Some(cardmirror_core::Evidence::Cite) {
-                                marked = true;
-                            }
-                            at += n;
-                        }
-                        (rank("cite", 4), if marked { 0 } else { 1 })
-                    }
-                    _ => (rank("other", 5), 0),
-                };
-                (c, sub)
-            };
-            (cat, sub, !after, *m)
-        };
-        self.find_matches.sort_by_key(|m| {
-            let (c, s, b, m) = key(m);
-            (c, s, b, m.0.para, m.0.offset)
-        });
-        self.find_current = if self.find_matches.is_empty() { None } else { Some(0) };
-        self.select_current_match();
-    }
-
-    pub fn find_step(&mut self, back: bool) {
-        if self.find_matches.is_empty() {
-            return;
-        }
-        let n = self.find_matches.len();
-        let i = self.find_current.unwrap_or(0);
-        self.find_current = Some(if back { (i + n - 1) % n } else { (i + 1) % n });
-        self.select_current_match();
-    }
-
-    fn select_current_match(&mut self) {
-        if let Some(i) = self.find_current {
-            let (a, b) = self.find_matches[i];
-            self.sel = Selection { anchor: a, head: b };
-            self.scroll_to_cursor = true;
-        }
-    }
-
-    pub fn replace_current(&mut self, with: &str, needle: &str) {
-        if self.find_current.is_some() && !self.sel.is_empty() {
-            self.insert_text(with);
-            self.set_find(needle);
-        }
-    }
-
-    pub fn replace_all(&mut self, needle: &str, with: &str) -> usize {
-        let matches = self.doc.find_all(needle);
-        if matches.is_empty() || self.read_mode {
-            return 0;
-        }
-        self.checkpoint(EditKind::Other);
-        for (a, b) in matches.iter().rev() {
-            let marks = self.doc.paras[a.para].marks_at(a.offset + 1);
-            self.doc.delete(*a, *b);
-            self.doc.insert_text(*a, with, &marks);
-        }
-        self.sel = Selection::caret(self.doc.clamp(self.sel.head));
-        matches.len()
     }
 
     fn moved(&mut self) {
@@ -3215,7 +3314,8 @@ impl Editor {
         }
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
-            self.notes_before.push((fns, ens));
+            let notes = (fns, ens);
+            self.notes_before.push(notes);
             p.each_run(|r| {
                 if let Some(n) = &r.note {
                     if n.endnote {
@@ -3225,6 +3325,8 @@ impl Editor {
                     }
                 }
             });
+            // The room its notes' numbers take depends on what they are.
+            let notes = if notes == (fns, ens) { (0, 0) } else { notes };
             let number = numbers[i].as_ref().map(|(t, _)| t.clone());
             let zs = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
             let member_of = self.fused[i].map(|(l, _)| l);
@@ -3240,9 +3342,9 @@ impl Editor {
                 None => p.rev,
             };
             // The desktop's 12 px editor padding, then CSS-style collapsed margins.
-            let gap = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
+            let gap = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { para_gap(display, &self.doc.paras[i - 1], p, places[i - 1], places[i]) }
                 + if zs { 4.0 * display.zoom } else { 0.0 };
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i] && l.place == places[i] && l.gap == gap);
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i] && l.place == places[i] && l.gap == gap && l.notes == notes);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let (job, hid) = self.galley_job(i, display, w, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i], &|k| &unread[k]);
@@ -3291,6 +3393,7 @@ impl Editor {
                     number_bold: numbers[i].as_ref().is_some_and(|n| n.1),
                     place: places[i],
                     gap,
+                    notes,
                     above,
                     height,
                     ind: self.num_indent[i],
@@ -3310,6 +3413,7 @@ impl Editor {
     /// flows a card into one), and which runs read mode hides.
     fn galley_job<'a>(&'a self, i: usize, display: &Display, w: f32, number: Option<(&str, bool)>, place: crate::display::Place, unread: &dyn Fn(usize) -> &'a [(usize, usize)]) -> (egui::text::LayoutJob, Option<Vec<bool>>) {
         let p = &self.doc.paras[i];
+        display.notes_before.0.set(self.notes_before.get(i).copied().unwrap_or_default());
         if let Some(ms) = self.fuse_groups.get(&i) {
             let (sp, h, f) = self.fuse_para(p, ms, &display.read, unread, display.mark_unread);
             let faded = if display.marker_pill { f } else { Vec::new() };
@@ -3521,7 +3625,7 @@ impl Editor {
             return;
         }
         self.checkpoint(EditKind::Other);
-        self.delete_selection();
+        self.remove_selection();
         self.moved();
     }
 
@@ -3569,6 +3673,7 @@ impl Editor {
         let wrap = page_w;
         self.wrap = wrap;
         self.ensure_layouts(ui, display, wrap);
+        self.refresh_find();
         let total_h = *self.tops.last().unwrap_or(&0.0) + 200.0;
 
         let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]).drag_to_scroll(false);
@@ -3804,8 +3909,16 @@ impl Editor {
                 self.spell_hit = None;
                 self.image_hit = None;
                 self.cite_hit = None;
+                self.link_hit = None;
                 if let Some(pointer) = resp.interact_pointer_pos() {
                     let p = self.pos_from_point((pointer - origin).to_pos2(), display);
+                    // The caret goes where the click was, unless that is selected.
+                    if (p < self.sel.from() || p > self.sel.to() || self.sel.is_empty()) && !self.shadow.is_active() {
+                        self.sel = Selection::caret(p);
+                        self.typing_marks = None;
+                        self.goal_x = None;
+                    }
+                    self.link_hit = self.link_at(p).and_then(|_| self.link_run(p)).map(|(a, b, href)| (p.para, a, b, href));
                     self.image_hit = self.image_near(p);
                     self.cite_hit = self.cite_author_at(p);
                     if self.spell.is_some() && !self.read_mode {
@@ -3864,8 +3977,33 @@ impl Editor {
                 });
             }
 
+            // A link: open, copy, change or remove it.
+            if let (Some((k, a, b, href)), None, None) = (self.link_hit.clone(), &self.spell_hit, self.image_hit) {
+                let locked = self.locked();
+                crate::chrome::context_menu(&resp, |ui| {
+                    if crate::chrome::menu_item(ui, "Open Link", "", true).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(&href));
+                        ui.close();
+                    }
+                    if crate::chrome::menu_item(ui, "Copy Link Address", "", true).clicked() {
+                        ui.ctx().copy_text(href.clone());
+                        self.last_message = Some("Link copied.".into());
+                        ui.close();
+                    }
+                    if crate::chrome::menu_item(ui, "Edit Link\u{2026}", "", !locked).clicked() {
+                        let (from, to) = (Pos::new(k, a), Pos::new(k, b));
+                        self.link_request = Some(LinkRequest { edit: true, from, to, text: String::new(), href: href.clone() });
+                        ui.close();
+                    }
+                    if crate::chrome::menu_item(ui, "Remove Link", "", !locked).clicked() {
+                        self.set_link(Pos::new(k, a), Pos::new(k, b), "");
+                        ui.close();
+                    }
+                });
+            }
+
             // Anywhere else: Cut, Copy, Paste, and a cite's author.
-            if self.spell_hit.is_none() && self.image_hit.is_none() {
+            if self.spell_hit.is_none() && self.image_hit.is_none() && self.link_hit.is_none() {
                 let (empty, locked) = (self.sel.is_empty(), self.locked());
                 let mac = cfg!(target_os = "macos");
                 let key = |k: &str| if mac { format!("\u{2318}{k}") } else { format!("Ctrl+{k}") };
@@ -4053,14 +4191,14 @@ impl Editor {
                     }
                 }
                 // Find matches.
-                for (k, (a, b)) in self.find_matches.iter().enumerate() {
-                    if a.para == i {
-                        let c = if Some(k) == self.find_current { pal.find_current } else { pal.find };
-                        for r in range_rects(&g, a.offset + pre, b.offset + pre) {
-                            painter.rect_filled(r.translate(o.to_vec2()), 2.0, c);
-                        }
+                if let Some((sa, sb)) = self.find.scope.filter(|(sa, sb)| sa.para <= i && i <= sb.para) {
+                    let a = if sa.para == i { sa.offset } else { 0 };
+                    let b = if sb.para == i { sb.offset } else { p.len() };
+                    for r in range_rects(&g, a + pre, b + pre) {
+                        painter.rect(r.translate(o.to_vec2()), 0.0, pal.find_scope.0, Stroke::new(1.0_f32, pal.find_scope.1), egui::StrokeKind::Inside);
                     }
                 }
+                self.paint_hits(&painter, &pal.find, &g, i, pre, o, false);
                 // Background color's dot grid (`data-shading-cue="dots"`): 4 px
                 // apart, in the fill mixed toward the text color over it.
                 // Not where a highlight covers it.
@@ -4078,6 +4216,7 @@ impl Editor {
                     }
                 }
                 let p = &self.doc.paras[i];
+                self.paint_hits(&painter, &pal.find, &g, i, pre, o, true);
                 // Emphasis is boxed (the desktop's default `emphasisBox`: a 1 pt
                 // border hugging the text, #333 on the paper-white page).
                 {
@@ -4223,32 +4362,29 @@ impl Editor {
                     }
                 }
                 // Footnote numbers (endnotes in roman numerals, like Word).
-                let (mut fnum, mut enum_) = self.notes_before[i];
+                let mut before = self.notes_before[i];
                 let mut ci = 0usize;
                 for r in &p.runs {
                     let at = ci;
                     ci += r.text.chars().count();
                     let Some(n) = &r.note else { continue };
-                    let label = if n.endnote {
-                        enum_ += 1;
-                        roman(enum_)
-                    } else {
-                        fnum += 1;
-                        fnum.to_string()
-                    };
+                    let label = crate::display::next_note(&mut before, n.endnote);
                     let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
-                    let w = display.note_width();
-                    let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y));
+                    let (font, w) = display.note_look(p.kind, &r.marks, &label);
+                    let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y.max(glyph.min.y + font.size * 1.2)));
                     painter.text(
-                        Pos2::new(rect.min.x + 1.0, rect.min.y),
+                        Pos2::new(rect.min.x + 1.0, rect.min.y - font.size * 0.12),
                         egui::Align2::LEFT_TOP,
                         label,
-                        egui::FontId::new(display.px(display.body_pt * 0.7), crate::fonts::family(true, false)),
+                        font,
                         pal.link,
                     );
                     let hover = ui.interact(rect, self.id.with(("note", i, at)), Sense::click());
-                    if hover.double_clicked() {
-                        self.editing_note = Some((Pos::new(i, at), n.endnote, n.plain_text()));
+                    if hover.clicked() {
+                        self.open_note = Some(OpenNote { pos: Pos::new(i, at), endnote: n.endnote, text: n.plain_text(), editing: false, at: None, fresh: true });
+                    }
+                    if let Some(open) = self.open_note.as_mut().filter(|o| o.pos == Pos::new(i, at)) {
+                        open.at = Some(rect);
                     }
                     hover.on_hover_text(if n.content.is_empty() { "(empty note)".to_string() } else { n.plain_text() });
                 }
@@ -4351,12 +4487,43 @@ impl Editor {
                 ui.scroll_to_rect(r, None);
             }
 
+            if std::mem::take(&mut self.find.reveal) {
+                let cell = self.cell_edit.as_ref().and_then(|e| {
+                    let tl = self.tbl_layouts.get(&self.doc.paras[e.para].rev)?;
+                    let c = tl.cells.iter().find(|c| (c.r, c.c) == (e.r, e.c))?;
+                    let at = c.rect.min + cell_pad(display) + Vec2::new(0.0, self.tops[e.para]);
+                    Some(caret_rect(&c.galley, CCursor::new(e.sel.1)).translate(at.to_vec2()))
+                });
+                let r = cell.unwrap_or_else(|| self.cursor_rect(self.sel.head, display));
+                ui.scroll_to_rect(r.translate(origin.to_vec2()), Some(egui::Align::Center));
+            }
+
             // Keep the text a screen either side of the view, so scrolling
             // has it ready, and let the rest go.
             let h = viewport.height();
             let (a, b) = (self.para_at_y(vis_top - h), self.para_at_y(vis_bot + h));
             self.trim_galleys(a, b);
         });
+    }
+
+    /// The footnote or endnote at `pos`.
+    pub fn note_at(&self, pos: Pos) -> Option<Arc<cardmirror_core::Note>> {
+        let mut at = 0;
+        for r in &self.doc.paras.get(pos.para)?.runs {
+            if at == pos.offset && r.note.is_some() {
+                return r.note.clone();
+            }
+            at += r.text.chars().count();
+        }
+        None
+    }
+
+    pub fn delete_note(&mut self, pos: Pos) {
+        if !self.locked() && self.note_at(pos).is_some() {
+            self.checkpoint(EditKind::Other);
+            let at = self.doc.delete(pos, Pos::new(pos.para, pos.offset + 1));
+            self.sel = Selection::caret(at);
+        }
     }
 
     /// Replace the note at `pos` with plain text (the TS popover's editor).
@@ -4387,7 +4554,7 @@ impl Editor {
         let para = Para::new(Kind::Normal, vec![cardmirror_core::Run::note(cardmirror_core::Note { endnote, content: vec![] }, Marks::default())]);
         let end = self.doc.insert_slice(at, &[para]);
         self.sel = Selection::caret(end);
-        self.editing_note = Some((at, endnote, String::new()));
+        self.open_note = Some(OpenNote { pos: at, endnote, text: String::new(), editing: true, at: None, fresh: true });
         self.moved();
     }
 
@@ -4489,14 +4656,15 @@ impl Editor {
 
     /// What "Add Quick Card" captures: the selection, else the card or
     /// section at the cursor.
-    pub fn capture(&self) -> Vec<Para> {
-        self.current_unit()
+    pub fn capture(&mut self) -> Vec<Para> {
+        self.take_unit()
     }
 
-    /// Text of the smallest heading enclosing the cursor (the default
-    /// quick card name).
+    /// Text of the nearest pocket, hat or block at or above the cursor (the
+    /// default quick card name).
     pub fn heading_text(&self) -> String {
-        self.current_heading().map(|h| self.doc.paras[h].text().trim().to_string()).unwrap_or_default()
+        let above = &self.doc.paras[..=self.sel.from().para];
+        above.iter().rfind(|p| matches!(p.kind, Kind::Pocket | Kind::Hat | Kind::Block)).map(|p| p.text().trim().to_string()).unwrap_or_default()
     }
 
     /// Apply a finished card cut as one undoable edit. False if the card
@@ -4696,7 +4864,8 @@ impl Editor {
             return;
         }
         let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| ui.clip_rect().contains(*p)).map(|p| p - origin.to_vec2());
-        let rail_x = origin.x + self.text_left - 10.0 * display.zoom;
+        // A card's own left edge, under where loose text starts.
+        let rail_x = origin.x + self.text_left;
         let teal = egui::Color32::from_rgb(0x2F, 0x8A, 0x8A);
         let mut on_zone = None;
         // Linked copies with a paragraph on screen.
@@ -4773,7 +4942,7 @@ impl Editor {
                     let (top, _) = self.para_box(r.start, display);
                     let (_, bot) = self.para_box(r.end - 1, display);
                     if p.y >= top && p.y < bot {
-                        let c = crate::chrome::override_color("pmd-c-card-hover").unwrap_or(if ui.visuals().dark_mode { egui::Color32::from_rgb(0x55, 0x55, 0x55) } else { egui::Color32::from_rgb(0xC0, 0xC0, 0xC0) });
+                        let c = crate::chrome::override_color("pmd-c-card-hover").unwrap_or(egui::Color32::from_gray(if display.doc_dark() { 0x55 } else { 0xC0 }));
                         painter.rect_filled(Rect::from_min_max(Pos2::new(rail_x, origin.y + top), Pos2::new(rail_x + 2.0, origin.y + bot)), 0.0, c);
                     }
                 }
@@ -5165,13 +5334,19 @@ impl Editor {
         let color = |name: &str, light: u8, dark: u8| crate::chrome::override_color(name).unwrap_or(egui::Color32::from_gray(if display.doc_dark() { dark } else { light }));
         let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
         let selected = self.cells_selected().filter(|s| s.0 == i).map(|s| s.1);
-        let (mut fnum, mut enum_) = self.notes_before[i];
+        let mut before = self.notes_before[i];
         for c in &tl.cells {
             let r = c.rect.translate(o.to_vec2());
             if c.cell.header {
                 painter.rect_filled(r, 0.0, color("pmd-c-table-header-bg", 0xF0, 0x2A));
             }
             let at = r.min + cell_pad(display);
+            for (k, m) in self.find.matches.iter().enumerate().filter(|(_, m)| m.para == i && m.cell == Some((c.r, c.c))) {
+                for rr in range_rects(&c.galley, m.from, m.to) {
+                    let current = k == self.find.current;
+                    pal.find.paint(painter, rr.translate(at.to_vec2()), current, !(current && self.on_match()), true);
+                }
+            }
             let mut pre = 0usize;
             for p in &c.cell.paras {
                 let mut k = pre;
@@ -5220,19 +5395,14 @@ impl Editor {
                         }
                     }
                     if let Some(n) = &run.note {
-                        let label = if n.endnote {
-                            enum_ += 1;
-                            roman(enum_)
-                        } else {
-                            fnum += 1;
-                            fnum.to_string()
-                        };
+                        let label = crate::display::next_note(&mut before, n.endnote);
+                        let (font, w) = display.note_look(p.kind, &run.marks, &label);
                         let g = glyph();
                         painter.text(
-                            Pos2::new(g.min.x - display.note_width() + 1.0, g.min.y),
+                            Pos2::new(g.min.x - w + 1.0, g.min.y - font.size * 0.12),
                             egui::Align2::LEFT_TOP,
                             label,
-                            egui::FontId::new(display.px(display.body_pt * 0.7), crate::fonts::family(true, false)),
+                            font,
                             pal.link,
                         );
                     }
@@ -5667,7 +5837,10 @@ impl Editor {
             self.ac_undo = None;
         }
         let extend = m.shift;
-        let word = m.command || m.alt;
+        // On a Mac ⌘ goes to the ends of the line and document, and Option by
+        // word and paragraph; elsewhere Ctrl does the latter.
+        let edge = cfg!(target_os = "macos") && m.command;
+        let word = !edge && (m.ctrl || m.alt);
         let set_head = |s: &mut Self, p: Pos| {
             if extend {
                 s.sel.head = p;
@@ -5678,11 +5851,27 @@ impl Editor {
             s.scroll_to_cursor = true;
         };
         match key {
+            Key::ArrowLeft | Key::ArrowRight if edge => {
+                let p = self.row_edge(self.sel.head, key == Key::ArrowRight);
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::ArrowUp | Key::ArrowDown if edge => {
+                let p = if key == Key::ArrowUp { self.doc.start() } else { self.doc.end() };
+                set_head(self, p);
+                self.goal_x = None;
+            }
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown if word => {
+                let fwd = matches!(key, Key::ArrowRight | Key::ArrowDown);
+                let line = matches!(key, Key::ArrowUp | Key::ArrowDown);
+                if let Some(p) = if line { self.doc.by_paragraph(self.sel, fwd, extend) } else { self.doc.by_word(self.sel, fwd, extend) } {
+                    set_head(self, p);
+                    self.goal_x = None;
+                }
+            }
             Key::ArrowLeft => {
                 let p = if !extend && !self.sel.is_empty() {
                     self.sel.from()
-                } else if word {
-                    self.doc.word_left(self.sel.head)
                 } else {
                     match self.mark_at(self.sel.head) {
                         Some((a, b)) if !extend && a < self.sel.head.offset && self.sel.head.offset <= b => Pos::new(self.sel.head.para, a),
@@ -5695,8 +5884,6 @@ impl Editor {
             Key::ArrowRight => {
                 let p = if !extend && !self.sel.is_empty() {
                     self.sel.to()
-                } else if word {
-                    self.doc.word_right(self.sel.head)
                 } else {
                     match self.mark_at(self.sel.head) {
                         Some((a, b)) if !extend && a <= self.sel.head.offset && self.sel.head.offset < b => Pos::new(self.sel.head.para, b),
@@ -5707,19 +5894,17 @@ impl Editor {
                 self.goal_x = None;
             }
             Key::ArrowUp | Key::ArrowDown => {
-                if m.command && m.shift {
-                    return;
-                }
                 let p = self.vertical(self.sel.head, key == Key::ArrowDown, display);
                 set_head(self, p);
             }
             Key::PageUp | Key::PageDown => {
-                let rows = (self.viewport_h / display.px(display.body_pt * 1.3)).max(3.0) as usize;
-                let mut p = self.sel.head;
-                for _ in 0..rows {
-                    p = self.vertical(p, key == Key::PageDown, display);
+                let down = key == Key::PageDown;
+                // Selecting past the last heading takes the rest.
+                let rest = extend.then(|| if down { self.doc.end() } else { self.doc.start() });
+                if let Some(p) = self.doc.by_heading(self.sel.head, down).or(rest) {
+                    set_head(self, p);
+                    self.goal_x = None;
                 }
-                set_head(self, p);
             }
             Key::Home => {
                 let p = if m.command { self.doc.start() } else { self.row_edge(self.sel.head, false) };
@@ -5732,7 +5917,13 @@ impl Editor {
                 self.goal_x = None;
             }
             Key::Backspace => {
-                if !self.revert_autocorrect() {
+                if self.revert_autocorrect() {
+                } else if edge {
+                    // To the start of the line, or across the break before it.
+                    let h = self.sel.head;
+                    let start = self.row_edge(h, false);
+                    self.erase(if start < h { start } else { self.prev_pos(h) });
+                } else {
                     self.backspace(word);
                 }
             }
@@ -5745,8 +5936,6 @@ impl Editor {
             }
             Key::Tab => self.indent(m.shift),
             Key::Escape => {
-                self.find_matches.clear();
-                self.find_current = None;
                 self.shadow = Shadow::default();
             }
             Key::A if m.command => self.select_all(),
@@ -6007,17 +6196,6 @@ pub fn iso_now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-fn roman(mut n: u32) -> String {
-    const T: &[(u32, &str)] = &[(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
-    let mut s = String::new();
-    for (v, r) in T {
-        while n >= *v {
-            s.push_str(r);
-            n -= v;
-        }
-    }
-    s
-}
 
 // ---------- paged Reading view (src/editor/reader-view.ts) ----------
 
@@ -6905,29 +7083,6 @@ mod pieces_tests {
 }
 
 #[cfg(test)]
-mod find_order_tests {
-    use super::*;
-
-    #[test]
-    fn find_groups_by_category_unless_flat() {
-        let doc = Doc::new(vec![
-            Para::text_para(Kind::Normal, "cat body"),
-            Para::text_para(Kind::Tag, "cat tag"),
-            Para::text_para(Kind::Block, "cat block"),
-        ]);
-        let mut e = Editor::new(doc, egui::Id::new("t"));
-        e.set_find("cat");
-        let order: Vec<usize> = e.find_matches.iter().map(|m| m.0.para).collect();
-        assert_eq!(order, vec![2, 1, 0], "heading, then tag, then the rest");
-        e.find_flat = true;
-        e.set_find("cat");
-        let order: Vec<usize> = e.find_matches.iter().map(|m| m.0.para).collect();
-        assert_eq!(order.len(), 3);
-        assert!(order.windows(2).all(|w| w[0] != w[1]));
-    }
-}
-
-#[cfg(test)]
 mod table_tests {
     use super::*;
 
@@ -6965,5 +7120,69 @@ mod table_tests {
         e.undo();
         assert!(e.table_grid(i).is_none() || e.table_grid(i).unwrap().rows() == 3);
     }
-}
 
+    fn a_doc() -> Editor {
+        let p = |k, t: &str| Para::text_para(k, t);
+        Editor::new(
+            Doc::new(vec![p(Kind::Block, "Block"), p(Kind::Tag, "Tag one"), p(Kind::Normal, "A longer body"), p(Kind::Tag, "Tag two"), p(Kind::Normal, "Body two")]),
+            egui::Id::new("t"),
+        )
+    }
+
+    #[test]
+    fn a_send_takes_whole_cards_and_shows_them() {
+        let mut e = a_doc();
+        e.sel = Selection { anchor: Pos::new(2, 2), head: Pos::new(2, 8) };
+        assert_eq!(e.take_unit().iter().map(|p| p.text()).collect::<Vec<_>>(), ["Tag one", "A longer body"]);
+        assert_eq!((e.sel.from(), e.sel.to()), (Pos::new(1, 0), Pos::new(2, 13)));
+        assert_eq!(e.heading_text(), "Block");
+        // A bare cursor stays where it is.
+        e.sel = Selection::caret(Pos::new(4, 3));
+        assert_eq!(e.take_unit().len(), 2);
+        assert_eq!(e.sel, Selection::caret(Pos::new(4, 3)));
+        // Each piece of a split selection brings its card, once.
+        e.sel = Selection::caret(Pos::new(0, 0));
+        e.shadow.matches = vec![(Pos::new(2, 0), Pos::new(2, 8)), (Pos::new(2, 9), Pos::new(2, 12)), (Pos::new(4, 0), Pos::new(4, 4))];
+        assert_eq!(e.take_unit().len(), 4);
+    }
+
+    #[test]
+    fn a_link_is_changed_and_removed_whole() {
+        let mut e = a_doc();
+        let (a, b) = (Pos::new(2, 2), Pos::new(2, 8));
+        e.set_link(a, b, " https://example.com ");
+        assert_eq!(e.link_run(Pos::new(2, 4)).map(|(a, b, h)| (a, b, h)), Some((2, 8, "https://example.com".into())));
+        e.set_link(a, b, "");
+        assert!(e.link_run(Pos::new(2, 4)).is_none());
+        e.undo();
+        assert!(e.link_run(Pos::new(2, 4)).is_some());
+    }
+
+    #[test]
+    fn a_note_is_read_and_deleted() {
+        let mut e = a_doc();
+        e.sel = Selection::caret(Pos::new(2, 2));
+        e.insert_note(false);
+        let at = e.open_note.take().unwrap().pos;
+        e.set_note_text(at, "hi");
+        assert_eq!(e.note_at(at).unwrap().plain_text(), "hi");
+        assert!(e.note_at(Pos::new(2, 0)).is_none());
+        e.delete_note(at);
+        assert!(e.note_at(at).is_none());
+        assert_eq!(e.doc.paras[2].text(), "A longer body");
+    }
+
+    #[test]
+    fn a_card_keeps_its_own_margins() {
+        use crate::display::Place::{InCard, Loose};
+        let d = Display::default();
+        let p = |k| Para::text_para(k, "x");
+        let (below, above) = (|k| d.space_below(k), |k| d.space_above(k));
+        // Into a card, and out of one, both margins count.
+        assert_eq!(para_gap(&d, &p(Kind::Block), &p(Kind::Tag), Loose, Loose), below(Kind::Block) + above(Kind::Tag));
+        assert_eq!(para_gap(&d, &p(Kind::Normal), &p(Kind::Block), InCard, Loose), below(Kind::Normal) + above(Kind::Block));
+        // Inside one, and between loose lines, the larger does.
+        assert_eq!(para_gap(&d, &p(Kind::Tag), &p(Kind::Normal), Loose, InCard), below(Kind::Tag).max(above(Kind::Normal)));
+        assert_eq!(para_gap(&d, &p(Kind::Hat), &p(Kind::Block), Loose, Loose), below(Kind::Hat).max(above(Kind::Block)));
+    }
+}

@@ -3,10 +3,9 @@
 use egui::emath::GuiRounding as _;
 
 use super::*;
+use crate::app::findbar;
 
 const TEAL: Color32 = Color32::from_rgb(0x14, 0xb8, 0xa6);
-const MATCH: Color32 = Color32::from_rgba_premultiplied(115, 106, 27, 115);
-const MATCH_CURRENT: Color32 = Color32::from_rgba_premultiplied(140, 91, 0, 140);
 
 /// What a bar button looks like at rest.
 struct Chip {
@@ -262,7 +261,7 @@ impl FlowDock {
             let r = ui.put(box_, egui::TextEdit::singleline(&mut s).id(id("rename")).font(font.clone()).margin(egui::Margin::symmetric(4, 2)));
             if fresh {
                 r.request_focus();
-                select_all(ui.ctx(), r.id, &s);
+                chrome::select_all(ui.ctx(), r.id, &s);
             }
             let esc = ui.input(|i| i.key_pressed(Key::Escape));
             if fresh || !r.lost_focus() {
@@ -425,7 +424,8 @@ impl FlowDock {
                     if let (Some(cell), Some(gal)) = (cell, laid.get(&(r, c))) {
                         let t = pos2(at.min.x + pad(cell.indent), at.min.y + 3.0);
                         if let Some((q, case, word, current)) = &find {
-                            let fill = if *current == Some(pos) { MATCH_CURRENT } else { MATCH };
+                            let colors = chrome::find_colors();
+                            let fill = if *current == Some(pos) { colors.current } else { colors.hit };
                             for hit in find::hits(&cell.text, q, *case, *word) {
                                 let from = cell.text[..hit.start].chars().count();
                                 for k in from..from + cell.text[hit].chars().count() {
@@ -728,7 +728,7 @@ impl FlowDock {
                     let e = ui.put(text.shrink2(vec2(0.0, 2.0)), egui::TextEdit::singleline(&mut s).font(FontId::proportional(13.6)).margin(egui::Margin::symmetric(4, 1)));
                     if fresh {
                         e.request_focus();
-                        select_all(ui.ctx(), e.id, &s);
+                        chrome::select_all(ui.ctx(), e.id, &s);
                     }
                     if fresh || !e.lost_focus() {
                         self.view(win).tab_rename = Some((id.clone(), s, false));
@@ -899,10 +899,9 @@ impl FlowDock {
         f.matches = find::find_in_flow(&doc, &f.query, f.case, f.word);
         f.current = was.and_then(|w| f.matches.iter().position(|m| (m.sheet_id.clone(), m.pos) == w)).unwrap_or(0);
         let (mut jump, mut close) = (false, false);
-        let frame = egui::Frame::new().fill(tk.bg).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(6).shadow(egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(31) });
         let right = ctx.screen_rect().max.x - 16.0;
         let shown = egui::Area::new(egui::Id::new(("flow-find-bar", win))).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos2(right, top + 8.0)).show(ctx, |ui| {
-            frame.inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+            findbar::bar_frame(tk).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.6;
                     let r = ui.add(egui::TextEdit::singleline(&mut f.query).id(find_id(win)).hint_text("Find").font(FontId::proportional(13.6)).desired_width(150.0).margin(egui::Margin::symmetric(7, 6)));
@@ -911,7 +910,7 @@ impl FlowDock {
                     }
                     if std::mem::take(&mut f.focus) {
                         r.request_focus();
-                        select_all(ui.ctx(), r.id, &f.query);
+                        chrome::select_all(ui.ctx(), r.id, &f.query);
                     }
                     jump |= r.changed();
                     if r.has_focus() || r.lost_focus() {
@@ -926,81 +925,41 @@ impl FlowDock {
                             r.request_focus();
                         }
                     }
-                    for (on, label, tip) in [(&mut f.case, "Aa", "Match case"), (&mut f.word, "W", "Whole word")] {
-                        ui.spacing_mut().button_padding = vec2(5.6, 3.0);
-                        let b = egui::Button::new(RichText::new(label).size(13.6)).fill(if *on { tk.hover_strong } else { tk.bg }).stroke(Stroke::new(1.0_f32, if *on { tk.accent } else { tk.border_soft })).corner_radius(3);
-                        if ui.add(b).on_hover_text(tip).clicked() {
-                            *on = !*on;
-                            jump = true;
-                        }
-                    }
+                    jump |= findbar::toggle(ui, tk, &mut f.case, "Aa", "Match case") | findbar::toggle(ui, tk, &mut f.word, "W", "Whole word");
                     let n = f.matches.len();
                     ui.allocate_ui_with_layout(vec2(54.4, 20.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(RichText::new(format!("{} of {n}", if n == 0 { 0 } else { f.current + 1 })).size(13.6).color(tk.text_muted));
                     });
-                    let icon = |ui: &mut egui::Ui, name: &str, tip: &str, on: bool, enabled: bool| {
-                        let (at, r) = ui.allocate_exact_size(vec2(30.0, 21.0), if enabled { Sense::click() } else { Sense::hover() });
-                        ui.painter().rect(at, 3.0, if on || (enabled && r.hovered()) { tk.hover_strong } else { tk.bg }, Stroke::new(1.0_f32, if on { tk.accent } else { tk.border_soft }), StrokeKind::Inside);
-                        chrome::paint_icon(ui, at.center(), if name == "close" { 17.6 } else { 13.6 }, name, if enabled { tk.text } else { tk.text.gamma_multiply(0.5) });
-                        r.on_hover_text(tip).clicked()
-                    };
                     for (name, tip, step) in [("chevron-left", "Previous match", n.max(1) - 1), ("chevron-right", "Next match", 1)] {
-                        if icon(ui, name, tip, false, n > 0) {
+                        if findbar::icon(ui, tk, name, tip, false, n > 0) {
                             f.current = (f.current + step) % n;
                             jump = true;
                         }
                     }
-                    if icon(ui, if f.list { "chevron-up" } else { "chevron-down" }, "Show matches in context", f.list, true) {
+                    if findbar::icon(ui, tk, if f.list { "chevron-up" } else { "chevron-down" }, "Show matches in context", f.list, true) {
                         f.list = !f.list;
                     }
-                    close |= icon(ui, "close", "Close find", false, true);
+                    close |= findbar::icon(ui, tk, "close", "Close find", false, true);
                 });
             });
         });
         if f.list {
-            let r = shown.response.rect;
-            egui::Area::new(egui::Id::new(("flow-find-list", win))).order(egui::Order::Foreground).fixed_pos(pos2(r.min.x, r.max.y + 6.0)).show(ctx, |ui| {
-                frame.show(ui, |ui| {
-                    ui.set_width(r.width());
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if f.matches.is_empty() {
-                        egui::Frame::new().inner_margin(egui::Margin::symmetric(11, 10)).show(ui, |ui| ui.label(RichText::new(if f.query.is_empty() { "Type to search" } else { "No matches" }).size(13.6).italics().color(tk.text_muted)));
-                    }
-                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                        for (i, m) in f.matches.iter().enumerate() {
-                            let (at, r) = ui.allocate_exact_size(vec2(ui.available_width(), 29.0), Sense::click());
-                            let p = ui.painter().with_clip_rect(at.intersect(ui.clip_rect()));
-                            if i == f.current {
-                                p.rect_filled(at, 0.0, if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x2a, 0x45) } else { Color32::from_rgb(0xea, 0xf2, 0xff) });
-                            } else if r.hovered() {
-                                p.rect_filled(at, 0.0, tk.hover);
-                            }
-                            p.hline(at.x_range(), at.max.y - 0.5, Stroke::new(1.0_f32, tk.divider));
-                            let (tag_bg, tag_fg) = if ui.visuals().dark_mode { (Color32::from_rgb(0x43, 0x36, 0x18), Color32::from_rgb(0xf5, 0xc6, 0x6b)) } else { (Color32::from_rgb(0xf8, 0xeb, 0xd8), Color32::from_rgb(0x8a, 0x5a, 0x14)) };
-                            let g = p.layout_no_wrap(m.sheet_name.to_uppercase(), FontId::new(11.2, chrome::bold_family()), tag_fg);
-                            let w = (g.size().x + 12.8).max(39.2);
-                            let pill = Rect::from_center_size(pos2(at.min.x + 9.6 + w / 2.0, at.center().y), vec2(w, 15.0));
-                            p.rect_filled(pill, 8.0, tag_bg);
-                            p.galley(pill.center() - g.size() / 2.0, g, tag_fg);
-                            // 30 characters either side of the hit.
-                            let (a, b) = (m.text[..m.at.start].chars(), m.text[m.at.end..].chars());
-                            let skip = a.clone().count().saturating_sub(30);
-                            let mut j = egui::text::LayoutJob::default();
-                            let f13 = chrome::fmt(13.6, false, tk.text);
-                            let one = |s: String| s.replace('\n', " ");
-                            j.append(&one(format!("{}{}", if skip > 0 { "…" } else { "" }, a.skip(skip).collect::<String>())), 0.0, f13.clone());
-                            j.append(&one(m.text[m.at.clone()].to_string()), 0.0, egui::TextFormat { background: if i == f.current { MATCH_CURRENT } else { MATCH }, ..f13.clone() });
-                            j.append(&one(format!("{}{}", b.clone().take(30).collect::<String>(), if b.count() > 30 { "…" } else { "" })), 0.0, f13);
-                            let g = p.layout_job(j);
-                            p.galley(pos2(pill.max.x + 8.0, at.center().y - g.size().y / 2.0), g, tk.text);
-                            if r.clicked() {
-                                f.current = i;
-                                jump = true;
-                            }
-                        }
-                    });
-                });
-            });
+            let chip = findbar::chip_colors(1, ctx.style().visuals.dark_mode, chrome::color_vision());
+            let note = f.matches.is_empty().then(|| if f.query.is_empty() { "Type to search" } else { "No matches" }.to_string());
+            let picked = findbar::results(ctx, tk, egui::Id::new(("flow-find-list", win)), shown.response.rect, f.matches.len(), f.current, jump, |i| {
+                // 30 characters either side of the hit.
+                let m = &f.matches[i];
+                let (a, b) = (m.text[..m.at.start].chars(), m.text[m.at.end..].chars());
+                let skip = a.clone().count().saturating_sub(30);
+                let one = |s: String| s.replace('\n', " ");
+                let before = format!("{}{}", if skip > 0 { "…" } else { "" }, a.skip(skip).collect::<String>());
+                let after = format!("{}{}", b.clone().take(30).collect::<String>(), if b.count() > 30 { "…" } else { "" });
+                (m.sheet_name.to_uppercase(), chip, [one(before), one(m.text[m.at.clone()].to_string()), one(after)])
+            }, note);
+            if let Some(i) = picked {
+                f.current = i;
+                jump = true;
+            }
         }
         if jump {
             f.matches = find::find_in_flow(&doc, &f.query, f.case, f.word);
@@ -1020,14 +979,6 @@ impl FlowDock {
             v.take_focus = true;
         }
     }
-}
-
-/// Put the whole text of a box under the selection.
-fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
-    let mut s = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-    let (a, b) = (egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(a, b)));
-    s.store(ctx, id);
 }
 
 impl App {
@@ -1366,7 +1317,7 @@ fn text_prompt(ctx: &egui::Context, id: &str, title: &str, detail: Option<&str>,
         let r = ui.add(egui::TextEdit::singleline(value).font(FontId::proportional(15.2)).desired_width(ui.available_width() - 20.0).margin(egui::Margin::symmetric(10, 7)));
         if std::mem::take(fresh) {
             r.request_focus();
-            select_all(ui.ctx(), r.id, value);
+            chrome::select_all(ui.ctx(), r.id, value);
         }
         chrome::route_buttons(ui, ok, "Cancel")
     })

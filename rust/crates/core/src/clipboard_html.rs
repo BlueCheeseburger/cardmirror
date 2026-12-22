@@ -840,7 +840,7 @@ mod tests {
         doc.threads.push(thread.clone());
         let h = selection_html(&doc, Pos::new(0, 0), Pos::new(0, 15), &Appearance::default());
         assert!(h.contains("data-pmd-thread="), "{h}");
-        let (mut paras, threads) = crate::html_paste::convert_with_threads(&h);
+        let (mut paras, threads) = crate::html_paste::convert_with_threads(&h, true);
         assert_eq!(threads, vec![thread.clone()]);
         // Into another document: same id.
         let mut other = Doc::new(vec![Para::text_para(Kind::Normal, "x")]);

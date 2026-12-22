@@ -680,6 +680,35 @@ pub const CLASSIC: &[(&str, &str)] = &[
 static COLOR_VISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The color-vision friendly palette is on (`colorVisionFriendly`).
+/// A match and the current one's fill and outline, wherever text is searched
+/// (`--pmd-c-find-match*`).
+pub struct FindColors {
+    pub hit: Color32,
+    pub current: Color32,
+    pub outline: Color32,
+}
+
+pub fn find_colors() -> FindColors {
+    let c = |name: &str, [r, g, b, a]: [u8; 4]| override_color(name).unwrap_or(Color32::from_rgba_unmultiplied(r, g, b, a));
+    if color_vision() {
+        FindColors { hit: c("pmd-c-find-match", [240, 228, 66, 128]), current: c("pmd-c-find-match-current", [213, 94, 0, 128]), outline: Color32::from_rgba_unmultiplied(140, 60, 0, 178) }
+    } else {
+        FindColors { hit: c("pmd-c-find-match", [255, 235, 59, 115]), current: c("pmd-c-find-match-current", [255, 165, 0, 140]), outline: Color32::from_rgba_unmultiplied(180, 100, 0, 178) }
+    }
+}
+
+impl FindColors {
+    /// `line`: draw the current match's outline.
+    pub fn paint(&self, p: &egui::Painter, r: egui::Rect, current: bool, fill: bool, line: bool) {
+        if fill {
+            p.rect_filled(r, 2.0, if current { self.current } else { self.hit });
+        }
+        if current && line {
+            p.rect_stroke(r, 2.0, egui::Stroke::new(1.0_f32, self.outline), egui::StrokeKind::Outside);
+        }
+    }
+}
+
 pub fn color_vision() -> bool {
     COLOR_VISION.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1399,6 +1428,48 @@ pub fn route_buttons(ui: &mut egui::Ui, ok: &str, cancel: &str) -> Option<bool> 
     out
 }
 
+/// A pop-up's text box (`.pmd-text-prompt-input`), as wide as the pop-up.
+pub fn prompt_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+    ui.add(egui::TextEdit::singleline(text).hint_text(hint).font(FontId::proportional(15.2)).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(10, 7)))
+}
+
+/// A question answered with a line of text (`promptForText`): Some(true) on
+/// OK, Some(false) when dismissed. The box has the keyboard, its text
+/// selected, as soon as it opens.
+pub fn prompt(ctx: &egui::Context, id: &str, message: &str, text: &mut String, hint: &str, ok: &str) -> Option<bool> {
+    let opened = egui::Id::new(("prompt-open", id));
+    let answer = route_dialog(ctx, ("prompt", id), 420.0, |ui| {
+        route_header(ui, message);
+        let r = prompt_field(ui, text, hint);
+        if !ui.data(|d| d.get_temp::<bool>(opened).unwrap_or(false)) {
+            ui.data_mut(|d| d.insert_temp(opened, true));
+            r.request_focus();
+            select_all(ui.ctx(), r.id, text);
+        }
+        route_buttons(ui, ok, "Cancel")
+    })
+    .unwrap_or(Some(false));
+    if answer.is_some() {
+        ctx.data_mut(|d| d.remove::<bool>(opened));
+    }
+    answer
+}
+
+/// Put the whole text of a box under the selection.
+pub fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut s = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let (a, b) = (egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(a, b)));
+    s.store(ctx, id);
+}
+
+/// A plain button of a small panel (`.pmd-recovery-sidebar-row-btn`).
+pub fn small_button(ui: &mut egui::Ui, label: &str, size: f32, color: Option<Color32>, w: f32) -> egui::Response {
+    let t = tokens_ui(ui);
+    let c = color.unwrap_or(t.text);
+    ui.add(egui::Button::new(RichText::new(label).size(size).color(c)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).min_size(egui::vec2(w, 0.0)))
+}
+
 /// A yes / no question (`confirmDialog`): Some(answer) once given.
 pub fn confirm(ctx: &egui::Context, id: &str, title: &str, message: &str, ok: &str, cancel: &str) -> Option<bool> {
     let t = tokens(ctx);
@@ -1411,6 +1482,49 @@ pub fn confirm(ctx: &egui::Context, id: &str, title: &str, message: &str, ok: &s
         route_buttons(ui, ok, cancel)
     })
     .unwrap_or(Some(false))
+}
+
+/// A question answered by picking a card (`promptForRouteChoice`), each with a
+/// title and what it does, or by its number: `Some(Some(i))` once picked,
+/// `Some(None)` when cancelled. `detail` is a muted line under the question.
+pub fn ask(ctx: &egui::Context, id: &str, question: &str, detail: &str, choices: &[(&str, &str)], cancel: &str) -> Option<Option<usize>> {
+    let t = tokens(ctx);
+    let n = choices.len().max(1) as f32;
+    let width = (n * 232.0 + 40.0).min(ctx.screen_rect().width() * 0.94).max(400.0);
+    route_dialog(ctx, ("ask", id), width, |ui| {
+        route_header(ui, question);
+        if !detail.is_empty() {
+            ui.add(egui::Label::new(RichText::new(detail).size(12.8).color(t.text_muted)).wrap());
+        }
+        let w = (ui.available_width() - 8.0 * (n - 1.0)) / n;
+        let font = FontId::new(12.8, FontFamily::Name(crate::fonts::BUTTON.into()));
+        let rows = choices.iter().map(|(_, sub)| ui.fonts(|f| f.layout(sub.to_string(), font.clone(), t.text, w - 20.0)).rows.len()).max().unwrap_or(1);
+        let mut pick = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (i, (title, sub)) in choices.iter().enumerate() {
+                if route_card(ui, egui::vec2(w, 36.7 + 16.6 * rows as f32), title, sub, Some(&(i + 1).to_string()), true, false, true).clicked() {
+                    pick = Some(Some(i));
+                }
+            }
+        });
+        const KEYS: [egui::Key; 5] = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5];
+        for (i, k) in KEYS.into_iter().enumerate().take(choices.len()) {
+            // Taken, or the document under the question gets the digit.
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k)) {
+                ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+                pick = Some(Some(i));
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
+            if small_button(ui, cancel, 13.6, Some(t.text_muted), 0.0).clicked() {
+                pick = Some(None);
+            }
+        });
+        pick
+    })
+    .unwrap_or(Some(None))
 }
 
 /// A choice card (`.pmd-route-btn`): a title over a muted line, with its key

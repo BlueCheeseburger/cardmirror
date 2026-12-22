@@ -726,7 +726,7 @@ impl App {
                     *field = Some(t);
                 }
             }
-            row::chk_not(ui, "shrinkRestoresOmissionsToNormal", &mut s.shrink_unprotected);
+            row::chk(ui, "shrinkRestoresOmissionsToNormal", &mut s.shrink_protects);
             row::below(ui, "shrinkCustomProtections", |ui| {
                 let mut remove = None;
                 for (k, (pat, is_regex)) in s.shrink_rules.iter_mut().enumerate() {

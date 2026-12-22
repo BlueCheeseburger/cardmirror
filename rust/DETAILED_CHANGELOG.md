@@ -22,6 +22,44 @@ offered the new numbers (tested in order, `bcb.2` before `bcb.10`). pacman
 forbids hyphens in `pkgver`, so the workflow writes `1.19.0_bcb.1` there. **Not
 verified:** a workflow run with the new numbers.
 
+### Everyday editing compared with the Electron app
+
+Both apps were run on the same sample document at 1.19.0-bcb.1 and given the same
+steps by a script: about 6,500 cases of keys, commands with a cursor and with a
+selection, deletes, arrow keys, pastes, typing and undo. What each left behind (text,
+styles, formatting, cursor) was compared, then the looks side by side.
+
+- **Structure** (`core/src/structure.rs`). Native keeps a flat list of paragraphs
+  where the Electron app has nested cards, so an ordinary join could move body
+  text out of its card. The rules of `tag-keymap.ts`,
+  `whole-paragraph-delete.ts` and `type-over-boundary.ts` are now functions of
+  their own with tests. A style key restyles and never toggles.
+- **Moving** (`core/src/motion.rs`): by word, paragraph and heading. ⌘ and Option
+  were treated alike on a Mac.
+- **Find** (`core/src/find.rs`, `editor/find.rs`, `app/findbar.rs`). Hits are found
+  again after every edit; they used to go stale. The flow's Find shares the bar.
+- **Sending** (`core/src/send.rs`) is `normalizeSelectionForSend`: the selection
+  grows to whole cards and sections. 40 random selections gave the same result in
+  both apps.
+- **Layout.** Margins collapse, as in CSS, except at a card's edge, since a card
+  keeps its own (`contain: layout`).
+- **Pop-ups** share `chrome::prompt`, `ask` and `confirm`. Add Quick Card lost its
+  Note box because the Electron app has none there.
+
+**Different on purpose:** Shift+Enter makes a line break (nothing in the Electron
+app). Option or ⌘+Backspace at a card's edge does nothing, where the Electron app
+merges text into the tag. The selection stays after a style key, Clear or moving a
+card. A double-click doesn't take the space after the word. No blank tag is left
+after pasting into a tag, or blank body after deleting across cards. One pasted line
+at the end of a heading joins it. Text from Google Docs isn't all bold. Each undo
+takes back one step, where the Electron app groups what happens within half a second.
+
+**Not verified:** Windows and Linux by hand; the pop-ups for a file changed on disk,
+rejoining or keeping a shared session, and a send's subject, which use the same
+parts but weren't seen on screen. Less used
+windows (Manage Quick Cards, Cut Card, Table, sharing, version history) still have
+the plain look.
+
 ### Quitting on a Mac
 
 The menu's Quit was macOS's own `terminate:`, and winit's app delegate has no

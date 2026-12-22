@@ -24,10 +24,7 @@ pub(super) struct Win {
     pub(super) slot_expanded: Option<usize>,
     pub(super) arranged: Option<ArrangedSplit>,
     pub(super) auto_scroll_tab: Option<usize>,
-    pub(super) find_open: bool,
-    pub(super) find_text: String,
-    pub(super) replace_text: String,
-    pub(super) focus_find: bool,
+    pub(super) find: super::findbar::FindBar,
     pub(super) link_dialog: Option<(usize, crate::editor::LinkRequest, String, String)>,
     pub(super) refocus_editor: bool,
     pub(super) confirm_close: Option<CloseRequest>,
@@ -137,10 +134,7 @@ impl Win {
             slot_expanded: None,
             arranged: None,
             auto_scroll_tab: None,
-            find_open: false,
-            find_text: String::new(),
-            replace_text: String::new(),
-            focus_find: false,
+            find: Default::default(),
             link_dialog: None,
             refocus_editor: true,
             confirm_close: None,
@@ -168,10 +162,7 @@ impl App {
         swap(&mut self.slot_expanded, &mut w.slot_expanded);
         swap(&mut self.arranged, &mut w.arranged);
         swap(&mut self.auto_scroll_tab, &mut w.auto_scroll_tab);
-        swap(&mut self.find_open, &mut w.find_open);
-        swap(&mut self.find_text, &mut w.find_text);
-        swap(&mut self.replace_text, &mut w.replace_text);
-        swap(&mut self.focus_find, &mut w.focus_find);
+        swap(&mut self.find, &mut w.find);
         swap(&mut self.link_dialog, &mut w.link_dialog);
         swap(&mut self.refocus_editor, &mut w.refocus_editor);
         swap(&mut self.confirm_close, &mut w.confirm_close);
@@ -532,30 +523,14 @@ impl App {
     pub(super) fn name_prompt_ui(&mut self, ctx: &egui::Context) {
         let Some(p) = self.name_prompt.as_mut() else { return };
         let renaming = if p.win == self.win_id { self.win_name.is_some() } else { self.others.iter().any(|w| w.id == p.win && w.name.is_some()) };
-        let (mut ok, mut cancel) = (false, false);
-        egui::Modal::new(egui::Id::new("name-window")).show(ctx, |ui| {
-            ui.heading(if renaming { "Rename this window" } else { "Name this window" });
-            let r = ui.add(egui::TextEdit::singleline(&mut p.text).id(egui::Id::new("name-window-text")).hint_text("e.g. Research, Speech Doc").desired_width(300.0));
-            if p.focus {
-                r.request_focus();
-                p.focus = false;
+        let (message, ok) = if renaming { ("Rename this window", "Rename") } else { ("Name this window", "Name") };
+        match crate::chrome::prompt(ctx, "name-window", message, &mut p.text, "e.g. Research, Speech Doc", ok) {
+            Some(true) => {
+                let p = self.name_prompt.take().unwrap();
+                self.set_window_name(p.win, Some(p.text));
             }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                ok = true;
-            }
-            ui.horizontal(|ui| {
-                ok |= ui.button(if renaming { "Rename" } else { "Name" }).clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            cancel = true;
-        }
-        if ok {
-            let p = self.name_prompt.take().unwrap();
-            self.set_window_name(p.win, Some(p.text));
-        } else if cancel {
-            self.name_prompt = None;
+            Some(false) => self.name_prompt = None,
+            None => {}
         }
     }
 
@@ -887,6 +862,6 @@ mod tests {
     fn a_new_window_starts_with_its_documents_and_focus() {
         let w = Win::new(7, vec![tab("a.docx", 1)]);
         assert_eq!((w.id, w.tabs.len(), w.active), (7, 1, 0));
-        assert!(w.refocus_editor && !w.find_open && w.confirm_close.is_none() && !w.allow_close);
+        assert!(w.refocus_editor && w.confirm_close.is_none() && !w.allow_close);
     }
 }

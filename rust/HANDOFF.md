@@ -27,6 +27,9 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
                    (paste semantics), insert_blocks (whole paragraphs), marker toggle
   docx_import/export.rs   .docx (styles, legacy remap, pictures, comments,
                    footnotes, numbering, raw tables); canonical styles.xml in assets/
+  structure.rs     Backspace, Delete, style keys and pastes at card edges
+  motion.rs        by word, paragraph, heading; find.rs matches; send.rs what a
+                   send takes
   native.rs        .cmir (TS-compatible PM JSON, typed serde), slice JSON,
                    linked-copy hashes (cyrb53/stableStringify, TS-identical)
   zones.rs         linked copies; collab.rs Loro mapping (loro-prosemirror layout)
@@ -47,6 +50,8 @@ rust/crates/app    egui/eframe desktop app
                    settings window, quick cards, cutter, zones, collab UI
   editor.rs        editor widget (layout cache per para, viewport painting,
                    keys, undo snapshots, Reading view, all edit commands)
+  editor/find.rs   Find's state in a document; app/findbar.rs its bar
+  app/prompts.rs   link, speech, quick card, footnote and recovery pop-ups
   editor/tables.rs selecting, copying and pasting cells; column borders
   app/windows.rs   several windows in one process: `Win` (a window's tabs,
                    slots, find bar, close request), `App::others`, `swap_win`,

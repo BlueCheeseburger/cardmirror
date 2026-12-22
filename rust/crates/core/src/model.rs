@@ -60,7 +60,7 @@ impl Kind {
 
     /// Bold by default (styles render bold, so un-bolding needs `bold_off`).
     pub fn bold_by_default(self) -> bool {
-        matches!(self, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag)
+        matches!(self, Kind::Pocket | Kind::Hat | Kind::Block | Kind::Tag | Kind::Analytic)
     }
 
     /// Word paragraph style id written on export.
@@ -186,6 +186,11 @@ impl Marks {
         m.comments.clear();
         m.pilcrow = false;
         m
+    }
+
+    /// Has a color behind it: a highlight or a background color.
+    pub fn covered(&self) -> bool {
+        self.highlight.is_some() || self.shading.is_some()
     }
 
     /// Whether this text is read aloud in read mode: highlighted with a

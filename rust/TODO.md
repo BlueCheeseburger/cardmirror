@@ -59,7 +59,8 @@ cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-None known besides what is under 1 and 4.
+Less used windows still have a plain look: see [KNOWN_BUGS.md](./KNOWN_BUGS.md).
+Nothing else is known besides what is under 1 and 4.
 
 ## 3. Missing, from before 1.20
 
@@ -91,5 +92,7 @@ Version (the Electron app never writes it).
 - **Installers** on real Windows and Linux machines.
 - **The settings added in 0.4.0:** mostly unit-tested, not clicked through.
 - **Linked copies and quick cards from a Word file:** the file prompt.
+- **The restyled pop-ups** for a file changed on disk, rejoining or keeping a shared
+  session and a send's subject.
 - **Copy and paste** with Word and browsers on Windows, and tables copied from the
   real Word, Excel and Google Sheets.
