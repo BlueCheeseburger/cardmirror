@@ -22,6 +22,55 @@ offered the new numbers (tested in order, `bcb.2` before `bcb.10`). pacman
 forbids hyphens in `pkgver`, so the workflow writes `1.19.0_bcb.1` there. **Not
 verified:** a workflow run with the new numbers.
 
+### Run benchmark
+
+`app/src/bench.rs` ports `benchmark.ts` and `benchmark-ui.ts`: the same steps,
+sample card, footnotes and score. The Electron app edits the open document with
+autosave held back and restores a snapshot when the results close. Here the run
+gets a copy in its own tab, never saved and with no recovery file, so autosave,
+co-editing and undo can't see it at all. A time runs from just before an edit to
+the start of the next frame. "Long tasks" are frames that kept the app busy for
+over 50 ms. **Not verified:** that a score means the same in both editions; the
+reference times are the Electron app's, and Native lands near 100.
+
+### Layouts follow their paragraphs
+
+The benchmark showed 158 ms for adding a heading at the top of a 7,600-paragraph
+file. Layouts were kept by position, so one new paragraph made every later one
+stale. They are now matched by paragraph revision when the numbers differ (12.5
+ms). Undo and Redo gave every paragraph a new revision; now only those that
+differ from what was on screen get one. Reuse also checks the space above and
+the place in the card, which it didn't, so a paragraph after a changed heading
+keeps the right gap. A test compares each kind of edit with a fresh layout. Read
+mode keeps the old way: its layouts can cover several paragraphs.
+
+### Arrange Windows with Panes on
+
+`arrangeForSpeech`: the speech doc goes to the outer slot on its side, the rest
+stack in the middle one, and the split lasts while exactly those two slots show.
+Checked in the real app with three documents.
+
+### Office 2007 passwords
+
+ECMA-376 Standard encryption: SHA-1, 50,000 rounds, AES-ECB. The Electron app
+refuses these files, so this goes further than it. The two test files were
+written by a script from the specification and read back by msoffcrypto-tool,
+whose documented key is also a test. RC4 files are still refused. **Not
+verified:** a file saved by Word 2007 itself.
+
+### AI comments in Custom Save
+
+`bakePrivateThreadsIntoDoc`: AI threads, then notes, become comment threads on the
+copy. A one-word name now gives two initials, as in the Electron app.
+
+### Plugins from any repository
+
+Native has no developer console, so `window.__plugins('community-on')` became
+`--plugins=community-on`, remembered between runs. It is not shown in Settings on
+purpose: plugins are full-trust code. Exported settings leave it out and an
+imported file can't switch it on. **Not verified:** an install from a real
+repository off the list.
+
 ### Emoji made of several characters, and emoji on Windows
 
 Our copy of epaint placed one glyph per character. An emoji sequence now goes

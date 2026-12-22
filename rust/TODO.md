@@ -63,16 +63,11 @@ None known besides what is under 1 and 4.
 
 ## 3. Missing, from before 1.20
 
-- **Run benchmark.**
-- **Arrange Windows** when three-pane is on.
 - **The updater replacing the app itself** (it downloads and opens the installer).
 - **Code signing.**
 - **Card cutter:** refine, omissions, bulk cuts, play-up and play-down flags,
   protected spans, genre hints. These need the cutting engine file, which isn't
   in the repository.
-- **Older ("standard") Office encryption** for password-protected files.
-- **AI comments** box in Custom Save.
-- **Installing a plugin from any repository** (the Electron app's console switch).
 - **Tables:** selecting across cells, pasting formatted text into a cell, and
   dragging column borders.
 

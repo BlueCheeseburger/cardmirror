@@ -289,7 +289,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   Windows** puts the window holding the speech doc (else one with "speech"
   in a document's name) on one side of the screen and every other window,
   stacked, on the other; **Settings → Workspace** sets the side (right by
-  default) and its share of the width (50%). Display geometry: this edition
+  default) and its share of the width (50%). With Panes on it arranges the
+  panes instead: the speech document in the outer one, the rest stacked in
+  the middle one. Display geometry: this edition
   only knows the size of the monitor a window is on, not what a taskbar, dock
   or menu bar takes, so a snapped window can overlap those, and with
   monitors of different sizes side by side the guessed origin can be off.
@@ -412,7 +414,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   with full access to CardMirror and your documents, so only a curated list
   can be installed: the relay's (cached for offline use), else the built-in
   one (`shreerammodi/ebb`, `bluecheeseburger/policy-flow`), and Browse only
-  lists what Install would accept. A lookup writes nothing; a dialog names the
+  lists what Install would accept. Starting the app with
+  `--plugins=community-on` accepts any repository (`community-off` undoes it,
+  `status` says which). A lookup writes nothing; a dialog names the
   plugin, its author and the repo the code came from, and only **Install**
   writes it (decline and nothing is kept). It installs into the same folder as
   the Electron app, so a plugin installed in either shows up in both. Each
@@ -558,8 +562,12 @@ Once the Rust edition is done testing, its releases move to `main`.
   Save as PDF, pages).
 - Password-protected Word files: opening one asks for the password (a wrong
   one says **Incorrect password.** and lets you try again) and opens it;
-  saving writes a normal, unencrypted file. Modern Word encryption only;
-  older schemes and binary .doc files say what to do instead.
+  saving writes a normal, unencrypted file. Word 2007
+  and later; older schemes and binary .doc files say what to do instead.
+- **Run benchmark** (**Settings → General → Performance benchmark**): scrolls,
+  jumps between headings and cuts a card on a copy of the open document, then
+  shows a 0–100 score with frame rates and times. **Run again** or **Close**
+  drops the copy.
 - Damaged .cmir files: an empty file (a cloud "online only" placeholder)
   or one missing its parts says so. A file with content this app can't
   place doesn't open onto itself (saving would lose that content): it
@@ -676,7 +684,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   to **Save**: **As-Is**, **Send Doc**, **Read Doc**, **Marked Doc** (with
   how many cards are marked), **Starred Doc** (how many are starred) or
   **Custom Save** (comments, analytics, undertags, freeze or remove card
-  numbers), picked with 1–6 or Alt+1–6 while typing the name; **Save in a
+  numbers, private notes and AI comments as comments), picked with 1–6 or Alt+1–6 while typing the name; **Save in a
   previously saved location** (the folders you've saved into, five recent
   plus any you pin with ☆; a taken name saves as "name (1)"); and
   **Format**. As-Is (or Custom with everything) saves the document under the
@@ -776,12 +784,8 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 ## Not ported yet
 
-**Group 5, still to come:** Arrange Windows when Panes is on (the rest of
-multi-window); code signing, and the
-updater replacing the app itself (it downloads and opens the installer);
-the Electron app's console switch that unlocks
-installing from any repository (**Load a plugin bundle from a file** is the
-way to try one that isn't on the list).
+**Group 5, still to come:** code signing, and the updater replacing the app
+itself (it downloads and opens the installer).
 
 **Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
 
@@ -789,9 +793,8 @@ way to try one that isn't on the list).
 dialog (on purpose: it is the system dialog, and a native one per
 platform would add a lot for no visible gain).
 
-**Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). Standard (older) Office encryption; a shared session's change
-history in Recover Previous Version (the "On close" label is read, but the Electron app never writes such a snapshot, so there is nothing to port);
-Custom Save's **AI comments** box (AI isn't planned).
+**Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). A shared session's change
+history in Recover Previous Version (the "On close" label is read, but the Electron app never writes such a snapshot, so there is nothing to port) is left out.
 
 **Live views** now follow their source section while you edit it and can't be typed into (a view of a section in the same document; detach it to edit).
 

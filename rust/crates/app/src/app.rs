@@ -286,6 +286,9 @@ pub struct Settings {
     /// file) and bundles loaded from files.
     pub plugins_enabled: Vec<String>,
     pub plugin_files: Vec<PathBuf>,
+    /// Plugins may be installed from any repository, not only the curated
+    /// list. Only `--plugins=community-on` sets it (`pluginCommunityInstalls`).
+    pub plugin_community: bool,
     /// Up to 10 ribbon buttons after the comment buttons, each running a
     /// command (`ribbonCustomButtons`): (command id, label; empty = the
     /// command's own name). The desktop's pick an icon; here they're text.
@@ -687,6 +690,10 @@ pub struct App {
     /// workspace with.
     slot_hidden: [bool; 3],
     slot_expanded: Option<usize>,
+    /// The performance benchmark, from its start until its results close.
+    bench: Option<crate::bench::Bench>,
+    /// Arrange Windows in the three-pane workspace.
+    arranged: Option<windows::ArrangedSplit>,
     /// Wide-scroll layout: the first of the two full panes (0 or 1).
     wide_first: usize,
     /// The outline's selected headings (paragraph indexes) in one document
@@ -903,7 +910,7 @@ enum CloseRequest {
 const SETTINGS_KEY: &str = "cardmirror-settings";
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>, plugins_cmd: Option<String>) -> Self {
         let mut settings: Settings =
             load_settings(cc.storage).unwrap_or_else(|| Settings {
                 outline_max_level: 3,
@@ -932,6 +939,14 @@ impl App {
         if settings.card_cutter_emphasis.is_empty() {
             settings.card_cutter_emphasis = "voice".into();
         }
+        let mut plugins_said = None;
+        if let Some(cmd) = plugins_cmd {
+            let (to, said) = crate::plugin_install::community_command(&cmd, settings.plugin_community);
+            settings.plugin_community = to.unwrap_or(settings.plugin_community);
+            println!("{said}");
+            plugins_said = Some(said);
+        }
+        crate::plugin_install::set_community(settings.plugin_community);
         let loaded = fonts::load(settings.display.font.as_deref(), settings.prefs.ui_font.as_deref());
         cc.egui_ctx.set_fonts(loaded.defs);
         settings.display.dark = theme_is_dark(&settings.display.theme, &cc.egui_ctx);
@@ -1050,7 +1065,7 @@ impl App {
             // Settings that didn't read last launch: say so once.
             status: SETTINGS_TROUBLE.lock().ok().filter(|t| !t.is_empty()).map(|t| {
                 (format!("Some settings couldn't be read and went back to their defaults: {}. The old settings were kept in settings-damaged.ron.", t.join(", ")), f64::MAX)
-            }),
+            }).or_else(|| plugins_said.map(|t| (t.to_string(), f64::MAX))),
             show_settings: false,
             font_family: loaded.family,
             next_id: 0,
@@ -1085,6 +1100,8 @@ impl App {
             focused_slot: 0,
             slot_hidden: [false; 3],
             slot_expanded: None,
+            bench: None,
+            arranged: None,
             wide_first: 0,
             outline_sel: Vec::new(),
             outline_sel_uid: 0,
@@ -1497,11 +1514,11 @@ impl App {
             if matches!(c.mode, Mode::Marked | Mode::Starred) && !c.comments {
                 out = export::send_doc(&out, false, true, true);
             }
-            if c.notes {
-                if let Some(id) = doc.doc_id.as_deref() {
-                    let notes = self.learn.store.notes_for_doc(id);
-                    cardmirror_core::learn::bake_notes(&mut out, &notes);
-                }
+            if let Some(id) = doc.doc_id.as_deref() {
+                let ai = if c.ai_threads { self.learn.store.ai_threads_for_doc(id) } else { Vec::new() };
+                let notes = if c.notes { self.learn.store.notes_for_doc(id) } else { Vec::new() };
+                let threads = ai.iter().map(|t| (&t.anchor, &t.comments[..])).chain(notes.iter().map(|n| (&n.anchor, &n.comments[..])));
+                cardmirror_core::learn::bake_threads(&mut out, threads);
             }
             // `bakesUnreadRedOnSave`: only the copies for others, only to Word.
             if self.settings.display.mark_unread && c.format == Format::Docx && matches!(c.mode, Mode::Send | Mode::Read | Mode::Marked) {
@@ -1609,6 +1626,62 @@ impl App {
             self.show_home(false);
         }
         self.active = self.active.min(self.tabs.len() - 1);
+    }
+
+    /// Run benchmark: on a copy of the document in front, in its own tab.
+    fn start_benchmark(&mut self, ctx: &egui::Context) {
+        if self.bench.is_some() {
+            return;
+        }
+        if self.home_open || self.flows.focused(self.win_id) {
+            self.say("Open a document first, then run the benchmark.", ctx);
+            return;
+        }
+        self.show_settings = false;
+        let back = self.tabs[self.active].uid;
+        let doc = Doc { doc_id: None, ..self.tabs[self.active].editor.doc.clone() };
+        let id = self.fresh_id();
+        let uid = self.next_id;
+        self.bench = Some(crate::bench::Bench::new(&doc, self.win_id, uid, back));
+        let mut tab = Tab::new(Editor::new(doc, id), None, Format::Cmir, "Benchmark".into(), uid, false);
+        // Never saved, and no recovery copy of it.
+        tab.follower = true;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+    }
+
+    fn bench_tick(&mut self, ctx: &egui::Context) {
+        let Some(mut b) = self.bench.take_if(|b| b.win == self.win_id) else { return };
+        // Closed, or left for another document: the run is over.
+        let Some(i) = self.tab_index(b.uid) else { return };
+        if self.active != i && !b.done() {
+            self.close_tab(i);
+            return;
+        }
+        if b.done() {
+            let answer = crate::bench::results_dialog(ctx, &b.results);
+            if answer != crate::bench::Answer::Open {
+                self.close_tab(i);
+                self.active = self.tab_index(b.back).unwrap_or(self.active);
+                if answer == crate::bench::Answer::Again {
+                    self.start_benchmark(ctx);
+                    ctx.request_repaint();
+                }
+                return;
+            }
+        } else {
+            let shrink = (self.settings.display.body_pt, !self.settings.shrink_unprotected);
+            b.tick(&mut self.tabs[i].editor, std::time::Instant::now(), shrink);
+            let still = match self.settings.prefs.reduce_motion.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => crate::chrome::os_reduce_motion(),
+            };
+            b.chip(ctx, still);
+            ctx.request_repaint();
+        }
+        self.tabs[i].editor.dirty = false;
+        self.bench = Some(b);
     }
 
     fn request_close_tab(&mut self, i: usize) {
@@ -2924,6 +2997,9 @@ impl App {
             }
         }
         let pane_w = if wide { (total_w - peek - 2.0 * gap) / 2.0 } else { (total_w - gap * (n as f32 - 1.0)) / n as f32 };
+        // An arranged split lasts while exactly its two slots are showing.
+        self.arranged = self.arranged.filter(|a| a.fits(&slots));
+        let shares = self.arranged.map(|a| a.shares(&slots));
         let top = ui.min_rect().top();
         let left = ui.min_rect().left();
         let view = ui.max_rect();
@@ -2937,6 +3013,11 @@ impl App {
                 left + lead + (k as f32 - self.wide_first as f32) * (pane_w + gap)
             } else {
                 left + k as f32 * (pane_w + gap)
+            };
+            let (x, pane_w) = match shares {
+                Some([first, _]) if k == 0 => (left, (total_w * first).round()),
+                Some([first, _]) => (left + (total_w * first).round(), total_w - (total_w * first).round()),
+                None => (x, pane_w),
             };
             let rect = egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(pane_w, h));
             let focused = slot == self.focused_slot;
@@ -8270,6 +8351,7 @@ impl eframe::App for App {
                     ];
                 }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
+                ("set", Some(("bench", _))) => self.start_benchmark(ctx),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
                 ("set", Some(("font", v))) => {
                     self.settings.display.font = Some(v.to_string());
@@ -8319,6 +8401,9 @@ impl eframe::App for App {
             self.main_win = self.win_id;
         }
         self.other_windows(ctx, dialogs);
+        if let Some(b) = &mut self.bench {
+            b.worked(frame_start.elapsed().as_secs_f32() * 1000.0);
+        }
         if std::env::var_os("CARDMIRROR_FRAME_TIMES").is_some() {
             // What asked for this frame (to track down idle redraws).
             let causes: Vec<String> = ctx.repaint_causes().iter().map(|c| c.to_string()).collect();
@@ -8457,6 +8542,7 @@ impl App {
         if let Some(m) = msg {
             self.say(m, ctx);
         }
+        self.bench_tick(ctx);
         self.collab_sync(ctx);
         if dialogs {
             self.recovery_dialog(ctx);

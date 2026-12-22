@@ -31,11 +31,17 @@ needed.
 - **Tables show and keep their formatting.** Bold, highlighting, links, pictures, colors, alignment and column widths now show inside table cells, and you can use the ribbon and shortcuts on text in a cell. **Enter** starts a new line in the cell, **Tab** goes to the next cell, and the up and down arrows move between rows and out of the table.
 - **Tables made from an image keep bold and italic.**
 - **Color emoji on Windows.** Emoji there were drawn in one color.
+- **Run benchmark** under **Settings → General → Performance benchmark**. It scrolls, jumps around and cuts a card in front of you, then gives your computer a score with the details. It works on a copy, so your document isn't touched.
+- **Arrange Windows works with Panes on.** The speech document goes to one side, every other document stacks beside it, and they share the width set under **Settings → Workspace**.
+- **Password-protected files from Word 2007** open with their password, as newer ones already did.
+- **Custom Save can include your AI comments** as ordinary comments, with the new **Include AI comments (as comments)** box.
+- **Plugins from any repository, for people who ask for it.** Starting CardMirror Native once with `--plugins=community-on` lets the installer accept any GitHub repository, like the Electron app's console switch; `--plugins=community-off` goes back to the curated list. Plugins run with full access to CardMirror and your documents, so only install ones you trust.
 
 ### Changed
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **Pressing Enter near the top of a long document no longer lags.** Adding, removing or moving a paragraph made everything after it get laid out again, about 0.15 seconds in a very long file. Now it is as quick as typing, and so are Undo and Redo.
 - **Editing a table no longer strips its formatting.** Changing a cell used to turn it into plain text, and saving a Word document as .cmir (or the reverse) did that to the whole table. Now only what you change changes, and comments and footnotes in cells are kept.
 - **Line breaks inside a paragraph (Shift+Enter) show in the Electron app.** A .cmir saved in CardMirror Native ran those lines together when opened there. Save the file again to fix it.
 - **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.

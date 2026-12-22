@@ -5,6 +5,7 @@
 mod ai;
 mod app;
 mod beep;
+mod bench;
 mod bridge;
 mod clip;
 mod collab;
@@ -58,7 +59,10 @@ fn main() -> eframe::Result<()> {
     if let Some(mtm) = objc2::MainThreadMarker::new() {
         objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
     }
-    let files: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    // `--plugins=community-on` and friends: see `plugin_install::community_command`.
+    let (flags, files): (Vec<_>, Vec<_>) = std::env::args_os().skip(1).partition(|a| a.to_string_lossy().starts_with("--plugins="));
+    let plugins_cmd = flags.first().and_then(|a| a.to_string_lossy().strip_prefix("--plugins=").map(str::to_string));
+    let files: Vec<std::path::PathBuf> = files.into_iter().map(Into::into).collect();
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("CardMirror")
         .with_inner_size([1280.0, 860.0])
@@ -81,7 +85,7 @@ fn main() -> eframe::Result<()> {
     let viewport = viewport.with_icon(icon);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     shared::adopt_folders();
-    eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))))
+    eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files, plugins_cmd)))))
 }
 
 fn icon_from_png(png: &[u8]) -> eframe::egui::IconData {

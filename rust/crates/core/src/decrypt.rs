@@ -8,15 +8,16 @@
 //! Scope: Agile encryption (EncryptionInfo 4.4, what current Office
 //! writes): SHA-512 key derivation with the spin count, AES-CBC, the
 //! package in 4096-byte segments with IV = SHA512(keyDataSalt ‖ index).
-//! Standard encryption and legacy binary files are recognized and refused
-//! with the TS's messages.
+//! Also Standard encryption (EncryptionInfo x.2, Office 2007): SHA-1,
+//! 50,000 rounds, AES-ECB. Other schemes and legacy binary files are
+//! recognized and refused.
 
 use aes::cipher::{BlockDecrypt, KeyInit};
 use base64::Engine;
 
 pub const MSG_LEGACY_BINARY: &str =
     "This looks like an old binary Office file (.doc / .xls), which CardMirror can’t open. Open it in Word and re-save as .docx first.";
-pub const MSG_STANDARD: &str = "This file uses an older Office password scheme (Standard encryption) that CardMirror can’t open yet. Re-save it in a current version of Word, or remove the password.";
+pub const MSG_STANDARD: &str = "This file uses an older Office password scheme that CardMirror can’t open. Re-save it in a current version of Word, or remove the password.";
 pub const MSG_CORRUPT: &str = "This file looks like a damaged Office document — CardMirror couldn’t read its structure.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,7 +43,7 @@ pub fn is_compound_file(b: &[u8]) -> bool {
 }
 
 /// What kind of compound file this is (`officeEncryption`): Ok(()) for
-/// Agile (ask for the password), Err(message) for what we can't open.
+/// Agile and Standard (ask for the password), Err(message) for what we can't open.
 /// None when it isn't a compound file at all.
 pub fn classify(b: &[u8]) -> Option<Result<(), String>> {
     if !is_compound_file(b) {
@@ -52,10 +53,17 @@ pub fn classify(b: &[u8]) -> Option<Result<(), String>> {
     let (Some(info), Some(_)) = (cfb.stream("EncryptionInfo"), cfb.stream("EncryptedPackage")) else {
         return Some(Err(MSG_LEGACY_BINARY.into()));
     };
-    if info.len() < 4 || u32le(&info, 0) != 0x0004_0004 {
-        return Some(Err(MSG_STANDARD.into()));
+    if is_agile(&info) {
+        return Some(Ok(()));
     }
-    Some(Ok(()))
+    Some(match parse_standard(&info) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    })
+}
+
+fn is_agile(info: &[u8]) -> bool {
+    info.len() >= 8 && u32le(info, 0) == 0x0004_0004
 }
 
 fn u16le(b: &[u8], o: usize) -> u16 {
@@ -185,7 +193,8 @@ fn derive_key(password: &str, salt: &[u8], spin: u32, block: &[u8], n: usize) ->
     k
 }
 
-fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, DecryptError> {
+/// `iv` None is ECB: every block on its own.
+fn aes_decrypt(key: &[u8], iv: Option<&[u8]>, data: &[u8]) -> Result<Vec<u8>, DecryptError> {
     enum C {
         A128(aes::Aes128),
         A192(aes::Aes192),
@@ -199,7 +208,9 @@ fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, Decryp
         _ => return Err(bad()),
     };
     let mut prev = [0u8; 16];
-    prev.copy_from_slice(iv.get(..16).ok_or_else(bad)?);
+    if let Some(iv) = iv {
+        prev.copy_from_slice(iv.get(..16).ok_or_else(bad)?);
+    }
     let mut out = Vec::with_capacity(data.len());
     for chunk in data.chunks(16) {
         if chunk.len() < 16 {
@@ -215,8 +226,97 @@ fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, Decryp
             *o ^= p;
         }
         out.extend_from_slice(&b);
-        prev.copy_from_slice(chunk);
+        if iv.is_some() {
+            prev.copy_from_slice(chunk);
+        }
     }
+    Ok(out)
+}
+
+fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, DecryptError> {
+    aes_decrypt(key, Some(iv), data)
+}
+
+/// Standard encryption's EncryptionInfo (MS-OFFCRYPTO 2.3.4.5): a binary
+/// header and verifier.
+struct Standard {
+    key_len: usize,
+    salt: Vec<u8>,
+    enc_verifier: Vec<u8>,
+    enc_verifier_hash: Vec<u8>,
+}
+
+fn parse_standard(info: &[u8]) -> Result<Standard, DecryptError> {
+    let other = || DecryptError::Unsupported(MSG_STANDARD.into());
+    let corrupt = || DecryptError::Unsupported(MSG_CORRUPT.into());
+    if info.len() < 12 {
+        return Err(corrupt());
+    }
+    if u16le(info, 2) != 2 || !(2..=4).contains(&u16le(info, 0)) {
+        return Err(other());
+    }
+    let header_len = u32le(info, 8) as usize;
+    let header = info.get(12..12usize.saturating_add(header_len)).filter(|h| h.len() >= 32).ok_or_else(corrupt)?;
+    // The cipher: AES by id (0 leaves it to the flags, where 0x20 is AES).
+    let (flags, alg) = (u32le(header, 0), u32le(header, 8));
+    let key_len = match alg {
+        0x660E => 16,
+        0x660F => 24,
+        0x6610 => 32,
+        0 if flags & 0x20 != 0 => u32le(header, 16) as usize / 8,
+        _ => return Err(other()), // RC4, or an outside provider
+    };
+    if !matches!(key_len, 16 | 24 | 32) || !matches!(u32le(header, 12), 0 | 0x8004) {
+        return Err(other());
+    }
+    let v = &info[12 + header_len..];
+    if v.len() < 4 + 16 + 16 + 4 + 32 || u32le(v, 0) != 16 {
+        return Err(corrupt());
+    }
+    Ok(Standard { key_len, salt: v[4..20].to_vec(), enc_verifier: v[20..36].to_vec(), enc_verifier_hash: v[40..72].to_vec() })
+}
+
+fn sha1(parts: &[&[u8]]) -> [u8; 20] {
+    use sha1::Digest;
+    let mut h = sha1::Sha1::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+/// MS-OFFCRYPTO 2.3.4.7: SHA-1 of salt and password, 50,000 more rounds,
+/// then stretched to the key's length with the 0x36 / 0x5C pads.
+fn standard_key(password: &str, salt: &[u8], n: usize) -> Vec<u8> {
+    let pw: Vec<u8> = password.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut h = sha1(&[salt, &pw]);
+    for i in 0..50_000u32 {
+        h = sha1(&[&i.to_le_bytes(), &h]);
+    }
+    let h = sha1(&[&h, &0u32.to_le_bytes()]);
+    let mut key = Vec::with_capacity(40);
+    for fill in [0x36u8, 0x5C] {
+        let mut pad = [fill; 64];
+        for (p, x) in pad.iter_mut().zip(h) {
+            *p ^= x;
+        }
+        key.extend(sha1(&[&pad]));
+    }
+    key.truncate(n);
+    key
+}
+
+fn decrypt_standard(info: &[u8], pkg: &[u8], password: &str) -> Result<Vec<u8>, DecryptError> {
+    let d = parse_standard(info)?;
+    let key = standard_key(password, &d.salt, d.key_len);
+    let verifier = aes_decrypt(&key, None, &d.enc_verifier)?;
+    let hash = aes_decrypt(&key, None, &d.enc_verifier_hash)?;
+    if sha1(&[&verifier])[..] != hash[..20] {
+        return Err(DecryptError::WrongPassword);
+    }
+    let (size, cipher) = pkg.split_first_chunk::<8>().ok_or_else(|| DecryptError::Unsupported(MSG_CORRUPT.into()))?;
+    let mut out = aes_decrypt(&key, None, cipher)?;
+    out.truncate(u64::from_le_bytes(*size).min(out.len() as u64) as usize);
     Ok(out)
 }
 
@@ -274,8 +374,8 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, DecryptError> {
     let (Some(info), Some(pkg)) = (cfb.stream("EncryptionInfo"), cfb.stream("EncryptedPackage")) else {
         return Err(DecryptError::Unsupported(MSG_LEGACY_BINARY.into()));
     };
-    if info.len() < 8 || u32le(&info, 0) != 0x0004_0004 {
-        return Err(DecryptError::Unsupported(MSG_STANDARD.into()));
+    if !is_agile(&info) {
+        return decrypt_standard(&info, &pkg, password);
     }
     let xml = String::from_utf8_lossy(&info[8..]);
     let d = parse_agile(&xml)?;
@@ -391,6 +491,39 @@ mod tests {
         assert_eq!(&pkg[..2], b"PK");
         let (doc, _) = crate::import_docx(&pkg).unwrap();
         assert!(doc.plain_text().contains("lol"));
+    }
+
+    /// Made with this repository's own .docx inside, and read back by
+    /// msoffcrypto-tool, which shares no code with this.
+    const STANDARD_128: &[u8] = include_bytes!("../tests/fixtures/standard-128.docx");
+    const STANDARD_256: &[u8] = include_bytes!("../tests/fixtures/standard-256.docx");
+
+    #[test]
+    fn decrypts_office_2007_standard_encryption() {
+        // msoffcrypto-tool's documented example for the key.
+        let salt = b"\xe8\x82fI\x0c[\xd1\xee\xbd+C\x94\xe3\xf80\xef";
+        assert_eq!(standard_key("Password1234_", salt, 16), b"@\xb1:q\xf9\x0b\x96n7T\x08\xf2\xd1\x81\xa1\xaa");
+        for f in [STANDARD_128, STANDARD_256] {
+            assert_eq!(classify(f), Some(Ok(())));
+            let pkg = decrypt(f, "password").unwrap();
+            assert!(crate::import_docx(&pkg).unwrap().0.plain_text().contains("lol"));
+            assert_eq!(decrypt(f, "Password"), Err(DecryptError::WrongPassword));
+        }
+    }
+
+    #[test]
+    fn other_old_schemes_are_refused_not_misread() {
+        let mut info = vec![0u8; 12 + 32 + 72];
+        info[0] = 4;
+        info[2] = 2;
+        info[8] = 32;
+        info[20..24].copy_from_slice(&0x6801u32.to_le_bytes()); // RC4
+        assert!(matches!(parse_standard(&info), Err(DecryptError::Unsupported(m)) if m == MSG_STANDARD));
+        info[2] = 3; // extensible
+        assert!(matches!(parse_standard(&info), Err(DecryptError::Unsupported(m)) if m == MSG_STANDARD));
+        info[2] = 2;
+        info[8..12].copy_from_slice(&u32::MAX.to_le_bytes()); // a header longer than the file
+        assert!(matches!(parse_standard(&info), Err(DecryptError::Unsupported(m)) if m == MSG_CORRUPT));
     }
 
     #[test]

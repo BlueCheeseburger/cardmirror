@@ -891,11 +891,30 @@ mod note_tests {
         ];
         let gone = Note { note_id: "x".into(), anchor: Some(Anchor { quote: "zzz".into(), prefix: String::new(), suffix: String::new(), approx_pos: 0.0 }), ..n.clone() };
         let bare = note("b", None); // no anchor, no comments
-        assert_eq!(bake_notes(&mut d, &[n, gone, bare]), 1);
+        assert_eq!(bake_threads(&mut d, [&n, &gone, &bare].map(|n| (&n.anchor, &n.comments[..]))), 1);
         assert_eq!(d.threads.len(), 1);
         let t = &d.threads[0];
         assert_eq!((t.comments.len(), t.comments[0].initials.as_str(), t.comments[1].parent_id.as_deref()), (2, "PL", Some(t.id.as_str())));
         assert!(d.paras[0].runs.iter().any(|r| r.text == "beta" && r.marks.comments == vec![t.id.clone()]));
+
+        // An AI thread over the same words: its own thread, its answers marked AI.
+        let first = t.id.clone();
+        let ai = AiThread {
+            thread_id: "a".into(),
+            doc_id: "d".into(),
+            comments: vec![
+                LocalComment { author: "Pat".into(), text: "what is beta?".into(), at: "2026-01-03T00:00:00.000Z".into(), ai: None },
+                LocalComment { author: "Claude".into(), text: "the second letter".into(), at: "2026-01-03T00:00:01.000Z".into(), ai: Some(true) },
+            ],
+            anchor: n.anchor.clone(),
+            created_at: "x".into(),
+        };
+        assert_eq!(bake_threads(&mut d, [(&ai.anchor, &ai.comments[..])]), 1);
+        let t = &d.threads[1];
+        assert_ne!(t.id, first);
+        assert_eq!(t.comments.iter().map(|c| (c.kind.as_str(), c.initials.as_str())).collect::<Vec<_>>(), [("human", "PA"), ("ai", "CL")]);
+        let ids: std::collections::BTreeSet<_> = d.threads.iter().flat_map(|t| t.comments.iter().map(|c| c.id.clone())).collect();
+        assert_eq!(ids.len(), 4, "no two comments share an id");
     }
 }
 
@@ -914,23 +933,35 @@ pub fn anchored_text(flat: &Flat, d: &Anchor) -> String {
     }
 }
 
-/// Opt-in on a Custom Save: each anchored private note becomes a real comment
-/// thread on a copy of the document (`bakePrivateThreadsIntoDoc`). A note whose
-/// text isn't in the copy any more is left out. Returns how many were baked.
-pub fn bake_notes(doc: &mut Doc, notes: &[Note]) -> usize {
+/// `initialsForName`: first and last name's letters, or a single name's
+/// first two.
+fn initials(name: &str) -> String {
+    let parts: Vec<&str> = name.split_whitespace().collect();
+    match parts[..] {
+        [] => String::new(),
+        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
+        [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect::<String>().to_uppercase(),
+    }
+}
+
+/// Opt-in on a Custom Save: each anchored private thread (a note, or an AI
+/// thread) becomes a real comment thread on a copy of the document
+/// (`bakePrivateThreadsIntoDoc`). One whose text isn't in the copy any more is
+/// left out. Returns how many were baked.
+pub fn bake_threads<'a>(doc: &mut Doc, threads: impl IntoIterator<Item = (&'a Option<Anchor>, &'a [LocalComment])>) -> usize {
     let mut n = 0;
-    for note in notes {
-        let Some(anchor) = &note.anchor else { continue };
-        if note.comments.is_empty() {
+    for (anchor, turns) in threads {
+        let Some(anchor) = anchor else { continue };
+        if turns.is_empty() {
             continue;
         }
         let flat = flatten(doc);
         let Some((from, to, _)) = resolve(&flat, anchor) else { continue };
         let root = doc.next_comment_id();
         let mut comments = Vec::new();
-        for (i, c) in note.comments.iter().enumerate() {
+        for (i, c) in turns.iter().enumerate() {
             let author = if c.author.is_empty() { "You".to_string() } else { c.author.clone() };
-            let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
+            let initials = initials(&c.author);
             comments.push(crate::model::Comment {
                 id: (root.parse::<u64>().unwrap_or(1) + i as u64).to_string(),
                 author,

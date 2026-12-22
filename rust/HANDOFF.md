@@ -143,7 +143,7 @@ dialog. Not ported: the "close" trigger, the shared-session branch.
 **Damaged / encrypted files: done.** `core/src/decrypt.rs` (+ the password
 modal in `app/src/damaged.rs`); the .cmir reader's `report.dropped` drives
 the Repair offer (same file). Test files: `tests/ooxml/fixtures/agile-encrypted.docx`
-(password "password").
+(password "password"), and `core/tests/fixtures/standard-*.docx` for Office 2007's scheme.
 
 **Save As dialog: done.** `app/src/save_as.rs`. The system file dialog
 (rfd) returns nothing in the container (no portal); to test folder saves,
@@ -296,10 +296,8 @@ this fork's `main`; the user chose that over keeping Ctrl+Tab as next tab,
 which is now the unbound `cycleDocNext` / `cycleDocPrev`), the `w` window
 list in Search Everything, the workspace doc switcher, Name This Window… and
 Minimize Window, Move / Snap Window and Arrange Windows (`placement.rs` is the
-pure port; `windows.rs` applies it). Left in multi-window: the live second view
-of one document (`newWindow`: needs an editor shared by two windows) and
-Arrange Windows with Panes on (`arrangeForSpeech`: the speech doc into the slot
-on a side, the rest stacked in the middle one, widths by the share). Real
+pure port; `windows.rs` applies it). Arrange Windows with Panes on is `arrange_slots` and
+`ArrangedSplit` there. Real
 display geometry would need a platform call (work area, monitor origin);
 egui only gives the current monitor's size. Then the rest of group 5 (custom
 flashcard decks, installing plugins from GitHub, the auto-updater).
@@ -322,7 +320,7 @@ vars unset (ureq ignores NO_PROXY, so it would send localhost to the proxy;
 the tests use a proxy-free agent for the same reason). The app also needs
 focus for the silent check (`xdotool windowfocus`).
 
-**Plugins from GitHub: done (2026-12-02),** curated list only, no console unlock
+**Plugins from GitHub: done (2026-12-02),** curated list only unless started with `--plugins=community-on`,
 and no automatic plugin updates (see DETAILED changelog). To try it: serve a
 fake GitHub API and relay with `python3 -m http.server` (a `plugin-allowlist`
 file, a `plugin-directory` file, `repos/<owner>/<repo>/releases/latest` JSON
@@ -339,9 +337,8 @@ Flashcards window (`app/src/learn.rs`, `core::learn::review_breakdown`).
 Test it with `CARDMIRROR_LEARN_STORE=<json>` (camelCase store; `decks` and
 `docs` arrays) and Search Everything's `c manage flashcards`.
 
-With this, group 5's list in `rust/README.md` is down to: Arrange Windows with
-Panes on, code signing, the updater replacing the app in place, automatic
-plugin updates and the community-plugin switch.
+With this, group 5's list in `rust/README.md` is down to: code signing
+and the updater replacing the app in place.
 
 **New Window (live second view): done (2026-12-02)**, by copying rather than
 sharing: `app/src/app/linked.rs` (`sync_links`, called from `global_tick`),

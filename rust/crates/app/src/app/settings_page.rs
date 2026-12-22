@@ -261,7 +261,12 @@ impl App {
         }
         if show("Performance benchmark") {
             head(ui, "Performance benchmark");
-            chrome::setting_missing(ui, "Run benchmark", Some("Runs a battery of real in-editor operations on the currently open document \u{2014} scrolling, jumping between headings, a drag-move, and a short editing sequence \u{2014} and reports frame rate, frame-time percentiles, and latencies."));
+            let desc = "Runs a battery of real in-editor operations on a copy of the currently open document \u{2014} scrolling, jumping between headings, and a short editing sequence \u{2014} and reports frame rate, frame-time percentiles, and latencies. Open your test document first (a large one tells the most); the copy is driven on screen while it runs, and your document isn't touched.";
+            let mut run = false;
+            chrome::setting_row(ui, "Performance benchmark", Some(desc), |ui| run = ui.button("Run benchmark").clicked());
+            if run {
+                self.start_benchmark(ctx);
+            }
         }
         if show("About this install") {
             head(ui, "About this install");
@@ -1045,6 +1050,7 @@ impl App {
         s.ai.gemini_key.clear();
         s.ai.google_key.clear();
         s.ai.my_memory_email.clear();
+        s.plugin_community = false;
         let msg = match serde_json::to_string_pretty(&s).map_err(|e| e.to_string()).and_then(|j| std::fs::write(&path, j).map_err(|e| e.to_string())) {
             Ok(()) => "Settings exported".to_string(),
             Err(e) => format!("Couldn't export settings: {e}"),
@@ -1066,6 +1072,8 @@ impl App {
                 s.ai.google_key = old.ai.google_key.clone();
                 s.ai.my_memory_email = old.ai.my_memory_email.clone();
                 s.recent = old.recent.clone();
+                // A shared settings file must not open the plugin installer up.
+                s.plugin_community = old.plugin_community;
                 self.settings = s;
                 "Settings imported".to_string()
             }

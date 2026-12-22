@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
@@ -105,14 +106,44 @@ fn cache_path(plugins_dir: &Path) -> Option<PathBuf> {
     plugins_dir.parent().map(|p| p.join(ALLOWLIST_CACHE))
 }
 
+/// Installs from outside the curated list (`communityInstallsUnlocked`). Off
+/// unless switched on with `--plugins=community-on`: plugins run with full
+/// access, so this is deliberately not a setting anyone comes across.
+static COMMUNITY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_community(on: bool) {
+    COMMUNITY.store(on, Ordering::Relaxed);
+}
+
+/// What `--plugins=<cmd>` does (`window.__plugins`): the switch's new state
+/// (None: unchanged) and the line to print.
+pub fn community_command(cmd: &str, now: bool) -> (Option<bool>, &'static str) {
+    match cmd {
+        "community-on" => (
+            Some(true),
+            "Community plugin installs are ON: the installer now accepts any GitHub repository. Plugins run with full access to CardMirror and your documents; only install sources you trust. Turn this off with --plugins=community-off.",
+        ),
+        "community-off" => (Some(false), "Community plugin installs are off (curated list only)."),
+        "status" if now => (None, "Community plugin installs: ON"),
+        "status" => (None, "Community plugin installs: off (curated list only)"),
+        _ => (None, "Usage: --plugins=community-on, --plugins=community-off or --plugins=status"),
+    }
+}
+
 /// Phase one of an install (`inspectFromGithub`): fetch and check a release,
 /// stage it, write nothing.
 pub fn inspect(agent: &ureq::Agent, api: &str, relay_url: &str, plugins_dir: &Path, reference: &str, app_version: &str) -> Result<Staged, String> {
+    inspect_from(agent, api, relay_url, plugins_dir, reference, app_version, COMMUNITY.load(Ordering::Relaxed))
+}
+
+fn inspect_from(agent: &ureq::Agent, api: &str, relay_url: &str, plugins_dir: &Path, reference: &str, app_version: &str, unlocked: bool) -> Result<Staged, String> {
     let (owner, repo) = pi::parse_repo_ref(reference).ok_or("Enter a GitHub URL or owner/repo.")?;
     let owner_repo = format!("{owner}/{repo}");
-    let allow = resolve_allowlist(agent, relay_url, cache_path(plugins_dir).as_deref());
-    if let Some(blocked) = pi::check_install_allowed(&owner_repo, &allow) {
-        return Err(blocked);
+    if !unlocked {
+        let allow = resolve_allowlist(agent, relay_url, cache_path(plugins_dir).as_deref());
+        if let Some(blocked) = pi::check_install_allowed(&owner_repo, &allow) {
+            return Err(blocked);
+        }
     }
     let rel = fetch_latest_release(agent, api, &owner, &repo).map_err(|_| "Could not reach GitHub.".to_string())?.ok_or("No releases found for that repository.")?;
     let (manifest_text, bundle) = (download_asset(agent, &rel, pi::MANIFEST_NAME), download_asset(agent, &rel, pi::BUNDLE_NAME));
@@ -160,7 +191,7 @@ pub fn fetch_directory(agent: &ureq::Agent, relay_url: &str, plugins_dir: &Path)
         _ => "Could not reach the plugin directory. Are you online?".to_string(),
     })?;
     let body: Value = resp.into_json().map_err(|_| "The plugin directory looked malformed.".to_string())?;
-    pi::parse_directory(&body, &resolve_allowlist(agent, relay_url, cache_path(plugins_dir).as_deref()))
+    pi::parse_directory(&body, &resolve_allowlist(agent, relay_url, cache_path(plugins_dir).as_deref()), COMMUNITY.load(Ordering::Relaxed))
 }
 
 // ---------- the UI ----------
@@ -680,6 +711,12 @@ mod tests {
         let e = inspect(&plain(), &f.api, &f.relay, &dir, "evil/demo", "0.1.0").unwrap_err();
         assert!(e.contains("curated"), "{e}");
         assert!(f.api_hits.lock().unwrap().is_empty(), "no request went to GitHub");
+        // With community installs switched on, the same repo is staged.
+        let s = inspect_from(&plain(), &f.api, &f.relay, &dir, "evil/demo", "0.1.0", true).unwrap();
+        assert_eq!(s.owner_repo, "evil/demo");
+        assert_eq!(community_command("community-on", false).0, Some(true));
+        assert_eq!(community_command("community-off", true).0, Some(false));
+        assert_eq!((community_command("status", true).0, community_command("nonsense", true).0), (None, None));
         assert!(!dir.join("demo").exists());
         assert_eq!(inspect(&plain(), &f.api, &f.relay, &dir, "not a ref", "0.1.0").unwrap_err(), "Enter a GitHub URL or owner/repo.");
         let _ = std::fs::remove_dir_all(&dir);

@@ -74,6 +74,18 @@ pub enum ZoneAction {
 }
 
 
+/// After Undo or Redo: a paragraph that was on screen just before, the same in
+/// every way, keeps its revision, and with it its layout. Every other one gets
+/// a new revision, so nothing remembered about it is trusted.
+fn touch_changed(paras: &mut [Para], before: &[Para]) {
+    let was: std::collections::HashMap<u64, &Para> = before.iter().map(|p| (p.rev, p)).collect();
+    for p in paras {
+        if was.get(&p.rev) != Some(&&*p) {
+            p.touch();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Snapshot {
     paras: Vec<Para>,
@@ -231,6 +243,9 @@ struct Layout {
     w: f32,
     number_bold: bool,
     place: crate::display::Place,
+    /// The space above it that its neighbor and style ask for (`above` is 0
+    /// where read mode hides the paragraph).
+    gap: f32,
     /// The laid-out text, only for paragraphs near the view (`trim_galleys`):
     /// it takes over 100 bytes a letter, so a long document's would fill
     /// memory. `Editor::galley` lays it out again when something needs it.
@@ -385,6 +400,8 @@ pub struct Editor {
     pub scroll_to_cursor: bool,
     /// Scroll so this paragraph sits at the top.
     pub scroll_to_para: Option<usize>,
+    /// Scroll this far through the document: 0 is the top, 1 the bottom.
+    pub scroll_frac: Option<f32>,
     pub find_matches: Vec<(Pos, Pos)>,
     pub find_current: Option<usize>,
     /// Find Without Category Grouping: matches in document order from the
@@ -590,6 +607,7 @@ impl Editor {
             search_request: None,
             scroll_to_cursor: false,
             scroll_to_para: None,
+            scroll_frac: None,
             find_matches: Vec::new(),
             find_current: None,
             find_flat: false,
@@ -1007,6 +1025,8 @@ impl Editor {
             // after later edits bring the history back to that depth.
             let depth = self.undo.len();
             self.hl_stash.retain(|(_, d)| *d <= depth);
+            let before = self.redo.last().map(|s| &s.paras[..]).unwrap_or_default();
+            touch_changed(&mut self.doc.paras, before);
             self.after_history();
         }
     }
@@ -1022,14 +1042,13 @@ impl Editor {
             let zones = std::mem::replace(&mut self.doc.zones, s.zones);
             self.undo.push(Snapshot { paras: std::mem::replace(&mut self.doc.paras, s.paras), threads, zones, sel: self.sel });
             self.sel = s.sel;
+            let before = self.undo.last().map(|s| &s.paras[..]).unwrap_or_default();
+            touch_changed(&mut self.doc.paras, before);
             self.after_history();
         }
     }
 
     fn after_history(&mut self) {
-        for p in &mut self.doc.paras {
-            p.touch();
-        }
         self.sel.anchor = self.doc.clamp(self.sel.anchor);
         self.sel.head = self.doc.clamp(self.sel.head);
         self.last_edit = None;
@@ -2740,6 +2759,16 @@ impl Editor {
         }
     }
 
+    pub fn scroll_top(&self) -> f32 {
+        self.last_scroll_top
+    }
+
+    /// Forget every line laid out so far (the benchmark's relayout).
+    pub fn relayout(&mut self) {
+        self.layouts.clear();
+        self.tbl_layouts.clear();
+    }
+
     /// Move the cursor to a paragraph and scroll it into view.
     pub fn jump_to(&mut self, para: usize) {
         let para = para.min(self.doc.paras.len() - 1);
@@ -2974,6 +3003,28 @@ impl Editor {
 
     // ---------- layout ----------
 
+    /// Give each paragraph the layout made for it. An edit that adds, removes
+    /// or moves paragraphs shifts every one after it, and laying those out
+    /// again takes a tenth of a second and more in a long document.
+    fn realign_layouts(&mut self) {
+        let n = self.doc.paras.len();
+        let fits = |l: &Option<Layout>, p: &Para| l.as_ref().is_some_and(|l| l.rev == p.rev);
+        // Read mode's layouts can cover several paragraphs: those stay put.
+        if !self.read_mode && (self.layouts.len() != n || self.layouts.iter().zip(&self.doc.paras).filter(|(l, p)| !fits(l, p)).count() > 1) {
+            let mut old = std::mem::take(&mut self.layouts);
+            let mut kept: Vec<Option<Layout>> = Vec::with_capacity(n);
+            for (i, p) in self.doc.paras.iter().enumerate() {
+                kept.push(old.get_mut(i).filter(|l| fits(l, p)).and_then(Option::take));
+            }
+            let mut moved: std::collections::HashMap<u64, Layout> = old.into_iter().flatten().map(|l| (l.rev, l)).collect();
+            for (l, p) in kept.iter_mut().zip(&self.doc.paras).filter(|(l, _)| l.is_none()) {
+                *l = moved.remove(&p.rev);
+            }
+            self.layouts = kept;
+        }
+        self.layouts.resize_with(n, || None);
+    }
+
     fn ensure_layouts(&mut self, ui: &Ui, display: &Display, wrap: f32) {
         // The override slots go by how much each color is used in this document.
         let ranked;
@@ -3018,8 +3069,7 @@ impl Editor {
         // How many paragraphs laid out this time also keep their galley. An
         // edit's few do; a whole document's are measured and dropped.
         let mut keep = 200usize;
-        self.layouts.resize_with(self.doc.paras.len(), || None);
-        self.layouts.truncate(self.doc.paras.len());
+        self.realign_layouts();
         self.tops.clear();
         self.notes_before.clear();
         let (mut fns, mut ens) = (0u32, 0u32);
@@ -3160,16 +3210,16 @@ impl Editor {
                 }
                 None => p.rev,
             };
-            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i]);
+            // The desktop's 12 px editor padding, then CSS-style collapsed margins.
+            let gap = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
+                + if zs { 4.0 * display.zoom } else { 0.0 };
+            let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i] && l.place == places[i] && l.gap == gap);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let (job, hid) = self.galley_job(i, display, w, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i], &|k| &unread[k]);
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
                 let galley = ui.fonts(|f| f.layout_job_uncached(job));
-                let zone_start = p.zone.is_some() && (i == 0 || self.doc.paras[i - 1].zone != p.zone);
-                // The desktop's 12 px editor padding, then CSS-style collapsed margins.
-                let above = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { display.space_above(p.kind).max(display.space_below(self.doc.paras[i - 1].kind)) }
-                    + if zone_start { 4.0 * display.zoom } else { 0.0 };
+                let (zone_start, above) = (zs, gap);
                 let pad = match p.kind {
                     // `.pmd-pocket`: 8 px padding inside a 3 px border, above and below.
                     Kind::Pocket => 22.0 * display.zoom,
@@ -3211,6 +3261,7 @@ impl Editor {
                     w,
                     number_bold: numbers[i].as_ref().is_some_and(|n| n.1),
                     place: places[i],
+                    gap,
                     above,
                     height,
                     ind: self.num_indent[i],
@@ -3496,6 +3547,9 @@ impl Editor {
             if p < self.tops.len() {
                 scroll = scroll.vertical_scroll_offset((self.tops[p] - 8.0).max(0.0));
             }
+        }
+        if let Some(f) = self.scroll_frac.take() {
+            scroll = scroll.vertical_scroll_offset(f * (total_h - ui.available_height()).max(0.0));
         }
         if self.auto_scroll.is_some() {
             if let Some(o) = self.auto_scroll_offset(ui, display, total_h) {
@@ -6231,6 +6285,51 @@ impl Editor {
 #[cfg(test)]
 mod reader_tests {
     use super::reader_layout;
+
+    #[test]
+    fn layouts_follow_their_paragraphs_when_others_come_and_go() {
+        use crate::editor::*;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::load(None, None).defs);
+        let display = Display::default();
+        let lay = |e: &mut Editor| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| e.ensure_layouts(ui, &display, 400.0));
+            });
+            e.tops.clone()
+        };
+        let mut paras = Vec::new();
+        for i in 0..30 {
+            paras.push(Para::text_para([Kind::Block, Kind::Tag, Kind::Normal][i % 3], &format!("paragraph {i} {}", "word ".repeat(i))));
+        }
+        let mut e = Editor::new(Doc::new(paras), Id::new("realign"));
+        lay(&mut e);
+        // A mark no real layout has, to tell reused ones by.
+        let mark = |e: &mut Editor| e.layouts.iter_mut().flatten().for_each(|l| l.size.x = -1.0);
+        let reused = |e: &Editor| e.layouts.iter().flatten().filter(|l| l.size.x == -1.0).count();
+        type Edit = fn(&mut Editor);
+        let edits: [(&str, Edit, usize); 7] = [
+            ("Enter near the top", |e| { e.sel = Selection::caret(Pos::new(2, 4)); e.enter(false) }, 29),
+            ("a heading at the top", |e| e.insert_blocks_before(0, &[Para::text_para(Kind::Pocket, "New")]), 30),
+            ("typing", |e| { e.sel = Selection::caret(Pos::new(5, 1)); e.insert_text("x") }, 31),
+            ("a section moved", |e| e.move_section(4, 20), 25),
+            ("a section deleted", |e| { e.sel = Selection { anchor: Pos::new(3, 0), head: Pos::new(9, 0) }; e.backspace(false) }, 20),
+            ("undo", |e| e.undo(), 20),
+            ("redo", |e| e.redo(), 20),
+        ];
+        for (what, edit, least) in edits {
+            mark(&mut e);
+            edit(&mut e);
+            let tops = lay(&mut e);
+            assert!(reused(&e) >= least, "{what}: only {} of {} layouts reused", reused(&e), e.doc.paras.len());
+            let fresh = lay(&mut Editor::new(e.doc.clone(), Id::new("fresh")));
+            assert_eq!(tops, fresh, "{what}: every paragraph sits where a fresh layout puts it");
+        }
+        // The space above a paragraph follows the one before it.
+        e.sel = Selection::caret(Pos::new(6, 0));
+        e.set_kind(Kind::Pocket);
+        assert_eq!(lay(&mut e), lay(&mut Editor::new(e.doc.clone(), Id::new("fresh"))));
+    }
 
     #[test]
     fn column_plan_matches_the_ts_layout() {

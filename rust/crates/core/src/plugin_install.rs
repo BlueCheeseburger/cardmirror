@@ -210,14 +210,15 @@ fn directory_string(v: &Value) -> Option<String> {
 
 /// The relay's directory, kept to repos the install check allows (Browse
 /// must never offer what Install would refuse); malformed rows are dropped.
-pub fn parse_directory(body: &Value, allowlist: &BTreeSet<String>) -> Result<Vec<DirectoryEntry>, String> {
+/// `unlocked`: list every repo, not only the curated ones.
+pub fn parse_directory(body: &Value, allowlist: &BTreeSet<String>, unlocked: bool) -> Result<Vec<DirectoryEntry>, String> {
     let list = body.get("plugins").and_then(Value::as_array).ok_or("The plugin directory looked malformed.")?;
     let slug = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").unwrap();
     let mut out = Vec::new();
     for item in list.iter().take(DIRECTORY_MAX_ENTRIES) {
         let Some(o) = item.as_object() else { continue };
         let repo = o.get("repo").and_then(Value::as_str).map(|r| r.trim().to_lowercase()).unwrap_or_default();
-        if !slug.is_match(&repo) || !allowlist.contains(&repo) {
+        if !slug.is_match(&repo) || !(unlocked || allowlist.contains(&repo)) {
             continue;
         }
         let f = |k: &str| o.get(k).and_then(directory_string);
@@ -387,21 +388,21 @@ mod tests {
     fn the_directory_is_folded_sanitized_and_kept_to_the_allowlist() {
         let allow = with_fork_plugins(set(&["good/one"]));
         let body = json!({"schema": 1, "plugins": [{"repo": "Good/One", "name": "  Neat Plugin ", "description": "Does things.", "version": "1.2.0"}]});
-        assert_eq!(parse_directory(&body, &allow).unwrap(), vec![DirectoryEntry { repo: "good/one".into(), name: Some("Neat Plugin".into()), description: Some("Does things.".into()), author: None, version: Some("1.2.0".into()) }]);
+        assert_eq!(parse_directory(&body, &allow, false).unwrap(), vec![DirectoryEntry { repo: "good/one".into(), name: Some("Neat Plugin".into()), description: Some("Does things.".into()), author: None, version: Some("1.2.0".into()) }]);
         // Browse never offers what Install would refuse.
         let body = json!({"plugins": [{"repo": "good/one"}, {"repo": "unlisted/elsewhere", "name": "Sneaky"}]});
-        assert_eq!(parse_directory(&body, &allow).unwrap().iter().map(|e| e.repo.as_str()).collect::<Vec<_>>(), ["good/one"]);
+        assert_eq!(parse_directory(&body, &allow, false).unwrap().iter().map(|e| e.repo.as_str()).collect::<Vec<_>>(), ["good/one"]);
         // The fork's own plugins stay even when the relay's list omits them.
         let body = json!({"plugins": [{"repo": "good/one"}, {"repo": "BlueCheeseburger/policy-flow"}]});
-        assert_eq!(parse_directory(&body, &allow).unwrap().iter().map(|e| e.repo.as_str()).collect::<Vec<_>>(), ["good/one", "bluecheeseburger/policy-flow"]);
+        assert_eq!(parse_directory(&body, &allow, false).unwrap().iter().map(|e| e.repo.as_str()).collect::<Vec<_>>(), ["good/one", "bluecheeseburger/policy-flow"]);
         // Bad rows are dropped, not fatal.
         let body = json!({"plugins": [{"repo": "good/one"}, {"repo": "not a slug"}, 42, null, {"name": "no repo"}]});
-        assert_eq!(parse_directory(&body, &allow).unwrap().len(), 1);
-        assert!(parse_directory(&json!({"plugins": "nope"}), &allow).is_err());
-        assert!(parse_directory(&json!({}), &allow).is_err());
+        assert_eq!(parse_directory(&body, &allow, false).unwrap().len(), 1);
+        assert!(parse_directory(&json!({"plugins": "nope"}), &allow, false).is_err());
+        assert!(parse_directory(&json!({}), &allow, false).is_err());
         // Over-long text is cut.
         let long = "x".repeat(900);
-        let e = &parse_directory(&json!({"plugins": [{"repo": "good/one", "name": long}]}), &allow).unwrap()[0];
+        let e = &parse_directory(&json!({"plugins": [{"repo": "good/one", "name": long}]}), &allow, false).unwrap()[0];
         assert_eq!(e.name.as_ref().unwrap().chars().count(), 400);
     }
 

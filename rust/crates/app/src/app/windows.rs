@@ -22,6 +22,7 @@ pub(super) struct Win {
     pub(super) focused_slot: usize,
     pub(super) slot_hidden: [bool; 3],
     pub(super) slot_expanded: Option<usize>,
+    pub(super) arranged: Option<ArrangedSplit>,
     pub(super) auto_scroll_tab: Option<usize>,
     pub(super) find_open: bool,
     pub(super) find_text: String,
@@ -134,6 +135,7 @@ impl Win {
             focused_slot: 0,
             slot_hidden: [false; 3],
             slot_expanded: None,
+            arranged: None,
             auto_scroll_tab: None,
             find_open: false,
             find_text: String::new(),
@@ -164,6 +166,7 @@ impl App {
         swap(&mut self.focused_slot, &mut w.focused_slot);
         swap(&mut self.slot_hidden, &mut w.slot_hidden);
         swap(&mut self.slot_expanded, &mut w.slot_expanded);
+        swap(&mut self.arranged, &mut w.arranged);
         swap(&mut self.auto_scroll_tab, &mut w.auto_scroll_tab);
         swap(&mut self.find_open, &mut w.find_open);
         swap(&mut self.find_text, &mut w.find_text);
@@ -671,13 +674,37 @@ impl App {
         }
     }
 
+    /// Arrange Windows in the three-pane workspace (`arrangeForSpeech`): slots,
+    /// not windows. The speech doc goes to the outer slot on its side, every
+    /// other document stacks in the middle one, and the two share the width.
+    /// Without a speech doc everything stacks in the middle.
+    fn arrange_slots(&mut self) {
+        let split = ArrangedSplit::new(self.settings.arrange_speech_left, placement::speech_pct_or_default(self.settings.arrange_speech_pct));
+        let speech = self.speech_idx().map(|i| self.tabs[i].uid);
+        let on_top = self.tabs[self.active].uid;
+        self.slot_expanded = None;
+        self.slot_hidden = [false; 3];
+        let docs_top = split.assign(&self.tabs.iter().map(|t| t.uid).collect::<Vec<_>>(), speech, on_top, &mut self.slot_of);
+        self.slot_active = [None; 3];
+        self.slot_active[split.speech] = speech;
+        self.slot_active[split.docs] = docs_top;
+        self.arranged = Some(split);
+        if let Some(u) = docs_top.or(speech) {
+            self.focus_uid(u);
+            self.sync_slots();
+            if let Some(i) = self.tab_index(u) {
+                self.tabs[i].editor.request_focus = true;
+            }
+        }
+    }
+
     /// Arrange Windows (`host:arrange-windows`, Verbatim's Window Arranger): the
     /// speech doc's window takes one side of this window's display, every other
     /// window the other side (all the same rectangle, stacked), and this window
     /// ends up in front.
     pub(super) fn arrange_windows(&mut self, ctx: &egui::Context) {
         if self.settings.workspace {
-            self.say("Arrange Windows for the three-pane workspace isn't in this edition yet (it arranges windows when Panes is off).", ctx);
+            self.arrange_slots();
             return;
         }
         let Some(area) = self.work_area() else {
@@ -712,6 +739,44 @@ impl App {
     pub(super) fn speech_idx(&self) -> Option<usize> {
         let s = self.speech?;
         self.tabs.iter().position(|t| t.uid == s)
+    }
+}
+
+/// How Arrange Windows split the workspace (`slotPlanForSpeech`): the speech
+/// doc's slot, everyone else's, and the speech doc's share of the width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrangedSplit {
+    speech: usize,
+    docs: usize,
+    pct: u32,
+}
+
+impl ArrangedSplit {
+    fn new(speech_left: bool, pct: u32) -> Self {
+        ArrangedSplit { speech: if speech_left { 0 } else { 2 }, docs: 1, pct: pct.clamp(10, 90) }
+    }
+
+    /// Whether the slots on screen are exactly this split's two.
+    pub fn fits(&self, shown: &[usize]) -> bool {
+        shown.len() == 2 && shown.contains(&self.speech) && shown.contains(&self.docs)
+    }
+
+    /// Each shown slot's share of the width, left to right.
+    pub fn shares(&self, shown: &[usize]) -> [f32; 2] {
+        let speech = self.pct as f32 / 100.0;
+        if shown[0] == self.speech { [speech, 1.0 - speech] } else { [1.0 - speech, speech] }
+    }
+
+    /// Put every document in its slot; the one to show in the docs slot (the
+    /// one that was in front, unless that is the speech doc).
+    fn assign(&self, uids: &[u64], speech: Option<u64>, on_top: u64, slot_of: &mut std::collections::HashMap<u64, usize>) -> Option<u64> {
+        let was_docs = |u: &u64, s: &std::collections::HashMap<u64, usize>| s.get(u) == Some(&self.docs);
+        let docs: Vec<u64> = uids.iter().copied().filter(|u| Some(*u) != speech).collect();
+        let shown = if docs.contains(&on_top) { Some(on_top) } else { docs.iter().rev().find(|u| was_docs(u, slot_of)).or(docs.last()).copied() };
+        for u in uids {
+            slot_of.insert(*u, if Some(*u) == speech { self.speech } else { self.docs });
+        }
+        shown
     }
 }
 
@@ -754,6 +819,26 @@ mod tests {
     use crate::app::Format;
     use crate::editor::Editor;
     use cardmirror_core::Doc;
+
+    #[test]
+    fn arranging_slots_puts_the_speech_doc_on_its_side_and_the_rest_in_the_middle() {
+        let mut slots = std::collections::HashMap::from([(1, 0), (2, 1), (3, 2), (4, 2)]);
+        let right = ArrangedSplit::new(false, 60);
+        // The speech doc was in front: the middle keeps showing what it showed.
+        assert_eq!(right.assign(&[1, 2, 3, 4], Some(1), 1, &mut slots), Some(2));
+        assert_eq!((slots[&1], slots[&2], slots[&3], slots[&4]), (2, 1, 1, 1));
+        assert!(right.fits(&[1, 2]) && !right.fits(&[0, 1]) && !right.fits(&[0, 1, 2]) && !right.fits(&[1]));
+        assert_eq!(right.shares(&[1, 2]).map(|s| (s * 100.0).round()), [40.0, 60.0]);
+        let left = ArrangedSplit::new(true, 95);
+        assert_eq!(left.assign(&[1, 2, 3, 4], Some(1), 3, &mut slots), Some(3), "the document in front stays in front");
+        assert_eq!(slots[&1], 0);
+        assert_eq!(left.shares(&[0, 1])[0], 0.9, "never more than nine tenths");
+        // Nothing marked: everything in the middle.
+        assert_eq!(left.assign(&[1, 2], None, 2, &mut slots), Some(2));
+        assert_eq!((slots[&1], slots[&2]), (1, 1));
+        // Only the speech doc is open.
+        assert_eq!(left.assign(&[1], Some(1), 1, &mut slots), None);
+    }
 
     fn tab(title: &str, uid: u64) -> Tab {
         Tab::new(Editor::new(Doc::default(), eframe::egui::Id::new(("t", uid))), None, Format::Docx, title.into(), uid, false)

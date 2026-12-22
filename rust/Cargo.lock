@@ -857,6 +857,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha1",
  "spellbook",
  "uuid",
  "whatlang",

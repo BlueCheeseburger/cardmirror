@@ -163,6 +163,8 @@ pub struct Choice {
     pub undertags: bool,
     /// Custom Save: bake private notes into the copy as comments.
     pub notes: bool,
+    /// Custom Save: bake AI threads into the copy as comments.
+    pub ai_threads: bool,
     pub numbering: Numbering,
     /// A remembered folder to write straight into (no file dialog).
     pub dest_dir: Option<PathBuf>,
@@ -172,7 +174,7 @@ impl Choice {
     /// `isFullSave`: everything included, so this IS the document saved
     /// under a new name (it adopts the file); anything less is a copy.
     pub fn is_full_save(&self) -> bool {
-        matches!(self.mode, Mode::AsIs | Mode::Custom) && self.comments && self.analytics && self.undertags && !self.notes && self.numbering == Numbering::Keep
+        matches!(self.mode, Mode::AsIs | Mode::Custom) && self.comments && self.analytics && self.undertags && !self.notes && !self.ai_threads && self.numbering == Numbering::Keep
     }
 }
 
@@ -185,6 +187,7 @@ pub struct SaveAsDialog {
     analytics: bool,
     undertags: bool,
     notes: bool,
+    ai_threads: bool,
     freeze: bool,
     remove: bool,
     /// Selected remembered folder; None = "Choose location when saving".
@@ -214,6 +217,7 @@ impl SaveAsDialog {
             analytics: true,
             undertags: true,
             notes: false,
+            ai_threads: false,
             freeze: false,
             remove: false,
             location: None,
@@ -269,6 +273,7 @@ impl SaveAsDialog {
             analytics,
             undertags,
             notes: self.mode == Mode::Custom && self.notes,
+            ai_threads: self.mode == Mode::Custom && self.ai_threads,
             numbering,
             dest_dir: self.location.as_ref().map(PathBuf::from),
         })
@@ -455,6 +460,7 @@ impl SaveAsDialog {
                                     }
                                     // Private notes never leave this computer unless asked.
                                     ui.checkbox(&mut self.notes, "Include private notes (as comments)");
+                                    ui.checkbox(&mut self.ai_threads, "Include AI comments (as comments)");
                                 });
                             });
                         }
