@@ -25,6 +25,7 @@ mod flowdock;
 mod pills;
 mod timershare;
 mod settings_page;
+mod external;
 mod accountui;
 mod home;
 mod linked;
@@ -96,6 +97,8 @@ impl Tab {
 pub struct Prefs {
     /// `externalInsertPolicy`: "ask", "open" or "off".
     pub external_insert: String,
+    /// `externalAppConsents`: what was answered for each app.
+    pub external_apps: Vec<external::Consent>,
     /// `newSpeechDocInSpeechSlot`, `autoMarkSpeechSlotDoc`, `swapOnPaneDrop`.
     pub new_speech_in_slot: bool,
     pub auto_mark_speech: bool,
@@ -170,6 +173,7 @@ impl Default for Prefs {
         let n = || "normal".to_string();
         Prefs {
             external_insert: "ask".into(),
+            external_apps: Vec::new(),
             new_speech_in_slot: false,
             auto_mark_speech: false,
             swap_on_drop: false,
@@ -533,6 +537,8 @@ pub struct App {
     /// load errors by plugin, what they were loaded for, the last timer
     /// state handed to listeners.
     plugins: Option<crate::plugins::Host>,
+    /// Other apps sending text in, and their unanswered questions.
+    external: external::External,
     plugin_list: Vec<crate::plugins::Installed>,
     plugin_errors: std::collections::HashMap<String, String>,
     plugins_key: Option<(Vec<String>, Vec<PathBuf>)>,
@@ -970,6 +976,7 @@ impl App {
             flows: flowdock::FlowDock::load(),
             testdrive: crate::testdrive::TestDrive::from_env(),
             plugins: None,
+            external: Default::default(),
             plugin_list: Vec::new(),
             plugin_errors: Default::default(),
             plugins_key: None,
@@ -2279,7 +2286,7 @@ impl App {
             let mut save_edit = false;
             let mut unlink: Option<String> = None;
             let mut start_edit: Option<String> = None;
-            egui::Window::new("Manage Quick Cards").default_width(520.0).open(&mut open).show(ctx, |ui| {
+            egui::Window::new("Manage Quick Cards").collapsible(false).default_width(520.0).open(&mut open).show(ctx, |ui| {
                 if let Some(e) = &self.qc.error {
                     ui.colored_label(Color32::RED, e);
                 }
@@ -8322,6 +8329,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.home_on_exit();
+        self.external.close();
         // A child process outlives the app unless it is stopped.
         crate::citemodel::unload();
         self.flows.store();
@@ -8510,6 +8518,7 @@ impl App {
             self.voice_tick(ctx);
             self.sync_plugins();
             self.plugin_timer_tick(ctx);
+            self.external_dialogs(ctx);
             for act in self.learn.ui(ctx) {
                 match act {
                     crate::learn::LearnAction::Say(m) => self.say(m, ctx),

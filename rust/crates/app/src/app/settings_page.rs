@@ -137,6 +137,8 @@ impl App {
         if show("External apps") {
             head(ui, "External apps");
             row::select(ui, "externalInsertPolicy", &mut self.settings.prefs.external_insert, &[("ask".to_string(), "Ask for each app"), ("open".to_string(), "Allow all (identification optional)"), ("off".to_string(), "Block all")]);
+            self.external_apps_editor(ui);
+            ui.add_space(10.0);
         }
         if show("Verbatim Flow") {
             head(ui, "Verbatim Flow");

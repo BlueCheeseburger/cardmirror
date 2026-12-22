@@ -37,6 +37,7 @@ pub mod edit;
 pub mod flow;
 pub mod flowdoc;
 pub mod export;
+pub mod external;
 pub mod history;
 pub mod home;
 pub mod html_paste;

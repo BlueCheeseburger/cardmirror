@@ -13,6 +13,7 @@
 //! paste some text      a paste (\t and \n work)
 //! shot out.png         save the window as a picture
 //! set theme light      a setting: theme light|dark, panes on|off; run <command id>
+//! stay                 stop playing and leave the app running as usual
 //! ```
 
 use eframe::egui::{self, pos2, Event, Key, Modifiers, PointerButton, Pos2};
@@ -114,6 +115,7 @@ impl TestDrive {
                 self.shot = Some(rest.to_string());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
+            "stay" => self.on = false,
             "set" | "run" => self.ask = Some((verb.to_string(), rest.to_string())),
             _ => eprintln!("unknown script line: {line}"),
         }

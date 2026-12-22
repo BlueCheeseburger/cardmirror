@@ -49,13 +49,26 @@ pub fn electron_running(dir: &Path) -> bool {
     {
         let Ok(to) = std::fs::read_link(dir.join("SingletonLock")) else { return false };
         let to = to.to_string_lossy().into_owned();
-        let Some(pid) = to.rsplit('-').next().and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0) else { return false };
+        to.rsplit('-').next().and_then(|p| p.parse().ok()).is_some_and(pid_alive)
+    }
+    #[cfg(not(unix))]
+    {
+        dir.join("lockfile").exists()
+    }
+}
+
+/// Whether a process is still there. Windows has no cheap way to ask, so the
+/// answer there is yes and callers check something else as well.
+pub fn pid_alive(pid: i64) -> bool {
+    #[cfg(unix)]
+    {
+        let Some(pid) = i32::try_from(pid).ok().filter(|p| *p > 0) else { return false };
         // SAFETY: signal 0 sends nothing; it only asks whether the process is there.
         unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
     }
     #[cfg(not(unix))]
     {
-        dir.join("lockfile").exists()
+        pid > 0
     }
 }
 

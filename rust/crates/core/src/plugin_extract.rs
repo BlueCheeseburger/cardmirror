@@ -217,11 +217,20 @@ pub fn extract(doc: &Doc, from: Pos, to: Pos, doc_id: &str, doc_title: &str) -> 
     Ok(items)
 }
 
-/// Where a token points now (`resolveSourceRange`, then
-/// `resolveSourceFallbackHeading`): the paragraph to put the caret at the
-/// start of. None = not found.
+/// Where a jump to a token goes: the paragraph it names, else the heading it
+/// was under (`resolveSourceFallbackHeading`). None = not found.
 pub fn resolve_source(doc: &Doc, s: &Source) -> Option<usize> {
-    let heading = |id: &str| (0..doc.paras.len()).find(|&i| doc.paras[i].id.as_deref() == Some(id) && heading_range(doc, i).is_some());
+    resolve_exact(doc, s).or_else(|| s.scope_id.as_deref().or(s.heading_id.as_deref()).and_then(|id| heading_by_id(doc, id)))
+}
+
+fn heading_by_id(doc: &Doc, id: &str) -> Option<usize> {
+    (0..doc.paras.len()).find(|&i| doc.paras[i].id.as_deref() == Some(id) && heading_range(doc, i).is_some())
+}
+
+/// The paragraph a token names (`resolveSourceRange`), with no near miss:
+/// the one answer a write may use.
+pub fn resolve_exact(doc: &Doc, s: &Source) -> Option<usize> {
+    let heading = |id: &str| heading_by_id(doc, id);
     let flat = flatten(doc);
     let anchor_para = |a: &Anchor, limit: Option<std::ops::Range<usize>>| -> Option<usize> {
         let (p, _, _) = resolve(&flat, a)?;
@@ -233,7 +242,7 @@ pub fn resolve_source(doc: &Doc, s: &Source) -> Option<usize> {
         }
         Some(p.para)
     };
-    let found = (|| {
+    (|| {
         if let Some(h) = s.heading_id.as_deref().and_then(heading) {
             if s.scope_id.is_some() || s.anchor.is_none() {
                 return Some(h);
@@ -261,8 +270,7 @@ pub fn resolve_source(doc: &Doc, s: &Source) -> Option<usize> {
             }
         }
         anchor_para(a, None)
-    })();
-    found.or_else(|| s.scope_id.as_deref().or(s.heading_id.as_deref()).and_then(heading))
+    })()
 }
 
 #[cfg(test)]

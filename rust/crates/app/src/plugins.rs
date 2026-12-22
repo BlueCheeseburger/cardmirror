@@ -66,7 +66,7 @@ pub fn plugins_dir() -> Option<PathBuf> {
     crate::shared::electron_dir().map(|d| d.join("plugins"))
 }
 
-fn id_ok(id: &str) -> bool {
+pub fn id_ok(id: &str) -> bool {
     let reserved = ["con", "prn", "aux", "nul"];
     !id.is_empty()
         && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -141,18 +141,16 @@ fn session_of(v: &Value) -> Option<(u64, String, i64)> {
     Some((port, token, v.get("pid").and_then(Value::as_i64).unwrap_or(0)))
 }
 
+/// A session file without a pid says nothing either way.
 fn pid_alive(pid: i64) -> bool {
-    if pid <= 0 {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        Path::new(&format!("/proc/{pid}")).exists() || !Path::new("/proc").exists()
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    pid <= 0 || crate::shared::pid_alive(pid)
+}
+
+/// An app's own name and version, from the file it registered with.
+pub fn app_label(id: &str) -> Option<String> {
+    let (ident, _) = app_files(id)?;
+    let v = ident.get("appVersion").and_then(Value::as_str).unwrap_or("");
+    Some(format!("{}{}{v}", ident["app"].as_str()?, if v.is_empty() { "" } else { " v" }))
 }
 
 fn app_files(id: &str) -> Option<(Value, Option<(u64, String, i64)>)> {

@@ -10,6 +10,33 @@ Electron app.
 
 ## Unreleased
 
+### Inserts from external apps
+
+The setting existed with nothing behind it. `app/src/bridge.rs` is the Electron
+app's loopback server (`/ping`, `/docs`, `/insert`, `/jump`, `/replace`,
+`/insert-after`; port 17699 or any free one, token header, requests with an
+`Origin` refused), written by hand on `std::net` since it needs one request a
+connection and nothing else. It writes the same discovery files, and only while
+no other live copy holds them, checking every 4 seconds: whichever CardMirror
+started first keeps the companion apps, and the other takes over when it quits.
+So with both editions open, inserts go to the first one started.
+
+`core/src/external.rs` edits the document, `app/src/app/external.rs` asks the
+question and picks the window. A request the window took too long over (1.2 s) is
+dropped, not done late, since the sender has been told it failed. `/replace`
+and `/insert-after` only accept the exact line a token names; `/jump` may fall
+back to its heading. Pasted-in HTML skips script, style, template, iframe,
+object, embed and noscript.
+
+Placement matches the Electron app's own insert code on 16 of 17 cases (now a
+test). The other is on purpose: inline text with a line break starts a new
+paragraph here, where the Electron app leaves a bare break inside one.
+Driven for real with a stand-in client under a scratch home folder: asking,
+Always Allow, inserts held until answered, tokens, replace, insert-after, jump,
+an app that doesn't identify itself, and a minimized window (2 to 19 ms an
+answer). **Not verified:** the real ebb and Fast Debate Paste, handing over
+between two running editions, Windows and Linux.
+
 ### Memory with large documents open
 
 `Editor.layouts` held an egui `Galley` (glyphs and mesh, over 100 bytes a

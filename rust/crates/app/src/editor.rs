@@ -4281,6 +4281,51 @@ impl Editor {
         self.moved();
     }
 
+    /// Nothing outside may change this document (the user has it locked).
+    pub fn closed_to_apps(&self) -> bool {
+        self.read_mode || self.reader_view || self.read_only
+    }
+
+    /// An outside app's insert at the caret, as one Undo step. Returns the
+    /// headings it made.
+    pub fn external_insert(&mut self, i: &crate::bridge::Insert) -> Vec<usize> {
+        use cardmirror_core::external;
+        self.checkpoint(EditKind::Other);
+        let after = self.opts.insert_after_section;
+        let rich = i.html.as_deref().and_then(|h| external::insert_html(&mut self.doc, self.sel, h, i.new_paragraph, after));
+        let r = rich.unwrap_or_else(|| external::insert(&mut self.doc, self.sel, &i.text, &i.role, i.new_paragraph, &i.cite_tokens, after));
+        self.sel = r.sel;
+        self.typing_marks = None;
+        self.moved();
+        r.headings
+    }
+
+    /// An outside app rewrites paragraph `i`. Nothing scrolls and the caret
+    /// stays with its text: flow apps send this as someone types.
+    pub fn external_replace(&mut self, i: usize, text: &str) {
+        self.checkpoint(EditKind::Other);
+        let (at, gone, added) = cardmirror_core::external::replace_line(&mut self.doc, i, text);
+        let shift = |p: Pos| match p.offset {
+            o if p.para != i || o <= at => p,
+            o if o >= at + gone => Pos::new(i, o - gone + added),
+            _ => Pos::new(i, at + added),
+        };
+        self.sel = Selection { anchor: shift(self.sel.anchor), head: shift(self.sel.head) };
+        self.goal_x = None;
+    }
+
+    /// An outside app adds a line after the one at `i` (after its card, for a
+    /// tag). Returns the new paragraph.
+    pub fn external_insert_after(&mut self, i: usize, text: &str) -> usize {
+        self.checkpoint(EditKind::Other);
+        let n = cardmirror_core::external::insert_after(&mut self.doc, i, text);
+        for p in [&mut self.sel.anchor, &mut self.sel.head] {
+            p.para += usize::from(p.para >= n);
+        }
+        self.goal_x = None;
+        n
+    }
+
     /// Received cards in read mode go to the end of the document
     /// (`insertReceivedItem` lets them through read mode's lock); the
     /// Reading view and read-only documents still refuse.

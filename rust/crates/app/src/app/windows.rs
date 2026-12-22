@@ -217,6 +217,7 @@ impl App {
             self.beeper = Default::default();
         }
         self.job_results(ctx);
+        self.external_tick(ctx);
         self.link_sync();
         self.flow_tick(ctx);
         self.home_tick(ctx);

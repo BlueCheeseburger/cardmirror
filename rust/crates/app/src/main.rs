@@ -5,6 +5,7 @@
 mod ai;
 mod app;
 mod beep;
+mod bridge;
 mod clip;
 mod collab;
 mod damaged;

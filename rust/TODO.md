@@ -1,8 +1,7 @@
 # CardMirror Native: what's left
 
 Every known bug, missing feature and unfinished job for **CardMirror Native**
-(the Rust edition), as of 2026-12-18 (Native 0.4.0). Native work is paused:
-**don't start on any of this until the user asks.** Delete an entry when it is
+(the Rust edition), as of 2026-12-21 (Native 0.4.0). Delete an entry when it is
 done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
 
@@ -44,24 +43,21 @@ made in Native waited, survived the file being rewritten, was merged in
 afterwards with nothing lost, and the Electron app's own code read the result.
 
 **Left to do**
-1. Look at the "Electron app is open" line in the Flashcards and Manage Quick
-   Cards windows (never looked at).
-2. Try it beside the real Electron app, and click through **Import settings…**
+1. Try it beside the real Electron app, and click through **Import settings…**
    with an Electron file.
-3. Windows and Linux are from reading code only. The folder name comes from
+2. Windows and Linux are from reading code only. The folder name comes from
    Electron's own startup code and the packaged Mac app. On Windows, "is it
    open" relies on a `lockfile` in the data folder, which needs a real check.
 
 ### Memory fix: pushed, not released
 
 Keeping drawn text only near the view (`42682ca0`) is under `## Unreleased`.
-0.4.0 doesn't have it. Not checked: its CI run, Windows and Linux, scrolling by
+0.4.0 doesn't have it. Not checked: Windows and Linux by hand, scrolling by
 hand with a trackpad, and partners' cursors in a co-editing session. Table
 cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-- **Inserts from external apps** (the setting) has no effect.
 - **Emoji made of several characters** (skin tones, flags) show as their parts.
 - **Emoji on Windows** are one color: Segoe UI Emoji's format isn't drawn yet.
 - **A table cell you edit loses its formatting**, and so does the whole table
@@ -120,10 +116,9 @@ porting: a few fixes may not apply.
 - **Tags pasted or imported from Word** that look like cites or emphasis.
 - **The search bar** hanging off the window from a narrow pane.
 - **Reading view** leaving its arrows and page counter behind.
-- **Companion apps** losing CardMirror when a second copy starts.
 - **Opening a file** while another edition of CardMirror is already running.
 
-### This fork's next release (not out yet on 2026-12-18)
+### 1.21.1-bcb.1
 - **Flows for Public Forum and other events:** Speech columns, saved in the
   .xlsx. The user has said this waits until Native next catches up.
 - **Follow a partner** while co-editing by clicking their dot.
@@ -137,6 +132,7 @@ porting: a few fixes may not apply.
 
 ## 5. Built, but never tried for real
 
+- **Inserts from external apps** with the real ebb and Fast Debate Paste.
 - **AI:** every call with a real key, streaming, and how the Cross-Ex,
   Credibility and deeper-analysis panels look.
 - **Translate, dictation cleanup, image AI, Clod's dialog.**

@@ -597,14 +597,21 @@ pub fn convert_with_threads(html: &str) -> (Vec<Para>, Vec<Thread>) {
 }
 
 fn convert_cardmirror_inner(html: &str) -> Vec<Para> {
+    convert_schema(html).0
+}
+
+/// Any HTML read by the schema's rules, and whether it was bare inline text
+/// with no paragraph of its own.
+pub fn convert_schema(html: &str) -> (Vec<Para>, bool) {
     let doc = Html::parse_document(html);
     let body_sel = scraper::Selector::parse("body").unwrap();
     let root = doc.select(&body_sel).next().unwrap_or_else(|| doc.root_element());
     let mut blocks: Vec<serde_json::Value> = Vec::new();
     let mut loose: Vec<serde_json::Value> = Vec::new();
     cm_blocks(root, &mut blocks, &mut loose);
+    let inline = blocks.is_empty();
     flush_loose(&mut blocks, &mut loose);
-    crate::native::paras_from_slice_json(&serde_json::json!({ "content": blocks }))
+    (crate::native::paras_from_slice_json(&serde_json::json!({ "content": blocks })), inline)
 }
 
 fn flush_loose(blocks: &mut Vec<serde_json::Value>, loose: &mut Vec<serde_json::Value>) {
@@ -681,7 +688,7 @@ fn cm_blocks(el: ElementRef, blocks: &mut Vec<serde_json::Value>, loose: &mut Ve
             Node::Element(_) => {
                 let c = ElementRef::wrap(child).unwrap();
                 let name = c.value().name();
-                if matches!(name, "style" | "script" | "head" | "meta" | "title") {
+                if matches!(name, "style" | "script" | "head" | "meta" | "title" | "template" | "iframe" | "object" | "embed" | "noscript") {
                     continue;
                 }
                 if let Some((ty, attrs)) = cm_textblock(&c) {
@@ -779,6 +786,9 @@ fn cm_inline_el(c: ElementRef, marks: &[serde_json::Value], out: &mut Vec<serde_
     use serde_json::json;
     let v = c.value();
     let name = v.name();
+    if matches!(name, "script" | "style" | "template" | "iframe" | "object" | "embed" | "noscript") {
+        return;
+    }
     if name == "img" {
         if let Some(src) = v.attr("src").and_then(|s| s.strip_prefix("data:")) {
             if let Some((ct, data)) = src.split_once(";base64,") {

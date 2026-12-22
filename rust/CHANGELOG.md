@@ -19,10 +19,14 @@ needed.
 
 ## Unreleased
 
+### Added
+- **Companion apps can send text into CardMirror Native.** Apps like ebb and Fast Debate Paste can add text and headings to your document, update a line they took from it, and jump back to it, as with the Electron app. The first time an app sends, you choose **Always Allow**, **Allow Once** or **Deny**. Your answers are listed under **Settings → Plugins → External apps**.
+
 ### Fixed
 - **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.
 - **Quick cards, flashcards, plugins and downloaded models are now really shared with the Electron app.** CardMirror Native was looking in the wrong folder, so it showed none of them. Anything you had already saved in CardMirror Native is merged in. While the Electron app is open, cards you add or review here are kept safe and join the shared library once it closes.
 - **Importing the wrong settings file no longer resets your settings.** A settings file from the Electron app, or any file with no CardMirror Native settings in it, used to put nearly everything back to the defaults and say it was imported. Now it says what is wrong and changes nothing.
+- **Clicking the title of Manage Quick Cards no longer folds the window up.** The small arrow drawn over its title is gone.
 
 ## 0.4.0 — 2026-12-18
 
