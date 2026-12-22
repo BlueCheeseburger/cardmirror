@@ -64,6 +64,11 @@ fn is_ws(c: char) -> bool {
 }
 
 impl Cell {
+    /// The cell with no tie to the file it came from, to put somewhere else.
+    pub fn loose(&self) -> Cell {
+        Cell { xml: None, json: None, ..self.clone() }
+    }
+
     pub fn plain(text: &str) -> Cell {
         Cell { paras: text.split('\n').map(|l| Para::text_para(Kind::Normal, l)).collect(), ..Default::default() }
     }
@@ -278,6 +283,112 @@ impl Grid {
         Ok(())
     }
 
+    /// The cells between two corners as `(top, left, bottom, right)`, the last
+    /// two past the end, grown until no merged cell is cut in half.
+    pub fn rect(&self, a: (usize, usize), b: (usize, usize)) -> (usize, usize, usize, usize) {
+        let (mut t, mut l, mut u, mut w) = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0) + 1, a.1.max(b.1) + 1);
+        loop {
+            let was = (t, l, u, w);
+            for r in was.0..was.2 {
+                for c in was.1..was.3 {
+                    let (or, oc) = self.origin(r, c);
+                    let (cs, rs) = self.spans[or][oc];
+                    t = t.min(or);
+                    l = l.min(oc);
+                    u = u.max(or + rs as usize).min(self.rows());
+                    w = w.max(oc + cs as usize).min(self.cols());
+                }
+            }
+            if was == (t, l, u, w) {
+                return was;
+            }
+        }
+    }
+
+    /// Merge every cell of a [`Grid::rect`] into its first, what is in them
+    /// one after the other.
+    pub fn merge_rect(&mut self, (t, l, b, r): (usize, usize, usize, usize)) {
+        let mut first = Cell::clone(&self.cell(t, l));
+        let mut paras: Vec<Para> = Vec::new();
+        for (y, x) in (t..b).flat_map(|y| (l..r).map(move |x| (y, x))) {
+            if self.spans[y][x] != (0, 0) && !self.text[y][x].is_empty() {
+                paras.extend(self.cell(y, x).paras.iter().cloned());
+            }
+            self.text[y][x].clear();
+            self.cells[y][x] = None;
+            self.spans[y][x] = (0, 0);
+        }
+        if !paras.is_empty() {
+            first.paras = paras;
+        }
+        (first.xml, first.json) = (None, None);
+        self.set_cell(t, l, first);
+        self.spans[t][l] = ((r - l) as u16, (b - t) as u16);
+    }
+
+    /// The cells of a [`Grid::rect`] as a table of their own.
+    pub fn crop(&self, (t, l, b, r): (usize, usize, usize, usize)) -> Grid {
+        let part = |x: usize| self.widths.get(x).copied().unwrap_or(0);
+        let mut g = Grid {
+            text: self.text[t..b].iter().map(|x| x[l..r].to_vec()).collect(),
+            spans: self.spans[t..b].iter().map(|x| x[l..r].to_vec()).collect(),
+            cells: Vec::new(),
+            tbl_pr: self.tbl_pr.clone(),
+            widths: if self.widths.is_empty() { Vec::new() } else { (l..r).map(part).collect() },
+        };
+        g.cells = (t..b).map(|y| (l..r).map(|x| (self.spans[y][x] != (0, 0)).then(|| Arc::new(self.cell(y, x).loose()))).collect()).collect();
+        g
+    }
+
+    /// Empty the cells of a [`Grid::rect`]. True when there was anything.
+    pub fn clear(&mut self, (t, l, b, r): (usize, usize, usize, usize)) -> bool {
+        let mut any = false;
+        for (y, x) in (t..b).flat_map(|y| (l..r).map(move |x| (y, x))) {
+            if self.spans[y][x] != (0, 0) && !self.text[y][x].is_empty() {
+                let old = self.cell(y, x);
+                self.set_cell(y, x, Cell { header: old.header, tc_pr: old.tc_pr.clone(), ..Cell::plain("") });
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Paste `src`'s cells (`insertCells`): from the first cell of `at`,
+    /// adding rows and columns as needed, or over all of it, repeated or cut to
+    /// fit, when it is a selection of several. Returns what they cover.
+    pub fn paste(&mut self, src: &Grid, at: (usize, usize, usize, usize), several: bool) -> (usize, usize, usize, usize) {
+        let (t, l, mut b, mut r) = at;
+        let (sr, sc) = (src.rows(), src.cols());
+        if sr == 0 || sc == 0 {
+            return at;
+        }
+        if !several {
+            (b, r) = (t + sr, l + sc);
+            while self.rows() < b {
+                self.insert_row(self.rows());
+            }
+            while self.cols() < r {
+                self.insert_col(self.cols());
+            }
+        }
+        // Merged cells there, whole or in part, come apart first.
+        for (y, x) in (t..b).flat_map(|y| (l..r).map(move |x| (y, x))) {
+            let _ = self.split(y, x);
+        }
+        for (y, x) in (t..b).flat_map(|y| (l..r).map(move |x| (y, x))) {
+            let (sy, sx) = ((y - t) % sr, (x - l) % sc);
+            let (cs, rs) = src.spans[sy][sx];
+            self.spans[y][x] = (cs.min((r - x) as u16), rs.min((b - y) as u16));
+            if cs == 0 {
+                self.text[y][x].clear();
+                self.cells[y][x] = None;
+            } else {
+                self.set_cell(y, x, src.cell(sy, sx).loose());
+            }
+        }
+        (t, l, b, r)
+    }
+
     /// Split a merged cell back into single cells.
     pub fn split(&mut self, r: usize, c: usize) -> Result<(), &'static str> {
         let (r, c) = self.origin(r, c);
@@ -436,6 +547,70 @@ mod tests {
         assert_eq!(read_text(&Grid::from_xml(xml).unwrap()), ["keep this"]);
         let g = json(r#"{"type":"table","content":[{"type":"table_row","content":[{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"a "},{"type":"text","text":"hi","marks":[{"type":"highlight","attrs":{"color":"yellow"}}]}]}]}]}]}"#);
         assert_eq!(read_text(&g), ["hi"]);
+    }
+
+    fn abc(rows: usize, cols: usize) -> Grid {
+        Grid::plain((0..rows).map(|r| (0..cols).map(|c| format!("{r}{c}")).collect()).collect())
+    }
+
+    #[test]
+    fn a_selection_takes_in_merged_cells_whole() {
+        let mut g = abc(4, 4);
+        g.merge(1, 1, false).unwrap(); // 1,1 and 1,2
+        g.merge(2, 2, true).unwrap(); // 2,2 and 3,2
+        assert_eq!(g.rect((0, 0), (0, 1)), (0, 0, 1, 2));
+        // Reaching 1,1 takes in 1,2; nothing pulls in the one below.
+        assert_eq!(g.rect((1, 1), (0, 0)), (0, 0, 2, 3));
+        // Column 2 of rows 1 and 2: both merged cells, whole.
+        assert_eq!(g.rect((2, 2), (1, 2)), (1, 1, 4, 3));
+    }
+
+    #[test]
+    fn merging_a_selection_keeps_every_cells_text() {
+        let mut g = abc(3, 3);
+        g.text[0][1].clear();
+        g.merge_rect((0, 0, 2, 2));
+        assert_eq!(g.spans[0][0], (2, 2));
+        assert_eq!(g.text[0][0], "00\n10\n11");
+        assert_eq!((g.origin(1, 1), g.text[2][2].as_str()), ((0, 0), "22"));
+        g.split(1, 1).unwrap();
+        assert_eq!(g.each().count(), 9);
+    }
+
+    #[test]
+    fn cells_paste_past_the_end_and_over_a_selection() {
+        let mut g = abc(2, 2);
+        g.widths = vec![50, 60];
+        let mut src = abc(2, 2);
+        src.text = vec![vec!["a".into(), "b".into()], vec!["c".into(), "d".into()]];
+        // From the last cell the table grows a row and a column.
+        assert_eq!(g.paste(&src, (1, 1, 2, 2), false), (1, 1, 3, 3));
+        assert_eq!(g.text, [["00", "01", ""], ["10", "a", "b"], ["", "c", "d"]]);
+        assert!(g.spans.iter().all(|r| r.len() == 3) && g.cells.iter().all(|r| r.len() == 3));
+        // Over a bigger selection it repeats; over a smaller one it is cut.
+        let mut g = abc(3, 3);
+        g.paste(&src, (0, 0, 3, 3), true);
+        assert_eq!(g.text, [["a", "b", "a"], ["c", "d", "c"], ["a", "b", "a"]]);
+        // A merged cell cut by the edge ends there, and one below it comes apart.
+        let mut wide = abc(1, 2);
+        wide.merge(0, 0, false).unwrap();
+        let mut g = abc(2, 3);
+        g.merge(0, 0, true).unwrap();
+        g.paste(&wide, (0, 0, 1, 3), true);
+        assert_eq!(g.spans, [[(2, 1), (0, 0), (1, 1)], [(1, 1); 3]]);
+        assert_eq!(g.each().count(), 5);
+    }
+
+    #[test]
+    fn copied_cells_are_a_table_of_their_own() {
+        let mut g = abc(3, 3);
+        g.widths = vec![10, 20, 30];
+        g.merge(1, 1, false).unwrap();
+        let c = g.crop((1, 1, 3, 3));
+        assert_eq!((c.rows(), c.cols(), c.widths.clone()), (2, 2, vec![20, 30]));
+        assert_eq!(c.spans, [[(2, 1), (0, 0)], [(1, 1), (1, 1)]]);
+        assert!(g.clear((1, 1, 3, 3)) && !g.clear((1, 1, 3, 3)));
+        assert_eq!((g.text[2][1].as_str(), g.text[2][0].as_str(), g.spans[1][1]), ("", "20", (2, 1)));
     }
 
     #[test]

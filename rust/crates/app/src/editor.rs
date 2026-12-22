@@ -15,6 +15,8 @@ use eframe::egui::{
     self, text::CCursor, Event, EventFilter, Galley, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
 
+mod tables;
+
 use crate::display::Display;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +125,10 @@ struct TCell {
 struct TblLayout {
     cells: Vec<TCell>,
     height: f32,
+    /// Where each column starts, and the last one's end.
+    lefts: Vec<f32>,
+    /// The page's width: the most the table takes.
+    room: f32,
 }
 
 /// The cell being typed in, in the page.
@@ -139,11 +145,13 @@ struct CellEdit {
     focus: bool,
     /// Where on screen the click that opened it was.
     click: Option<Pos2>,
+    /// A drag selecting its text, from where to where.
+    drag: Option<(Pos2, Pos2)>,
 }
 
 impl CellEdit {
     fn new(para: usize, r: usize, c: usize, g: &Grid) -> CellEdit {
-        CellEdit { para, r, c, text: g.text[r][c].clone(), sel: (usize::MAX, usize::MAX), marks: None, focus: true, click: None }
+        CellEdit { para, r, c, text: g.text[r][c].clone(), sel: (usize::MAX, usize::MAX), marks: None, focus: true, click: None, drag: None }
     }
 }
 
@@ -222,7 +230,7 @@ fn build_table_layout(ui: &Ui, display: &Display, g: &Grid, w: f32) -> TblLayout
         .into_iter()
         .map(|(r, c, cs, rs, galley, cell)| TCell { r, c, rect: Rect::from_min_max(Pos2::new(lefts[c], tops[r]), Pos2::new(lefts[c + cs], tops[r + rs])), galley, cell })
         .collect();
-    TblLayout { cells, height: tops[rows] }
+    TblLayout { cells, height: tops[rows], lefts, room: w }
 }
 
 struct Layout {
@@ -418,6 +426,12 @@ pub struct Editor {
     tbl_layouts: std::collections::HashMap<u64, Arc<TblLayout>>,
     /// The table cell being edited in the page.
     cell_edit: Option<CellEdit>,
+    /// Cells selected together (`tables`), the cell a drag began in and where
+    /// (None: from its text box), and a column border being dragged.
+    cell_sel: Option<tables::CellSel>,
+    cell_drag: Option<(usize, usize, usize)>,
+    cell_drag_from: Option<Pos2>,
+    col_drag: Option<tables::ColDrag>,
     /// Edits take no undo snapshot (see `in_cell`).
     quiet: bool,
     /// Highlighted text of tables by paragraph revision (read mode's flow).
@@ -617,6 +631,10 @@ impl Editor {
             live_synced: u64::MAX,
             tbl_layouts: std::collections::HashMap::new(),
             cell_edit: None,
+            cell_sel: None,
+            cell_drag: None,
+            cell_drag_from: None,
+            col_drag: None,
             quiet: false,
             table_read: std::collections::HashMap::new(),
             fuse_tables: std::collections::HashMap::new(),
@@ -1292,7 +1310,7 @@ impl Editor {
     /// caller runs the command normally).
     /// In a table cell being typed in, run it there instead.
     pub fn run_on_shadow(&mut self, mut f: impl FnMut(&mut Editor)) -> bool {
-        if self.cell_edit.is_some() {
+        if self.cell_at_caret().is_some() {
             return self.in_cell(f);
         }
         if !self.sel.is_empty() || self.shadow.matches.is_empty() || self.locked() {
@@ -1426,8 +1444,9 @@ impl Editor {
 
     /// The threads `paras` carry comment anchors for.
     pub fn threads_for(&self, paras: &[Para]) -> Vec<cardmirror_core::Thread> {
-        let ids: Vec<&String> = paras.iter().flat_map(|p| p.runs.iter()).flat_map(|r| r.marks.comments.iter()).collect();
-        self.doc.threads.iter().filter(|t| ids.contains(&&t.id)).cloned().collect()
+        let mut ids: Vec<String> = Vec::new();
+        paras.iter().for_each(|p| p.each_run(|r| ids.extend(r.marks.comments.iter().cloned())));
+        self.doc.threads.iter().filter(|t| ids.contains(&t.id)).cloned().collect()
     }
 
     pub fn copy(&self) -> Option<RichClipboard> {
@@ -1455,27 +1474,25 @@ impl Editor {
         if self.locked() {
             return;
         }
-        let norm = |s: &str| s.replace("\r\n", "\n");
-        match rich.filter(|r| !r.paras.is_empty() && norm(&r.text) == norm(text)) {
-            Some(r) => {
-                self.checkpoint(EditKind::Other);
-                let at = if self.sel.is_empty() { self.sel.head } else { self.delete_selection() };
-                let mut paras = r.paras.clone();
-                self.doc.adopt_pasted_threads(&mut paras, &r.threads);
-                let end = self.doc.insert_slice(at, &paras);
-                self.sel = Selection::caret(self.paste_landing(at, end, &paras));
-                self.moved();
-            }
-            None => {
-                // From another app: its HTML, if it offers some (Word, web
-                // pages), keeps formatting and debate structure.
-                let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty() && self.opts.smart_paste);
-                match html.map(|h| cardmirror_core::html_paste::convert_with_threads(&h)).filter(|(p, _)| !p.is_empty()) {
-                    Some((paras, threads)) => self.paste_paras_with(paras, &threads),
-                    None => self.paste_plain(text),
-                }
-            }
+        match self.clipboard_paras(text, rich) {
+            Some((paras, threads)) => self.paste_paras_with(paras, &threads),
+            None => self.paste_plain(text),
         }
+    }
+
+    /// The formatted paragraphs being pasted, with their comment threads: our
+    /// own copy while the clipboard still holds its text, else another app's
+    /// HTML (Word, web pages). None: plain text only.
+    fn clipboard_paras(&self, text: &str, rich: Option<&RichClipboard>) -> Option<(Vec<Para>, Vec<cardmirror_core::Thread>)> {
+        let norm = |s: &str| s.replace("\r\n", "\n");
+        if let Some(r) = rich.filter(|r| !r.paras.is_empty() && norm(&r.text) == norm(text)) {
+            return Some((r.paras.clone(), r.threads.clone()));
+        }
+        if crate::testdrive::on() {
+            return None;
+        }
+        let html = arboard::Clipboard::new().ok().and_then(|mut c| c.get().html().ok()).filter(|h| !h.trim().is_empty() && self.opts.smart_paste)?;
+        Some(cardmirror_core::html_paste::convert_with_threads(&html)).filter(|(p, _)| !p.is_empty())
     }
 
     /// Typed text, through the typing aids (smart quotes, dashes, custom
@@ -2186,9 +2203,13 @@ impl Editor {
         Some(idx)
     }
 
-    /// The table cell being typed in: its table's paragraph, row and column.
+    /// The table cell being typed in (or the last of several selected): its
+    /// table's paragraph, row and column.
     pub fn cell_at_caret(&self) -> Option<(usize, usize, usize)> {
-        self.cell_edit.as_ref().map(|c| (c.para, c.r, c.c))
+        match &self.cell_edit {
+            Some(c) => Some((c.para, c.r, c.c)),
+            None => self.cells_selected().and(self.cell_sel).map(|s| (s.para, s.head.0, s.head.1)),
+        }
     }
 
     /// Type in another cell of the table (after its rows or columns changed).
@@ -2196,6 +2217,7 @@ impl Editor {
         if let Some(g) = self.doc.paras.get(para).and_then(|p| p.grid.as_deref()).filter(|g| r < g.rows() && c < g.cols()) {
             let (r, c) = g.origin(r, c);
             self.cell_edit = Some(CellEdit::new(para, r, c, g));
+            self.cell_sel = None;
             // Its own undo step.
             self.last_edit = None;
         }
@@ -2211,14 +2233,16 @@ impl Editor {
     }
 
     /// Run a formatting command on what is selected in the cell being typed
-    /// in: the cell's paragraphs stand in for the document while it runs.
+    /// in, or on all of the selected cells: the cell's paragraphs stand in for
+    /// the document while it runs.
     /// False when no cell is.
     pub fn in_cell(&mut self, mut f: impl FnMut(&mut Editor)) -> bool {
-        let Some(mut ce) = self.cell_edit.take() else { return false };
+        let Some(mut ce) = self.cell_edit.take() else { return self.in_selected_cells(&mut f) };
         let grid = self.doc.paras.get(ce.para).and_then(|p| p.table_grid()).filter(|g| ce.r < g.rows() && ce.c < g.cols());
         let Some(mut g) = grid.filter(|_| !self.locked()) else { return true };
         let cell = g.cell(ce.r, ce.c);
         let (paras, sel) = (std::mem::replace(&mut self.doc.paras, cell.paras.clone()), self.sel);
+        let threads = self.doc.threads.clone();
         self.sel = Selection { anchor: cell.pos(ce.sel.0), head: cell.pos(ce.sel.1) };
         self.typing_marks = ce.marks.take();
         self.quiet = true;
@@ -2226,12 +2250,17 @@ impl Editor {
         self.quiet = false;
         ce.marks = self.typing_marks.take();
         let new = std::mem::replace(&mut self.doc.paras, paras);
-        self.sel = sel;
+        let at = std::mem::replace(&mut self.sel, sel);
         ce.focus = true;
         if new != cell.paras {
+            // The step before it has the comments there were then.
+            let threads = std::mem::replace(&mut self.doc.threads, threads);
             self.checkpoint(EditKind::Other);
+            self.doc.threads = threads;
             g.set_cell(ce.r, ce.c, Cell { header: cell.header, tc_pr: cell.tc_pr.clone(), ..Cell::of(new) });
             ce.text = g.text[ce.r][ce.c].clone();
+            let cell = g.cell(ce.r, ce.c);
+            ce.sel = (cell.char_at(at.anchor), cell.char_at(at.head));
             self.set_table_grid(ce.para, g, false);
         }
         self.cell_edit = Some(ce);
@@ -3591,17 +3620,19 @@ impl Editor {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     self.id,
-                    EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false },
+                    EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: self.cells_selected().is_some() },
                 )
             });
 
             // ---- mouse ----
             // A click in a table cell types in that cell (a covered one edits
             // the cell that spans it).
-            if resp.clicked() || resp.drag_started() {
+            let in_table = self.cell_mouse(ui, &resp, origin, display);
+            if (resp.clicked() || resp.drag_started()) && !in_table {
                 self.cell_edit = None;
+                self.cell_sel = None;
             }
-            if resp.clicked() && !self.locked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+            if resp.clicked() && !in_table && !self.locked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
                 if let Some(pt) = resp.interact_pointer_pos() {
                     if let Some((i, r, c)) = self.table_cell_at((pt - origin).to_pos2(), display) {
                         self.enter_cell(i, r, c);
@@ -3612,7 +3643,7 @@ impl Editor {
                 }
             }
             let mut return_disc = false;
-            if let Some(pointer) = resp.interact_pointer_pos() {
+            if let Some(pointer) = resp.interact_pointer_pos().filter(|_| !in_table) {
                 let local = (pointer - origin).to_pos2();
                 let p = self.pos_from_point(local, display);
                 let shift = ui.input(|i| i.modifiers.shift);
@@ -4298,9 +4329,10 @@ impl Editor {
                     painter.galley(tag.min + Vec2::new(3.0, 1.0), galley, egui::Color32::WHITE);
                 }
             }
-            self.type_in_cell(ui, display, origin, has_focus && !resp.clicked());
+            self.type_in_cell(ui, display, origin, has_focus && !resp.clicked() && self.cell_drag.is_none(), clipboard);
+            self.column_borders(ui, origin, display);
             // Cursor.
-            if has_focus && !self.read_mode {
+            if has_focus && !self.read_mode && self.cells_selected().is_none() {
                 let blink = self.opts.steady_caret || (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
                 let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2());
                 if blink {
@@ -5132,6 +5164,7 @@ impl Editor {
         let pal = display.palette();
         let color = |name: &str, light: u8, dark: u8| crate::chrome::override_color(name).unwrap_or(egui::Color32::from_gray(if display.doc_dark() { dark } else { light }));
         let editing = self.cell_edit.as_ref().filter(|e| e.para == i).map(|e| (e.r, e.c));
+        let selected = self.cells_selected().filter(|s| s.0 == i).map(|s| s.1);
         let (mut fnum, mut enum_) = self.notes_before[i];
         for c in &tl.cells {
             let r = c.rect.translate(o.to_vec2());
@@ -5207,6 +5240,10 @@ impl Editor {
                 }
                 pre += p.len() + 1;
             }
+            if selected.is_some_and(|(t, l, b, w)| (t..b).contains(&c.r) && (l..w).contains(&c.c)) {
+                let fill = if display.doc_dark() { egui::Color32::from_rgba_unmultiplied(120, 140, 200, 89) } else { egui::Color32::from_rgba_unmultiplied(200, 200, 255, 102) };
+                painter.rect_filled(r, 0.0, crate::chrome::override_color("pmd-c-table-selected-cell").unwrap_or(fill));
+            }
             // Neighbours share their border.
             painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, color("pmd-c-table-border", 0x88, 0x55)), egui::StrokeKind::Middle);
         }
@@ -5216,13 +5253,14 @@ impl Editor {
     /// own formatting. Tab and Shift+Tab move between cells, the up and down
     /// arrows leave by its first and last line, Esc or a click elsewhere
     /// leaves the table.
-    fn type_in_cell(&mut self, ui: &mut Ui, display: &Display, origin: Pos2, elsewhere: bool) {
+    fn type_in_cell(&mut self, ui: &mut Ui, display: &Display, origin: Pos2, elsewhere: bool, clipboard: &mut RichClipboard) {
         let Some(mut ce) = self.cell_edit.take() else { return };
-        if self.locked() || elsewhere {
+        // Just entered, it takes the keyboard from the document.
+        if self.locked() || (elsewhere && !ce.focus) {
             return;
         }
         let Some(p) = self.doc.paras.get(ce.para) else { return };
-        let Some(g) = p.grid.as_deref().filter(|g| ce.r < g.rows() && ce.c < g.cols() && g.spans[ce.r][ce.c] != (0, 0)) else { return };
+        let Some(g) = p.grid.clone().filter(|g| ce.r < g.rows() && ce.c < g.cols() && g.spans[ce.r][ce.c] != (0, 0)) else { return };
         let Some(tl) = self.tbl_layouts.get(&p.rev).cloned() else {
             self.cell_edit = Some(ce);
             return;
@@ -5238,10 +5276,27 @@ impl Editor {
         let mut leave = false;
         // Which cell to go to next: by reading order, or up and down.
         let (mut step, mut down) = (0isize, 0isize);
+        // Shift and an arrow past the cell's edge.
+        let mut out_of = None;
+        let mut clip: Vec<Event> = Vec::new();
         if ui.memory(|m| m.has_focus(id)) {
             let row = |k: usize| tc.galley.layout_from_cursor(CCursor::new(k.min(ce.text.chars().count()))).row;
             let one = ce.sel.0 == ce.sel.1;
+            let shift = egui::Modifiers::SHIFT;
             ui.input_mut(|i| {
+                // Copying and pasting here keep formatting; the text box's own don't.
+                i.events.retain(|e| {
+                    let ours = matches!(e, Event::Copy | Event::Cut | Event::Paste(_));
+                    if ours {
+                        clip.push(e.clone());
+                    }
+                    !ours
+                });
+                if i.modifiers == shift {
+                    let (k, n, r) = (ce.sel.1, ce.text.chars().count(), row(ce.sel.1));
+                    let edges = [(Key::ArrowUp, r == 0, (-1, 0)), (Key::ArrowDown, r + 1 >= tc.galley.rows.len(), (1, 0)), (Key::ArrowLeft, k == 0, (0, -1)), (Key::ArrowRight, k >= n, (0, 1))];
+                    out_of = edges.into_iter().find(|(key, at, _)| *at && i.consume_key(shift, *key)).map(|e| e.2);
+                }
                 if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
                     step = -1;
                 } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
@@ -5255,12 +5310,48 @@ impl Editor {
                 }
             });
         }
+        if out_of.is_some_and(|step| self.shift_out_of_cell(&ce, step)) {
+            ui.memory_mut(|m| m.surrender_focus(id));
+            ui.ctx().request_repaint();
+            return;
+        }
+        if !clip.is_empty() {
+            self.cell_edit = Some(ce);
+            for ev in clip {
+                match ev {
+                    Event::Paste(t) => {
+                        self.last_paste_event = ui.input(|i| i.time);
+                        let rich = clipboard.clone();
+                        self.paste_in_table(&t, Some(&rich));
+                    }
+                    _ => {
+                        let cut = matches!(ev, Event::Cut);
+                        let mut got = None;
+                        self.in_cell(|e| {
+                            let html = e.selection_html(display);
+                            got = if cut { e.cut() } else { e.copy() }.map(|c| RichClipboard { html: Some(html), ..c });
+                        });
+                        if let Some(c) = got {
+                            crate::clip::publish(ui.ctx(), &c, display);
+                            *clipboard = c;
+                        }
+                    }
+                }
+            }
+            // The table is laid out afresh before it is drawn again.
+            ui.ctx().request_repaint();
+            return;
+        }
         let first = std::mem::take(&mut ce.focus);
         if first {
             let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
             if let Some(pt) = ce.click.take() {
                 let k = tc.galley.cursor_from_pos(pt - rect.min - pad).index;
                 ce.sel = (k, k);
+            }
+            if let Some((a, b)) = ce.drag.take() {
+                let k = |pt: Pos2| tc.galley.cursor_from_pos(pt - rect.min - pad).index;
+                ce.sel = (k(a), k(b));
             }
             let end = ce.text.chars().count();
             ce.sel = (ce.sel.0.min(end), ce.sel.1.min(end));
@@ -5294,7 +5385,18 @@ impl Editor {
             }
             ce.sel = sel;
         }
-        let mut g = g.clone();
+        // A drag out of the text box goes on as a selection of cells.
+        if out.response.dragged() && ce.text == was {
+            let over = ui.input(|i| i.pointer.latest_pos()).and_then(|p| self.table_cell_at((p - origin).to_pos2(), display));
+            if let Some((i, r, c)) = over.filter(|o| o.0 == ce.para && (o.1, o.2) != (ce.r, ce.c)) {
+                self.select_cells(i, (ce.r, ce.c), (r, c));
+                self.cell_drag = Some((i, ce.r, ce.c));
+                self.cell_drag_from = None;
+                ui.ctx().request_repaint();
+                return;
+            }
+        }
+        let mut g = Grid::clone(&g);
         if ce.text != was {
             self.checkpoint(EditKind::Typing);
             // A new line goes on in the formatting of the one before it.
@@ -5462,7 +5564,17 @@ impl Editor {
             let rich = clipboard.clone();
             self.paste("", Some(&rich));
         }
-        for ev in events {
+        let mut events = events.into_iter();
+        while let Some(ev) = events.next() {
+            if self.cell_sel_event(&ev, ui, display, clipboard) {
+                if self.cell_edit.is_some() {
+                    // It opened a cell: that cell's text box gets the rest,
+                    // and must not see this one again.
+                    ui.input_mut(|i| i.events = events.collect());
+                    return;
+                }
+                continue;
+            }
             match ev {
                 Event::Text(t) => {
                     if self.read_mode && t == " " {

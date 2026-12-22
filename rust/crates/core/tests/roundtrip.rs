@@ -876,3 +876,22 @@ fn live_view_follows_its_source_section() {
     assert!(d.sync_live_view(id).is_some());
     assert!(!d.zone_paras(id).iter().any(|p| p.text() == "typed in the view"));
 }
+
+#[test]
+fn column_widths_and_merged_cells_survive_both_formats_and_the_clipboard() {
+    let mut g = cardmirror_core::tablegrid::Grid::plain((0..3).map(|r| (0..3).map(|c| format!("{r}{c}")).collect()).collect());
+    g.widths = vec![120, 80, 301];
+    g.merge_rect((0, 0, 2, 2));
+    let doc = Doc::new(vec![Para::text_para(Kind::Normal, "before"), Para::table(None, None, g.clone())]);
+    let table = |d: &[Para]| {
+        let g = d.iter().find_map(|p| p.table_grid()).expect("a table");
+        (g.widths.clone(), g.spans.clone(), g.text.clone())
+    };
+    let want = (g.widths.clone(), g.spans.clone(), g.text.clone());
+    let word = docx_import::import_docx(&docx_export::export_docx(&doc, &Default::default())).unwrap().0;
+    assert_eq!(table(&word.paras), want);
+    let cmir = parse_native(&serialize_native(&doc, "test")).unwrap().doc;
+    assert_eq!(table(&cmir.paras), want);
+    let html = cardmirror_core::clipboard_html::paras_html(&doc.paras[1..], &[], &Default::default());
+    assert_eq!(table(&cardmirror_core::html_paste::convert(&html)), want, "{html}");
+}

@@ -4625,6 +4625,8 @@ impl App {
             "openTableMenu" | "addRowAfter" | "addRowBefore" | "deleteTableRow" | "addColumnAfter" | "addColumnBefore" | "deleteTableColumn" | "deleteTable" | "mergeTableCells" | "mergeTableCellsDown" | "splitTableCell" => {
                 let ed = &self.tabs[a].editor;
                 let typing = ed.cell_at_caret();
+                // Several cells selected: rows and columns are all of theirs.
+                let several = ed.cells_selected().map(|s| s.1).filter(|&(t, l, b, w)| (b - t, w - l) != (1, 1));
                 let at = typing.map_or(ed.sel.head.para, |t| t.0);
                 let Some(mut g) = ed.table_grid(at) else {
                     self.say("Put the cursor on a table first", ctx);
@@ -4641,6 +4643,9 @@ impl App {
                 }
                 r = r.min(g.rows() - 1);
                 c = c.min(g.cols() - 1);
+                if let Some((t, l, b, w)) = several {
+                    (r, c) = if id.ends_with("After") { (b - 1, w - 1) } else { (t, l) };
+                }
                 let before = self.table_win.as_ref().map(|w| w.snapped).unwrap_or(false);
                 let mut changed = true;
                 match id {
@@ -4651,13 +4656,16 @@ impl App {
                         g.insert_row(or + g.spans[or][oc].1.max(1) as usize)
                     }
                     "addRowBefore" => g.insert_row(g.origin(r, c).0),
-                    "deleteTableRow" if g.rows() > 1 => g.delete_row(r),
+                    "deleteTableRow" if several.is_some_and(|(t, _, b, _)| b - t < g.rows()) => (0..several.map_or(0, |s| s.2 - s.0)).for_each(|_| g.delete_row(r)),
+                    "deleteTableColumn" if several.is_some_and(|(_, l, _, w)| w - l < g.cols()) => (0..several.map_or(0, |s| s.3 - s.1)).for_each(|_| g.delete_col(c)),
+                    "deleteTableRow" if several.is_none() && g.rows() > 1 => g.delete_row(r),
                     "addColumnAfter" => {
                         let (or, oc) = g.origin(r, c);
                         g.insert_col(oc + g.spans[or][oc].0.max(1) as usize)
                     }
                     "addColumnBefore" => g.insert_col(g.origin(r, c).1),
-                    "deleteTableColumn" if g.cols() > 1 => g.delete_col(c),
+                    "deleteTableColumn" if several.is_none() && g.cols() > 1 => g.delete_col(c),
+                    "mergeTableCells" | "mergeTableCellsDown" if several.is_some() => several.into_iter().for_each(|s| g.merge_rect(s)),
                     "mergeTableCells" | "mergeTableCellsDown" | "splitTableCell" => {
                         let res = match id {
                             "splitTableCell" => g.split(r, c),

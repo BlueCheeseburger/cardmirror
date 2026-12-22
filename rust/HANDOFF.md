@@ -47,6 +47,7 @@ rust/crates/app    egui/eframe desktop app
                    settings window, quick cards, cutter, zones, collab UI
   editor.rs        editor widget (layout cache per para, viewport painting,
                    keys, undo snapshots, Reading view, all edit commands)
+  editor/tables.rs selecting, copying and pasting cells; column borders
   app/windows.rs   several windows in one process: `Win` (a window's tabs,
                    slots, find bar, close request), `App::others`, `swap_win`,
                    the per-frame split (`global_tick`, `window_pass`,

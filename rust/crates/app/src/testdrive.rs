@@ -11,6 +11,7 @@
 //! text Hello           typed text (\n for Enter's character)
 //! key cmd+shift+U      a key (egui's names), with cmd ctrl alt shift
 //! paste some text      a paste (\t and \n work)
+//! copy                 copy, or cut; kept inside the app
 //! shot out.png         save the window as a picture
 //! set theme light      a setting: theme light|dark, panes on|off; run <command id>
 //! stay                 stop playing and leave the app running as usual
@@ -27,6 +28,13 @@ pub struct TestDrive {
     on: bool,
     /// A `set` or `run` line, for the app to do.
     pub ask: Option<(String, String)>,
+}
+
+/// A script is running: the system clipboard is left alone, so testing
+/// neither reads nor replaces what the person at the computer copied.
+pub fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CARDMIRROR_SCRIPT").is_some())
 }
 
 impl TestDrive {
@@ -93,6 +101,8 @@ impl TestDrive {
             "_rup" => press(raw, PointerButton::Secondary, false),
             "text" => raw.events.push(Event::Text(text())),
             "paste" => raw.events.push(Event::Paste(text())),
+            "copy" => raw.events.push(Event::Copy),
+            "cut" => raw.events.push(Event::Cut),
             "key" => {
                 let mut m = Modifiers::NONE;
                 let mut key = None;

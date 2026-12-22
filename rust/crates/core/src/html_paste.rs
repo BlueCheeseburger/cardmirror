@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use scraper::{ElementRef, Html, Node};
 
 use crate::model::*;
+use crate::tablegrid::{Cell, Grid};
 
 /// Which converter a clipboard's HTML gets (`detectPasteDialect`).
 #[derive(Debug, PartialEq, Eq)]
@@ -495,6 +496,43 @@ fn collect_paras(html: &str, generic: bool) -> Vec<Para> {
     let body_sel = scraper::Selector::parse("body").unwrap();
     let root = doc.select(&body_sel).next().unwrap_or_else(|| doc.root_element());
     let mut out = Vec::new();
+    /// A table of data. None for one with a single cell in every row, which
+    /// pages use for layout: its text is pasted by itself (`unwrapSingleCellTables`).
+    fn data_table(table: &ElementRef, dict: &StyleDict) -> Option<Grid> {
+        let own = |e: &ElementRef| e.ancestors().filter_map(ElementRef::wrap).find(|a| a.value().name() == "table").is_some_and(|t| t.id() == table.id());
+        let find = |e: &ElementRef, names: &[&str]| e.descendants().filter_map(ElementRef::wrap).filter(|c| names.contains(&c.value().name()) && own(c)).map(|c| c.id()).collect::<Vec<_>>();
+        let at = |id| ElementRef::wrap(table.tree().get(id)?);
+        let rows: Vec<Vec<ElementRef>> = find(table, &["tr"]).into_iter().filter_map(at).map(|r| find(&r, &["td", "th"]).into_iter().filter_map(at).collect()).collect();
+        if rows.iter().all(|r| r.len() <= 1) {
+            return None;
+        }
+        let cell = |td: ElementRef| {
+            let span = |k: &str| td.value().attr(k).and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(1).max(1);
+            let mut ps: Vec<Para> = Vec::new();
+            let blocks = td.descendants().skip(1).filter_map(ElementRef::wrap).any(|c| BLOCK_TAGS.contains(&c.value().name()) || matches!(c.value().name(), "div" | "table" | "ul" | "ol"));
+            if blocks {
+                td.children().filter_map(ElementRef::wrap).for_each(|c| visit(c, dict, true, &mut ps));
+            } else {
+                ps.push(Para::new(Kind::Normal, to_runs(collect_runs(&td, dict), Kind::Normal, true)));
+            }
+            // A cell holds only text, so a table inside one gives its text.
+            let mut paras: Vec<Para> = ps.into_iter().flat_map(|p| p.table_grid().map_or_else(|| vec![p.clone()], |g| g.each().flat_map(|(_, _, c)| c.paras.clone()).collect())).collect();
+            for p in &mut paras {
+                if let Some(r) = p.runs.first_mut() {
+                    r.text = r.text.trim_start().to_string();
+                }
+                if let Some(r) = p.runs.last_mut() {
+                    r.text = r.text.trim_end().to_string();
+                }
+                p.normalize();
+            }
+            if paras.is_empty() {
+                paras.push(Para::new(Kind::Normal, Vec::new()));
+            }
+            (Cell { header: td.value().name() == "th", ..Cell::of(paras) }, span("colspan"), span("rowspan"))
+        };
+        Grid::place(rows.into_iter().map(|r| r.into_iter().map(cell).collect()).collect())
+    }
     fn visit(el: ElementRef, dict: &StyleDict, generic: bool, out: &mut Vec<Para>) {
         if skip(&el) {
             return;
@@ -519,6 +557,12 @@ fn collect_paras(html: &str, generic: bool) -> Vec<Para> {
             p.normalize();
             out.push(p);
             return;
+        }
+        if generic && tag == "table" {
+            if let Some(g) = data_table(&el, dict) {
+                out.push(Para::table(None, None, g));
+                return;
+            }
         }
         // Loose inline content directly in a container becomes a paragraph.
         let has_block_child = el.children().filter_map(ElementRef::wrap).any(|c| BLOCK_TAGS.contains(&c.value().name()) || matches!(c.value().name(), "div" | "table" | "ul" | "ol" | "section" | "article"));
@@ -727,7 +771,13 @@ fn cm_blocks(el: ElementRef, blocks: &mut Vec<serde_json::Value>, loose: &mut Ve
                                 if ps.is_empty() {
                                     ps.push(json!({ "type": "paragraph" }));
                                 }
-                                json!({ "type": "table_cell", "content": ps })
+                                let span = |k: &str| td.value().attr(k).and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(1).max(1);
+                                let widths: Option<Vec<u32>> = td.value().attr("data-colwidth").and_then(|w| w.split(',').map(|x| x.trim().parse().ok()).collect());
+                                json!({
+                                    "type": if td.value().name() == "th" { "table_header" } else { "table_cell" },
+                                    "attrs": { "colspan": span("colspan"), "rowspan": span("rowspan"), "colwidth": widths },
+                                    "content": ps,
+                                })
                             })
                             .collect();
                         rows.push(json!({ "type": "table_row", "content": cells }));
@@ -940,5 +990,27 @@ span.Emphasis1 {mso-style-name:"Emphasis1"; font-weight:bold;}
         let html = r#"<meta content="Microsoft Word"><body><p class=MsoNormal>Just a sentence.</p></body>"#;
         assert!(convert_word_html(html).is_none());
         assert_eq!(convert(html)[0].text(), "Just a sentence.");
+    }
+
+    #[test]
+    fn a_table_from_a_spreadsheet_or_word_stays_a_table() {
+        // As Excel writes one.
+        let html = r#"<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table border=0><col width=64 span=3>
+<!--StartFragment--><tr height=20><td height=20>Year</td><td><b>GDP</b> up</td><td></td></tr>
+<tr><td rowspan=2>2024</td><td colspan=2 align=right>3.1</td></tr><tr><td>a</td><td><p>b</p><p>c</p></td></tr><!--EndFragment--></table></body></html>"#;
+        let p = convert(html);
+        assert_eq!(p.len(), 1);
+        let g = p[0].table_grid().unwrap();
+        assert_eq!(g.text, [["Year", "GDP up", ""], ["2024", "3.1", ""], ["", "a", "b\nc"]]);
+        assert_eq!((g.spans[1][0], g.spans[1][1]), ((1, 2), (2, 1)));
+        assert!(g.cell(0, 1).paras[0].runs[0].marks.bold);
+        // One cell in every row is a page's layout, not data.
+        let p = convert("<table><tr><td><p>one</p></td></tr><tr><td><p>two</p></td></tr></table>");
+        assert_eq!(p.iter().map(|p| p.text()).collect::<Vec<_>>(), ["one", "two"]);
+        // Layout around a table of data, and one inside a cell.
+        let p = convert("<table><tr><td><p>x</p><table><tr><td>1</td><td>2</td></tr></table></td></tr></table>");
+        assert_eq!((p.len(), p[1].table_grid().unwrap().text), (2, vec![vec!["1".to_string(), "2".into()]]));
+        let p = convert("<table><tr><td>k</td><td><table><tr><td>1</td><td>2</td></tr></table></td></tr></table>");
+        assert_eq!(p[0].table_grid().unwrap().text, [["k", "1\n2"]]);
     }
 }

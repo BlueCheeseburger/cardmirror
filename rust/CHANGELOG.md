@@ -27,8 +27,11 @@ needed.
 
 ### Added
 - **Companion apps can send text into CardMirror Native.** Apps like ebb and Fast Debate Paste can add text and headings to your document, update a line they took from it, and jump back to it, as with the Electron app. The first time an app sends, you choose **Always Allow**, **Allow Once** or **Deny**. Your answers are listed under **Settings → Plugins → External apps**.
-
 - **Tables show and keep their formatting.** Bold, highlighting, links, pictures, colors, alignment and column widths now show inside table cells, and you can use the ribbon and shortcuts on text in a cell. **Enter** starts a new line in the cell, **Tab** goes to the next cell, and the up and down arrows move between rows and out of the table.
+- **Select several table cells at once.** Drag from one cell to another, Shift+click, or press **Shift** and an arrow at a cell's edge. Formatting, copy, cut, Delete, **Merge Cell Right** and the row and column commands then act on all of them.
+- **Paste formatted text and whole tables into a table.** Text pasted into a cell keeps its formatting. Copied cells fill the cells from where you are, and the table grows if they don't fit.
+- **Drag a column's border to change its width.** The new width is saved in .docx and .cmir files.
+- **Tables copied from Word, spreadsheets and web pages paste as tables.** They used to turn into separate paragraphs.
 - **Tables made from an image keep bold and italic.**
 - **Color emoji on Windows.** Emoji there were drawn in one color.
 - **Run benchmark** under **Settings → General → Performance benchmark**. It scrolls, jumps around and cuts a card in front of you, then gives your computer a score with the details. It works on a copy, so your document isn't touched.

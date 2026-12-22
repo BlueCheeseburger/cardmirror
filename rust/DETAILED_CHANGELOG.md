@@ -144,6 +144,34 @@ They all pass against the Electron repository's relay. One had read the
 partner's starting position as the new one, and two set the same folder variable
 at once; tests now share one temporary sessions folder.
 
+### Selecting cells, pasting into tables, dragging borders
+
+Follows prosemirror-tables, which the Electron app uses. The selection
+(`editor/tables.rs`) is two corners; `Grid::rect` grows it until no merged cell is
+cut. The document's caret waits at the start of the table's paragraph, and the
+selection counts only while it is there, so any command, click or Undo that moves
+the caret ends it without having to know about cells. A formatting command runs
+once on all the cells' paragraphs together, so a toggle turns them all on or all
+off; if it changed the number of paragraphs it runs cell by cell instead.
+
+Pasting cells grows the table from one cell, and repeats or cuts to fit over a
+selection of several. Merged cells in the way are split first. The text box's own
+copy and paste were plain text, so it no longer sees those keys.
+
+Dragging a border works on the widths shown: a wider column first uses free space
+on the page, then takes from the columns to its right (25 px at least each). The
+Electron app lets a table grow past the page and scrolls it; Native shrinks a table
+to the page, which would have made the border run away from the pointer.
+
+Pasted HTML from other apps now keeps a table with more than one cell in a row; one
+cell per row is a page's layout and is unwrapped, as in the Electron app.
+
+Scripted test runs now leave the system clipboard alone. **Checked** in the real
+app: dragging, Shift+arrows, typing over cells, Esc, merging, bold on all, copy and
+paste past the table's end, borders to both limits, Undo. **Not verified:** pasting
+from the real Word, Excel or Google Sheets (tested with HTML written like theirs),
+and a partner changing the table while its cells are selected.
+
 ### Tables hold formatted cells
 
 A table was its original XML or JSON plus a grid of plain strings, so anything
@@ -163,9 +191,8 @@ cell, which can only hold body paragraphs.
 
 A cell is still typed in through a text box, now drawn with the cell's own
 layout. Rejected: making cell paragraphs part of the document's paragraph list,
-which every command that walks it would have to learn about. Consequences: a
-selection can't run across cells or out of the table, and rich text pasted into a
-cell comes in plain. A table wider than the page is shrunk to fit where the
+which every command that walks it would have to learn about. Consequence: a text
+selection can't run from the document into a table. A table wider than the page is shrunk to fit where the
 Electron app scrolls it.
 
 Checked: one Word table with merges, alignment, a link, a picture, a line break

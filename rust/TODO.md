@@ -67,8 +67,6 @@ None known besides what is under 1 and 4.
 - **Card cutter:** refine, omissions, bulk cuts, play-up and play-down flags,
   protected spans, genre hints. These need the cutting engine file, which isn't
   in the repository.
-- **Tables:** selecting across cells, pasting formatted text into a cell, and
-  dragging column borders.
 
 Left out on purpose: Morph Mode, and shared-session history in Recover Previous
 Version (the Electron app never writes it).
@@ -93,4 +91,5 @@ Version (the Electron app never writes it).
 - **Installers** on real Windows and Linux machines.
 - **The settings added in 0.4.0:** mostly unit-tested, not clicked through.
 - **Linked copies and quick cards from a Word file:** the file prompt.
-- **Copy and paste** with Word and browsers on Windows.
+- **Copy and paste** with Word and browsers on Windows, and tables copied from the
+  real Word, Excel and Google Sheets.

@@ -95,6 +95,13 @@ pub fn selection_html(doc: &Doc, from: Pos, to: Pos, app: &Appearance) -> String
     }
 }
 
+/// HTML for whole paragraphs that aren't in the document as such (the table
+/// a selection of cells makes).
+pub fn paras_html(paras: &[Para], threads: &[Thread], app: &Appearance) -> String {
+    let content = slice_json(paras)["content"].as_array().cloned().unwrap_or_default();
+    render(content, Some((0, 0)), threads, app)
+}
+
 /// HTML for several ranges (a shadow selection's matches), concatenated in
 /// order with no slice header, as `serializeRangesForClipboard` writes them.
 pub fn ranges_html(doc: &Doc, ranges: &[(Pos, Pos)], app: &Appearance) -> String {
@@ -431,6 +438,10 @@ fn block_el(n: &Value) -> Option<El> {
             }
             if r > 1.0 {
                 e = e.attr("rowspan", js_num(r));
+            }
+            let widths: Vec<String> = n["attrs"]["colwidth"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(js_num).collect();
+            if !widths.is_empty() {
+                e = e.attr("data-colwidth", widths.join(","));
             }
             e
         }
