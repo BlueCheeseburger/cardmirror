@@ -59,8 +59,20 @@ cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-None known besides what is under 1 and 4. New ones go in
-[KNOWN_BUGS.md](./KNOWN_BUGS.md).
+Gaps next to the Electron app, with details in [KNOWN_BUGS.md](./KNOWN_BUGS.md):
+
+- Pasting a screenshot.
+- Resizing and moving pictures, and their toolbar.
+- Dragging headings and cards: several at once, a drop line, copying, into the page
+  or the dropzone.
+- Dragging documents between panes and windows, and reordering a pane's list.
+- Renaming a file.
+- Pinch and Ctrl+scroll zoom.
+- A list of past messages.
+- **Locate…** and **Bind new filepath…** for files that moved.
+- Dragging the file badge out of the app.
+- Printing without the browser.
+- **What's new** after an update.
 
 ## 3. Missing, from before 1.20
 
