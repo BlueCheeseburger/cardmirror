@@ -51,6 +51,8 @@ rust/crates/app    egui/eframe desktop app
   editor.rs        editor widget (layout cache per para, viewport painting,
                    keys, undo snapshots, Reading view, all edit commands)
   editor/find.rs   Find's state in a document; app/findbar.rs its bar
+  dlg.rs           the larger dialogs' shared look and parts
+  app/quickcards.rs Manage Quick Cards; app/inbox.rs the Inbox
   app/prompts.rs   link, speech, quick card, footnote and recovery pop-ups
   editor/tables.rs selecting, copying and pasting cells; column borders
   app/windows.rs   several windows in one process: `Win` (a window's tabs,

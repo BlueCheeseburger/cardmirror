@@ -12,6 +12,7 @@ mod collab;
 mod damaged;
 mod disk;
 mod display;
+mod dlg;
 mod clean;
 mod compare;
 mod dropzone;

@@ -421,7 +421,8 @@ impl Palette {
             a
         };
         match row {
-            Row::Quick(..) | Row::Dropzone(_) | Row::FileCard(..) | Row::Author(..) => match card_paras(&row, src) {
+            Row::Quick(i, _) => Action::Quick(i, at_end),
+            Row::Dropzone(_) | Row::FileCard(..) | Row::Author(..) => match card_paras(&row, src) {
                 Some((_, paras)) => Action::Insert { paras, at_end },
                 None => Action::Toast("That card is no longer in its file.".into()),
             },

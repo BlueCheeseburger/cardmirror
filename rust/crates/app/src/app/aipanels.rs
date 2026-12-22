@@ -83,7 +83,7 @@ pub struct Panels {
     busy_note: String,
     run: Option<ScoreRun>,
     deep: Option<Deep>,
-    confirm_trim: Option<usize>,
+    pub(super) confirm_trim: Option<usize>,
 }
 
 fn store_path() -> Option<std::path::PathBuf> {
@@ -583,18 +583,7 @@ impl App {
             self.panels.deep = None;
         }
         if let Some(chars) = self.panels.confirm_trim {
-            let mut choice = None;
-            egui::Window::new("This document is large").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.label(format!("Cross-ex sends the headings, analytics, tags, cites and highlighted text, capped at {HIGHLIGHT_CAP} characters. This document has {chars}. Questions will use the first part only."));
-                ui.horizontal(|ui| {
-                    if ui.button("Trim and continue").clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(false);
-                    }
-                });
-            });
+            let choice = crate::chrome::confirm(ctx, "crossex-large", "This document is large", &format!("Cross-ex sends the headings, analytics, tags, cites and highlighted text, capped at {HIGHLIGHT_CAP} characters. This document has {chars}. Questions will use the first part only."), "Trim and continue", "Cancel");
             if let Some(go) = choice {
                 self.panels.confirm_trim = None;
                 if go {

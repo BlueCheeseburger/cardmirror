@@ -25,6 +25,8 @@ mod findbar;
 mod flowdock;
 mod pills;
 mod prompts;
+mod quickcards;
+mod inbox;
 mod timershare;
 mod settings_page;
 mod external;
@@ -396,6 +398,9 @@ pub struct Settings {
     /// the ledger of recent senders that can still be blocked once their
     /// message is gone.
     pub blocked_codes: Vec<String>,
+    /// Quick cards with one of these tags show in search; none = all
+    /// (`quickCardActiveTags`).
+    pub quick_card_active_tags: Vec<String>,
     pub recent_senders: Vec<cardmirror_core::sharing::RecentSender>,
     /// How the Receive pill flashes when a card arrives (`pairingReceiveFlash`):
     /// "" or "once" (the default), "off", or "repeat" (every 10 s until opened).
@@ -464,6 +469,17 @@ struct TableWin {
     para: usize,
     cell: (usize, usize),
     snapped: bool,
+}
+
+/// The color picker: 0 highlight, 1 background, 2 font.
+fn color_grid(ui: &mut egui::Ui, which: u8) -> Option<Option<String>> {
+    use cardmirror_core::colors::{shading_colors, HIGHLIGHT_COLORS};
+    let list: Vec<(String, Color32, String)> = if which == 1 {
+        shading_colors().iter().map(|(rgb, l)| (rgb.to_string(), swatch(rgb), l.to_string())).collect()
+    } else {
+        HIGHLIGHT_COLORS.iter().map(|(n, rgb, l)| (if which == 0 { n.to_string() } else { rgb.to_string() }, swatch(rgb), l.to_string())).collect()
+    };
+    crate::dlg::swatches(ui, ["No highlight", "No background color", "Automatic"][which as usize], &list)
 }
 
 fn on_swatch(hex: &str) -> Color32 {
@@ -623,7 +639,6 @@ pub struct App {
     timer_share: timershare::TimerShare,
     pills: pills::Pills,
     /// A quick card about to be unlinked from its file: its id and the question.
-    qc_unlink: Option<(String, String)>,
     /// Files picked that are already open: (the document, its window when not this one).
     already: std::collections::VecDeque<(u64, Option<u64>)>,
     /// Which document's second view is waiting for a pane.
@@ -667,10 +682,10 @@ pub struct App {
     qc: crate::quick_cards::Store,
     /// Add Quick Card dialog: (name, tags, note, content, error).
     qc_add: Option<prompts::QcAdd>,
-    qc_search: Option<QcSearch>,
+    /// The ribbon's tag pop-up: where it hangs, and its filter.
+    qc_tags: Option<(egui::Pos2, String)>,
     qc_manage: bool,
-    /// Card being edited in the manager: (id, name, tags, note).
-    qc_edit: Option<(String, String, String, String)>,
+    qc_man: quickcards::Manage,
     /// Card cutter launch panel: (intent, read-time cap in seconds).
     cut_panel: Option<(String, String)>,
     ai: aiui::AiState,
@@ -899,14 +914,6 @@ struct ZonePick {
     live: bool,
 }
 
-#[derive(Default)]
-struct QcSearch {
-    query: String,
-    active_tags: Vec<String>,
-    selected: usize,
-    focused: bool,
-}
-
 #[derive(Clone, Copy)]
 enum CloseRequest {
     Tab(usize),
@@ -1053,7 +1060,6 @@ impl App {
             settings_jump: None,
             timer_share: Default::default(),
             pills: Default::default(),
-            qc_unlink: None,
             already: Default::default(),
             slot_ask: None,
             settings_section: "Appearance",
@@ -1087,9 +1093,9 @@ impl App {
             jobs: Default::default(),
             qc: crate::quick_cards::Store::load(),
             qc_add: None,
-            qc_search: None,
+            qc_tags: None,
             qc_manage: false,
-            qc_edit: None,
+            qc_man: Default::default(),
             cut_panel: None,
             ai: Default::default(),
             panels: Default::default(),
@@ -2032,9 +2038,14 @@ impl App {
         self.qc_add = Some(prompts::QcAdd::new(e.heading_text(), paras));
     }
 
-    fn open_qc_search(&mut self) {
+    /// The tags whose quick cards Search Everything offers.
+    fn toggle_qc_tags(&mut self, ctx: &egui::Context) {
+        if self.qc_tags.is_some() {
+            return self.close_active_tags(ctx);
+        }
         self.qc.refresh();
-        self.qc_search = Some(QcSearch { focused: false, ..Default::default() });
+        let at = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qc-tag-button"))).unwrap_or_else(|| ctx.screen_rect().center_top() + egui::vec2(-120.0, 90.0));
+        self.qc_tags = Some((at, String::new()));
     }
 
     /// "Add Quick Card from File": pick the file, then a header in it.
@@ -2048,25 +2059,12 @@ impl App {
         let mut open = true;
         let mut chosen: Option<usize> = pick.chosen;
         let file = pick.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if chosen.is_none() { egui::Window::new(format!("Quick card from {file}")).default_width(420.0).open(&mut open).show(ctx, |ui| {
-            ui.label("Choose the header. The quick card points at it and inserts whatever is under it at the time.");
-            ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
-            let f = pick.filter.to_lowercase();
-            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                for it in pick.source.outline() {
-                    if !f.is_empty() && !it.title.to_lowercase().contains(&f) {
-                        continue;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add_space((it.level as f32 - 1.0) * 14.0);
-                        let t = if it.title.trim().is_empty() { format!("({})", it.kind.label()) } else { it.title.clone() };
-                        if ui.selectable_label(false, t).clicked() {
-                            chosen = Some(it.para);
-                        }
-                    });
-                }
+        if chosen.is_none() {
+            (chosen, open) = crate::dlg::bulk(ctx, "qc-file-pick", &format!("Quick card from {file}"), 480.0, |ui| {
+                crate::dlg::blurb(ui, "Choose the header. The quick card points at it and inserts whatever is under it at the time.");
+                crate::dlg::heading_picker(ui, &pick.source, &mut pick.filter, |_| true)
             });
-        }); }
+        }
         if let Some(h) = chosen {
             let pick = self.qc_file_pick.take().unwrap();
             let paras = crate::quick_cards::section_with_heading(&pick.source, h);
@@ -2096,7 +2094,7 @@ impl App {
     }
 
     fn quick_card_windows(&mut self, ctx: &egui::Context) {
-        use crate::quick_cards::{distinct_tags, parse_tags, search, QuickCard};
+        use crate::quick_cards::QuickCard;
         // ---- Add ----
         if self.qc_add_ui(ctx) {
             if let Some(add) = self.qc_add.as_mut() {
@@ -2151,229 +2149,8 @@ impl App {
             }
         }
         self.qc_file_pick_ui(ctx);
-        // ---- Search ----
-        let mut insert: Option<usize> = None;
-        let mut close_search = false;
-        if let Some(st) = self.qc_search.as_mut() {
-            let all_tags = distinct_tags(&self.qc.cards);
-            let active_lower: Vec<String> = st.active_tags.iter().map(|t| t.to_lowercase()).collect();
-            let results = search(&self.qc.cards, &st.query, &active_lower);
-            egui::Window::new("Quick Cards").collapsible(false).default_width(460.0).anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut st.query).hint_text("Search quick cards…").desired_width(f32::INFINITY));
-                if !st.focused {
-                    r.request_focus();
-                    st.focused = true;
-                }
-                if r.changed() {
-                    st.selected = 0;
-                }
-                let (down, up, enter, esc) = ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-                if down && st.selected + 1 < results.len() {
-                    st.selected += 1;
-                }
-                if up && st.selected > 0 {
-                    st.selected -= 1;
-                }
-                if enter && !results.is_empty() {
-                    insert = Some(results[st.selected.min(results.len() - 1)].index);
-                }
-                if esc {
-                    close_search = true;
-                }
-                if !all_tags.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Tags:").small());
-                        for t in &all_tags {
-                            let on = st.active_tags.iter().any(|a| a.eq_ignore_ascii_case(t));
-                            if ui.selectable_label(on, t).clicked() {
-                                if on {
-                                    st.active_tags.retain(|a| !a.eq_ignore_ascii_case(t));
-                                } else {
-                                    st.active_tags.push(t.clone());
-                                }
-                                st.selected = 0;
-                            }
-                        }
-                    });
-                }
-                ui.separator();
-                if self.qc.cards.is_empty() {
-                    ui.label(RichText::new("No quick cards yet. Use File → Add Quick Card….").weak());
-                } else if results.is_empty() {
-                    ui.label(RichText::new("No matches").weak());
-                }
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for (k, res) in results.iter().enumerate().take(200) {
-                        let c = &self.qc.cards[res.index];
-                        let mut text = RichText::new(&c.name).strong();
-                        if !res.matched_name {
-                            text = RichText::new(&c.name);
-                        }
-                        let row = ui.selectable_label(k == st.selected, text);
-                        if k == st.selected && (up || down) {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() {
-                            insert = Some(res.index);
-                        }
-                        if row.hovered() {
-                            st.selected = k;
-                        }
-                        let mut meta = c.tags.join(", ");
-                        if let Some(sn) = &res.snippet {
-                            meta = if meta.is_empty() { sn.clone() } else { format!("{meta} · {sn}") };
-                        }
-                        if let Some(f) = c.link_file() {
-                            meta = format!("{meta} (from {f})");
-                        }
-                        if !meta.is_empty() {
-                            ui.label(RichText::new(meta).small().weak());
-                        }
-                    }
-                });
-                ui.label(RichText::new("Enter inserts · Up/Down to move · Esc closes").small().weak());
-            });
-        }
-        if let Some(i) = insert {
-            let r = crate::quick_cards::resolve(&self.qc.cards[i]);
-            if let Some(card) = r.refreshed {
-                let id = card.id.clone();
-                self.qc.update(|cards| {
-                    if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
-                        *c = card;
-                    }
-                });
-            }
-            if let (Some(pr), Some(l)) = (&r.problem, self.qc.cards[i].link()) {
-                self.say(format!("{} Inserted its last copy, which may be out of date.", pr.message(&l)), ctx);
-            }
-            let paras = r.paras;
-            self.tabs[self.active].editor.insert_paras(&paras);
-            self.tabs[self.active].editor.request_focus = true;
-            close_search = true;
-        }
-        if close_search {
-            self.qc_search = None;
-        }
-        // ---- Manage ----
-        if self.qc_manage {
-            let mut open = true;
-            let mut delete: Option<String> = None;
-            let mut save_edit = false;
-            let mut unlink: Option<String> = None;
-            let mut start_edit: Option<String> = None;
-            egui::Window::new("Manage Quick Cards").collapsible(false).default_width(520.0).open(&mut open).show(ctx, |ui| {
-                if let Some(e) = &self.qc.error {
-                    ui.colored_label(Color32::RED, e);
-                }
-                ui.label(RichText::new(format!("{} quick card(s), shared with the Electron app", self.qc.cards.len())).small().weak());
-                if self.qc.waiting() {
-                    ui.label(RichText::new(crate::shared::WAITING).small().weak());
-                }
-                ui.separator();
-                egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                    let mut order: Vec<usize> = (0..self.qc.cards.len()).collect();
-                    order.sort_by_key(|&i| self.qc.cards[i].name_lower.clone());
-                    for i in order {
-                        let c = &self.qc.cards[i];
-                        let editing = self.qc_edit.as_ref().is_some_and(|e| e.0 == c.id);
-                        ui.group(|ui| {
-                            ui.set_width(ui.available_width());
-                            if editing {
-                                let (_, name, tags, note) = self.qc_edit.as_mut().unwrap();
-                                ui.horizontal(|ui| {
-                                    ui.label("Name");
-                                    ui.text_edit_singleline(name);
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("Tags");
-                                    ui.text_edit_singleline(tags);
-                                });
-                                ui.add(egui::TextEdit::multiline(note).hint_text("Note").desired_rows(2).desired_width(f32::INFINITY));
-                                save_edit = ui.button("Save").clicked();
-                            } else {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&c.name).strong());
-                                    if !c.tags.is_empty() {
-                                        ui.label(RichText::new(c.tags.join(", ")).small().weak());
-                                    }
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Delete").clicked() {
-                                            delete = Some(c.id.clone());
-                                        }
-                                        if ui.small_button("Edit").clicked() {
-                                            start_edit = Some(c.id.clone());
-                                        }
-                                        if c.link_file().is_some() && ui.small_button("Unlink").on_hover_text("Keep what the file holds now as this card's own, and stop following the file").clicked() {
-                                            unlink = Some(c.id.clone());
-                                        }
-                                    });
-                                });
-                                let preview: String = c.text_lower.chars().take(160).collect();
-                                ui.label(RichText::new(preview.replace('\n', " ")).small());
-                                if !c.note.is_empty() {
-                                    ui.label(RichText::new(format!("Note: {}", c.note)).small().italics());
-                                }
-                            }
-                        });
-                    }
-                });
-            });
-            if let Some(c) = unlink.and_then(|id| self.qc.cards.iter().find(|c| c.id == id)) {
-                if let Some(l) = c.link() {
-                    // Read the file first, so the question can say what is kept.
-                    let keeping = match crate::quick_cards::resolve(c).problem {
-                        Some(p) => format!("{} The card will keep the last copy it has, which may be out of date.", p.message(&l)),
-                        None => "The card will keep the content the file has right now.".into(),
-                    };
-                    self.qc_unlink = Some((c.id.clone(), format!("Unlink \u{201C}{}\u{201D} from \u{201C}{}\u{201D} in {}?\n\n{keeping} After that it no longer follows the file: you edit it here, and changes to the file do not reach it. The file itself is not changed. This cannot be undone.", c.name, l.heading_text, l.file_name)));
-                }
-            }
-            if let Some((id, msg)) = self.qc_unlink.clone() {
-                if let Some(yes) = crate::chrome::confirm(ctx, "qc-unlink", "Unlink this quick card?", &msg, "Unlink", "Cancel") {
-                    self.qc_unlink = None;
-                    if let (true, Some(c)) = (yes, self.qc.cards.iter().find(|c| c.id == id)) {
-                        let mut kept = crate::quick_cards::resolve(c).refreshed.unwrap_or_else(|| c.clone());
-                        kept.extra.remove("link");
-                        let name = kept.name.clone();
-                        self.qc.update(|cards| {
-                            if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
-                                kept.updated_at = crate::reading::now_ms() as f64;
-                                *c = kept;
-                            }
-                        });
-                        self.say(format!("Unlinked \u{201C}{name}\u{201D}. It now keeps its own copy."), ctx);
-                    }
-                }
-            }
-            if let Some(id) = start_edit {
-                if let Some(c) = self.qc.cards.iter().find(|c| c.id == id) {
-                    self.qc_edit = Some((id, c.name.clone(), c.tags.join(", "), c.note.clone()));
-                }
-            }
-            if save_edit {
-                if let Some((id, name, tags, note)) = self.qc_edit.take() {
-                    let t = parse_tags(&tags);
-                    if !name.trim().is_empty() && !self.qc.is_duplicate(&name, &t, Some(&id)) {
-                        self.qc.update(|cards| {
-                            if let Some(c) = cards.iter_mut().find(|c| c.id == id) {
-                                c.name = name.trim().to_string();
-                                c.tags = t;
-                                c.note = note.trim_end().chars().take(4000).collect();
-                                c.updated_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
-                                c.reindex();
-                            }
-                        });
-                    } else {
-                        self.say("That name is empty or already used with the same tags.", ctx);
-                    }
-                }
-            }
-            if let Some(id) = delete {
-                self.qc.update(|cards| cards.retain(|c| c.id != id));
-            }
-            self.qc_manage = open;
-        }
+        self.active_tags_popup(ctx);
+        self.manage_quick_cards(ctx);
     }
 
     fn open_cut_panel(&mut self, ctx: &egui::Context) {
@@ -2475,26 +2252,26 @@ impl App {
         }
         if let Some((_, _, f, stage)) = &self.cut_running {
             let label: String = f.card.tag.chars().take(40).collect();
-            egui::Area::new(Id::new("cut-pill")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -36.0]).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+            let t = crate::chrome::tokens(ctx);
+            egui::Area::new(Id::new("cut-pill")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0]).show(ctx, |ui| {
+                egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(18).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(60) }).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!("Card cutter is {stage}… ({label})"));
+                        ui.add(egui::Spinner::new().size(15.0).color(t.accent));
+                        ui.label(RichText::new(format!("Card cutter is {stage}… ({label})")).size(13.6).color(t.text));
                     });
                 });
             });
         }
         if let Some((intent, secs)) = self.cut_panel.as_mut() {
-            let mut open = true;
+            let open;
             let mut go = false;
-            egui::Window::new("Cut Card").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                ui.label("What is this cut for? (optional)");
-                ui.add(egui::TextEdit::multiline(intent).desired_rows(2).desired_width(340.0).hint_text("e.g. 1AC impact card, read the warrant"));
-                ui.horizontal(|ui| {
-                    ui.label("Read time cap (seconds, optional)");
-                    ui.add(egui::TextEdit::singleline(secs).desired_width(60.0));
-                });
-                go = ui.button("Cut").clicked();
+            ((), open) = crate::dlg::form(ctx, "cut-card", "Cut Card", 440.0, |ui| {
+                crate::dlg::label(ui, "What is this cut for? (optional)");
+                crate::dlg::area(ui, intent, "e.g. 1AC impact card, read the warrant", 2);
+                crate::dlg::label(ui, "Read time cap (seconds, optional)");
+                crate::dlg::input(ui, secs, "No cap", 120.0);
+                ui.add_space(4.0);
+                go = crate::dlg::primary(ui, "Cut card", true, true).clicked();
             });
             if go {
                 let (i, s) = (intent.clone(), secs.trim().parse::<u32>().ok());
@@ -2652,26 +2429,14 @@ impl App {
             Some(p) => format!("Linked copy from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             None => "Linked copy from this document".to_string(),
         };
-        if chosen.is_none() { egui::Window::new(title).default_width(420.0).open(&mut open).show(ctx, |ui| {
-            ui.label("Choose the section to copy. It stays linked: refresh it when the source changes.");
-            ui.add(egui::TextEdit::singleline(&mut pick.filter).hint_text("Filter headings…").desired_width(f32::INFINITY));
-            let f = pick.filter.to_lowercase();
-            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                for it in pick.source.outline() {
-                    if !f.is_empty() && !it.title.to_lowercase().contains(&f) {
-                        continue;
-                    }
-                    let Some(id) = pick.source.paras[it.para].id.clone() else { continue };
-                    ui.horizontal(|ui| {
-                        ui.add_space((it.level as f32 - 1.0) * 14.0);
-                        let t = if it.title.trim().is_empty() { format!("({})", it.kind.label()) } else { it.title.clone() };
-                        if ui.selectable_label(false, t).clicked() {
-                            chosen = Some(id);
-                        }
-                    });
-                }
+        if chosen.is_none() {
+            let (at, o) = crate::dlg::bulk(ctx, "zone-pick", &title, 480.0, |ui| {
+                crate::dlg::blurb(ui, "Choose the section to copy. It stays linked: refresh it when the source changes.");
+                crate::dlg::heading_picker(ui, &pick.source, &mut pick.filter, |p| pick.source.paras[p].id.is_some())
             });
-        }); }
+            open = o;
+            chosen = at.and_then(|p| pick.source.paras[p].id.clone());
+        }
         if let Some(h) = chosen {
             let pick = self.zone_pick.take().unwrap();
             let doc_path = self.tabs[self.active].path.clone();
@@ -2727,16 +2492,16 @@ impl App {
         let Some(ask) = self.zone_anchor.as_mut() else { return };
         let file = ask.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (mut go, mut cancel) = (false, false);
-        egui::Window::new(format!("Add a live-update anchor to \u{201c}{file}\u{201d}?")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label("This writes a small bookmark to the Word file so this section can be refreshed later. Nothing else in the file changes.");
-            if let Some(e) = &ask.error {
-                ui.colored_label(egui::Color32::from_rgb(200, 60, 60), e);
-            }
-            ui.horizontal(|ui| {
-                go = ui.button(if ask.error.is_some() { "Retry" } else { "Add anchor" }).clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
+        let msg = "This writes a small bookmark to the Word file so this section can be refreshed later. Nothing else in the file changes.";
+        let msg = match &ask.error {
+            Some(e) => format!("{msg}\n\n{e}"),
+            None => msg.to_string(),
+        };
+        match crate::chrome::confirm(ctx, "zone-anchor", &format!("Add a live-update anchor to \u{201c}{file}\u{201d}?"), &msg, if ask.error.is_some() { "Retry" } else { "Add anchor" }, "Cancel") {
+            Some(true) => go = true,
+            Some(false) => cancel = true,
+            None => {}
+        }
         if cancel {
             let a = self.zone_anchor.take().unwrap();
             match a.then {
@@ -3260,7 +3025,7 @@ impl App {
         if self.collab_join.is_some() {
             let saved = crate::sessions::list();
             let left = crate::sessions::left();
-            let mut open = true;
+            let open;
             let mut go = false;
             let mut rejoin: Option<crate::sessions::SessionRecord> = None;
             let mut join_link: Option<String> = None;
@@ -3268,49 +3033,53 @@ impl App {
             let mut forget: Option<(String, bool)> = None; // (room, end for everyone)
             let asking = self.forget_ask.clone();
             let input = self.collab_join.as_mut().unwrap();
-            egui::Window::new("Join or rejoin a session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                ui.label("Paste the session code or join link you were sent:");
-                let r = ui.add(egui::TextEdit::singleline(input).desired_width(420.0));
-                go = ui.button("Join").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+            ((), open) = crate::dlg::form(ctx, "join-session", "Join or rejoin a session", 520.0, |ui| {
+                use crate::dlg;
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 31.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    go = dlg::primary(ui, "Join", !input.trim().is_empty(), false).clicked();
+                    let r = dlg::input(ui, input, "Paste a share code or invite link", f32::INFINITY);
+                    if ui.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
+                    go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !input.trim().is_empty();
+                });
                 if !saved.is_empty() || !left.is_empty() {
-                    ui.separator();
-                    ui.label(RichText::new("Or rejoin one").strong());
+                    dlg::label(ui, "Recent sessions");
                 }
+                ui.spacing_mut().item_spacing.y = 6.0;
                 for rec in &saved {
-                    ui.horizontal(|ui| {
-                        let role = if rec.spectator { "watching" } else if rec.host { "you host" } else { "guest" };
-                        if ui.button("Rejoin").on_hover_text("Your saved copy reconnects; offline edits sync").clicked() {
-                            rejoin = Some(rec.clone());
+                    let role = if rec.spectator { "WATCHING" } else if rec.host { "HOST" } else { "JOINED" };
+                    let (r, f) = dlg::session_row(ui, &rec.room, role, &rec.title, &format!("saved {}", ago(rec.saved_at)));
+                    if r {
+                        rejoin = Some(rec.clone());
+                    }
+                    if f {
+                        if rec.host {
+                            self.forget_ask = Some(rec.room.clone());
+                        } else {
+                            forget = Some((rec.room.clone(), false));
                         }
-                        ui.label(RichText::new(&rec.title).strong());
-                        ui.label(RichText::new(format!("{role} · saved {}", ago(rec.saved_at))).small().weak());
-                        if asking.as_deref() == Some(rec.room.as_str()) {
-                            if ui.small_button("End for everyone").clicked() {
+                    }
+                    if asking.as_deref() == Some(rec.room.as_str()) {
+                        dlg::blurb(ui, "You host this session. End it for everyone, or only forget your copy?");
+                        ui.horizontal(|ui| {
+                            if dlg::btn(ui, "End for everyone").clicked() {
                                 forget = Some((rec.room.clone(), true));
                             }
-                            if ui.small_button("Just forget my copy").clicked() {
+                            if dlg::btn(ui, "Just forget my copy").clicked() {
                                 forget = Some((rec.room.clone(), false));
                             }
-                        } else if ui.small_button("✖").on_hover_text("Forget this session").clicked() {
-                            if rec.host {
-                                self.forget_ask = Some(rec.room.clone());
-                            } else {
-                                forget = Some((rec.room.clone(), false));
-                            }
-                        }
-                    });
+                        });
+                    }
                 }
                 for l in left.iter().filter(|l| !saved.iter().any(|r| r.share_code == l.share_code)) {
-                    ui.horizontal(|ui| {
-                        if ui.button("Rejoin").on_hover_text("Join it again while it's still running").clicked() {
-                            join_link = Some(l.join_link.clone());
-                        }
-                        ui.label(RichText::new(&l.title).strong());
-                        ui.label(RichText::new(format!("left {}", ago(l.left_at))).small().weak());
-                        if ui.small_button("✖").on_hover_text("Forget this session").clicked() {
-                            forget_left = Some(l.share_code.clone());
-                        }
-                    });
+                    let (r, f) = dlg::session_row(ui, &l.share_code, "JOINED", &l.title, &format!("left {}", ago(l.left_at)));
+                    if r {
+                        join_link = Some(l.join_link.clone());
+                    }
+                    if f {
+                        forget_left = Some(l.share_code.clone());
+                    }
                 }
             });
             if let Some(code) = forget_left {
@@ -3352,51 +3121,21 @@ impl App {
                     h.view_asked = true;
                 }
             }
-            let mut open = true;
-            egui::Window::new("Invite to this session").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                if spectator {
-                    ui.label("You're watching. Send this link (or the code) to others who should watch; they can't edit either.");
-                } else {
-                    ui.label("Send this link (or the code) to the people you're working with. Anyone with it can edit, so share it privately.");
-                }
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut link.as_str()).desired_width(380.0));
-                    if ui.button("Copy link").clicked() {
-                        ui.ctx().copy_text(link.clone());
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut code.as_str()).desired_width(380.0));
-                    if ui.button("Copy code").clicked() {
-                        ui.ctx().copy_text(code.clone());
-                    }
-                });
+            let ((), open) = crate::dlg::bulk(ctx, "invite", "Invite to this session", 520.0, |ui| {
+                use crate::dlg;
+                dlg::text(ui, if spectator { "You're watching. Send this link (or the code) to others who should watch; they can't edit either." } else { "Send this link (or the code) to the people you're working with. Anyone with it can edit, so share it privately." });
+                dlg::copy_row(ui, &link, "Copy link");
+                dlg::copy_row(ui, &code, "Copy code");
                 if !spectator {
-                    ui.separator();
-                    ui.label(RichText::new("Spectators").strong());
-                    ui.label("Whoever joins with these watches every edit live, without editing.");
+                    ui.add_space(6.0);
+                    dlg::label(ui, "Spectators");
+                    dlg::blurb(ui, "Whoever joins with these watches every edit live, without editing.");
                     match &view_link {
-                        Some(l) => {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut l.as_str()).desired_width(380.0));
-                                if ui.button("Copy view link").clicked() {
-                                    ui.ctx().copy_text(l.clone());
-                                }
-                            });
-                        }
-                        None if !view_known => {
-                            ui.label(RichText::new("Getting a view link…").weak());
-                        }
-                        None => {
-                            ui.label(RichText::new("This relay doesn't hand out view links; the view code still works for anyone with their own relay access.").weak());
-                        }
+                        Some(l) => dlg::copy_row(ui, l, "Copy view link"),
+                        None if !view_known => dlg::blurb(ui, "Getting a view link…"),
+                        None => dlg::blurb(ui, "This relay doesn't hand out view links; the view code still works for anyone with their own relay access."),
                     }
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut view_code.as_str()).desired_width(380.0));
-                        if ui.button("Copy view code").clicked() {
-                            ui.ctx().copy_text(view_code.clone());
-                        }
-                    });
+                    dlg::copy_row(ui, &view_code, "Copy view code");
                 }
             });
             self.collab_share_open = open;
@@ -3406,18 +3145,8 @@ impl App {
     /// "This session is full": offer to watch instead.
     fn watch_offer_window(&mut self, ctx: &egui::Context) {
         let Some((uid, link)) = self.watch_offer.clone() else { return };
-        let mut open = true;
-        let mut watch = false;
-        egui::Window::new("This session is full").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-            ui.label("All editing seats are taken. You can watch instead: you'll see every edit live, without editing. A seat opens when someone leaves.");
-            ui.horizontal(|ui| {
-                watch = ui.button("Watch instead").clicked();
-                if ui.button("Not now").clicked() {
-                    self.watch_offer = None;
-                }
-            });
-        });
-        if watch {
+        let answer = crate::chrome::confirm(ctx, "watch-offer", "This session is full", "All editing seats are taken. You can watch instead: you'll see every edit live, without editing. A seat opens when someone leaves.", "Watch instead", "Not now");
+        if answer == Some(true) {
             self.watch_offer = None;
             // The copy that never connected gives way to the watching one.
             if let Some(i) = self.tabs.iter().position(|t| t.uid == uid && t.collab.is_none()) {
@@ -3427,7 +3156,7 @@ impl App {
                 }
             }
             self.join_session(&link, ctx);
-        } else if !open {
+        } else if answer.is_some() {
             self.watch_offer = None;
         }
     }
@@ -3928,7 +3657,7 @@ impl App {
         let focused = ctx.memory(|m| m.focused());
         // The formatted-macro editor has the keyboard: its style and mark
         // keys format it; nothing else runs.
-        if let Some((_, me)) = self.macro_editor.as_mut().filter(|(_, me)| Some(me.id) == focused) {
+        if let Some(me) = self.macro_editor.as_mut().map(|(_, me)| me).filter(|me| Some(me.id) == focused).or(self.qc_man.editor_with(focused)) {
             let strip = self.settings.strip_highlight_on_clear;
             while let Some(a) = crate::keymap::take(ctx, &map) {
                 if let crate::keymap::Action::Command(id) = a {
@@ -4438,7 +4167,7 @@ impl App {
                 }
             }
             "openQuickCardSearch" => self.open_palette(ctx),
-            "quickCardTags" => self.open_qc_search(),
+            "quickCardTags" => self.toggle_qc_tags(ctx),
             "openCardCutter" => self.open_cut_panel(ctx),
             "aiCreateCite" => self.ai_create_cite(ctx),
             "aiCrossEx" => self.open_ai_panel(aipanels::Mode::CrossEx, ctx),
@@ -4474,7 +4203,7 @@ impl App {
             "previewReceived" => self.preview_latest_received(ctx),
             "collabInviteStarred" => self.invite_starred(ctx),
             "openArchive" => {
-                self.sharing.inbox_view = Some(crate::app::sharing::InboxView::open_archive());
+                self.sharing.inbox_view = Some(crate::app::inbox::InboxView::open_archive());
             }
             "chromeScaleUp" => self.settings.chrome_scale_pct = (self.settings.chrome_scale_pct.max(50) / 10 * 10 + 10).min(300),
             "chromeScaleDown" => self.settings.chrome_scale_pct = (self.settings.chrome_scale_pct.max(60) / 10 * 10 - 10).max(50),
@@ -4852,9 +4581,10 @@ impl App {
                 ui.close();
                 self.open_palette(ctx);
             }
-            if ui.button("Search Quick Cards (with tags)").clicked() {
+            if ui.button("Search Quick Cards…").clicked() {
                 ui.close();
-                self.open_qc_search();
+                self.open_palette(ctx);
+                self.palette.show_query("q ");
             }
             if ui.button("Add Quick Card from File…").clicked() {
                 ui.close();
@@ -5423,7 +5153,11 @@ impl App {
                 Self::ribbon_rows(ui, |ui, r| {
                     let items: [(&str, &'static str); 2] = if r == 0 { [("search", "openQuickCardSearch"), ("tag", "quickCardTags")] } else { [("manage", "manageQuickCards"), ("add", "addQuickCard")] };
                     for (k, (icon, id)) in items.into_iter().enumerate() {
-                        if icon_btn(ui, icon, ib, ROW_H, 0.78 * REM, false, true).on_hover_text(&tips[r * 2 + k]).clicked() {
+                        let b = icon_btn(ui, icon, ib, ROW_H, 0.78 * REM, false, true);
+                        if id == "quickCardTags" {
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("qc-tag-button"), b.rect.left_bottom() + egui::vec2(0.0, 4.0)));
+                        }
+                        if b.on_hover_text(&tips[r * 2 + k]).clicked() {
                             run = Some(id);
                         }
                     }
@@ -5612,27 +5346,10 @@ impl App {
         }
         let mut pick: Option<Option<String>> = None;
         egui::Popup::menu(&arrow).show(|ui| {
-            let none = ["No highlight", "No background color", "Automatic"][which as usize];
-            if ui.button(none).clicked() {
-                pick = Some(None);
+            pick = color_grid(ui, which as u8);
+            if pick.is_some() {
                 ui.close();
             }
-            egui::Grid::new(("swatches", which)).spacing([2.0, 2.0]).show(ui, |ui| {
-                let list: Vec<(String, String, String)> = if which == 1 {
-                    shading_colors().iter().map(|(rgb, l)| (rgb.to_string(), rgb.to_string(), l.to_string())).collect()
-                } else {
-                    HIGHLIGHT_COLORS.iter().map(|(n, rgb, l)| (if which == 0 { n.to_string() } else { rgb.to_string() }, rgb.to_string(), l.to_string())).collect()
-                };
-                for (k, (val, rgb, label)) in list.iter().enumerate() {
-                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(label).clicked() {
-                        pick = Some(Some(val.clone()));
-                        ui.close();
-                    }
-                    if k % 5 == 4 {
-                        ui.end_row();
-                    }
-                }
-            });
         });
         if let Some(p) = pick {
             let e = &mut self.tabs[self.active].editor;
@@ -5720,21 +5437,10 @@ impl App {
         }
         let mut pick: Option<Option<String>> = None;
         ui.menu_button("⏷", |ui| {
-            if ui.button("No highlight").clicked() {
-                pick = Some(None);
+            pick = color_grid(ui, 0);
+            if pick.is_some() {
                 ui.close();
             }
-            egui::Grid::new("hl-grid").spacing([2.0, 2.0]).show(ui, |ui| {
-                for (k, (name, rgb, label)) in HIGHLIGHT_COLORS.iter().enumerate() {
-                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
-                        pick = Some(Some(name.to_string()));
-                        ui.close();
-                    }
-                    if k % 5 == 4 {
-                        ui.end_row();
-                    }
-                }
-            });
         });
         if let Some(p) = pick {
             self.settings.colors.no_highlight = p.is_none();
@@ -5758,21 +5464,10 @@ impl App {
         }
         let mut pick: Option<Option<String>> = None;
         ui.menu_button("⏷", |ui| {
-            if ui.button("No background color").clicked() {
-                pick = Some(None);
+            pick = color_grid(ui, 1);
+            if pick.is_some() {
                 ui.close();
             }
-            egui::Grid::new("sh-grid").spacing([2.0, 2.0]).show(ui, |ui| {
-                for (k, (rgb, label)) in shading_colors().iter().enumerate() {
-                    if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
-                        pick = Some(Some(rgb.to_string()));
-                        ui.close();
-                    }
-                    if k % 5 == 4 {
-                        ui.end_row();
-                    }
-                }
-            });
         });
         if let Some(p) = pick {
             self.settings.colors.shading = p.clone();
@@ -5830,19 +5525,21 @@ impl App {
             self.table_win = None;
             return;
         };
-        let mut open = true;
         let mut changed = false;
         let mut op: Option<&'static str> = None;
-        egui::Window::new("Table").open(&mut open).collapsible(false).resizable(true).default_width(420.0).show(ctx, |ui| {
+        let tk = crate::chrome::tokens(ctx);
+        let (_, open) = crate::dlg::panel(ctx, "table", "Table", egui::vec2(500.0, 340.0), true, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.spacing_mut().button_padding = egui::vec2(9.6, 4.0);
                 for (t, id) in [("Row above", "addRowBefore"), ("Row below", "addRowAfter"), ("Delete row", "deleteTableRow"), ("Column left", "addColumnBefore"), ("Column right", "addColumnAfter"), ("Delete column", "deleteTableColumn"), ("Merge right", "mergeTableCells"), ("Merge down", "mergeTableCellsDown"), ("Split cell", "splitTableCell"), ("Delete table", "deleteTable")] {
-                    if ui.small_button(t).clicked() {
+                    if crate::chrome::small_button(ui, t, 13.1, id.starts_with("delete").then_some(tk.danger), 0.0).clicked() {
                         op = Some(id);
                     }
                 }
             });
-            ui.separator();
-            egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
+            ui.add_space(4.0);
+            egui::ScrollArea::both().auto_shrink([false, true]).max_height(ui.available_height().max(120.0)).show(ui, |ui| {
                 // A merged cell is one wide box (a tall one sits in its first row, with a
                 // marker under it); the cell last clicked is the one the buttons act on.
                 const CELL_W: f32 = 110.0;
@@ -5858,12 +5555,12 @@ impl App {
                                 let (_, oc) = g.origin(ri, ci);
                                 let w = g.spans[g.origin(ri, ci).0][oc].0.max(1) as f32;
                                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(w * CELL_W + (w - 1.0) * GAP, 22.0), egui::Sense::hover());
-                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "merged above", egui::FontId::proportional(11.0), ui.visuals().weak_text_color());
+                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "merged above", egui::FontId::proportional(11.2), tk.text_muted);
                                 ci += w as usize;
                                 continue;
                             }
                             let w = cs as f32 * CELL_W + (cs as f32 - 1.0) * GAP;
-                            let r = ui.add(egui::TextEdit::multiline(&mut g.text[ri][ci]).desired_rows(1).desired_width(w));
+                            let r = ui.add(egui::TextEdit::multiline(&mut g.text[ri][ci]).font(egui::FontId::proportional(13.6)).desired_rows(1).desired_width(w - 12.0).margin(egui::Margin::symmetric(6, 4)));
                             if r.changed() {
                                 changed = true;
                             }
@@ -5960,18 +5657,26 @@ impl App {
             _ => (0, 0.0),
         };
         let wins = 1 + self.others.len();
-        let mut open = true;
-        egui::Window::new("Memory and CPU Use").open(&mut open).resizable(false).show(ctx, |ui| {
-            ui.label(RichText::new("CardMirror").strong());
-            ui.label(format!("Memory: {:.0} MB    CPU: {:.1}%", mem as f64 / 1_048_576.0, cpu));
-            ui.weak(format!("{wins} window{} share this one process, so the figure is for all of them.", if wins == 1 { "" } else { "s" }));
-            ui.separator();
-            ui.label(RichText::new("Open documents").strong());
-            for t in &self.tabs {
-                let paras = t.editor.doc.paras.len();
-                let chars: usize = t.editor.doc.paras.iter().map(|p| p.len()).sum();
-                ui.label(format!("{}: {paras} paragraphs, {chars} characters", t.label()));
-            }
+        let mb = format!("{:.0} MB", mem as f64 / 1_048_576.0);
+        let pct = format!("{cpu:.1}%");
+        let who = format!("CardMirror ({wins} window{})", if wins == 1 { "" } else { "s" });
+        let docs: Vec<[String; 3]> = self.tabs.iter().map(|t| [t.label().to_string(), t.editor.doc.paras.len().to_string(), t.editor.doc.paras.iter().map(|p| p.len()).sum::<usize>().to_string()]).collect();
+        let ((), open) = crate::dlg::bulk(ctx, "perf", "Memory and CPU Use", 560.0, |ui| {
+            use crate::dlg;
+            dlg::blurb(ui, "Every window shares this one process, so the figures are for all of them together.");
+            dlg::data_table(ui, &["Process", "Memory", "CPU"], &[[who.clone(), mb.clone(), pct.clone()]]);
+            ui.add_space(6.0);
+            dlg::data_table(ui, &["Open documents", "Paragraphs", "Characters"], &docs);
+            ui.add_space(4.0);
+            dlg::footer(ui, |ui| {
+                if dlg::btn(ui, "Copy").on_hover_text("Copy these figures as text").clicked() {
+                    let mut text = format!("{who}\t{mb}\t{pct}\n");
+                    for d in &docs {
+                        text.push_str(&format!("{}\t{} paragraphs\t{} characters\n", d[0], d[1], d[2]));
+                    }
+                    ui.ctx().copy_text(text);
+                }
+            });
         });
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         if !open {
@@ -6002,27 +5707,38 @@ impl App {
         let Some(mut i) = self.tour else { return };
         let (left, right, esc) = ctx.input(|s| (s.key_pressed(egui::Key::ArrowLeft), s.key_pressed(egui::Key::ArrowRight), s.key_pressed(egui::Key::Escape)));
         let mut done = esc;
-        egui::Window::new("UI tour").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0]).show(ctx, |ui| {
-            ui.set_max_width(460.0);
-            ui.label(RichText::new(format!("{} of {}", i + 1, STEPS.len())).small().weak());
-            ui.heading(STEPS[i].0);
-            ui.label(STEPS[i].1);
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.add_enabled(i > 0, egui::Button::new("Back")).clicked() || (left && i > 0) {
-                    i = i.saturating_sub(1);
+        let t = crate::chrome::tokens(ctx);
+        egui::Area::new(Id::new("ui-tour")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0]).show(ctx, |ui| {
+            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(10).shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(90) }).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
+                ui.set_width(368.0 - 32.0);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.label(crate::chrome::bold(STEPS[i].0).size(16.0).color(t.text));
+                ui.add(egui::Label::new(RichText::new(STEPS[i].1).size(14.1).color(t.text_muted).line_height(Some(20.4))).wrap());
+                ui.add_space(4.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 7.0), egui::Sense::hover());
+                for k in 0..STEPS.len() {
+                    ui.painter().circle_filled(egui::pos2(r.min.x + 3.2 + k as f32 * 11.2, r.center().y), 3.2, if k == i { t.accent } else { t.border_soft });
                 }
+                ui.add_space(4.0);
                 let last = i + 1 == STEPS.len();
-                if ui.button(if last { "Done" } else { "Next" }).clicked() || (right && !last) {
-                    if last {
-                        done = true;
-                    } else {
-                        i += 1;
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.4;
+                    ui.spacing_mut().button_padding = egui::vec2(12.0, 5.0);
+                    if crate::dlg::primary(ui, if last { "Done" } else { "Next" }, true, false).clicked() || (right && !last) {
+                        if last {
+                            done = true;
+                        } else {
+                            i += 1;
+                        }
+                    } else if (i > 0 && crate::dlg::btn(ui, "Back").clicked()) || (left && i > 0) {
+                        i -= 1;
                     }
-                }
-                if !last && ui.button("Skip").clicked() {
-                    done = true;
-                }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if !last && crate::dlg::btn(ui, "Skip tour").clicked() {
+                            done = true;
+                        }
+                    });
+                });
             });
         });
         self.tour = if done { None } else { Some(i) };
@@ -6040,20 +5756,19 @@ impl App {
     fn picker_window(&mut self, ctx: &egui::Context) {
         use cardmirror_core::colors::{shading_colors, HIGHLIGHT_COLORS};
         let Some(kind) = self.picker else { return };
-        let mut open = true;
         let mut chosen = false;
-        let title = ["Highlight color", "Background color", "Font color", "Font size"][kind as usize];
         let mut hl: Option<Option<String>> = None;
         let mut size: Option<f32> = None;
-        egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                chosen = true;
-            }
-            match kind {
-                3 => {
-                    egui::Grid::new("fs-grid").spacing([2.0, 2.0]).show(ui, |ui| {
+        let t = crate::chrome::tokens(ctx);
+        let up = egui::Id::new("picker-up");
+        let fresh = !ctx.data(|d| d.get_temp::<bool>(up).unwrap_or(false));
+        ctx.data_mut(|d| d.insert_temp(up, true));
+        let area = egui::Area::new(egui::Id::new("color-size-picker")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
+            egui::Frame::new().fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(3).shadow(egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(70) }).inner_margin(5).show(ui, |ui| {
+                if kind == 3 {
+                    egui::Grid::new("fs-grid").spacing([2.0, 2.0]).min_col_width(30.0).show(ui, |ui| {
                         for (k, pt) in [4, 6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 72].iter().enumerate() {
-                            if ui.button(pt.to_string()).clicked() {
+                            if ui.add(egui::Button::new(RichText::new(pt.to_string()).size(13.1).color(t.text)).frame_when_inactive(false).corner_radius(3).min_size(egui::vec2(32.0, 25.0))).clicked() {
                                 size = Some(*pt as f32);
                             }
                             if k % 5 == 4 {
@@ -6061,35 +5776,16 @@ impl App {
                             }
                         }
                     });
+                } else {
+                    ui.set_width(4.0 * 24.4 - 2.0);
+                    hl = color_grid(ui, kind as u8);
                 }
-                _ => {
-                    if ui.button(if kind == 1 { "No background color" } else if kind == 2 { "Automatic" } else { "No highlight" }).clicked() {
-                        hl = Some(None);
-                    }
-                    egui::Grid::new("pk-grid").spacing([2.0, 2.0]).show(ui, |ui| {
-                        if kind == 1 {
-                            for (k, (rgb, label)) in shading_colors().iter().enumerate() {
-                                if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
-                                    hl = Some(Some(rgb.to_string()));
-                                }
-                                if k % 5 == 4 {
-                                    ui.end_row();
-                                }
-                            }
-                        } else {
-                            for (k, (name, rgb, label)) in HIGHLIGHT_COLORS.iter().enumerate() {
-                                if ui.add(egui::Button::new(RichText::new("      ")).fill(swatch(rgb))).on_hover_text(*label).clicked() {
-                                    hl = Some(Some(if kind == 0 { name.to_string() } else { rgb.to_string() }));
-                                }
-                                if k % 5 == 4 {
-                                    ui.end_row();
-                                }
-                            }
-                        }
-                    });
-                }
-            }
+            });
         });
+        // Esc or a click elsewhere puts it away.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) || (!fresh && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)))) {
+            chosen = true;
+        }
         let a = self.active;
         if let Some(pt) = size {
             self.tabs[a].editor.set_font_size(pt, &self.settings.display);
@@ -6118,7 +5814,8 @@ impl App {
             }
             chosen = true;
         }
-        if !open || chosen {
+        if chosen {
+            ctx.data_mut(|d| d.remove::<bool>(up));
             self.picker = None;
         }
     }
@@ -8121,6 +7818,27 @@ impl eframe::App for App {
                     "download" => self.updater.download(ctx),
                     _ => self.updater.restart_now(),
                 },
+                // Windows that need something from outside before they open.
+                ("set", Some(("show", v))) => match v {
+                    "cut" => self.cut_panel = Some((String::new(), String::new())),
+                    "join" => self.collab_join = Some(String::new()),
+                    "full" => self.watch_offer = Some((0, String::new())),
+                    "clod" => self.open_clod_customize(),
+                    "alt" | "alt-keep" => {
+                        let (uid, at, text) = (self.tabs[self.active].uid, self.tabs[self.active].editor.sel.head, "A chart of GDP by year".to_string());
+                        if v == "alt" { self.ai.image.edit = Some((uid, at, text)) } else { self.ai.image.choose = Some((uid, at, text)) }
+                    }
+                    "crossex" => self.panels.confirm_trim = Some(412_000),
+                    "macro" => {
+                        let mut e = Editor::new(Doc::new(vec![cardmirror_core::model::Para::text_para(cardmirror_core::model::Kind::Normal, "Extend our evidence")]), egui::Id::new("macro-editor"));
+                        e.request_focus = true;
+                        self.macro_editor = Some(("m".into(), e));
+                    }
+                    v if v.starts_with("clean") => self.clean.show_sample(v),
+                    v if v.starts_with("voice") => self.voice.show_sample(v),
+                    v if v.starts_with("update") => self.updater.show_sample(v),
+                    v => self.plugin_installer.show_sample(v),
+                },
                 ("set", Some(("quit-menu", _))) => self.request_quit(ctx),
                 #[cfg(target_os = "macos")]
                 ("set", Some(("quit", _))) => {
@@ -8687,8 +8405,10 @@ impl App {
         };
         let attack_words = cardmirror_core::authorsearch::parse_attack_words(self.settings.author_attack_words.as_deref().filter(|w| *w != cardmirror_core::authorsearch::PREVIOUS_DEFAULT_ATTACK_WORDS).unwrap_or(cardmirror_core::authorsearch::DEFAULT_ATTACK_WORDS));
         let dive_kinds = self.settings.file_search_object_types.clone().unwrap_or_else(|| vec!["block".into(), "tag".into()]);
+        let active_tags: Vec<String> = self.settings.quick_card_active_tags.iter().map(|t| t.to_lowercase()).collect();
         let src = Sources {
             quick: &self.qc.cards,
+            active_tags: &active_tags,
             dropzone: self.settings.show_dropzone.then_some(&self.dropzone),
             index: &self.file_index,
             alphabetical: self.settings.file_search_alphabetical,
@@ -8724,6 +8444,7 @@ impl App {
                 }
                 e.insert_paras(&paras);
             }
+            Action::Quick(i, at_end) => self.insert_quick_card(i, at_end, ctx),
             Action::Logos(id, at_end) => {
                 // `logosImportHighlight`: its color, else the default highlight.
                 let hl = if self.settings.prefs.logos_highlight.is_empty() { self.settings.display.highlight.clone() } else { self.settings.prefs.logos_highlight.clone() };
@@ -8808,7 +8529,10 @@ impl App {
             Settings => self.show_settings = true,
             AddQuickCard => self.open_qc_add(ctx),
             AddQuickCardFromFile => self.pick_qc_file(ctx),
-            QuickCards => self.open_qc_search(),
+            QuickCards => {
+                self.open_palette(ctx);
+                self.palette.show_query("q ");
+            }
             ManageQuickCards => self.qc_manage = true,
             InsertFootnote => self.tabs[a].editor.insert_note(false),
             InsertEndnote => self.tabs[a].editor.insert_note(true),
@@ -9376,42 +9100,37 @@ impl App {
         .collect();
         let (mut save, mut cancel, mut open) = (false, false, true);
         let mut clip = RichClipboard::default();
-        egui::Window::new("Formatted macro").collapsible(false).resizable(true).default_size([560.0, 300.0]).open(&mut open).show(ctx, |ui| {
+        let paper = display.palette().page;
+        let ((), stay) = crate::dlg::form(ctx, "macro-editor", "Formatted macro", 640.0, |ui| {
+            use crate::dlg;
             let e = &mut self.macro_editor.as_mut().unwrap().1;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Type what this macro should type. Use the buttons or your usual shortcuts to style it.");
-                if key.is_empty() {
-                    ui.label("No shortcut yet; set one in the list when you are done.");
-                } else {
-                    ui.label(format!("Shortcut: {}", crate::keymap::display(&key)));
-                }
-            });
+            dlg::text(ui, "Type what this macro should type. Use the buttons or your usual shortcuts to style it.");
+            dlg::blurb(ui, &if key.is_empty() { "No shortcut yet; set one in the list when you are done.".to_string() } else { format!("Shortcut: {}", crate::keymap::display(&key)) });
             for (title, range) in [("Style", 0..6), ("Emphasis and marks", 6..13)] {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(title).small().weak());
+                dlg::label(ui, title);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                    ui.spacing_mut().button_padding = egui::vec2(9.6, 4.0);
                     for (c, l, tip) in &hints[range] {
-                        if ui.button(*l).on_hover_text(tip).clicked() {
+                        if crate::chrome::small_button(ui, l, 13.1, None, 0.0).on_hover_text(tip).clicked() {
                             edit_cmd(e, c, strip);
                             e.request_focus = true;
                         }
                     }
                 });
             }
-            ui.separator();
-            ui.allocate_ui(egui::vec2(ui.available_width(), 160.0), |ui| {
-                ui.set_min_height(160.0);
+            let (page, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 180.0), egui::Sense::hover());
+            dlg::page(ui, page, paper, |ui| {
                 e.ui(ui, &display, &mut clip);
             });
-            ui.separator();
-            ui.label(RichText::new("A single plain paragraph types into the line you are on. With styles or several lines, it is inserted the way a paste would be.").small().weak());
-            ui.horizontal(|ui| {
-                cancel = ui.button("Cancel").clicked();
-                save = ui.button("Save macro").clicked();
+            dlg::blurb(ui, "A single plain paragraph types into the line you are on. With styles or several lines, it is inserted the way a paste would be.");
+            dlg::footer(ui, |ui| {
+                save = dlg::primary(ui, "Save macro", true, false).clicked();
+                cancel = dlg::btn(ui, "Cancel").clicked();
             });
-            let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter) && i.modifiers.command, i.key_pressed(Key::Escape)));
-            save |= enter;
-            cancel |= esc;
+            save |= ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.command);
         });
+        open = stay;
         if save {
             let paras = self.macro_editor.as_ref().unwrap().1.doc.paras.clone();
             if let Some(m) = self.settings.keyboard_macros.iter_mut().find(|m| m.id == id) {
@@ -10137,19 +9856,8 @@ impl App {
             }
         }
         if let Some((cells, cell)) = self.flow_confirm.clone() {
-            let mut answer = None;
-            egui::Window::new("Send to Flow").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                let where_ = if cell.is_empty() { String::new() } else { format!(" ({cell})") };
-                ui.label(format!("There's already text where you're sending{where_}. Overwrite?"));
-                ui.horizontal(|ui| {
-                    if ui.button("Overwrite").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        answer = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        answer = Some(false);
-                    }
-                });
-            });
+            let where_ = if cell.is_empty() { String::new() } else { format!(" ({cell})") };
+            let answer = crate::chrome::confirm(ctx, "flow-overwrite", "Send to Flow", &format!("There's already text where you're sending{where_}. Overwrite?"), "Overwrite", "Cancel");
             if let Some(yes) = answer {
                 self.flow_confirm = None;
                 if yes {

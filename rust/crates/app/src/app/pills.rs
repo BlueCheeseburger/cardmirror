@@ -5,7 +5,7 @@
 use cardmirror_core::sharing as sh;
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, Key, Pos2, Rect, Sense, Stroke, StrokeKind};
 
-use super::sharing::{InboxView, SubjectPrompt};
+use super::{inbox::InboxView, sharing::SubjectPrompt};
 use super::App;
 use crate::chrome::{self, css_job, css_line, css_put, paint_icon, Tokens};
 use crate::pairing::{self, Link};

@@ -12,13 +12,14 @@ use eframe::egui;
 use super::aiui::Work;
 use super::App;
 use crate::editor::ImageAct;
+use crate::{chrome, dlg};
 
 #[derive(Default)]
 pub struct ImageState {
     /// Edit alt text: (tab uid, picture, text).
-    edit: Option<(u64, Pos, String)>,
+    pub(super) edit: Option<(u64, Pos, String)>,
     /// The picture already has alt text: keep it or regenerate: (tab uid, picture, existing).
-    choose: Option<(u64, Pos, String)>,
+    pub(super) choose: Option<(u64, Pos, String)>,
     /// The first table reply, kept while the repair pass runs.
     first_reply: Option<String>,
 }
@@ -40,22 +41,22 @@ impl App {
         }
         if let Some((uid, at, text)) = self.ai.image.edit.as_mut() {
             let (uid, at) = (*uid, *at);
-            let mut done = None;
-            egui::Window::new("Alt text").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
-                ui.label("Describe the picture for screen readers.");
-                let r = ui.add(egui::TextEdit::multiline(text).desired_rows(3).desired_width(380.0));
-                if !r.has_focus() && text.is_empty() {
+            let (mut done, open) = dlg::form(ctx, "alt-text", "Alt text", 440.0, |ui| {
+                dlg::blurb(ui, "Describe the picture for screen readers.");
+                let r = dlg::area(ui, text, "", 3);
+                if ui.memory(|m| m.focused().is_none()) {
                     r.request_focus();
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        done = Some(true);
+                dlg::footer(ui, |ui| {
+                    if dlg::primary(ui, "Save", true, false).clicked() {
+                        return Some(true);
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        done = Some(false);
-                    }
-                });
+                    dlg::btn(ui, "Cancel").clicked().then_some(false)
+                })
             });
+            if !open {
+                done = Some(false);
+            }
             if let Some(save) = done {
                 let t = self.ai.image.edit.take().map(|e| e.2).unwrap_or_default();
                 if save {
@@ -66,23 +67,11 @@ impl App {
             }
         }
         if let Some((_, at, existing)) = self.ai.image.choose.clone() {
-            let mut pick = None;
-            egui::Window::new("Alt text").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
-                ui.label("This image already has alt text.");
-                ui.label(egui::RichText::new(&existing).italics());
-                ui.horizontal(|ui| {
-                    if ui.button("Keep current").clicked() {
-                        pick = Some(true);
-                    }
-                    if ui.button("Regenerate with AI").clicked() {
-                        pick = Some(false);
-                    }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        pick = None;
-                        self.ai.image.choose = None;
-                    }
-                });
-            });
+            let said = chrome::ask(ctx, "alt-keep", "This image already has alt text", &format!("\u{201c}{existing}\u{201d}"), &[("Keep current", "Write it in brackets under the picture"), ("Regenerate with AI", "Replace it with a new description")], "Cancel");
+            if said == Some(None) {
+                self.ai.image.choose = None;
+            }
+            let pick = said.flatten().map(|i| i == 0);
             match pick {
                 // Keep: copy it into a visible bracket under the picture (the attribute is right already).
                 Some(true) => {

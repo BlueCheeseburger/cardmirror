@@ -126,16 +126,49 @@ pub fn search(cards: &[QuickCard], query: &str, active: &[String]) -> Vec<Search
     out
 }
 
+/// The words around a match, for a row that wouldn't otherwise show why.
+pub fn around(text: &str, q: &str) -> String {
+    // Letter by letter, so the lowered text lines up with the one shown.
+    let flat: String = text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect();
+    cut(text, &flat, q)
+}
+
+/// An export's cards as new ones (an import never overwrites), and how many
+/// records couldn't be read. None = not an export.
+pub fn from_export(v: &Value) -> Option<(Vec<QuickCard>, usize)> {
+    let list = v.as_array().or_else(|| v.get("cards")?.as_array())?;
+    let (mut out, mut bad) = (Vec::new(), 0);
+    for r in list {
+        let (Some(name), Some(content)) = (r["name"].as_str(), r.get("contentJson")) else { continue };
+        let paras = paras_from_slice_json(content);
+        if paras.is_empty() {
+            bad += 1;
+            continue;
+        }
+        let tags = r["tags"].as_array().map(|t| t.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let mut c = QuickCard::new(name, tags, &paras, r["sourceName"].as_str().unwrap_or(""), r["note"].as_str().unwrap_or(""));
+        c.content_json = content.clone();
+        out.push(c);
+    }
+    Some((out, bad))
+}
+
 fn snippet(text: &str, token: &str) -> String {
+    cut(text, text, token)
+}
+
+/// The same piece of `shown` as the match's in `text` (equally long).
+fn cut(shown: &str, text: &str, token: &str) -> String {
     const R: usize = 18;
     let chars: Vec<char> = text.chars().collect();
+    let shown: Vec<char> = shown.chars().collect();
     let tl: Vec<char> = token.chars().collect();
     let Some(i) = (0..chars.len().saturating_sub(tl.len() - 1)).find(|&i| chars[i..].starts_with(&tl)) else {
         return String::new();
     };
     let start = i.saturating_sub(R);
     let end = (i + tl.len() + R).min(chars.len());
-    let mut s: String = chars[start..end].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut s: String = shown[start..end].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     if start > 0 {
         s.insert(0, '…');
     }
@@ -471,5 +504,11 @@ mod link_tests {
         assert_eq!(r.problem, Some(Problem::FileMissing));
         assert!(!r.live && !r.paras.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_search_shows_the_match_as_written() {
+        assert_eq!(around("Warming is Real, says Jones 23 today", "jones"), "…ing is Real, says Jones 23 today");
+        assert_eq!(around("nothing here", "jones"), "");
     }
 }

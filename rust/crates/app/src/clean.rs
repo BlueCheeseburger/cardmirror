@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
 use cardmirror_core::style_clean::{clean_document_bytes, template_style_names, CleanOptions};
+use crate::dlg;
 use eframe::egui::{self, RichText};
 
 pub const OVERWRITE_CONFIRM_PHRASE: &str = "I accept the risk";
@@ -97,6 +98,17 @@ pub struct CleanUi {
 }
 
 impl CleanUi {
+    /// For the test driver: one of the windows, filled in.
+    pub fn show_sample(&mut self, what: &str) {
+        self.open = true;
+        match what {
+            "clean-over" => self.confirm = Some("12 .docx files".into()),
+            "clean-protected" => self.show_protected = true,
+            "clean-template" => self.template = Some((vec![("Heading 1".into(), "paragraph".into()), ("Card Text".into(), "character".into())], vec![true, false])),
+            _ => {}
+        }
+    }
+
     fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -110,67 +122,61 @@ impl CleanUi {
         if !self.open {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Clean").collapsible(false).resizable(false).default_width(460.0).max_width(460.0).open(&mut open).show(ctx, |ui| {
-            ui.add(egui::Label::new(
-                "Cleans a .docx's styles to the Verbatim standard: converting stray formatting to the right styles, removing junk styles, and stripping hyperlinks. Cleaned copies are written to the destination.",
-            ).wrap());
+        let n = protected.len();
+        let mut gear = false;
+        let head = |ui: &mut egui::Ui| {
+            let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
+            let t = crate::chrome::tokens_ui(ui);
+            crate::chrome::paint_icon(ui, r.center(), 17.0, "settings", if resp.hovered() { t.text } else { t.text_muted });
+            gear = resp.on_hover_text(if n == 0 { "Protected styles".to_string() } else { format!("Protected styles ({n})") }).clicked();
+        };
+        let ((), open) = dlg::bulk_with(ctx, "clean", "Clean", 440.0, head, |ui| {
+            dlg::blurb(ui, "Cleans a .docx's styles to the Verbatim standard: converting stray formatting to the right styles, removing junk styles, and stripping hyperlinks. Cleaned copies are written to the destination.");
             ui.add_enabled_ui(!self.busy(), |ui| {
-                ui.separator();
-                ui.label(RichText::new("INPUT").small().strong());
+                dlg::label(ui, "Input");
                 ui.horizontal(|ui| {
-                    if ui.button("Choose file…").clicked() {
+                    if dlg::btn(ui, "Choose file…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter(".docx", &["docx"]).pick_file() {
                             self.input = Some((InputKind::File, p));
                         }
                     }
-                    if ui.button("Choose folder…").clicked() {
+                    if dlg::btn(ui, "Choose folder…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().set_title("Choose a folder to clean").pick_folder() {
                             self.input = Some((InputKind::Folder, p));
                         }
                     }
                 });
-                ui.label(match &self.input {
+                dlg::blurb(ui, &match &self.input {
                     Some((InputKind::File, p)) => format!("File: {}", p.display()),
                     Some((InputKind::Folder, p)) => format!("Folder: {}", p.display()),
                     None => "None selected".into(),
                 });
-                ui.label(RichText::new("DESTINATION").small().strong());
+                ui.add_space(5.0);
+                dlg::label(ui, "Destination");
                 ui.horizontal(|ui| {
-                    if ui.button("Choose destination…").clicked() {
+                    if dlg::btn(ui, "Choose destination…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().set_title("Choose a destination folder").pick_folder() {
                             self.output_dir = Some(p);
                         }
                     }
-                    if self.output_dir.is_some() && ui.button("Reset").on_hover_text("Write next to the originals").clicked() {
+                    if self.output_dir.is_some() && dlg::btn(ui, "Reset").on_hover_text("Write next to the originals").clicked() {
                         self.output_dir = None;
                     }
                 });
                 if self.would_overwrite() {
-                    ui.colored_label(egui::Color32::from_rgb(0xC0, 0x30, 0x30), "⚠ Overwrites the originals in place — not reversible");
+                    dlg::error(ui, "⚠ Overwrites the originals in place — not reversible");
                 } else {
-                    ui.label(match &self.output_dir {
+                    dlg::blurb(ui, &match &self.output_dir {
                         Some(d) => d.display().to_string(),
                         None => "Same location as the original (default)".into(),
                     });
                 }
                 let mut prepend = !self.no_prefix;
-                if ui.checkbox(&mut prepend, "Prepend “cleaned_” to output filenames").changed() {
+                if dlg::tick(ui, &mut prepend, "Prepend “cleaned_” to output filenames").changed() {
                     self.no_prefix = !prepend;
                 }
-                // Protected styles (the desktop's gear by the title), then the
-                // full-width Clean button.
-                let n = protected.len();
-                let label = if n == 0 { "\u{2699} Protected styles".to_string() } else { format!("\u{2699} Protected styles ({n})") };
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    self.show_protected = true;
-                }
-                ui.add_space(6.0);
-                let enabled = self.input.is_some();
-                let w = ui.available_width();
-                let t = crate::chrome::tokens_ui(ui);
-                let b = egui::Button::new(RichText::new("Clean").color(egui::Color32::WHITE)).fill(t.accent).corner_radius(4).min_size(egui::vec2(w, 28.0)).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-                if ui.add(b).clicked() {
+                ui.add_space(5.0);
+                if dlg::primary(ui, "Clean", self.input.is_some(), true).clicked() {
                     if self.would_overwrite() {
                         self.confirm = Some(String::new());
                     } else {
@@ -179,12 +185,15 @@ impl CleanUi {
                 }
             });
             if self.busy() || self.progress > 0.0 {
-                ui.add(egui::ProgressBar::new(self.progress));
+                dlg::progress(ui, self.progress);
             }
             if !self.status.is_empty() {
-                ui.label(&self.status);
+                dlg::blurb(ui, &self.status);
             }
         });
+        if gear {
+            self.show_protected = true;
+        }
         if !open && !self.busy() {
             self.open = false;
             self.confirm = None;
@@ -198,22 +207,21 @@ impl CleanUi {
 
     fn confirm_window(&mut self, ctx: &egui::Context, protected: &[String]) {
         let Some(mut typed) = self.confirm.take() else { return };
-        let mut open = true;
         let mut go = false;
         let mut cancel = false;
-        egui::Window::new("Overwrite files in place?").collapsible(false).resizable(false).max_width(420.0).open(&mut open).show(ctx, |ui| {
-            ui.label("You are about to overwrite the original files in place. This cannot be undone, and there is a chance the cleaner destroys some of your formatting.");
-            ui.label(format!("Type “{OVERWRITE_CONFIRM_PHRASE}” to proceed:"));
-            let r = ui.add(egui::TextEdit::singleline(&mut typed).hint_text(OVERWRITE_CONFIRM_PHRASE));
-            let ok = matches_confirm_phrase(&typed);
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ok {
-                go = true;
+        let ((), open) = dlg::bulk(ctx, "clean-overwrite", "Overwrite files in place?", 440.0, |ui| {
+            dlg::text(ui, "You are about to overwrite the original files in place. This cannot be undone, and there is a chance the cleaner destroys some of your formatting.");
+            dlg::blurb(ui, &format!("Type “{OVERWRITE_CONFIRM_PHRASE}” to proceed:"));
+            let r = dlg::input(ui, &mut typed, OVERWRITE_CONFIRM_PHRASE, f32::INFINITY);
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
             }
-            ui.horizontal(|ui| {
-                cancel = ui.button("Cancel").clicked();
-                if ui.add_enabled(ok, egui::Button::new("Confirm Overwrite")).clicked() {
-                    go = true;
-                }
+            let ok = matches_confirm_phrase(&typed);
+            go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ok;
+            ui.add_space(4.0);
+            dlg::footer(ui, |ui| {
+                go |= dlg::danger(ui, "Confirm Overwrite", ok).clicked();
+                cancel = dlg::btn(ui, "Cancel").clicked();
             });
         });
         if go {
@@ -227,35 +235,37 @@ impl CleanUi {
         if !self.show_protected {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Protected styles").collapsible(false).resizable(false).default_width(360.0).max_width(360.0).open(&mut open).show(ctx, |ui| {
-            ui.label("Styles listed here are never removed or reassigned by Clean (their dependencies are kept too). Match is by name, case-insensitive.");
-            ui.separator();
+        let ((), open) = dlg::bulk(ctx, "clean-protected", "Protected styles", 400.0, |ui| {
+            dlg::blurb(ui, "Styles listed here are never removed or reassigned by Clean (their dependencies are kept too). Match is by name, case-insensitive.");
             if protected.is_empty() {
-                ui.weak("None yet.");
+                dlg::blurb(ui, "None yet.");
             }
             let mut remove = None;
-            for (i, n) in protected.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(n);
-                    if ui.small_button("✖").on_hover_text("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
+            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                for (i, n) in protected.iter().enumerate() {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 27.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::small_button(ui, "Remove", 13.1, None, 0.0).clicked() {
+                            remove = Some(i);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| dlg::text(ui, n));
+                    });
+                }
+            });
             if let Some(i) = remove {
                 protected.remove(i);
             }
-            ui.label(RichText::new("ADD A STYLE").small().strong());
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.new_name).hint_text("Style name").desired_width(220.0));
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button("+").clicked() || enter {
+            ui.add_space(4.0);
+            dlg::label(ui, "Add a style");
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 31.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let add = dlg::btn(ui, "Add").clicked();
+                let r = dlg::input(ui, &mut self.new_name, "Style name", f32::INFINITY);
+                if add || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                     let name = std::mem::take(&mut self.new_name);
                     add_names(protected, [name]);
                 }
             });
-            if ui.button("+ Add from template").clicked() {
+            if dlg::btn(ui, "+ Add from template").clicked() {
                 if let Some(p) = rfd::FileDialog::new().add_filter(".docx", &["docx"]).pick_file() {
                     match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| template_style_names(&b)) {
                         Ok(list) => {
@@ -274,18 +284,19 @@ impl CleanUi {
 
     fn template_window(&mut self, ctx: &egui::Context, protected: &mut Vec<String>) {
         let Some((list, picks)) = self.template.as_mut() else { return };
-        let mut open = true;
         let mut add = false;
-        egui::Window::new("Add from template").collapsible(false).default_width(360.0).open(&mut open).show(ctx, |ui| {
-            ui.label("Select styles to protect.");
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                for ((name, ty), on) in list.iter().zip(picks.iter_mut()) {
-                    ui.checkbox(on, if ty.is_empty() { name.clone() } else { format!("{name}  ({ty})") });
-                }
+        let ((), open) = dlg::bulk(ctx, "clean-template", "Add from template", 400.0, |ui| {
+            let t = crate::chrome::tokens_ui(ui);
+            dlg::blurb(ui, "Select styles to protect.");
+            egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(6).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    for ((name, ty), on) in list.iter().zip(picks.iter_mut()) {
+                        dlg::tick(ui, on, &if ty.is_empty() { name.clone() } else { format!("{name}  ({ty})") });
+                    }
+                });
             });
-            ui.horizontal(|ui| {
-                add = ui.add_enabled(picks.iter().any(|p| *p), egui::Button::new("Add selected")).clicked();
-            });
+            dlg::footer(ui, |ui| add = dlg::primary(ui, "Add selected", picks.iter().any(|p| *p), false).clicked());
         });
         if add {
             let names: Vec<String> = list.iter().zip(picks.iter()).filter(|(_, p)| **p).map(|((n, _), _)| n.clone()).collect();

@@ -15,7 +15,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 use cardmirror_core::history::{self, Entry, Stats, Tier, Trigger};
 use cardmirror_core::{import_docx, parse_native, serialize_native, Doc};
-use eframe::egui::{self, Color32, RichText};
+use crate::{chrome, dlg};
+use eframe::egui::{self, Color32, Rect};
 
 use crate::app::APP_VERSION;
 use crate::display::Display;
@@ -188,7 +189,6 @@ impl VersionUi {
             }
             o.digests[i] = Some(st);
         }
-        let mut open = true;
         let mut close = false;
         let mut open_copy: Option<usize> = None;
         let mut select: Option<usize> = None;
@@ -198,125 +198,149 @@ impl VersionUi {
         } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
             select = Some(o.selected.map_or(0, |s| s.saturating_sub(1)));
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            close = true;
-        }
-        let dark = ctx.style().visuals.dark_mode;
-        let badge = if dark { Color32::from_rgb(0xF0, 0xA0, 0x40) } else { Color32::from_rgb(0xB0, 0x5A, 0x00) };
-        egui::Window::new("Recover Previous Version").default_size([1040.0, 660.0]).collapsible(false).open(&mut open).show(ctx, |ui| {
-            ui.label(format!(
+        let t = crate::chrome::tokens(ctx);
+        let paper = display.palette().page;
+        let ((), open) = dlg::sheet(ctx, "history", "Recover Previous Version", 16.8, dlg::wide(ctx, 1100.0, 760.0), |_| {}, |ui| {
+            let full = ui.max_rect().shrink2(egui::vec2(20.0, 16.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::top_down(egui::Align::LEFT)));
+            dlg::blurb(&mut ui, &format!(
                 "“{}” — {n} saved version{}. Click a version to preview it. Opening a version makes a separate unsaved copy; the current document is not changed.",
                 o.title,
                 if n == 1 { "" } else { "s" }
             ));
-            ui.separator();
-            let h = ui.available_height() - 36.0;
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    egui::ScrollArea::vertical().id_salt("versions").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
-                        for (i, e) in o.entries.iter().enumerate() {
-                            let sel = o.selected == Some(i);
-                            let fill = if sel { ui.visuals().selection.bg_fill.gamma_multiply(0.35) } else { Color32::TRANSPARENT };
-                            // A sensed container is registered before its children, so the
-                            // row takes clicks without covering its Open a copy button.
-                            let resp = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
-                                ui.set_width(280.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(fmt_time(e.ts)).strong());
-                                    if let Some(t) = e.trigger {
-                                        ui.label(RichText::new(t.label()).small().background_color(ui.visuals().faint_bg_color));
-                                    }
-                                    ui.weak(history::format_size(e.size));
-                                });
-                                match &o.digests[i] {
-                                    None => {
-                                        ui.weak("…");
-                                    }
-                                    Some(None) => {
-                                        ui.weak("Unreadable version");
-                                    }
-                                    Some(Some(st)) => {
-                                        ui.label(format!(
-                                            "{} words · {} cards",
-                                            cardmirror_core::readtime::format_number(st.words),
-                                            cardmirror_core::readtime::format_number(st.cards)
-                                        ));
-                                        if i + 1 == n {
-                                            ui.weak("Oldest kept version");
-                                        } else if let Some(Some(prev)) = &o.digests[i + 1] {
-                                            ui.weak(history::format_delta(&history::diff_stats(st, prev)));
-                                        }
-                                        let missing = history::cards_missing_from(st, &o.current);
-                                        if missing > 0 {
-                                            ui.colored_label(badge, format!("{missing} card{} not in current doc", if missing == 1 { "" } else { "s" }));
-                                        }
-                                    }
-                                }
-                                if ui.button("Open a copy").clicked() {
-                                    open_copy = Some(i);
-                                }
-                            }));
-                            let r = resp.response;
-                            if r.clicked() {
-                                select = Some(i);
+            ui.add_space(5.0);
+            let top = ui.cursor().min.y;
+            let foot = full.max.y - 32.0;
+            let list_r = Rect::from_min_max(egui::pos2(full.min.x, top), egui::pos2(full.min.x + 300.0_f32.min(full.width() * 0.4), foot - 14.0));
+            let page_r = Rect::from_min_max(egui::pos2(list_r.max.x + 14.0, top), egui::pos2(full.max.x, foot - 14.0));
+            let mut list = ui.new_child(egui::UiBuilder::new().id_salt("versions").max_rect(list_r));
+            egui::ScrollArea::vertical().id_salt("versions").auto_shrink([false, false]).show(&mut list, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.4;
+                for (i, e) in o.entries.iter().enumerate() {
+                    let sel = o.selected == Some(i);
+                    let (mut words, mut delta, mut missing) = ("…".to_string(), None, None);
+                    match &o.digests[i] {
+                        None => {}
+                        Some(None) => words = "Unreadable version".into(),
+                        Some(Some(st)) => {
+                            words = format!("{} words · {} cards", cardmirror_core::readtime::format_number(st.words), cardmirror_core::readtime::format_number(st.cards));
+                            if i + 1 == n {
+                                delta = Some("Oldest kept version".to_string());
+                            } else if let Some(Some(prev)) = &o.digests[i + 1] {
+                                delta = Some(history::format_delta(&history::diff_stats(st, prev)));
                             }
-                            if sel && select.is_some() {
-                                r.scroll_to_me(None);
+                            let m = history::cards_missing_from(st, &o.current);
+                            if m > 0 {
+                                missing = Some(format!("{m} card{} not in current doc", if m == 1 { "" } else { "s" }));
+                            }
+                        }
+                    }
+                    let lines = 1 + delta.is_some() as u32 + missing.is_some() as u32;
+                    let h = 7.0 + 22.0 + lines as f32 * 17.5 + 32.0 + 7.0;
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 6.0, h), egui::Sense::click());
+                    let fill = if sel { t.accent_soft } else if resp.hovered() { t.hover } else { t.bg };
+                    ui.painter().rect(r, 6.0, fill, egui::Stroke::new(1.0_f32, if sel { t.accent } else { t.border_soft }), egui::StrokeKind::Inside);
+                    let x = r.min.x + 9.0;
+                    let mut y = r.min.y + 7.0;
+                    let prop = egui::FontFamily::Proportional;
+                    let put = |x: f32, cy: f32, s: &str, px: f32, bold: bool, c: Color32, w: f32| {
+                        let g = ui.fonts(|f| f.layout_job(chrome::css_job(s, px, if bold { chrome::bold_family() } else { prop.clone() }, c, 0.0, w)));
+                        let sz = g.size();
+                        ui.painter().galley(egui::pos2(x, cy - sz.y / 2.0), g, c);
+                        sz.x
+                    };
+                    let cy = y + 9.0;
+                    let mut tx = x + put(x, cy, &fmt_time(e.ts), 13.6, true, t.text, 180.0) + 7.0;
+                    if let Some(tr) = e.trigger {
+                        let g = ui.painter().layout_no_wrap(tr.label().to_string(), egui::FontId::proportional(10.9), t.text_secondary);
+                        let c = Rect::from_min_size(egui::pos2(tx, cy - 8.0), egui::vec2(g.size().x + 12.0, 16.0));
+                        ui.painter().rect_stroke(c, 8.0, egui::Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+                        ui.painter().galley(c.center() - g.size() / 2.0, g, t.text_secondary);
+                        tx = c.max.x + 6.0;
+                    }
+                    let g = ui.painter().layout_no_wrap(history::format_size(e.size), egui::FontId::proportional(12.0), t.text_faint);
+                    if r.max.x - 9.0 - g.size().x > tx {
+                        ui.painter().galley(egui::pos2(r.max.x - 9.0 - g.size().x, cy - g.size().y / 2.0), g, t.text_faint);
+                    }
+                    y += 22.0;
+                    let w = r.width() - 18.0;
+                    put(x, y + 8.0, &words, 12.5, false, t.text_secondary, w);
+                    y += 17.5;
+                    if let Some(d) = &delta {
+                        put(x, y + 8.0, d, 12.5, false, t.text_secondary, w);
+                        y += 17.5;
+                    }
+                    if let Some(m) = &missing {
+                        put(x, y + 8.0, m, 12.5, true, t.accent, w);
+                        y += 17.5;
+                    }
+                    let g = ui.painter().layout_no_wrap("Open a copy".into(), egui::FontId::proportional(12.8), t.text);
+                    let br = Rect::from_min_size(egui::pos2(x, y + 5.0), egui::vec2(g.size().x + 18.0, 24.0));
+                    let b = ui.interact(br, ui.id().with(("open-copy", i)), egui::Sense::click());
+                    ui.painter().rect(br, 4.0, if b.hovered() { t.hover } else { t.bg }, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+                    ui.painter().galley(br.center() - g.size() / 2.0, g, t.text);
+                    if b.clicked() {
+                        open_copy = Some(i);
+                    } else if resp.clicked() {
+                        select = Some(i);
+                    }
+                    if select == Some(i) {
+                        resp.scroll_to_me(None);
+                    }
+                }
+            });
+            // The version pointed at: its headings, then its page.
+            ui.painter().rect_stroke(page_r, 6.0, egui::Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+            let mut pane = ui.new_child(egui::UiBuilder::new().id_salt("version").max_rect(page_r));
+            pane.set_clip_rect(page_r);
+            match &mut o.preview {
+                Some((_, Ok(ed))) => {
+                    let ow = 240.0_f32.min(page_r.width() * 0.35);
+                    let or = Rect::from_min_size(page_r.min, egui::vec2(ow, page_r.height()));
+                    ui.painter().vline(or.max.x, page_r.y_range(), egui::Stroke::new(1.0_f32, t.border_soft));
+                    let mut ou = pane.new_child(egui::UiBuilder::new().id_salt("version-outline").max_rect(or.shrink(6.0)));
+                    let mut jump = None;
+                    egui::ScrollArea::vertical().id_salt("version-outline").auto_shrink([false, false]).show(&mut ou, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for it in ed.doc.outline() {
+                            let name = if it.title.trim().is_empty() { "(untitled)" } else { it.title.as_str() };
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, 4.0, t.hover);
+                            }
+                            let pad = 6.0 + it.level.saturating_sub(1) as f32 * 12.0;
+                            let g = ui.fonts(|f| f.layout_job(chrome::css_job(name, 12.8, if it.level <= 3 { chrome::bold_family() } else { egui::FontFamily::Proportional }, t.text, 0.0, r.width() - pad - 6.0)));
+                            ui.painter().galley(egui::pos2(r.min.x + pad, r.center().y - g.size().y / 2.0), g, t.text);
+                            if resp.clicked() {
+                                jump = Some(it.para);
                             }
                         }
                     });
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    match &mut o.preview {
-                        None => {
-                            ui.weak("Select a version to preview it.");
-                        }
-                        Some((_, Err(msg))) => {
-                            ui.weak(msg.as_str());
-                        }
-                        Some((_, Ok(ed))) => {
-                            ui.horizontal_top(|ui| {
-                                let mut jump = None;
-                                ui.vertical(|ui| {
-                                    ui.set_width(200.0);
-                                    egui::ScrollArea::vertical().id_salt("version-outline").max_height(h).show(ui, |ui| {
-                                        for it in ed.doc.outline() {
-                                            let t = if it.title.trim().is_empty() { "(untitled)".to_string() } else { it.title.clone() };
-                                            let mut txt = RichText::new(t);
-                                            if it.level <= 3 {
-                                                txt = txt.strong();
-                                            }
-                                            ui.horizontal(|ui| {
-                                                ui.add_space((it.level.saturating_sub(1)) as f32 * 10.0);
-                                                if ui.add(egui::Button::new(txt).frame(false).truncate()).clicked() {
-                                                    jump = Some(it.para);
-                                                }
-                                            });
-                                        }
-                                    });
-                                });
-                                if let Some(p) = jump {
-                                    ed.jump_to(p);
-                                }
-                                ui.separator();
-                                ui.vertical(|ui| {
-                                    ui.set_height(h);
-                                    let mut scratch = RichClipboard::default();
-                                    ed.ui(ui, display, &mut scratch);
-                                });
-                            });
-                        }
+                    if let Some(p) = jump {
+                        ed.jump_to(p);
                     }
-                });
-            });
-            ui.separator();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
-                    close = true;
+                    let dr = Rect::from_min_max(egui::pos2(or.max.x + 1.0, page_r.min.y), page_r.max);
+                    dlg::page(&mut pane, dr.shrink(5.0), paper, |ui| {
+                        let mut scratch = RichClipboard::default();
+                        ed.ui(ui, display, &mut scratch);
+                    });
                 }
-            });
+                other => {
+                    pane.add_space(14.0);
+                    pane.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        dlg::blurb(ui, match other {
+                            Some((_, Err(msg))) => msg.as_str(),
+                            _ => "Select a version to preview it.",
+                        });
+                    });
+                }
+            }
+            let fr = Rect::from_min_max(egui::pos2(full.min.x, foot), full.max);
+            let mut f = ui.new_child(egui::UiBuilder::new().id_salt("foot").max_rect(fr).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            if dlg::primary(&mut f, "Close", true, false).clicked() {
+                close = true;
+            }
         });
         if let Some(i) = select {
             if o.selected != Some(i) {

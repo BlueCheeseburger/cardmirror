@@ -739,10 +739,11 @@ impl CompareUi {
             return;
         }
         let Some(e) = self.error.clone() else { return };
-        let mut open = true;
-        egui::Window::new("Merge").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-            ui.label(e);
+        let (ok, open) = crate::dlg::bulk(ctx, "merge-error", "Merge", 440.0, |ui| {
+            crate::dlg::text(ui, &e);
+            crate::dlg::footer(ui, |ui| crate::dlg::primary(ui, "OK", true, false).clicked())
         });
+        let open = open && !ok;
         if !open {
             self.error = None;
         }

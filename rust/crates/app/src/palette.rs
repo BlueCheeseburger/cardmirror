@@ -14,7 +14,7 @@ use cardmirror_core::authorsearch::{self, AuthorRow, Role};
 use cardmirror_core::logos::LogosResult;
 use cardmirror_core::search::{self, FileEntry, FlowFile, TaglineRow};
 use cardmirror_core::{Doc, Para};
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, Key};
 
 use crate::chrome::Probed;
 use crate::display::Display;
@@ -255,6 +255,8 @@ pub enum Action {
     Close,
     /// Insert these paragraphs (at the cursor, or the end of the document).
     Insert { paras: Vec<Para>, at_end: bool },
+    /// A quick card, by its place in the list (one kept in a file is read first).
+    Quick(usize, bool),
     Run(Cmd),
     /// Run a custom style (its id).
     RunStyle(String),
@@ -316,6 +318,8 @@ pub fn search_windows(windows: &[WindowRow], query: &str) -> Vec<u64> {
 
 pub struct Sources<'a> {
     pub quick: &'a [crate::quick_cards::QuickCard],
+    /// Quick cards need one of these tags, lower case (none = all).
+    pub active_tags: &'a [String],
     pub dropzone: Option<&'a crate::dropzone::Dropzone>,
     pub index: &'a crate::file_index::FileIndex,
     pub alphabetical: bool,
@@ -642,7 +646,7 @@ impl Palette {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&self.query, &self.browse_dir, self.excluded_open, &self.closed, self.author_logos, self.logos.rev, self.pick.is_some()).hash(&mut h);
         src.index.data.lock().map(|d| d.rev).unwrap_or(0).hash(&mut h);
-        (src.quick.len(), src.dropzone.map(|d| d.items.len()), src.pins, src.windows.iter().map(|w| w.id).collect::<Vec<_>>()).hash(&mut h);
+        (src.quick.len(), src.active_tags, src.dropzone.map(|d| d.items.len()), src.pins, src.windows.iter().map(|w| w.id).collect::<Vec<_>>()).hash(&mut h);
         for (k, _, v) in src.settings {
             (k, format!("{v:?}")).hash(&mut h);
         }
@@ -670,7 +674,7 @@ impl Palette {
         let Some(d) = data.as_deref() else { return Found::default() };
         let no_roots = d.scope.roots.is_empty();
 
-        let quick = |q: &str| -> Vec<Item> { crate::quick_cards::search(src.quick, q, &[]).into_iter().map(|r| Row::Quick(r.index, r.snippet).into()).collect() };
+        let quick = |q: &str| -> Vec<Item> { crate::quick_cards::search(src.quick, q, src.active_tags).into_iter().map(|r| Row::Quick(r.index, r.snippet).into()).collect() };
         let dz = |q: &str| -> Vec<Item> {
             let t = search::tokenize_query(q);
             let Some(d) = src.dropzone else { return Vec::new() };
@@ -997,30 +1001,32 @@ impl Palette {
     fn preview_ui(&mut self, ctx: &egui::Context, display: &Display) -> Option<Action> {
         let (title, sub, _, _) = self.preview.as_ref()?;
         let (title, sub) = (title.clone(), sub.clone());
-        let mut close = false;
         let mut insert = false;
-        egui::Window::new(format!("Preview: {}", title.chars().take(70).collect::<String>())).order(egui::Order::Foreground).collapsible(false).default_size([720.0, 520.0]).show(ctx, |ui| {
-            if !sub.is_empty() {
-                ui.label(RichText::new(&sub).small().weak());
-            }
-            ui.horizontal(|ui| {
-                insert = ui.button("Insert at cursor").clicked();
-                close = ui.button("Close").clicked();
+        let paper = display.palette().page;
+        let ((), open) = crate::dlg::sheet(ctx, "palette-preview", &title, 16.8, crate::dlg::wide(ctx, 760.0, 560.0), |_| {}, |ui| {
+            use crate::dlg;
+            dlg::strip(ui, egui::Margin::symmetric(20, 8), true, egui::Color32::TRANSPARENT, |ui| {
+                ui.horizontal(|ui| {
+                    insert = dlg::tool(ui, "add", "Insert at cursor", true, dlg::Look::Accent).clicked();
+                    if !sub.is_empty() {
+                        ui.add_space(4.0);
+                        dlg::blurb(ui, &sub);
+                    }
+                });
             });
-            ui.separator();
+            let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().min.x, ui.cursor().min.y), ui.max_rect().max).shrink(6.0);
             let e = &mut self.preview.as_mut().unwrap().2;
             let mut scratch = RichClipboard::default();
-            e.ui(ui, display, &mut scratch);
+            dlg::page(ui, r, paper, |ui| {
+                e.ui(ui, display, &mut scratch);
+            });
         });
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            close = true;
-        }
         if insert {
             let paras = self.preview.take().unwrap().3;
             self.focus = true;
             return Some(Action::Insert { paras, at_end: false });
         }
-        if close {
+        if !open {
             self.preview = None;
             self.focus = true;
         }

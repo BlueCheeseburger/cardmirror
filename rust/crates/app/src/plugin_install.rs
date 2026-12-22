@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::plugins::Installed;
+use crate::{chrome, dlg};
 
 const ALLOWLIST_CACHE: &str = "plugin-allowlist.json";
 const RELAY_TIMEOUT: Duration = Duration::from_secs(4);
@@ -436,43 +437,39 @@ impl PluginInstaller {
         }
     }
 
+    /// For the test driver: one of the windows, filled in.
+    pub fn show_sample(&mut self, what: &str) {
+        let e = |repo: &str, name: Option<&str>, d: Option<&str>| pi::DirectoryEntry { repo: repo.into(), name: name.map(str::to_string), description: d.map(str::to_string), author: name.map(|_| "Alex".into()), version: name.map(|_| "1.2.0".into()) };
+        match what {
+            "plugins" => self.browse = Some(Browse { entries: Some(Ok(vec![e("alex/word-count", Some("Word Count"), Some("Counts the words you read aloud in each block, and adds them up for the whole speech as you go.")), e("jamie/cites", None, None)])), search: String::new() }),
+            _ => self.uninstall_ask = Some(("x".into(), "Word Count".into())),
+        }
+    }
+
     /// The consent, update and uninstall confirmations and the Browse list;
     /// drawn every frame in the window that has the app's dialogs.
     pub fn dialogs(&mut self, ctx: &egui::Context, relay_url: &str, installed: &[Installed]) -> Vec<Outcome> {
         self.poll();
         // Install consent: names the plugin and the repo the code really comes from.
         if let Some(s) = self.consent.clone() {
-            let (mut yes, mut no) = (false, false);
-            egui::Window::new("Install plugin?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.set_max_width(440.0);
-                ui.label(format!("Install {} v{} by {} from github.com/{}?", s.manifest.name, s.manifest.version, s.manifest.author.as_deref().unwrap_or("an unknown author"), s.owner_repo));
-                ui.label(RichText::new("This plugin runs with full access to CardMirror and your documents.").strong());
-                if let Some(d) = &s.manifest.description {
-                    ui.label(RichText::new(d).small().weak());
-                }
-                ui.horizontal(|ui| {
-                    yes = ui.button("Install").clicked();
-                    no = ui.button("Cancel").clicked();
-                });
-            });
+            let mut msg = format!("Install {} v{} by {} from github.com/{}?\n\nThis plugin runs with full access to CardMirror and your documents.", s.manifest.name, s.manifest.version, s.manifest.author.as_deref().unwrap_or("an unknown author"), s.owner_repo);
+            if let Some(d) = &s.manifest.description {
+                msg.push_str(&format!("\n\n\u{201c}{d}\u{201d}"));
+            }
+            let said = chrome::confirm(ctx, "plugin-install", "Install plugin?", &msg, "Install", "Cancel");
+            let (yes, no) = (said == Some(true), said == Some(false));
             if yes {
                 self.consent = None;
                 self.commit_staged(s);
-            } else if no || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            } else if no {
                 // Declining throws the staged release away; nothing was written.
                 self.consent = None;
             }
         }
         // An update of an installed plugin.
         if let Some(a) = self.update_ask.take() {
-            let (mut yes, mut no) = (false, false);
-            egui::Window::new("Update plugin?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.label(format!("Update {} to v{}?", a.name, a.latest));
-                ui.horizontal(|ui| {
-                    yes = ui.button("Update").clicked();
-                    no = ui.button("Cancel").clicked();
-                });
-            });
+            let said = chrome::confirm(ctx, "plugin-update", "Update plugin?", &format!("Update {} to v{}?", a.name, a.latest), "Update", "Cancel");
+            let (yes, no) = (said == Some(true), said == Some(false));
             if yes {
                 self.spawn_inspect(a.repo, true, relay_url, ctx);
             } else if !no {
@@ -481,16 +478,9 @@ impl PluginInstaller {
         }
         // Every plugin with an update waiting; the click is the consent.
         if self.asking_all && !self.pending.is_empty() {
-            let (mut yes, mut no) = (false, false);
-            egui::Window::new("Update plugins?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                for p in &self.pending {
-                    ui.label(format!("{}: v{} → v{}", p.name, p.current, p.latest));
-                }
-                ui.horizontal(|ui| {
-                    yes = ui.button("Update all").clicked();
-                    no = ui.button("Not now").clicked();
-                });
-            });
+            let list = self.pending.iter().map(|p| format!("{}: v{} → v{}", p.name, p.current, p.latest)).collect::<Vec<_>>().join("\n");
+            let said = chrome::confirm(ctx, "plugins-update", "Update plugins?", &list, "Update all", "Not now");
+            let (yes, no) = (said == Some(true), said == Some(false));
             if yes {
                 self.asking_all = false;
                 self.auto_busy = true;
@@ -508,20 +498,14 @@ impl PluginInstaller {
                     let _ = tx.send(Event::AutoApplied { updated, failed });
                     ctx.request_repaint();
                 });
-            } else if no || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            } else if no {
                 self.asking_all = false;
             }
         }
         // Uninstall.
         if let Some((id, name)) = self.uninstall_ask.clone() {
-            let (mut yes, mut no) = (false, false);
-            egui::Window::new("Uninstall plugin?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.label(format!("Uninstall {name}?"));
-                ui.horizontal(|ui| {
-                    yes = ui.button("Uninstall").clicked();
-                    no = ui.button("Cancel").clicked();
-                });
-            });
+            let said = chrome::confirm(ctx, "plugin-uninstall", "Uninstall plugin?", &format!("Uninstall {name}?"), "Uninstall", "Cancel");
+            let (yes, no) = (said == Some(true), said == Some(false));
             if yes {
                 self.uninstall_ask = None;
                 if let Some(dir) = crate::plugins::plugins_dir() {
@@ -544,57 +528,64 @@ impl PluginInstaller {
     fn browse_ui(&mut self, ctx: &egui::Context, relay_url: &str, installed: &[Installed]) {
         let Some(mut b) = self.browse.take() else { return };
         let have: BTreeSet<String> = installed.iter().filter_map(|p| p.repo.as_ref()).map(|r| r.to_lowercase()).collect();
-        let mut open = true;
         let mut install: Option<String> = None;
-        egui::Window::new("Browse plugins").open(&mut open).default_width(480.0).show(ctx, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut b.search).hint_text("Search plugins…").desired_width(f32::INFINITY));
-            match &b.entries {
-                None => {
-                    ui.label(RichText::new("Loading…").weak());
-                }
-                Some(Err(e)) => {
-                    ui.label(e);
-                }
-                Some(Ok(list)) if list.is_empty() => {
-                    ui.label("No plugins are listed yet.");
-                }
-                Some(Ok(list)) => {
-                    let q = b.search.to_lowercase();
-                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                        for e in list {
-                            let hay = [e.name.as_deref(), e.description.as_deref(), e.author.as_deref(), Some(e.repo.as_str())].iter().flatten().cloned().collect::<Vec<_>>().join(" ").to_lowercase();
-                            if !q.split_whitespace().all(|t| hay.contains(t)) {
-                                continue;
-                            }
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    // A repo whose manifest the relay couldn't read still lists, by its repo name.
-                                    let mut title = e.name.clone().unwrap_or_else(|| e.repo.split('/').nth(1).unwrap_or(&e.repo).to_string());
-                                    if let Some(v) = &e.version {
-                                        title.push_str(&format!(" v{v}"));
-                                    }
-                                    if let Some(a) = &e.author {
-                                        title.push_str(&format!(" — {a}"));
-                                    }
-                                    ui.label(RichText::new(title).strong());
-                                    if let Some(d) = &e.description {
-                                        ui.label(RichText::new(d).small());
-                                    }
-                                    ui.label(RichText::new(format!("github.com/{}", e.repo)).small().weak());
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if have.contains(&e.repo) {
-                                        ui.add_enabled(false, egui::Button::new("Installed"));
-                                    } else if ui.add_enabled(self.busy.is_none(), egui::Button::new("Install")).clicked() {
-                                        install = Some(e.repo.clone());
-                                    }
-                                });
+        let t = chrome::tokens(ctx);
+        let ((), open) = dlg::bulk(ctx, "browse-plugins", "Browse plugins", 544.0, |ui| {
+            let r = dlg::input(ui, &mut b.search, "Search plugins…", f32::INFINITY);
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            let list = match &b.entries {
+                None => return dlg::blurb(ui, "Loading…"),
+                Some(Err(e)) => return dlg::error(ui, e),
+                Some(Ok(list)) if list.is_empty() => return dlg::blurb(ui, "No plugins are listed yet."),
+                Some(Ok(list)) => list,
+            };
+            let q = b.search.to_lowercase();
+            egui::ScrollArea::vertical().max_height(ui.ctx().screen_rect().height() * 0.55).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut any = false;
+                for e in list {
+                    let hay = [e.name.as_deref(), e.description.as_deref(), e.author.as_deref(), Some(e.repo.as_str())].iter().flatten().cloned().collect::<Vec<_>>().join(" ").to_lowercase();
+                    if !q.split_whitespace().all(|t| hay.contains(t)) {
+                        continue;
+                    }
+                    any = true;
+                    dlg::strip(ui, egui::Margin::symmetric(0, 9), true, egui::Color32::TRANSPARENT, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width() - 96.0);
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                // A repo whose manifest the relay couldn't read still lists, by its repo name.
+                                let mut title = e.name.clone().unwrap_or_else(|| e.repo.split('/').nth(1).unwrap_or(&e.repo).to_string());
+                                if let Some(v) = &e.version {
+                                    title.push_str(&format!(" v{v}"));
+                                }
+                                if let Some(a) = &e.author {
+                                    title.push_str(&format!(" — {a}"));
+                                }
+                                ui.add(egui::Label::new(chrome::bold(title).size(15.2).color(t.text)).wrap());
+                                if let Some(d) = &e.description {
+                                    ui.add(egui::Label::new(RichText::new(d).size(13.6).color(t.text_muted)).wrap());
+                                }
+                                ui.label(RichText::new(format!("github.com/{}", e.repo)).size(12.5).color(t.text_muted));
                             });
-                            ui.separator();
-                        }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add_space(10.0);
+                                if have.contains(&e.repo) {
+                                    dlg::btn_if(ui, "Installed", false);
+                                } else if dlg::btn_if(ui, "Install", self.busy.is_none()).clicked() {
+                                    install = Some(e.repo.clone());
+                                }
+                            });
+                        });
                     });
                 }
-            }
+                if !any {
+                    ui.add_space(8.0);
+                    dlg::blurb(ui, "No plugins match.");
+                }
+            });
         });
         if let Some(repo) = install {
             self.spawn_inspect(repo, false, relay_url, ctx);

@@ -17,6 +17,9 @@ use cardmirror_core::voice::{self as v, Engine, Event, Mode, Profile, Vad};
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 
+use crate::chrome::{self, bold};
+use crate::dlg;
+
 pub const MODEL_DIR_NAME: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
 const MODEL_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2";
 const VAD_FILE: &str = "silero_vad.onnx";
@@ -395,6 +398,7 @@ struct Session {
     device: String,
 }
 
+#[derive(Default)]
 struct Calibration {
     whisper: bool,
     steps: Vec<(&'static str, bool)>,
@@ -804,23 +808,26 @@ impl Voice {
         }
     }
 
+    /// For the test driver: one of the windows, filled in.
+    pub fn show_sample(&mut self, what: &str) {
+        match what {
+            "voice-offer" => self.offer = true,
+            "voice-notice" => self.notice = Some("Voice model downloaded. Press the voice key (or the ribbon button) to start voice control.".into()),
+            _ => {
+                let started = what == "voice-calib2";
+                let steps = v::VOICE_COMMANDS.iter().map(|&w| (w, false)).collect();
+                self.calib = Some(Calibration { steps: if started { steps } else { Vec::new() }, started, ..Default::default() });
+            }
+        }
+    }
+
     // ---------- the model download ----------
 
     fn download_ui(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
         if self.offer {
-            let mut open = true;
-            let mut go = false;
-            egui::Window::new("Voice control").collapsible(false).resizable(false).open(&mut open).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.set_max_width(380.0);
-                ui.label(format!("Voice control needs a one-time download of its recognition model (about {MODEL_DOWNLOAD_MB} MB). This can take a few minutes; you can keep working and you’ll be notified when it’s ready. Download now?"));
-                ui.horizontal(|ui| {
-                    go = ui.button("Download").clicked();
-                    if ui.button("Cancel").clicked() {
-                        self.offer = false;
-                    }
-                });
-            });
-            if !open {
+            let said = chrome::confirm(ctx, "voice-download", "Voice control", &format!("Voice control needs a one-time download of its recognition model (about {MODEL_DOWNLOAD_MB} MB). This can take a few minutes; you can keep working and you’ll be notified when it’s ready. Download now?"), "Download", "Cancel");
+            let go = said == Some(true);
+            if said == Some(false) {
                 self.offer = false;
             }
             if go {
@@ -844,13 +851,13 @@ impl Voice {
             }
         }
         if let Some(n) = self.notice.clone() {
-            egui::Window::new("Voice control ").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.set_max_width(360.0);
-                ui.label(n);
-                if ui.button("OK").clicked() {
-                    self.notice = None;
-                }
+            let (ok, open) = dlg::bulk(ctx, "voice-ready", "Voice control", 420.0, |ui| {
+                dlg::text(ui, &n);
+                dlg::footer(ui, |ui| dlg::primary(ui, "OK", true, false).clicked())
             });
+            if ok || !open || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.notice = None;
+            }
         }
     }
 
@@ -909,34 +916,39 @@ impl Voice {
         if space && c.started && c.done.is_none() {
             advance = true;
         }
-        let mut open = true;
-        egui::Window::new("Calibrate voice control").collapsible(false).resizable(false).open(&mut open).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_max_width(400.0);
-            ui.label("Say each word when it appears, at your normal speaking volume, then again. What the recognizer hears becomes your own spelling of the word. Space skips a word; Esc cancels.");
+        let t = chrome::tokens(ctx);
+        let ((), open) = dlg::form(ctx, "voice-calibrate", "Calibrate voice control", 520.0, |ui| {
+            dlg::blurb(ui, "Say each word when it appears, at your normal speaking volume, then again. What the recognizer hears becomes your own spelling of the word. Space skips a word; Esc cancels.");
             if !c.started {
-                ui.checkbox(&mut c.whisper, "Also run a whispered pass (for quiet rooms)");
+                dlg::tick(ui, &mut c.whisper, "Also run a whispered pass (for quiet rooms)");
             }
-            ui.add_space(6.0);
             if let Some((title, report)) = &c.done {
-                ui.heading("Done");
-                ui.label(title);
-                for line in report {
-                    ui.label(RichText::new(line).small());
-                }
+                ui.label(bold("Done").size(16.0).color(t.text));
+                dlg::text(ui, title);
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for line in report {
+                        dlg::blurb(ui, line);
+                    }
+                });
             } else if let Some(&(verb, whisper)) = c.steps.get(c.at) {
-                ui.heading(verb);
-                ui.label(format!("{}{}", if whisper { "whisper: " } else { "say: " }, v::command_label(verb)));
-                ui.label(RichText::new(format!("{} of {} · {}/{TAKES_PER_WORD} heard", c.at + 1, c.steps.len(), c.takes.len())).small());
-                ui.label(RichText::new(&c.last).small());
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.add_space(12.0);
+                    ui.label(bold(verb).size(38.4).color(t.text));
+                    ui.label(RichText::new(format!("{}{}", if whisper { "whisper: " } else { "say: " }, v::command_label(verb))).size(13.6).color(t.text_muted));
+                    ui.label(RichText::new(format!("{} of {} · {}/{TAKES_PER_WORD} heard", c.at + 1, c.steps.len(), c.takes.len())).size(12.5).color(t.text_faint));
+                    ui.label(RichText::new(if c.last.is_empty() { " " } else { &c.last }).size(14.4).color(t.text));
+                    ui.add_space(12.0);
+                });
             }
-            ui.horizontal(|ui| {
-                if !c.started && ui.button("Start").clicked() {
+            dlg::footer(ui, |ui| {
+                if !c.started && dlg::primary(ui, "Start", true, false).clicked() {
                     start = true;
                 }
-                if c.started && c.done.is_none() && ui.button("Skip word").clicked() {
+                if c.started && c.done.is_none() && dlg::primary(ui, "Skip word", true, false).clicked() {
                     advance = true;
                 }
-                if ui.button(if c.done.is_some() { "Close" } else { "Cancel" }).clicked() {
+                if dlg::btn(ui, if c.done.is_some() { "Close" } else { "Cancel" }).clicked() {
                     close = true;
                 }
             });

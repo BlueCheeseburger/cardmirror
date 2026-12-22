@@ -45,7 +45,13 @@ needed.
 - **Choose which drafts to recover after a crash.** A panel lists each unsaved draft with **Save**, **Open** and **Discard**. Drafts you skip are offered again next time. Before, it was all or nothing.
 - **Save As… when you close a document with unsaved changes**, next to **Save** and **Don't save**. Press 1, 2 or 3 to pick.
 
+- **Edit a quick card's text in Manage Quick Cards.** Pick a card, change it like a document with your usual style keys, and press **Save**. You can also tick several to delete or export, filter by tag, and use **Import…** and **Export all**.
+- **Choose which quick cards Search Everything shows.** The tag button on the ribbon lists your tags. Tick the ones you want for the round and the rest stay out of the results.
+- **The Inbox can filter, tick and block.** Filter by sender, date or tag, tick several messages to archive or delete them together, and stop a sender with **Block sender**. A search now looks in the Archive too. Messages can go straight to the speech document or the dropzone.
+
 ### Changed
+- **Every window looks like the Electron app's.** Manage Quick Cards, the Inbox, flashcards, Cut Card, Table, Clean, Recover Previous Version, sharing, plugins, updates and the rest were plain boxes. They now have the same layout, colors and buttons, in light and dark.
+- **Quick cards are searched in Search Everything.** The separate Quick Cards window is gone. Type **q** and a space to see only quick cards.
 - **The everyday pop-ups look like the Electron app's:** adding a link, starting and picking a speech document, adding a quick card, naming a window, and the questions about closing, reloading and files changed on disk.
 - **Add Quick Card has tag buttons.** Type a tag and press Enter, or click one you have used before. Notes are now added in **Manage Quick Cards…**.
 - **Select Speech Document lists the documents of every window**, with the current one on top.
@@ -55,6 +61,8 @@ needed.
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **A quick card that points at a file is up to date when you insert it from Search Everything.** It inserted the last saved copy. Now it reads the file again first, as elsewhere.
+- **Timer invitations in the Inbox can be joined.** They were listed without a name or a **Join** button.
 - **Quitting with ⌘Q on a Mac no longer throws away unsaved work.** It closed the app without asking and removed the recovery copies too; so did Quit in the Dock and logging out. Now each window with unsaved changes asks first, and **Cancel** keeps everything open.
 - **Pressing Enter near the top of a long document no longer lags.** Adding, removing or moving a paragraph made everything after it get laid out again, about 0.15 seconds in a very long file. Now it is as quick as typing, and so are Undo and Redo.
 - **Editing a table no longer strips its formatting.** Changing a cell used to turn it into plain text, and saving a Word document as .cmir (or the reverse) did that to the whole table. Now only what you change changes, and comments and footnotes in cells are kept.

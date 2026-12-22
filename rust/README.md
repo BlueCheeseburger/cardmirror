@@ -160,10 +160,12 @@ Once the Rust edition is done testing, its releases move to `main`.
 - Quick cards: **File → Add Quick Card…** saves the selection, grown to
   whole cards (or the card / section at the cursor), with a name (prefilled from
   its block, hat or pocket) and tags; **Ctrl+Shift+Space** (or **Quick Card** on the
-  ribbon) searches by name, then content, with tag filters, and inserts with
-  Enter; **File → Manage Quick Cards…** renames, retags, notes and deletes.
+  ribbon) opens Search Everything, where **q** and a space keeps to quick cards and
+  Enter inserts; the tag button on the ribbon picks which tags show.
+  **File → Manage Quick Cards…** edits a card's text, name, tags and note, filters
+  by tag, deletes or exports several at once, and imports.
   The library is the Electron app's own `quick-cards.json`, so both apps
-  share it. Cards from a file insert their last stored copy.
+  share it. Cards from a file are read again when inserted.
 - **The flow**, docked under the document: aff and neg columns, flow tabs in
   the outline's place, arrows, find, undo, links back to cards, presets and
   **Settings → Flow**. It is the Electron app's flow and the same .xlsx.
@@ -637,11 +639,11 @@ Once the Rust edition is done testing, its releases move to `main`.
   code, **Invite** into the document's session) and **Receive · N · M new**
   (click a card to insert it near the cursor, Alt+click at the end; Preview,
   Archive, Delete, Clear; a session invite has **Join**). **Inbox** shows
-  everything received, with an Archive tab, search (it looks in your tags and
-  note too), an editable subject, a note, **Tags** (a pop-up to find or
-  create a tag and tick the ones that apply, Enter takes the first row;
-  the **Tags** menu in the header keeps messages with any ticked tag), Make
-  quick card (tags come along) and Copy. **Ctrl+P** inserts the newest received
+  everything received, with an Archive tab, search (both lists, with your tags
+  and notes), **Filter** (sender, date, tag), ticks to archive or delete several,
+  an editable subject, a note, **Tags** (a pop-up to find or create a tag and
+  tick the ones that apply, Enter takes the first row), Make quick card (tags
+  come along), Copy, Send to speech or dropzone and **Block sender**. **Ctrl+P** inserts the newest received
   card (Ctrl+Alt+Shift+P at the end). Cards are end-to-end encrypted to the
   recipient's code and travel through the relay set under Collaboration;
   the format is the Electron app's, so the two can send to each other.

@@ -7,6 +7,7 @@ use cardmirror_core::{cites, Doc, Kind, Para};
 use eframe::egui::{self, RichText};
 
 use crate::display::Display;
+use crate::dlg;
 use crate::editor::{Editor, RichClipboard};
 
 pub struct Item {
@@ -141,32 +142,35 @@ impl Dropzone {
     pub fn preview_ui(&mut self, ctx: &egui::Context, display: &Display) -> Option<RichClipboard> {
         let (id, _) = self.preview.as_ref()?;
         let title = self.items.iter().find(|i| i.id == *id).map(|i| i.label.clone()).unwrap_or_default();
-        let mut open = true;
         let mut copy = None;
-        let mut close = false;
         let mut read = self.preview_read_mode;
-        egui::Window::new(format!("Preview: {}", title.chars().take(60).collect::<String>())).open(&mut open).default_size([720.0, 520.0]).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.toggle_value(&mut read, "Read mode");
-                if ui.button("Copy to clipboard").clicked() {
-                    let e = &self.preview.as_ref().unwrap().1;
-                    let text = e.doc.paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-                    copy = Some(RichClipboard { text, paras: e.doc.paras.clone(), html: None, threads: Vec::new() });
-                }
-                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    close = true;
-                }
+        let paper = display.palette().page;
+        let ((), open) = dlg::sheet(ctx, "dropzone-preview", &title, 16.8, dlg::wide(ctx, 760.0, 560.0), |_| {}, |ui| {
+            dlg::strip(ui, egui::Margin::symmetric(20, 8), true, egui::Color32::TRANSPARENT, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.6;
+                    if dlg::tool(ui, "copy", "Copy to clipboard", true, dlg::Look::Plain).clicked() {
+                        let e = &self.preview.as_ref().unwrap().1;
+                        let text = e.doc.paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
+                        copy = Some(RichClipboard { text, paras: e.doc.paras.clone(), html: None, threads: Vec::new() });
+                    }
+                    if dlg::tool(ui, "read-mode", "Read mode", true, if read { dlg::Look::Accent } else { dlg::Look::Plain }).clicked() {
+                        read = !read;
+                    }
+                });
             });
-            ui.separator();
             let e = &mut self.preview.as_mut().unwrap().1;
             e.read_mode = read;
+            let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().min.x, ui.cursor().min.y), ui.max_rect().max).shrink(6.0);
             // Read-only: the preview never edits the parked item.
             let mut scratch = RichClipboard::default();
-            e.ui(ui, display, &mut scratch);
+            dlg::page(ui, r, paper, |ui| {
+                e.ui(ui, display, &mut scratch);
+            });
             e.read_mode = read;
         });
         self.preview_read_mode = read;
-        if close || !open {
+        if !open {
             self.preview = None;
         }
         copy

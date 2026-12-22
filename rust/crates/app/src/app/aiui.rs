@@ -675,21 +675,9 @@ impl App {
 
     fn cite_all_ui(&mut self, ctx: &egui::Context) {
         if let Some((uid, total)) = self.ai.confirm_all {
-            let mut choice = None;
             let s = if total == 1 { "" } else { "s" };
-            egui::Window::new("Reformat every cite with AI?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(format!("{total} cite{s} in this document will be sent to the AI one at a time and rewritten in place."));
-                ui.label(format!("That is {total} model request{s}, so it costs {total} call{s} against your API key and can take a while. Each cite is its own undo step, and Escape stops the pass."));
-                ui.horizontal(|ui| {
-                    if ui.button(format!("Reformat {total} cite{s}")).clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(false);
-                    }
-                });
-            });
+            let msg = format!("{total} cite{s} in this document will be sent to the AI one at a time and rewritten in place.\n\nThat is {total} model request{s}, so it costs {total} call{s} against your API key and can take a while. Each cite is its own undo step, and Escape stops the pass.");
+            let choice = crate::chrome::confirm(ctx, "cite-all", "Reformat every cite with AI?", &msg, &format!("Reformat {total} cite{s}"), "Cancel");
             if let Some(go) = choice {
                 self.ai.confirm_all = None;
                 if go {

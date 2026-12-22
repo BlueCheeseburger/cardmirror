@@ -59,8 +59,8 @@ cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-Less used windows still have a plain look: see [KNOWN_BUGS.md](./KNOWN_BUGS.md).
-Nothing else is known besides what is under 1 and 4.
+None known besides what is under 1 and 4. New ones go in
+[KNOWN_BUGS.md](./KNOWN_BUGS.md).
 
 ## 3. Missing, from before 1.20
 

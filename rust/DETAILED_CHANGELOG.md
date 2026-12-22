@@ -56,9 +56,43 @@ takes back one step, where the Electron app groups what happens within half a se
 
 **Not verified:** Windows and Linux by hand; the pop-ups for a file changed on disk,
 rejoining or keeping a shared session, and a send's subject, which use the same
-parts but weren't seen on screen. Less used
-windows (Manage Quick Cards, Cut Card, Table, sharing, version history) still have
-the plain look.
+parts but weren't seen on screen.
+
+### Every window in the Electron app's look
+
+No plain egui windows are left. `dlg.rs` holds what they share, with sizes and
+colors read from the Electron app's stylesheet:
+
+- `bulk` is a dialog over a dimmed window (`.pmd-bulk-dialog`), as tall as what it
+  holds. `form` is the same for something you type in: a click outside doesn't
+  close it, since that would throw the text away. `panel` stays open beside the
+  document (Table). `sheet` has a set size (Inbox, Manage Quick Cards, version
+  history, previews).
+- `mail_row`, `columns`, `search_row`, `bulk_bar`, `notes` and `tag_popup` make the
+  list and detail layout that the Inbox and Manage Quick Cards share, as they do in
+  the Electron app.
+- Yes or no questions (plugins, voice, AI) use `chrome::confirm`.
+
+**Manage Quick Cards** (`app/quickcards.rs`) edits a card's text in a real editor.
+Leaving a card with unsaved changes asks first. The old search window is removed:
+Search Everything already did the same job, and the Electron app has no other.
+**The Inbox** (`app/inbox.rs`) gained filters, ticks, blocking, read mode and timer
+invitations. **Insert at cursor** stays, though the Electron app has no such button.
+
+Rejected: a theme for egui's own windows. Their title bar, spacing and close button
+can't be made to match.
+
+**Not ported:** the outline tab beside the page in the Inbox and Manage Quick Cards.
+
+**Checked:** nearly all of the windows were photographed in light and dark. Clicked
+or typed through: ticking, filters, tags, search and the block question in the
+Inbox, a review session, a new flashcard, and editing and saving a quick card. The
+Electron versions of Manage Quick Cards, the Inbox, joining a session and memory use
+were photographed for comparison; the others were matched to its stylesheet and
+source. **Not verified:** Windows and Linux; inviting to a live
+session, Merge's error, plugin install and update questions, the question before
+Cross-ex on a large document and before reformatting every cite, and the dropzone
+and quick card previews weren't seen on screen.
 
 ### Quitting on a Mac
 

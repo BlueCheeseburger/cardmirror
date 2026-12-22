@@ -5,6 +5,7 @@ use cardmirror_core::clod as cl;
 use eframe::egui;
 
 use super::App;
+use crate::dlg;
 
 /// A line of the pool changes this often while a reply is awaited.
 const TICK_S: f64 = 4.0;
@@ -101,65 +102,58 @@ impl App {
         let Some(d) = self.ai.clod.draft.as_mut() else { return };
         let mut save = false;
         let mut cancel = false;
-        egui::Window::new("Customize Clod").collapsible(false).default_width(480.0).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                for (i, l) in ["Persona", "Morning", "Day", "Evening", "Night", "Time periods"].iter().enumerate() {
-                    ui.selectable_value(&mut d.tab, i, *l);
-                }
-            });
-            ui.separator();
+        let ((), open) = dlg::form(ctx, "clod", "Customize Clod", 520.0, |ui| {
+            if let Some(i) = dlg::segments(ui, d.tab, &["Persona", "Morning", "Day", "Evening", "Night", "Time periods"]) {
+                d.tab = i;
+            }
+            dlg::rule(ui);
             match d.tab {
                 0 => {
-                    ui.horizontal(|ui| {
-                        ui.label("Name");
-                        ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(200.0));
-                    });
-                    ui.label("Pronouns");
+                    dlg::field(ui, "Name");
+                    dlg::input(ui, &mut d.name, "", 240.0);
+                    dlg::field(ui, "Pronouns");
+                    ui.add_space(3.0);
                     for (k, l) in [("he", "he / him (his / himself)"), ("she", "she / her (her / herself)"), ("they", "they / them (their / themself)"), ("it", "it / it (its / itself)"), ("custom", "Custom\u{2026}")] {
                         ui.radio_value(&mut d.pronouns, k.to_string(), l);
                     }
                     if d.pronouns == "custom" {
                         for (l, f) in [("Subject (he)", &mut d.custom.subject), ("Object (him)", &mut d.custom.object), ("Possessive (his)", &mut d.custom.possessive), ("Reflexive (himself)", &mut d.custom.reflexive)] {
                             ui.horizontal(|ui| {
-                                ui.label(l);
-                                ui.add(egui::TextEdit::singleline(f).desired_width(140.0));
+                                ui.add_sized([150.0, 28.0], egui::Label::new(l).halign(egui::Align::Min));
+                                dlg::input(ui, f, "", 160.0);
                             });
                         }
                     }
                 }
                 1..=4 => {
                     let p = d.tab - 1;
-                    ui.label("One activity per line. Leave it empty to use the built-in list.");
-                    ui.add(egui::TextEdit::multiline(&mut d.text[p]).desired_rows(12).desired_width(f32::INFINITY).hint_text("Clod is making toast\u{2026}"));
-                    if ui.button("Reset to defaults").clicked() {
+                    dlg::blurb(ui, "One activity per line. Leave it empty to use the built-in list.");
+                    dlg::area(ui, &mut d.text[p], "Clod is making toast\u{2026}", 12);
+                    if dlg::link(ui, "Reset to defaults").clicked() {
                         d.text[p].clear();
                     }
                 }
                 _ => {
-                    ui.label("The hour (0\u{2013}23) each period starts and ends; a period may cross midnight. Holidays replace the day list.");
+                    dlg::blurb(ui, "The hour (0\u{2013}23) each period starts and ends; a period may cross midnight. Holidays replace the day list.");
                     for (i, l) in ["Morning", "Day", "Evening", "Night"].iter().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.label(*l);
+                            ui.add_sized([90.0, 28.0], egui::Label::new(*l).halign(egui::Align::Min));
                             ui.add(egui::DragValue::new(&mut d.ranges[i].0).range(0..=23));
                             ui.label("to");
                             ui.add(egui::DragValue::new(&mut d.ranges[i].1).range(0..=23));
                         });
                     }
-                    if ui.button("Reset time periods to defaults").clicked() {
+                    if dlg::link(ui, "Reset time periods to defaults").clicked() {
                         d.ranges = cl::DEFAULT_RANGES;
                     }
                 }
             }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
-                    save = true;
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    cancel = true;
-                }
+            dlg::footer(ui, |ui| {
+                save = dlg::primary(ui, "Save", true, false).clicked();
+                cancel = dlg::btn(ui, "Cancel").clicked();
             });
         });
+        cancel |= !open;
         if save {
             let d = self.ai.clod.draft.take().unwrap();
             let s = &mut self.settings.ai;

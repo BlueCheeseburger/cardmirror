@@ -28,20 +28,7 @@ pub struct SubjectPrompt {
     picks: Vec<bool>,
 }
 
-#[derive(Default)]
-pub struct InboxView {
-    selected: Option<String>,
-    archive: bool,
-    search: String,
-    preview: Option<(String, crate::editor::Editor)>,
-    /// A message needs at least one of these tags (none = any).
-    tag_filter: Vec<String>,
-    /// The Tags pop-up for the selected message is open, and what is typed in it.
-    tags_open: bool,
-    tag_input: String,
-    /// Put the cursor in the tag box (the frame the pop-up opens).
-    tag_focus: bool,
-}
+use super::inbox::InboxView;
 
 pub struct Sharing {
     pub keys: Keystore,
@@ -115,7 +102,7 @@ impl Default for Sharing {
 
 /// Who a message is from (`resolveSender`): your name for them, else the name
 /// they gave, else the end of their code; with the group it came through.
-fn sender_label_with(contacts: &[Contact], it: &InboxItem) -> String {
+pub(super) fn sender_label_with(contacts: &[Contact], it: &InboxItem) -> String {
     let via = |n: String| match &it.via {
         Some(v) => format!("{n} · {v}"),
         None => n,
@@ -135,7 +122,7 @@ fn sender_label_with(contacts: &[Contact], it: &InboxItem) -> String {
     "Unknown sender".into()
 }
 
-fn when(ms: u64) -> String {
+pub(super) fn when(ms: u64) -> String {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ms as i64).single().map(|t| t.format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
 }
@@ -158,18 +145,6 @@ fn swatch(ui: &mut egui::Ui, code: &str, tip: &str) {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().circle_filled(r.center(), 6.0, crate::editor::hsl(hue, 0.7, 0.45));
     resp.on_hover_text(tip);
-}
-
-impl InboxView {
-    /// The inbox window, opened on one message.
-    pub fn open_at(id: String) -> Self {
-        InboxView { selected: Some(id), ..Default::default() }
-    }
-
-    /// The inbox window, opened on its Archive.
-    pub fn open_archive() -> Self {
-        InboxView { archive: true, ..Default::default() }
-    }
 }
 
 impl App {
@@ -537,7 +512,7 @@ impl App {
     pub(super) fn preview_latest_received(&mut self, ctx: &egui::Context) {
         let latest = self.sharing.inbox.iter().filter(|i| !i.archived && i.invite_code().is_none() && !self.is_blocked(i)).max_by_key(|i| i.received_at).map(|i| i.id.clone());
         match latest {
-            Some(id) => self.sharing.inbox_view = Some(InboxView { selected: Some(id), ..Default::default() }),
+            Some(id) => self.sharing.inbox_view = Some(InboxView::open_at(id)),
             None => self.say("Nothing received yet.", ctx),
         }
     }
@@ -623,288 +598,6 @@ impl App {
                 return self.say("Pick a recipient or paste a pairing code.", ctx);
             }
             self.send_card_via(targets, p.label.clone(), p.via.clone(), &p.subject, ctx);
-        }
-    }
-
-    /// The Inbox: everything received, with a read-only view.
-    fn inbox_window(&mut self, ctx: &egui::Context) {
-        let Some(v) = self.sharing.inbox_view.as_mut() else { return };
-        let display = self.settings.display.clone();
-        let blocked = self.settings.blocked_codes.clone();
-        let contacts_now = self.settings.contacts.clone();
-        let all_tags = sh::all_tags(self.sharing.inbox.iter().map(|i| i.tags.as_slice()));
-        let mut tag_edit: Option<(String, Vec<String>)> = None;
-        let mut open = true;
-        let mut act: Option<(String, u8)> = None; // 0 insert, 1 archive/unarchive, 2 delete, 3 quick card, 4 copy, 5 join
-        let q = v.search.to_lowercase();
-        let mut items: Vec<InboxItem> = self
-            .sharing
-            .inbox
-            .iter()
-            .filter(|i| i.archived == v.archive)
-            .filter(|i| !sh::is_blocked(&i.sender_code, &blocked))
-            .filter(|i| sh::passes_tag_filter(&i.tags, &v.tag_filter))
-            .filter(|i| {
-                q.is_empty()
-                    || [i.subject.clone().unwrap_or_default(), i.sender_name.clone(), i.label.clone(), i.note.clone().unwrap_or_default(), i.tags.join(" "), i.paras().iter().map(|p| p.text()).collect::<Vec<_>>().join(" ")]
-                        .iter()
-                        .any(|f| f.to_lowercase().contains(&q))
-            })
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| b.received_at.cmp(&a.received_at));
-        if v.selected.is_none() {
-            v.selected = items.first().map(|i| i.id.clone());
-        }
-        // Arrow keys move through the list.
-        let pos = items.iter().position(|i| Some(&i.id) == v.selected.as_ref());
-        if let Some(p) = pos {
-            if ctx.input(|i| i.key_pressed(Key::ArrowDown)) && p + 1 < items.len() {
-                v.selected = Some(items[p + 1].id.clone());
-            } else if ctx.input(|i| i.key_pressed(Key::ArrowUp)) && p > 0 {
-                v.selected = Some(items[p - 1].id.clone());
-            }
-        }
-        let sel = v.selected.clone();
-        if v.preview.as_ref().map(|p| &p.0) != sel.as_ref() {
-            v.preview = sel.as_ref().and_then(|id| items.iter().find(|i| &i.id == id)).filter(|i| i.invite_code().is_none()).map(|i| {
-                let mut e = crate::editor::Editor::new(cardmirror_core::Doc::new(i.paras()), egui::Id::new(("inbox-view", i.id.clone())));
-                e.read_only = true;
-                e.request_focus = false;
-                (i.id.clone(), e)
-            });
-        }
-        let mut edits: Option<(String, String, String)> = None; // id, subject, note
-        egui::Window::new("Inbox").default_size([1000.0, 640.0]).collapsible(false).open(&mut open).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut v.search).hint_text("Search the inbox…").desired_width(260.0));
-                if ui.selectable_label(!v.archive, "Inbox").clicked() {
-                    v.archive = false;
-                    v.selected = None;
-                }
-                if ui.selectable_label(v.archive, "Archive").clicked() {
-                    v.archive = true;
-                    v.selected = None;
-                }
-                // Keep messages with at least one of the ticked tags.
-                let label = if v.tag_filter.is_empty() { "Tags".to_string() } else { format!("Tags ({})", v.tag_filter.len()) };
-                ui.menu_button(label, |ui| {
-                    if all_tags.is_empty() {
-                        ui.weak("No tags yet.");
-                    }
-                    for t in &all_tags {
-                        let mut on = v.tag_filter.iter().any(|f| f.to_lowercase() == t.to_lowercase());
-                        if ui.checkbox(&mut on, t).changed() {
-                            v.tag_filter = sh::toggle_tag(&v.tag_filter, t);
-                        }
-                    }
-                    if !v.tag_filter.is_empty() && ui.button("Clear").clicked() {
-                        v.tag_filter.clear();
-                    }
-                });
-            });
-            ui.separator();
-            let h = ui.available_height() - 8.0;
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    egui::ScrollArea::vertical().id_salt("inbox-list").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
-                        if items.is_empty() {
-                            ui.weak(if v.archive { "Nothing archived." } else { "Nothing here yet." });
-                        }
-                        for it in &items {
-                            let chosen = Some(&it.id) == v.selected.as_ref();
-                            let title = it.subject.clone().unwrap_or_else(|| it.label.clone());
-                            let kind = if it.invite_code().is_some() { "INVITE" } else { "CARD" };
-                            let tags = if it.tags.is_empty() { String::new() } else { format!("\n{}", it.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")) };
-                            let r = ui.selectable_label(chosen, format!("{kind} · {title}\n{} · {}{tags}", sender_label_with(&contacts_now, it), when(it.received_at)));
-                            if r.clicked() {
-                                v.selected = Some(it.id.clone());
-                            }
-                        }
-                    });
-                });
-                ui.separator();
-                ui.vertical(|ui| {
-                    let Some(it) = sel.as_ref().and_then(|id| items.iter().find(|i| &i.id == id)) else {
-                        ui.weak("Select a message.");
-                        return;
-                    };
-                    let mut subject = it.subject.clone().unwrap_or_default();
-                    let mut note = it.note.clone().unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        ui.label("Subject");
-                        if ui.add(egui::TextEdit::singleline(&mut subject).hint_text(&it.label).desired_width(360.0)).changed() {
-                            edits = Some((it.id.clone(), subject.clone(), note.clone()));
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.weak(format!("{} · {}", sender_label_with(&contacts_now, it), when(it.received_at)));
-                        if ui.small_button(if it.tags.is_empty() { "Tags".to_string() } else { format!("Tags {}", it.tags.len()) }).on_hover_text("Tag this message").clicked() {
-                            v.tags_open = !v.tags_open;
-                            v.tag_input.clear();
-                            v.tag_focus = true;
-                        }
-                        for t in &it.tags {
-                            ui.label(RichText::new(format!("#{t}")).small().strong());
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(code) = it.invite_code() {
-                            if ui.button(if code.starts_with("cmview1.") { "Watch" } else { "Join" }).clicked() {
-                                act = Some((it.id.clone(), 5));
-                            }
-                        } else {
-                            if ui.button("Insert at cursor").clicked() {
-                                act = Some((it.id.clone(), 0));
-                            }
-                            if ui.button("Make quick card").clicked() {
-                                act = Some((it.id.clone(), 3));
-                            }
-                            if ui.button("Copy to clipboard").clicked() {
-                                act = Some((it.id.clone(), 4));
-                            }
-                        }
-                        if ui.button(if it.archived { "Move to inbox" } else { "Archive" }).clicked() {
-                            act = Some((it.id.clone(), 1));
-                        }
-                        if ui.button("Delete").clicked() {
-                            act = Some((it.id.clone(), 2));
-                        }
-                    });
-                    ui.separator();
-                    if let Some((_, e)) = v.preview.as_mut() {
-                        ui.allocate_ui(egui::vec2(ui.available_width(), (h - 140.0).max(120.0)), |ui| {
-                            let mut scratch = crate::editor::RichClipboard::default();
-                            e.ui(ui, &display, &mut scratch);
-                        });
-                    } else {
-                        ui.label(format!("An invitation to “{}”.", it.label));
-                    }
-                    ui.label("Note (only on this computer)");
-                    if ui.add(egui::TextEdit::multiline(&mut note).desired_rows(2).desired_width(f32::INFINITY)).changed() {
-                        edits = Some((it.id.clone(), subject, note));
-                    }
-                });
-            });
-        });
-        // The Tags pop-up: a box to find or create a tag, and every tag in use as a
-        // tick-list. Ticking applies at once.
-        if let Some(v) = self.sharing.inbox_view.as_mut() {
-            if v.tags_open {
-                match sel.as_ref().and_then(|id| items.iter().find(|i| &i.id == id)) {
-                    None => v.tags_open = false,
-                    Some(it) => {
-                        let mut open_t = true;
-                        egui::Window::new("Tags").open(&mut open_t).collapsible(false).resizable(false).show(ctx, |ui| {
-                            let r = ui.add(egui::TextEdit::singleline(&mut v.tag_input).hint_text("Find or create a tag…").char_limit(sh::TAG_MAX_LEN).desired_width(240.0));
-                            if std::mem::take(&mut v.tag_focus) {
-                                r.request_focus();
-                            }
-                            let typed = sh::clean_tag(&v.tag_input);
-                            let q = typed.to_lowercase();
-                            let exact = all_tags.iter().any(|t| t.to_lowercase() == q);
-                            if !typed.is_empty() && !exact && ui.button(format!("Create “{typed}”")).clicked() {
-                                tag_edit = Some((it.id.clone(), sh::toggle_tag(&it.tags, &typed)));
-                                v.tag_input.clear();
-                            }
-                            let matches: Vec<&String> = all_tags.iter().filter(|t| t.to_lowercase().contains(&q)).collect();
-                            for t in &matches {
-                                let mut on = it.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase());
-                                if ui.checkbox(&mut on, t.as_str()).changed() {
-                                    tag_edit = Some((it.id.clone(), sh::toggle_tag(&it.tags, t)));
-                                }
-                            }
-                            if matches.is_empty() && typed.is_empty() {
-                                ui.weak("No tags yet. Type one to create it.");
-                            }
-                            // Enter takes the first row: create what was typed, or tick / untick the first match.
-                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !typed.is_empty() {
-                                let tag = all_tags.iter().find(|t| t.to_lowercase() == q).cloned().unwrap_or_else(|| typed.clone());
-                                tag_edit = Some((it.id.clone(), sh::toggle_tag(&it.tags, &tag)));
-                                v.tag_input.clear();
-                            }
-                        });
-                        if !open_t {
-                            v.tags_open = false;
-                        }
-                    }
-                }
-            }
-        }
-        if let Some((id, tags)) = tag_edit {
-            if let Some(i) = self.sharing.inbox.iter_mut().find(|i| i.id == id) {
-                i.tags = sh::clean_tags(&tags);
-            }
-            pairing::save_inbox(&self.sharing.inbox);
-        }
-        if let Some((id, subject, note)) = edits {
-            if let Some(i) = self.sharing.inbox.iter_mut().find(|i| i.id == id) {
-                let s = pairing::clean_subject(&subject);
-                i.subject = (!s.is_empty()).then_some(s);
-                i.note = (!note.trim().is_empty()).then_some(note);
-            }
-            pairing::save_inbox(&self.sharing.inbox);
-        }
-        // Selecting a message marks it read.
-        if let Some(id) = &sel {
-            if let Some(i) = self.sharing.inbox.iter_mut().find(|i| &i.id == id && !i.read) {
-                i.read = true;
-                pairing::save_inbox(&self.sharing.inbox);
-            }
-        }
-        if let Some((id, a)) = act {
-            match a {
-                0 => {
-                    self.insert_item(&id, false);
-                    self.sharing.inbox_view = None;
-                    return;
-                }
-                1 => {
-                    if let Some(i) = self.sharing.inbox.iter_mut().find(|i| i.id == id) {
-                        i.archived = !i.archived;
-                    }
-                    if let Some(v) = self.sharing.inbox_view.as_mut() {
-                        v.selected = None;
-                    }
-                }
-                2 => {
-                    self.sharing.inbox.retain(|i| i.id != id);
-                    if let Some(v) = self.sharing.inbox_view.as_mut() {
-                        v.selected = None;
-                    }
-                }
-                3 => {
-                    if let Some(i) = self.sharing.inbox.iter().find(|i| i.id == id).cloned() {
-                        let paras = i.paras();
-                        let name = i.subject.clone().unwrap_or_else(|| i.label.clone());
-                        let card = crate::quick_cards::QuickCard::new(&name, i.tags.clone(), &paras, "", i.note.as_deref().unwrap_or(""));
-                        self.qc.update(|cards| cards.push(card));
-                        self.sharing.inbox_view = None;
-                        self.qc_manage = true;
-                        self.say(format!("Made quick card “{name}”"), ctx);
-                    }
-                }
-                4 => {
-                    if let Some(i) = self.sharing.inbox.iter().find(|i| i.id == id) {
-                        let paras = i.paras();
-                        let text = paras.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n");
-                        self.clipboard = crate::editor::RichClipboard { text, paras, html: None, threads: Vec::new() };
-                        crate::clip::publish(ctx, &self.clipboard, &self.settings.display);
-                        self.say("Copied", ctx);
-                    }
-                }
-                _ => {
-                    if let Some(code) = self.sharing.inbox.iter().find(|i| i.id == id).and_then(|i| i.invite_code()) {
-                        self.sharing.inbox_view = None;
-                        self.join_session(&code, ctx);
-                    }
-                }
-            }
-            pairing::save_inbox(&self.sharing.inbox);
-        }
-        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.sharing.inbox_view = None;
         }
     }
 

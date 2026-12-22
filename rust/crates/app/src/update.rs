@@ -14,6 +14,8 @@ use eframe::egui::{self, RichText};
 use semver::Version;
 use sha2::{Digest, Sha256};
 
+use crate::{chrome, dlg};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Idle,
@@ -324,6 +326,24 @@ impl Updater {
         }
     }
 
+    /// For the test driver: the dialog in one of its states.
+    pub fn show_sample(&mut self, what: &str) {
+        let asset = || update::Asset { name: "a.dmg".into(), browser_download_url: String::new(), size: 1 };
+        self.shared.lock().unwrap().phase = match what {
+            "update-busy" => Phase::Downloading(42.0),
+            "update-error" => Phase::Error("The download stopped halfway.".into()),
+            _ => Phase::Available(Box::new(Update {
+                version: Version::new(9, 0, 0),
+                tag: String::new(),
+                notes: "### Added\n\n- **The Inbox has filters.** Pick a sender, a date or a tag, and the list shows only those messages.\n- **Tick several messages** to archive them at once.\n\n### Fixed\n\n- **The page jumped.** It stays where you left it now.".into(),
+                page: String::new(),
+                installer: Some(asset()),
+                checksum: Some(asset()),
+            })),
+        };
+        self.dialog_open = true;
+    }
+
     /// The "Update available" dialog (drawn in the window that has the app's dialogs).
     pub fn dialog(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.shared.lock().unwrap().pop_dialog) {
@@ -333,70 +353,72 @@ impl Updater {
             return;
         }
         let phase = self.phase();
-        let mut open = true;
         let mut act: Option<&str> = None;
-        egui::Window::new("Update available").open(&mut open).collapsible(false).resizable(true).default_width(460.0).show(ctx, |ui| match &phase {
+        let title = match &phase {
+            Phase::Available(u) => format!("CardMirror Native {} is available", u.version),
+            Phase::Downloading(_) => "Downloading the update".to_string(),
+            Phase::Staged(_, v) => format!("CardMirror Native {v} is ready"),
+            Phase::Ready(_) => "The update is downloaded".to_string(),
+            Phase::Error(_) => "Couldn\u{2019}t finish the update".to_string(),
+            _ => "No update is waiting".to_string(),
+        };
+        let ((), open) = dlg::bulk(ctx, "update", &title, 460.0, |ui| match &phase {
             Phase::Available(u) => {
-                ui.heading(format!("CardMirror Native {} is available", u.version));
-                ui.label(format!("You have {}.", crate::app::APP_VERSION));
+                dlg::blurb(ui, &format!("You have {}.", crate::app::APP_VERSION));
                 if !u.notes.trim().is_empty() {
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                        ui.label(notes_text(&u.notes));
-                    });
-                    ui.separator();
+                    notes_box(ui, &u.notes);
                 }
-                match (&u.installer, &u.checksum) {
-                    (Some(_), Some(_)) => {
-                        ui.label("The download is checked against the SHA-256 the release publishes. Then restart to install it, or it installs the next time you quit.");
-                        if ui.button("Download update").clicked() {
-                            act = Some("download");
-                        }
+                let can = u.installer.is_some() && u.checksum.is_some();
+                dlg::text(ui, match (&u.installer, &u.checksum) {
+                    (Some(_), Some(_)) => "The download is checked against the SHA-256 the release publishes. Then restart to install it, or it installs the next time you quit.",
+                    (Some(_), None) => "This release publishes no SHA-256 for its installer, so it can't be installed from here. Download it from the release page.",
+                    (None, _) => "This release has no installer for this computer yet.",
+                });
+                dlg::footer(ui, |ui| {
+                    if can && dlg::primary(ui, "Download update", true, false).clicked() {
+                        act = Some("download");
                     }
-                    (Some(_), None) => {
-                        ui.label("This release publishes no SHA-256 for its installer, so it can't be installed from here. Download it from the release page.");
+                    if dlg::btn(ui, "Open release page").clicked() {
+                        act = Some("page");
                     }
-                    (None, _) => {
-                        ui.label("This release has no installer for this computer yet.");
-                    }
-                }
-                if ui.button("Open release page").clicked() {
-                    act = Some("page");
-                }
+                });
             }
             Phase::Downloading(p) => {
-                ui.add(egui::ProgressBar::new(*p / 100.0).text(format!("Downloading… {p:.0}%")));
+                dlg::progress(ui, *p / 100.0);
+                dlg::blurb(ui, &format!("Downloading… {p:.0}%"));
             }
-            Phase::Staged(_, v) => {
-                ui.heading(format!("CardMirror Native {v} is ready"));
-                ui.label("It installs when you quit. Restart to do it now; you'll be asked about unsaved changes first.");
-                if ui.button("Restart now").clicked() {
-                    act = Some("restart");
-                }
+            Phase::Staged(..) => {
+                dlg::text(ui, "It installs when you quit. Restart to do it now; you'll be asked about unsaved changes first.");
+                dlg::footer(ui, |ui| {
+                    if dlg::primary(ui, "Restart now", true, false).clicked() {
+                        act = Some("restart");
+                    }
+                });
             }
             Phase::Ready(path) => {
-                ui.label("The installer is downloaded and matches its published SHA-256.");
-                ui.label(RichText::new(path.display().to_string()).small().weak());
-                if ui.button("Open installer").clicked() {
-                    act = Some("open");
-                }
-                if ui.button("Show in folder").clicked() {
-                    act = Some("folder");
-                }
+                dlg::text(ui, "The installer is downloaded and matches its published SHA-256.");
+                dlg::blurb(ui, &path.display().to_string());
+                dlg::footer(ui, |ui| {
+                    if dlg::primary(ui, "Open installer", true, false).clicked() {
+                        act = Some("open");
+                    }
+                    if dlg::btn(ui, "Show in folder").clicked() {
+                        act = Some("folder");
+                    }
+                });
             }
             Phase::Error(e) => {
-                ui.label(RichText::new("Couldn't finish the update").strong());
-                ui.label(e);
-                if self.last_update.is_some() && ui.button("Try again").clicked() {
-                    act = Some("retry");
-                }
-                if ui.button("Open release page").clicked() {
-                    act = Some("page");
-                }
+                dlg::error(ui, e);
+                dlg::footer(ui, |ui| {
+                    if self.last_update.is_some() && dlg::primary(ui, "Try again", true, false).clicked() {
+                        act = Some("retry");
+                    }
+                    if dlg::btn(ui, "Open release page").clicked() {
+                        act = Some("page");
+                    }
+                });
             }
-            _ => {
-                ui.label("No update is waiting.");
-            }
+            _ => dlg::text(ui, "You have the latest version."),
         });
         match act {
             Some("download") => self.download(ctx),
@@ -482,15 +504,59 @@ impl Updater {
 }
 
 /// Release notes as plain text: the markdown's marks dropped, bullets kept.
-fn notes_text(md: &str) -> String {
+#[derive(Debug, PartialEq)]
+enum NoteLine {
+    Heading(String),
+    /// Whether it is a bullet, and its pieces: every second one is bold.
+    Text(bool, Vec<String>),
+}
+
+fn note_lines(md: &str) -> Vec<NoteLine> {
     md.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("<!--"))
         .map(|l| {
-            let t = l.trim_start();
-            let t = t.trim_start_matches('#').trim_start();
-            t.replace("**", "").replace('`', "")
+            if l.starts_with('#') {
+                return NoteLine::Heading(l.trim_start_matches('#').trim().to_string());
+            }
+            let rest = l.strip_prefix("- ").or_else(|| l.strip_prefix("* "));
+            NoteLine::Text(rest.is_some(), rest.unwrap_or(l).replace('`', "").split("**").map(str::to_string).collect())
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
+}
+
+/// A release's notes: headings as small capitals, bullets with a hanging
+/// indent, a bullet's bold lead kept bold.
+fn notes_box(ui: &mut egui::Ui, md: &str) {
+    let t = chrome::tokens_ui(ui);
+    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            for l in note_lines(md) {
+                let (bullet, parts) = match l {
+                    NoteLine::Heading(h) => {
+                        ui.add_space(3.0);
+                        ui.label(chrome::css_job(&h.to_uppercase(), 11.2, chrome::bold_family(), t.text_muted, 0.5, 400.0));
+                        continue;
+                    }
+                    NoteLine::Text(bullet, parts) => (bullet, parts),
+                };
+                let mut job = egui::text::LayoutJob::default();
+                for (i, part) in parts.iter().enumerate() {
+                    let family = if i % 2 == 1 { chrome::bold_family() } else { egui::FontFamily::Proportional };
+                    job.append(part, 0.0, egui::TextFormat { font_id: egui::FontId::new(12.8, family), color: t.text, line_height: Some(18.0), ..Default::default() });
+                }
+                ui.horizontal_top(|ui| {
+                    if bullet {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(RichText::new("•").size(12.8).color(t.text_muted));
+                    }
+                    ui.add(egui::Label::new(job).wrap());
+                });
+            }
+        });
+    });
 }
 
 #[cfg(test)]
@@ -636,6 +702,7 @@ mod tests {
 
     #[test]
     fn release_notes_lose_their_markdown_marks() {
-        assert_eq!(notes_text("## New\n- **faster** `x`"), "New\n- faster x");
+        let text = |b, parts: &[&str]| NoteLine::Text(b, parts.iter().map(|p| p.to_string()).collect());
+        assert_eq!(note_lines("## New\n\n- **faster** `x`\nplain"), [NoteLine::Heading("New".into()), text(true, &["", "faster", " x"]), text(false, &["plain"])]);
     }
 }
