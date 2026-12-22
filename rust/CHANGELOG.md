@@ -38,9 +38,11 @@ needed.
 - **Plugins from any repository, for people who ask for it.** Starting CardMirror Native once with `--plugins=community-on` lets the installer accept any GitHub repository, like the Electron app's console switch; `--plugins=community-off` goes back to the curated list. Plugins run with full access to CardMirror and your documents, so only install ones you trust.
 
 ### Changed
+- **Updates install themselves.** After **Download update**, click **Update … ready — restart to install** in the status bar, or just quit: the new version takes the old one's place. This covers Mac, Windows and the Linux AppImage. Other Linux installs, and a Mac app run from its disk image, still open the installer. The first update that works this way is the one after this release.
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **Quitting with ⌘Q on a Mac no longer throws away unsaved work.** It closed the app without asking and removed the recovery copies too; so did Quit in the Dock and logging out. Now each window with unsaved changes asks first, and **Cancel** keeps everything open.
 - **Pressing Enter near the top of a long document no longer lags.** Adding, removing or moving a paragraph made everything after it get laid out again, about 0.15 seconds in a very long file. Now it is as quick as typing, and so are Undo and Redo.
 - **Editing a table no longer strips its formatting.** Changing a cell used to turn it into plain text, and saving a Word document as .cmir (or the reverse) did that to the whole table. Now only what you change changes, and comments and footnotes in cells are kept.
 - **Line breaks inside a paragraph (Shift+Enter) show in the Electron app.** A .cmir saved in CardMirror Native ran those lines together when opened there. Save the file again to fix it.

@@ -337,8 +337,7 @@ Flashcards window (`app/src/learn.rs`, `core::learn::review_breakdown`).
 Test it with `CARDMIRROR_LEARN_STORE=<json>` (camelCase store; `decks` and
 `docs` arrays) and Search Everything's `c manage flashcards`.
 
-With this, group 5's list in `rust/README.md` is down to: code signing
-and the updater replacing the app in place.
+With this, group 5's list in `rust/README.md` is down to: code signing.
 
 **New Window (live second view): done (2026-12-02)**, by copying rather than
 sharing: `app/src/app/linked.rs` (`sync_links`, called from `global_tick`),

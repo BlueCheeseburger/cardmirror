@@ -63,7 +63,6 @@ None known besides what is under 1 and 4.
 
 ## 3. Missing, from before 1.20
 
-- **The updater replacing the app itself** (it downloads and opens the installer).
 - **Code signing.**
 - **Card cutter:** refine, omissions, bulk cuts, play-up and play-down flags,
   protected spans, genre hints. These need the cutting engine file, which isn't
@@ -76,6 +75,9 @@ Version (the Electron app never writes it).
 
 ## 4. Built, but never tried for real
 
+- **The updater replacing the app** on Windows, with a Linux AppImage, and on a
+  Mac with the app in Applications (tried with a scratch app and a fake release).
+- **Logging out of a Mac** with unsaved changes (menu and Dock quits are tried).
 - **"AI is editing here"** with a real Electron partner.
 - **The Windows uninstaller** removing its .docx entries, and **color emoji on
   Windows** with the real Segoe UI Emoji (tested with small fonts made for it).

@@ -45,6 +45,7 @@ mod quick_cards;
 mod reading;
 mod save_as;
 mod settings_meta;
+mod selfupdate;
 mod settings_rows;
 mod sessions;
 mod shared;

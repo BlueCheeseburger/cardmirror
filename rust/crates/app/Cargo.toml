@@ -54,7 +54,7 @@ libc = "0.2"
 muda = { version = "0.17", default-features = false }
 # New windows open as windows, not as tabs of the first one.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow", "NSResponder", "NSWorkspace", "NSAccessibility"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow", "NSResponder", "NSWorkspace", "NSAccessibility"] }
 
 # Installers: `cargo packager --release -p cardmirror` (needs cargo-packager).
 # Separate identifier and name from the Electron app so both can be installed.

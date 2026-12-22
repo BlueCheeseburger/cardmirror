@@ -2,8 +2,9 @@
 //! A silent check at launch and every 15 minutes while the app has focus puts
 //! a chip in the status bar; the manual check (Settings → Updates) says what it
 //! found. An update is only installed from here when its release publishes a
-//! SHA-256: the installer is downloaded, hashed while it streams, compared, and
-//! then opened (this edition does not replace itself; the installer does).
+//! SHA-256: the installer is downloaded, hashed while it streams and compared.
+//! It then replaces the app when that quits (`selfupdate`), or is opened where
+//! the app can't replace itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -22,8 +23,10 @@ pub enum Phase {
     Available(Box<Update>),
     /// Downloading the installer (percent).
     Downloading(f32),
-    /// Downloaded and verified.
+    /// Downloaded and verified: an installer to open.
     Ready(PathBuf),
+    /// Ready to take the app's place when it quits.
+    Staged(crate::selfupdate::Staged, Version),
     Error(String),
 }
 
@@ -41,11 +44,13 @@ pub struct Updater {
     manual_said: Option<String>,
     /// The update a failed download came from (to offer it again).
     last_update: Option<Box<Update>>,
+    /// "Restart to install" was clicked: open the app again after.
+    restart: bool,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, last_update: None }
+        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, last_update: None, restart: false }
     }
 }
 
@@ -186,7 +191,8 @@ impl Updater {
             self.manual_said = None;
         }
         // A waiting update stays waiting while a manual check looks again.
-        let keep = matches!(self.phase(), Phase::Available(_) | Phase::Ready(_));
+        let staged = matches!(self.phase(), Phase::Staged(..));
+        let keep = staged || matches!(self.phase(), Phase::Available(_) | Phase::Ready(_));
         if !keep {
             self.shared.lock().unwrap().phase = Phase::Checking;
         }
@@ -196,6 +202,8 @@ impl Updater {
             let r = fetch_update(&agent(), &feed_url(), &current, std::env::consts::OS, std::env::consts::ARCH);
             let mut s = shared.lock().unwrap();
             match r {
+                // One that is ready to install stays; the next is found after it.
+                Ok(Some(_)) if staged => s.pop_dialog = manual,
                 Ok(Some(u)) => {
                     s.phase = Phase::Available(Box::new(u));
                     s.pop_dialog = manual;
@@ -226,7 +234,7 @@ impl Updater {
         if !auto_on || now < paused_until_ms || !active() || !ctx.input(|i| i.focused) {
             return;
         }
-        let pending = matches!(self.phase(), Phase::Available(_) | Phase::Ready(_) | Phase::Downloading(_));
+        let pending = matches!(self.phase(), Phase::Available(_) | Phase::Ready(_) | Phase::Downloading(_) | Phase::Staged(..));
         if update::auto_check_due(now, self.last_check_ms, pending) {
             self.check(false, ctx);
         }
@@ -248,12 +256,43 @@ impl Updater {
                 ctx.request_repaint();
             };
             let r = download_installer(&agent(), &u, &dir, &progress);
-            shared.lock().unwrap().phase = match r {
-                Ok(p) => Phase::Ready(p),
+            let phase = match r {
+                Ok(p) => match crate::selfupdate::stage(&p) {
+                    Ok(Some(s)) => Phase::Staged(s, u.version.clone()),
+                    Ok(None) => Phase::Ready(p),
+                    Err(e) => {
+                        eprintln!("update: {e}; opening the installer instead");
+                        Phase::Ready(p)
+                    }
+                },
                 Err(e) => Phase::Error(e),
             };
+            shared.lock().unwrap().phase = phase;
             ctx.request_repaint();
         });
+    }
+
+    pub fn restart_now(&mut self) {
+        self.restart = true;
+    }
+
+    /// "Restart to install" was clicked: the app should quit (`request_quit`).
+    pub fn wants_restart(&self) -> bool {
+        self.restart
+    }
+
+    /// The person stayed (an unsaved document): it installs on a later quit.
+    pub fn keep_running(&mut self) {
+        self.restart = false;
+    }
+
+    /// The app is exiting, everything saved: install what is waiting.
+    pub fn on_exit(&mut self) {
+        if let Phase::Staged(s, _) = self.phase() {
+            if let Err(e) = crate::selfupdate::apply(&s, self.restart) {
+                eprintln!("update: {e}");
+            }
+        }
     }
 
     /// The status-bar chip.
@@ -268,6 +307,12 @@ impl Updater {
             Phase::Downloading(p) => {
                 ui.separator();
                 ui.label(format!("Downloading update… {p:.0}%"));
+            }
+            Phase::Staged(_, v) => {
+                ui.separator();
+                if ui.button(RichText::new(format!("Update {v} ready \u{2014} restart to install")).strong()).on_hover_text("Restart CardMirror now to finish installing the update").clicked() {
+                    self.restart_now();
+                }
             }
             Phase::Ready(_) => {
                 ui.separator();
@@ -303,8 +348,8 @@ impl Updater {
                 }
                 match (&u.installer, &u.checksum) {
                     (Some(_), Some(_)) => {
-                        ui.label("Downloading checks the installer against the SHA-256 the release publishes, then opens it. Quit CardMirror first if the installer asks.");
-                        if ui.button("Download and open installer").clicked() {
+                        ui.label("The download is checked against the SHA-256 the release publishes. Then restart to install it, or it installs the next time you quit.");
+                        if ui.button("Download update").clicked() {
                             act = Some("download");
                         }
                     }
@@ -321,6 +366,13 @@ impl Updater {
             }
             Phase::Downloading(p) => {
                 ui.add(egui::ProgressBar::new(*p / 100.0).text(format!("Downloading… {p:.0}%")));
+            }
+            Phase::Staged(_, v) => {
+                ui.heading(format!("CardMirror Native {v} is ready"));
+                ui.label("It installs when you quit. Restart to do it now; you'll be asked about unsaved changes first.");
+                if ui.button("Restart now").clicked() {
+                    act = Some("restart");
+                }
             }
             Phase::Ready(path) => {
                 ui.label("The installer is downloaded and matches its published SHA-256.");
@@ -354,6 +406,10 @@ impl Updater {
                     _ => update::RELEASES_URL.to_string(),
                 };
                 ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
+            Some("restart") => {
+                self.restart_now();
+                self.dialog_open = false;
             }
             Some("open") => {
                 if let Phase::Ready(p) = &phase {
@@ -402,6 +458,7 @@ impl Updater {
             Phase::Checking => Some("Checking\u{2026}".to_string()),
             Phase::Latest if self.manual_said.is_none() => Some(format!("You're on the latest version ({}).", crate::app::APP_VERSION)),
             Phase::Available(u) => Some(format!("{} is available \u{2014} click the Update chip in the status bar.", u.version)),
+            Phase::Staged(_, v) => Some(format!("{v} is ready \u{2014} click the Update chip in the status bar to restart, or it installs when you quit.")),
             Phase::Error(e) => Some(format!("Couldn't check for updates: {e}. You can get the latest build from {}", update::RELEASES_URL)),
             _ => self.manual_said.clone(),
         };

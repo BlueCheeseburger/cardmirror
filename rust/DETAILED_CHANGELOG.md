@@ -22,6 +22,33 @@ offered the new numbers (tested in order, `bcb.2` before `bcb.10`). pacman
 forbids hyphens in `pkgver`, so the workflow writes `1.19.0_bcb.1` there. **Not
 verified:** a workflow run with the new numbers.
 
+### Quitting on a Mac
+
+The menu's Quit was macOS's own `terminate:`, and winit's app delegate has no
+`applicationShouldTerminate:`, so the app ended without a close request: no
+prompt, and `on_exit` then cleared the recovery copies as after a clean exit.
+Reproduced in the real app. Quit is now our own menu item, and the missing
+method is added to winit's delegate for the Dock and logging out: it lets the app
+end at once if nothing is unsaved, else cancels and starts our quit (`quit.rs`).
+That asks window by window and closes nothing until all have answered, so Cancel
+in the second still has the first. Recovery copies now stay if the system ends
+the app before anyone was asked. Checked in the real app: menu and Dock, with and
+without changes, Cancel, and a second window. **Not verified:** logging out.
+
+### The updater replaces the app
+
+`selfupdate.rs`. The verified download is staged while the app runs and swapped
+in by two renames as it exits; if the second fails the old app goes back. On a Mac
+the app is copied out of the disk image and must have our bundle id and a whole
+signature. The Electron app uses a helper script that waits for it to exit; a
+rename doesn't need that. An AppImage keeps its own file name, so shortcuts still
+work. On Windows the installer runs with `/P /R` for a restart and `/S` for a plain
+quit, once the app is gone (it gives up if the app vanishes while it is closing
+it). Unlike the Electron app, nothing downloads until you ask. Checked with a
+made-up 9.9.9 release and a scratch Mac app: found, downloaded, swapped, signature
+whole, reopened. **Not verified:** Windows, Linux, and an app in Applications, where
+macOS may ask for permission to change apps.
+
 ### Run benchmark
 
 `app/src/bench.rs` ports `benchmark.ts` and `benchmark-ui.ts`: the same steps,

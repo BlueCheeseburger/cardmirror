@@ -29,6 +29,7 @@ mod external;
 mod accountui;
 mod home;
 mod linked;
+mod quit;
 mod windows;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -646,6 +647,9 @@ pub struct App {
     /// A file just opened belongs to a saved co-editing session: (tab uid, the session).
     rejoin_offer: Option<(u64, crate::sessions::SessionRecord)>,
     allow_close: bool,
+    /// Quitting the whole app, and every window has been answered for (`quit`).
+    quitting: bool,
+    quit_ok: bool,
     /// Reply boxes, by thread id.
     reply_drafts: std::collections::HashMap<String, String>,
     /// Private notes: the turn being edited (note, turn, text, focus), the
@@ -1072,6 +1076,8 @@ impl App {
             confirm_close: None,
             rejoin_offer: None,
             allow_close: false,
+            quitting: false,
+            quit_ok: false,
             reply_drafts: Default::default(),
             note_edit: None,
             note_drafts: Default::default(),
@@ -1150,6 +1156,7 @@ impl App {
         cc.egui_ctx.memory_mut(|m| m.reset_areas());
         #[cfg(target_os = "macos")]
         {
+            quit::mac::install(&cc.egui_ctx);
             app.menu_bar = crate::menu::MenuBar::install(&cc.egui_ctx, &app.settings.key_overrides, &app.settings.recent);
         }
         // The previous session's record becomes the last workspace.
@@ -7980,6 +7987,7 @@ impl App {
                 MenuAction::Url(u) => ctx.open_url(egui::OpenUrl::new_tab(u)),
                 MenuAction::OpenRecent(p) => self.open_picked(&p),
                 MenuAction::Edit(ev) => ctx.input_mut(|i| i.events.push(ev)),
+                MenuAction::Quit => self.request_quit(ctx),
                 MenuAction::CheckForUpdates => self.updater.check(true, ctx),
                 MenuAction::CrashDumps => {
                     if let Some(d) = crate::persist::recovery_dir() {
@@ -8276,7 +8284,7 @@ impl App {
         }
         let names: Vec<String> = match req {
             CloseRequest::Tab(i) => vec![self.tabs[i].title.clone()],
-            CloseRequest::Window => self.tabs.iter().filter(|t| t.editor.dirty && !self.has_peer_elsewhere(t)).map(|t| t.title.clone()).collect(),
+            CloseRequest::Window => self.tabs.iter().filter(|t| self.holds_up_close(t)).map(|t| t.title.clone()).collect(),
             CloseRequest::Session(_) => Vec::new(),
         };
         egui::Modal::new(Id::new("confirm-close")).show(ctx, |ui| {
@@ -8293,11 +8301,10 @@ impl App {
                             ok
                         }
                         CloseRequest::Window => {
-                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].editor.dirty && self.tabs[i].collab.is_none() && !self.has_peer_elsewhere(&self.tabs[i])).collect();
+                            let dirty: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.holds_up_close(&self.tabs[i])).collect();
                             let all = dirty.into_iter().all(|i| self.save(i, false, ctx));
                             if all {
-                                self.allow_close = true;
-                                self.close_this_window(ctx);
+                                self.window_answered(ctx);
                             }
                             all
                         }
@@ -8311,8 +8318,7 @@ impl App {
                     match req {
                         CloseRequest::Tab(i) => self.close_tab(i),
                         CloseRequest::Window => {
-                            self.allow_close = true;
-                            self.close_this_window(ctx);
+                            self.window_answered(ctx);
                         }
                         CloseRequest::Session(_) => {}
                     }
@@ -8320,9 +8326,21 @@ impl App {
                 }
                 if ui.button("Cancel").clicked() {
                     self.confirm_close = None;
+                    self.cancel_quit();
                 }
             });
         });
+    }
+
+    /// This window's unsaved work is saved or given up: it closes, unless the
+    /// whole app is quitting and other windows still have to be asked.
+    fn window_answered(&mut self, ctx: &egui::Context) {
+        self.allow_close = true;
+        if self.quitting {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        } else {
+            self.close_this_window(ctx);
+        }
     }
 }
 
@@ -8351,6 +8369,21 @@ impl eframe::App for App {
                     ];
                 }
                 ("set", Some(("exclude", v))) => self.settings.file_search.exclusions = v.split(';').map(str::to_string).collect(),
+                // Quit from the menu, then from the Dock.
+                ("set", Some(("update", v))) => match v {
+                    "check" => self.updater.check(true, ctx),
+                    "download" => self.updater.download(ctx),
+                    _ => self.updater.restart_now(),
+                },
+                ("set", Some(("quit-menu", _))) => self.request_quit(ctx),
+                #[cfg(target_os = "macos")]
+                ("set", Some(("quit", _))) => {
+                    if let Some(m) = objc2::MainThreadMarker::new() {
+                        let app = objc2_app_kit::NSApplication::sharedApplication(m);
+                        // From the run loop, as the menu does; not mid-frame.
+                        let () = unsafe { objc2::msg_send![&*app, performSelector: objc2::sel!(terminate:), withObject: std::ptr::null::<objc2::runtime::AnyObject>(), afterDelay: 0.05f64] };
+                    }
+                }
                 ("set", Some(("bench", _))) => self.start_benchmark(ctx),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
                 ("set", Some(("font", v))) => {
@@ -8401,6 +8434,7 @@ impl eframe::App for App {
             self.main_win = self.win_id;
         }
         self.other_windows(ctx, dialogs);
+        self.quit_step(ctx);
         if let Some(b) = &mut self.bench {
             b.worked(frame_start.elapsed().as_secs_f32() * 1000.0);
         }
@@ -8421,10 +8455,13 @@ impl eframe::App for App {
         // A child process outlives the app unless it is stopped.
         crate::citemodel::unload();
         self.flows.store();
-        // A clean exit (unsaved changes were confirmed away) leaves no recovery copies.
-        for t in self.all_tabs() {
+        // A clean exit (unsaved changes were confirmed away) leaves no recovery
+        // copies. If the system ended the app before anyone was asked, they stay.
+        let answered = self.quit_ok || self.allow_close;
+        for t in self.all_tabs().filter(|t| answered || !t.editor.dirty || t.collab.is_some()) {
             crate::persist::clear_recovery(t.uid);
         }
+        self.updater.on_exit();
     }
 }
 
@@ -8441,8 +8478,8 @@ impl App {
             }
         }
         // Co-edited tabs don't hold up quitting: their sessions stay saved.
-        if ctx.input(|i| i.viewport().close_requested()) {
-            if !self.allow_close && self.tabs.iter().any(|t| t.editor.dirty && t.collab.is_none() && !self.has_peer_elsewhere(t)) {
+        if !self.quit_ok && ctx.input(|i| i.viewport().close_requested()) {
+            if !self.allow_close && self.tabs.iter().any(|t| self.holds_up_close(t)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = Some(CloseRequest::Window);
             } else if !self.others.is_empty() {

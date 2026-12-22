@@ -271,10 +271,10 @@ Once the Rust edition is done testing, its releases move to `main`.
   that has no installer for your OS and CPU (so the Linux-only previews are
   never offered on a Mac or PC), picks the installer, and **only installs a release that publishes a SHA-256** for it
   (a `<installer>.sha256` or a `SHA256SUMS` file): the download is hashed as it
-  streams and thrown away if it doesn't match. It then opens the installer (an
-  .exe or AppImage runs, a .dmg mounts, a .deb goes to the package installer);
-  it does not replace the running app itself, so quit first if the installer
-  asks. Development builds
+  streams and thrown away if it doesn't match. The new version then
+  takes the app's place when you quit; **Update … ready — restart to install**
+  does it now, asking about unsaved changes first. A .deb or pacman install, or
+  a Mac app run from its disk image, opens the installer instead. Development builds
   don't check unless `CARDMIRROR_UPDATE_FEED` points at a feed (a URL for a
   GitHub-shaped releases list).
 
@@ -784,8 +784,7 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 ## Not ported yet
 
-**Group 5, still to come:** code signing, and the updater replacing the app
-itself (it downloads and opens the installer).
+**Group 5, still to come:** code signing.
 
 **Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
 

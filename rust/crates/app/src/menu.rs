@@ -23,6 +23,8 @@ pub enum MenuAction {
     Edit(egui::Event),
     CheckForUpdates,
     CrashDumps,
+    /// Quit, asking about unsaved work first (the system's own doesn't).
+    Quit,
 }
 
 pub struct MenuBar {
@@ -96,6 +98,7 @@ impl MenuBar {
         // App menu.
         let about = AboutMetadata { name: Some("CardMirror".into()), version: Some(env!("CARGO_PKG_VERSION").into()), ..Default::default() };
         let settings = item("Settings\u{2026}", "openSettings", accel_for("openSettings", overrides).or(fixed(Modifiers::SUPER, Code::Comma)));
+        let quit = item("Quit CardMirror", "app:quit", fixed(Modifiers::SUPER, Code::KeyQ));
         let app_menu = Submenu::with_items(
             "CardMirror",
             true,
@@ -110,7 +113,7 @@ impl MenuBar {
                 &PredefinedMenuItem::hide_others(None),
                 &PredefinedMenuItem::show_all(None),
                 &sep(),
-                &PredefinedMenuItem::quit(None),
+                &quit,
             ],
         )
         .ok()?;
@@ -215,6 +218,7 @@ impl MenuBar {
                 "url:privacy" => MenuAction::Url(PRIVACY_URL),
                 "url:terms" => MenuAction::Url(TERMS_URL),
                 "app:updates" => MenuAction::CheckForUpdates,
+                "app:quit" => MenuAction::Quit,
                 "app:dumps" => MenuAction::CrashDumps,
                 other => MenuAction::Command(other),
             });
