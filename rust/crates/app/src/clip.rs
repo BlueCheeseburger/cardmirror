@@ -52,3 +52,15 @@ pub fn publish(ctx: &eframe::egui::Context, c: &RichClipboard, d: &Display) {
     }
     ctx.copy_text(c.text.clone());
 }
+
+/// The clipboard's picture, as a PNG.
+pub fn picture() -> Option<Vec<u8>> {
+    if crate::testdrive::on() {
+        return crate::testdrive::take_picture();
+    }
+    let im = arboard::Clipboard::new().ok()?.get_image().ok()?;
+    let rgba = image::RgbaImage::from_raw(im.width as u32, im.height as u32, im.bytes.into_owned())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    rgba.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}

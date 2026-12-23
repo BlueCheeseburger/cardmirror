@@ -298,6 +298,66 @@ pub struct Palette {
 }
 
 
+/// Lay out a paragraph or cell. epaint keeps the space held before a
+/// character (a picture's box, a footnote's number) only on a paragraph's
+/// first line, and leaves it out when it centers a line; this puts both right.
+pub fn lay_out(mut job: eframe::egui::text::LayoutJob, layout: &dyn Fn(eframe::egui::text::LayoutJob) -> std::sync::Arc<eframe::egui::Galley>) -> std::sync::Arc<eframe::egui::Galley> {
+    use eframe::egui::{text::LayoutSection, Galley};
+    let boxed = |s: &LayoutSection| s.leading_space > 0.0 && s.format.color == Color32::TRANSPARENT;
+    if !job.sections.iter().any(boxed) {
+        return layout(job);
+    }
+    let whole = std::sync::Arc::new(job.clone());
+    let mut pieces: Vec<Galley> = Vec::new();
+    // Rows that end a piece without a line break of their own.
+    let mut seams: Vec<usize> = Vec::new();
+    let mut rows = 0;
+    loop {
+        let mut g = (*layout(job.clone())).clone();
+        // The first wrapped line that opens with a box: lay out again from there.
+        let (mut at, mut cut, mut leads) = (0, None, Vec::new());
+        for (k, r) in g.rows.iter().enumerate() {
+            let byte = job.text.char_indices().nth(at).map_or(job.text.len(), |c| c.0);
+            let lead = job.sections.iter().find(|s| boxed(s) && s.byte_range.start == byte && !r.glyphs.is_empty()).map(|s| s.leading_space);
+            if k > 0 && !g.rows[k - 1].ends_with_newline && lead.is_some() {
+                cut = Some((k, byte));
+                break;
+            }
+            leads.push(lead.unwrap_or(0.0));
+            at += r.char_count_including_newline();
+        }
+        g.rows.truncate(leads.len());
+        rows += g.rows.len();
+        if job.halign == Align::Center {
+            for (r, lead) in g.rows.iter_mut().zip(leads) {
+                r.pos.x += lead / 2.0;
+            }
+        }
+        pieces.push(g);
+        let Some((_, byte)) = cut else { break };
+        seams.push(rows - 1);
+        job.first_row_min_height = 0.0;
+        job.text = job.text[byte..].to_string();
+        job.sections.retain(|s| s.byte_range.end > byte);
+        for s in &mut job.sections {
+            if s.byte_range.start < byte {
+                s.leading_space = 0.0;
+            }
+            s.byte_range = s.byte_range.start.saturating_sub(byte)..s.byte_range.end - byte;
+        }
+    }
+    if pieces.len() == 1 {
+        return std::sync::Arc::new(pieces.remove(0));
+    }
+    let ppp = pieces[0].pixels_per_point;
+    let pieces: Vec<_> = pieces.into_iter().map(std::sync::Arc::new).collect();
+    let mut g = Galley::concat(whole, &pieces, ppp);
+    for k in seams {
+        std::sync::Arc::make_mut(&mut g.rows[k].row).ends_with_newline = false;
+    }
+    std::sync::Arc::new(g)
+}
+
 impl Display {
     /// The line-height factor for a paragraph type (`--pmd-line-height*`).
     pub fn line_factor(&self, kind: Kind) -> f32 {
@@ -576,7 +636,9 @@ impl Display {
                     valign: Align::BOTTOM,
                     ..Default::default()
                 };
-                job.append(&r.text, w, f);
+                // A line may break on either side of this character, as it
+                // may around a picture.
+                job.append(&r.text.chars().map(|_| '\u{4E00}').collect::<String>(), w, f);
                 continue;
             }
             let text: String = r.text.chars().map(|c| if c == '\u{2028}' { '\n' } else { c }).collect();

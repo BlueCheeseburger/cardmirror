@@ -12,9 +12,13 @@
 //! key cmd+shift+U      a key (egui's names), with cmd ctrl alt shift
 //! paste some text      a paste (\t and \n work)
 //! html page.html       HTML for the next paste to find
+//! picture a.png        a picture for the next paste to find
+//! drop a.png           a file dropped where the pointer is
+//! hold alt+shift       keys held from here on (hold alone lets go)
+//! zoom 1.2             a pinch
 //! copy                 copy, or cut; kept inside the app
 //! shot out.png         save the window as a picture
-//! set theme light      a setting: theme light|dark, panes on|off; run <command id>
+//! set theme light      a setting: theme light|dark, panes on|off, dropzone on|off; run <command id>
 //! stay                 stop playing and leave the app running as usual
 //! ```
 
@@ -27,6 +31,7 @@ pub struct TestDrive {
     at: Pos2,
     shot: Option<String>,
     on: bool,
+    held: Modifiers,
     /// A `set` or `run` line, for the app to do.
     pub ask: Option<(String, String)>,
 }
@@ -45,6 +50,26 @@ pub fn take_html() -> Option<String> {
     HTML.lock().ok()?.take()
 }
 
+static PICTURE: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+pub fn take_picture() -> Option<Vec<u8>> {
+    PICTURE.lock().ok()?.take()
+}
+
+fn mods(names: &str) -> Modifiers {
+    let mut m = Modifiers::NONE;
+    for part in names.split('+') {
+        match part {
+            "cmd" => m |= if cfg!(target_os = "macos") { Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE } } else { Modifiers { ctrl: true, command: true, ..Modifiers::NONE } },
+            "ctrl" => m.ctrl = true,
+            "alt" => m.alt = true,
+            "shift" => m.shift = true,
+            _ => {}
+        }
+    }
+    m
+}
+
 impl TestDrive {
     pub fn from_env() -> Self {
         let Some(text) = std::env::var_os("CARDMIRROR_SCRIPT").and_then(|p| std::fs::read_to_string(p).ok()) else { return Self::default() };
@@ -57,6 +82,7 @@ impl TestDrive {
             return;
         }
         raw.focused = true;
+        raw.modifiers = self.held;
         // The real pointer stays out of it.
         raw.events.retain(|e| matches!(e, Event::Screenshot { .. }));
         for e in &raw.events {
@@ -79,7 +105,8 @@ impl TestDrive {
         let (verb, rest) = line.split_once(' ').unwrap_or((&line, ""));
         let nums: Vec<f32> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
         let text = || rest.replace("\\n", "\n").replace("\\t", "\t");
-        let press = |raw: &mut egui::RawInput, button: PointerButton, pressed: bool| raw.events.push(Event::PointerButton { pos: self.at, button, pressed, modifiers: Modifiers::NONE });
+        let (at, held) = (self.at, self.held);
+        let press = |raw: &mut egui::RawInput, button: PointerButton, pressed: bool| raw.events.push(Event::PointerButton { pos: at, button, pressed, modifiers: held });
         match verb {
             "size" => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(nums[0], nums[1]))),
             "wait" => self.wait = nums[0] as u32,
@@ -110,20 +137,15 @@ impl TestDrive {
             "text" => raw.events.push(Event::Text(text())),
             "paste" => raw.events.push(Event::Paste(text())),
             "html" => *HTML.lock().unwrap() = std::fs::read_to_string(rest).ok(),
+            "picture" => *PICTURE.lock().unwrap() = std::fs::read(rest).ok(),
+            "drop" => raw.dropped_files.push(egui::DroppedFile { path: Some(rest.into()), ..Default::default() }),
+            "hold" => self.held = mods(rest),
+            "zoom" => raw.events.push(Event::Zoom(nums[0])),
             "copy" => raw.events.push(Event::Copy),
             "cut" => raw.events.push(Event::Cut),
             "key" => {
-                let mut m = Modifiers::NONE;
-                let mut key = None;
-                for part in rest.split('+') {
-                    match part {
-                        "cmd" => m |= if cfg!(target_os = "macos") { Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE } } else { Modifiers { ctrl: true, command: true, ..Modifiers::NONE } },
-                        "ctrl" => m.ctrl = true,
-                        "alt" => m.alt = true,
-                        "shift" => m.shift = true,
-                        k => key = Key::from_name(k),
-                    }
-                }
+                let m = mods(rest);
+                let key = rest.rsplit('+').next().and_then(Key::from_name);
                 let Some(key) = key else { return eprintln!("no such key: {rest}") };
                 raw.modifiers = m;
                 for pressed in [true, false] {

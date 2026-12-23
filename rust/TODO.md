@@ -1,7 +1,7 @@
 # CardMirror Native: what's left
 
 Every known bug, missing feature and unfinished job for **CardMirror Native**
-(the Rust edition), as of 2026-12-21. Native matches the Electron
+(the Rust edition), as of 2026-12-22. Native matches the Electron
 app at **1.19.0-bcb.1**; what came after that is left out on purpose. Delete an entry when it is
 done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
@@ -59,20 +59,8 @@ cells still stay drawn, so documents with many tables may save less.
 
 ## 2. Bugs
 
-Gaps next to the Electron app, with details in [KNOWN_BUGS.md](./KNOWN_BUGS.md):
-
-- Pasting a screenshot.
-- Resizing and moving pictures, and their toolbar.
-- Dragging headings and cards: several at once, a drop line, copying, into the page
-  or the dropzone.
-- Dragging documents between panes and windows, and reordering a pane's list.
-- Renaming a file.
-- Pinch and Ctrl+scroll zoom.
-- A list of past messages.
-- **Locate…** and **Bind new filepath…** for files that moved.
-- Dragging the file badge out of the app.
-- Printing without the browser.
-- **What's new** after an update.
+One, with details in [KNOWN_BUGS.md](./KNOWN_BUGS.md): on Linux, a file can't be
+dragged out into another app.
 
 ## 3. Missing, from before 1.20
 
@@ -86,6 +74,10 @@ Version (the Electron app never writes it).
 
 ## 4. Built, but never tried for real
 
+- **Dragging a file out** into Slack, Mail or Finder, and on Windows at all.
+- **Printing** on Windows and Linux (it opens an installed Chromium browser), and on
+  paper from a Mac.
+- **Pasting a real screenshot, a real trackpad pinch,** and **What's new** after a real update.
 - **The updater replacing the app** on Windows, with a Linux AppImage, and on a
   Mac with the app in Applications (tried with a scratch app and a fake release).
 - **Logging out of a Mac** with unsaved changes (menu and Dock quits are tried).

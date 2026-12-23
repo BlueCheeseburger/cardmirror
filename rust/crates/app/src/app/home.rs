@@ -662,6 +662,32 @@ impl App {
         }
     }
 
+    /// A recent file isn't where it was (`openRecentInPlace`): find it, or
+    /// forget it.
+    pub(super) fn lost_recent_ui(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.lost_recent.clone() else { return };
+        let path = PathBuf::from(&p);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let cards = [("Locate\u{2026}", "Browse for where this file lives now."), ("Remove from Recents", "Just forget this entry \u{2014} the file itself isn\u{2019}t touched.")];
+        let detail = "Its saved location can\u{2019}t be found \u{2014} it may have been moved, renamed, or deleted.";
+        let Some(pick) = crate::chrome::ask(ctx, "lost-recent", &format!("\"{name}\" couldn\u{2019}t be found"), detail, &cards, "Cancel") else { return };
+        self.lost_recent = None;
+        match pick {
+            Some(0) => {
+                let mut d = rfd::FileDialog::new().add_filter("Documents", &["docx", "cmir"]);
+                if let Some(dir) = crate::disk::nearest_existing_dir(&path) {
+                    d = d.set_directory(dir);
+                }
+                if let Some(f) = d.pick_file() {
+                    self.home_data.remove_recent(&p);
+                    self.open_picked(&f);
+                }
+            }
+            Some(_) => self.home_data.remove_recent(&p),
+            None => {}
+        }
+    }
+
     fn home_act(&mut self, a: Act, ctx: &egui::Context) {
         match a {
             Act::Back => self.home_open = false,
@@ -715,10 +741,10 @@ impl App {
             Act::Settings => self.show_settings = true,
             Act::OpenRecent(p) => {
                 let path = PathBuf::from(&p);
-                self.open_picked(&path);
-                // A file that is gone is dropped from the list.
-                if !path.exists() {
-                    self.home_data.remove_recent(&p);
+                if path.exists() {
+                    self.open_picked(&path);
+                } else {
+                    self.lost_recent = Some(p);
                 }
             }
             Act::OpenRecentWorkspace(docs) => {

@@ -298,7 +298,7 @@ impl App {
 
     fn fail(&mut self, what: &str, msg: String) {
         self.panels.busy_note.clear();
-        self.status = Some((format!("{what} failed: {msg}"), f64::MAX));
+        self.ai_problem(what, msg);
     }
 
     /// A finished call: parse, retry once on a cut-off reply with double the

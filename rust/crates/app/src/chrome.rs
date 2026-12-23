@@ -248,7 +248,7 @@ pub fn text_lines(p: &egui::Painter, at: egui::Pos2, g: &egui::Galley, size: f32
         tops.push(if lines.offset.is_some() { y.ceil() } else { y.round() });
     }
     for row in &g.rows {
-        let Some(end) = row.glyphs.iter().rposition(|g| !g.chr.is_whitespace()) else { continue };
+        let Some(end) = row.glyphs.iter().rposition(|g| !g.chr.is_whitespace() && !(g.chr == '\u{4E00}' && g.advance_width < 6.0)) else { continue };
         let glyphs = &row.glyphs[..=end];
         let (x, base) = (at.x + row.pos.x, at.y + row.pos.y + glyphs[0].pos.y);
         let draw = |a: f32, b: f32, y: f32| {
@@ -1468,6 +1468,16 @@ pub fn small_button(ui: &mut egui::Ui, label: &str, size: f32, color: Option<Col
     let t = tokens_ui(ui);
     let c = color.unwrap_or(t.text);
     ui.add(egui::Button::new(RichText::new(label).size(size).color(c)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).min_size(egui::vec2(w, 0.0)))
+}
+
+/// A message with only an OK (`alertDialog`): true once it is closed.
+pub fn alert(ctx: &egui::Context, message: &str) -> bool {
+    let t = tokens(ctx);
+    route_dialog(ctx, "alert", 420.0, |ui| {
+        ui.add(egui::Label::new(RichText::new(message).size(14.4).color(t.text).line_height(Some(20.2))).wrap());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| primary_button(ui, "OK", true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter))).inner
+    })
+    .unwrap_or(true)
 }
 
 /// A yes / no question (`confirmDialog`): Some(answer) once given.

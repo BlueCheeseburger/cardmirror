@@ -44,13 +44,18 @@ rust/crates/core   pure library, no UI (most logic + tests live here)
   export.rs        Send / Read / Marked / Starred copies, numbering freeze
 rust/crates/app/src/reading.rs  readouts, Word Count dialog, timer panel, settings
 rust/crates/app/src/dropzone.rs the dropzone shelf and preview
-rust/crates/app/src/print.rs    the print page (opened in the browser)
+rust/crates/app/src/print.rs    the print page; os.rs prints it
+rust/crates/app/src/os.rs       asked of the system: pointer, dragging a file out, print dialog
+rust/crates/app/src/whatsnew.rs release notes: What's new, and drawing them
 rust/crates/app    egui/eframe desktop app
   app.rs           shell: ribbon, tabs, workspace panes, outline, comments panel,
                    settings window, quick cards, cutter, zones, collab UI
   editor.rs        editor widget (layout cache per para, viewport painting,
                    keys, undo snapshots, Reading view, all edit commands)
   editor/find.rs   Find's state in a document; app/findbar.rs its bar
+  editor/pictures.rs picture handles, toolbar, drag; editor/sections.rs card drags
+  app/sectiondrag.rs dragging headings and cards; app/docdrag.rs documents
+  app/rename.rs    renaming a file; app/notices.rs the status bar's notices
   dlg.rs           the larger dialogs' shared look and parts
   app/quickcards.rs Manage Quick Cards; app/inbox.rs the Inbox
   app/prompts.rs   link, speech, quick card, footnote and recovery pop-ups
@@ -63,7 +68,7 @@ rust/crates/app    egui/eframe desktop app
                    cutter.rs QuickJS engine bridge; persist.rs autosave/recovery
 ```
 
-Tests: `cd rust && cargo test` (36 core + 169 core-lib + 105 app, plus 3 ignored tests: 1 interop, 2 that need the voice models, as of handoff).
+Tests: `cd rust && cargo test` (40 core + 315 core-lib + 182 app, plus 4 ignored tests, as of 2026-12-22).
 Two app tests need a local relay (env `CM_RELAY_URL`, `CM_RELAY_TOKEN`;
 `ts_peer` also `CM_TS_PEER=1`, `CM_SHARE_OUT`) and are skipped otherwise.
 

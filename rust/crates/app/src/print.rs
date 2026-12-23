@@ -1,7 +1,7 @@
 //! Print… (`print-doc.ts`): the document as it looks on screen, in light
 //! colors, as an HTML page with print rules (a card that fits stays on one
-//! page, headings stay with what follows), opened in the default browser,
-//! which shows the computer's print dialog. In read mode it prints what read
+//! page, headings stay with what follows), which `os` prints through the
+//! computer's print dialog. In read mode it prints what read
 //! mode shows.
 
 use cardmirror_core::docx_import::highlight_hex;
@@ -121,8 +121,13 @@ fn para_html(p: &Para, number: Option<String>, d: &Display) -> String {
         _ => "body",
     };
     let indent = if p.indent > 0 { format!(" style=\"margin-left:{}in\"", p.indent as f32 / 1440.0) } else { String::new() };
+    let class = if p.kind == Kind::Normal && p.runs.iter().any(|r| r.marks.evidence == Some(Evidence::Cite)) { "body cite" } else { class };
     format!("<p class=\"{class}\"{indent}>{inner}</p>")
 }
+
+/// On macOS the app prints the page itself. In a browser the page does, and
+/// then closes the window it was given.
+const PRINTS: &str = if cfg!(target_os = "macos") { "" } else { "window.addEventListener('afterprint', () => window.close()); window.addEventListener('load', () => setTimeout(() => window.print(), 200));" };
 
 /// The print page, or None when there's nothing to print.
 pub fn print_html(doc: &Doc, d: &Display, title: &str) -> Option<String> {
@@ -148,23 +153,38 @@ pub fn print_html(doc: &Doc, d: &Display, title: &str) -> Option<String> {
             i += 1;
         }
     }
-    let font = d.font.clone().unwrap_or_else(|| "Calibri".into());
+    let font = d.font.clone().unwrap_or_else(|| "Times New Roman".into());
+    // Each style's spacing and line height, as on screen.
+    let styles: String = [("pocket", Kind::Pocket), ("hat", Kind::Hat), ("block", Kind::Block), ("tag", Kind::Tag), ("analytic", Kind::Analytic), ("undertag", Kind::Undertag), ("body", Kind::Normal)]
+        .iter()
+        .map(|(class, k)| format!(".{class} {{ font-size: {}pt; line-height: {}; margin: {}px 0 {}px; }}\n", d.kind_pt(*k), d.line_factor(*k), d.space_above(*k) / d.zoom, d.space_below(*k) / d.zoom))
+        .collect();
+    let ty = &d.typo;
+    let pocket = if ty.pocket_box { format!("border: {}pt solid #000; padding: 8px 16px;", ty.pocket_box_pt) } else { String::new() };
+    let hat = if ty.hat_double { "underline double" } else { "underline" };
     Some(format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>
 * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-body {{ font-family: "{font}", Calibri, Carlito, sans-serif; color: #000; background: #fff; margin: 0.6in; font-size: {body}pt; }}
-p {{ margin: 0 0 0.25em; line-height: 1.25; }}
-.pocket {{ text-align: center; border: 2px solid #000; padding: 4px; margin: 0.6em 0 0.3em; }}
-.hat {{ text-align: center; border-bottom: 3px double #000; margin: 0.6em 0 0.3em; }}
-.block, .tag, .analytic {{ margin-top: 0.6em; }}
-.pocket, .hat, .block, .tag, .analytic {{ break-after: avoid; page-break-after: avoid; }}
+@page {{ margin: 0.6in; }}
+body {{ font-family: "{font}", "Times New Roman", Times, serif; color: #000; background: #fff; margin: 0.6in; font-size: {body}pt; }}
+{styles}.cite {{ line-height: {cite}; }}
+.pocket {{ text-align: center; {pocket} }}
+.pocket:not(:first-child) {{ break-before: page; }}
+.hat {{ text-align: center; text-decoration: {hat}; }}
+.block {{ text-align: center; text-decoration: underline; }}
+.pocket, .hat, .block, .tag, .analytic, .cite {{ break-after: avoid; page-break-after: avoid; }}
+p.analytic {{ color: {analytic}; }} p.undertag {{ color: {undertag}; }}
+img, table, tr {{ break-inside: avoid; }}
 .card {{ break-inside: avoid; page-break-inside: avoid; }}
 .num {{ color: #1F4E9C; font-weight: 700; }}
 table {{ border-collapse: collapse; margin: 0.4em 0; }} td, th {{ border: 1px solid #999; padding: 2px 6px; vertical-align: top; }} th {{ background: #f0f0f0; }} td p, th p {{ margin: 0; }}
 @media print {{ body {{ margin: 0; }} }}
-</style></head><body>{body_html}<script>window.addEventListener('load', () => setTimeout(() => window.print(), 200));</script></body></html>"#,
+</style></head><body>{body_html}<script>{PRINTS}</script></body></html>"#,
         title = esc(title),
         body = d.body_pt,
+        cite = d.line_heights.cite,
+        analytic = d.colors.analytic,
+        undertag = d.colors.undertag,
         body_html = body
     ))
 }

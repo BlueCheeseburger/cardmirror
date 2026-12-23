@@ -58,6 +58,46 @@ takes back one step, where the Electron app groups what happens within half a se
 rejoining or keeping a shared session, and a send's subject, which use the same
 parts but weren't seen on screen.
 
+### The gaps next to the Electron app
+
+The eleven differences that had been written down in `KNOWN_BUGS.md`, fixed against the
+Electron app's 1.19.0-bcb.1 source and tried on screen with a script, in light and dark.
+
+- **Pictures** (`editor/pictures.rs`, `display::lay_out`). egui has no inline
+  objects, so a picture is a blank of its size in the text. A wrapped or centered line
+  with one was laid out wrong; the paragraph is now laid out in pieces around it.
+- **Renaming** (`app/rename.rs`) keeps the folder and format and refuses a name
+  that is taken. Titles show without their extension, as in the Electron app.
+- **Sections** (`app/sectiondrag.rs`, `editor/sections.rs`, `Doc::move_ranges`,
+  `Doc::copy_ranges`). One drag for the outline, the page, the dropzone and Send, so
+  all of them have the same line and rules. The outline's folds were kept by
+  paragraph number and moved with every edit; they are now kept by heading.
+- **Documents** (`app/docdrag.rs`). The tray shows for a document in the
+  three-pane workspace. Alone in its window, a title drags its file, as in the Electron app.
+- **Notices** (`app/notices.rs`). Failures go in the list; confirmations
+  ("Saved to…") still only pass through the status bar. A problem that repeats counts
+  up in one entry. The list holds 50 and is gone when the app quits, as in the Electron app.
+- **What's new** (`whatsnew.rs`). The version last shown is stored beside the
+  settings, not in them, so resetting those doesn't replay it. A new install shows
+  nothing. A failed fetch is silent and tried again at the next launch. It reads the
+  release list the updater reads, not one release, so there is one feed to replace in tests.
+- **Dragging a file out** (`os.rs`). The system takes over the mouse, so the app
+  never hears the button come up; it is told so when the drag ends. The file is copied,
+  never moved. Rejected: a crate for it (a new dependency for two system calls). Linux
+  isn't covered: X11 and Wayland need a source of their own, and winit gives no
+  way to start one.
+- **Printing** (`os.rs`, `print.rs`). macOS prints the page from a WebKit view that
+  is never shown, so nothing is downloaded or bundled. Windows and Linux have no
+  such view everywhere, so an installed Chromium browser opens the page with its print
+  preview off, which brings up the system's dialog. Rejected: drawing the pages
+  ourselves, a second layout engine to keep in step.
+
+**Not verified:** Windows and Linux by hand (dragging files, printing); a real drop
+into Slack, Mail or Finder; a printed sheet of paper (a saved PDF was checked, and the
+dialog does open); a screenshot pasted from the real clipboard; a real trackpad
+pinch; **What's new** against a real new release; dropping a section on **Send**;
+moving a picture between documents.
+
 ### Every window in the Electron app's look
 
 No plain egui windows are left. `dlg.rs` holds what they share, with sizes and

@@ -124,8 +124,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   **Navigation Pane: Show Level 1–4**, **Word Count Selection**,
   **Toggle Autosave**, **Toggle Paragraph Integrity**, **Cycle Theme**,
   **Open Containing Folder**, **Open Crash-Recovery Journals Folder**.
-- Outline panel with a level filter (also **Navigation Pane: Show Level 1–4**); **Ctrl-click** or **Shift-click** headings to select several (Shift takes the headings at that level in between), right-click for **Cut / Copy / Delete heading and contents** and, with two or more selected, **Alphabetize** (numeric-aware: Card 2 before Card 10; the sections are written back into the places the selected ones held, so unselected ones never move; also a command, **Alphabetize Selected Headings**); click to jump, drag a heading onto
-  another to move its section.
+- Outline panel with a level filter (also **Navigation Pane: Show Level 1–4**); **Ctrl-click** or **Shift-click** headings to select several (Shift takes the headings at that level in between), right-click for **Cut / Copy / Delete heading and contents** and, with two or more selected, **Alphabetize** (numeric-aware: Card 2 before Card 10; the sections are written back into the places the selected ones held, so unselected ones never move; also a command, **Alphabetize Selected Headings**); click to jump. **Drag a heading, or several selected ones,** to move their sections: a line shows where they land, in the outline, the page, another pane, the dropzone or **Send**. Ctrl (Option on a Mac) copies. Resting on a folded heading opens it. In the page, Ctrl+Shift+Alt (Cmd+Shift+Option) and drag moves a card.
 - Find and replace (Ctrl+F) with match case, whole word, search within the
   selection and a list of results, read mode (Ctrl+Shift+R) that locks editing
   and hides everything but the read-aloud text (see below), zoom (Ctrl+= / Ctrl+- / Ctrl+0), light and dark themes.
@@ -133,8 +132,20 @@ Once the Rust edition is done testing, its releases move to `main`.
   scale, display font, text width, the font written into exported .docx.
 - Drag files onto the window, or pass them on the command line.
 - Pictures: imported from .docx (DrawingML and old VML) and .cmir, drawn
-  inline, saved back; insert with File → Insert picture… or by dropping an
-  image file on the window.
+  inline, saved back; insert with File → Insert picture…, by pasting a
+  screenshot or copied picture, or by dropping an image file on the window.
+  Click one for its handles and toolbar (25% / 50% / 75% / Original size, Fit
+  width, Alt text, Replace, Delete); drag it to move it, with Ctrl (Option on a
+  Mac) to copy.
+- **Double-click a document's name** to rename its file. Pinch or Ctrl+scroll
+  zooms in 10% steps.
+- **Notices:** problems are kept under a count in the status bar, to read again,
+  copy, act on or dismiss.
+- **Files that moved:** a missing recent file offers **Locate…** or **Remove from
+  Recents**; closing unsaved changes whose file is gone offers **Bind new
+  filepath…**.
+- **Drag the file badge or title into another app** to share the saved file
+  (macOS and Windows).
 - Comments: imported and saved with Word's comments and replies (and
   resolved state); a sidebar to read, add (**Comment** on the ribbon), reply, edit
   (double-click), resolve and delete; commented text is tinted. Your name
@@ -204,8 +215,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   side by side. Each pane has the Electron app's title bar (speech mark, the
   stack of documents, slot number, Save, Autosave, Expand, outline, Close) and
   a footer with its read times, **+ New** and **+ Open file**. The pane you
-  click is the one the ribbon acts on. Right-click a title bar to move a
-  document to another slot. New and Open ask which slot, or a new window. The
+  click is the one the ribbon acts on. Drag a title bar to another pane, or
+  to a target along the bottom (a slot, a new window, another window), or
+  right-click it. Drag the rows of a pane's document list to reorder them. New and Open ask which slot, or a new window. The
   outline shows one section per pane, each with its own folds; dragging a heading onto another pane's
   outline copies that section there.
 
@@ -560,9 +572,10 @@ Once the Rust edition is done testing, its releases move to `main`.
 - **File → Print…** (Ctrl+Alt+P): the document as it looks on screen, in
   light colors, with highlights, underlines, emphasis boxes and card
   numbers; a card that fits on a page isn't split, and headings stay with
-  what follows. In read mode it prints what read mode shows. It opens as a
-  page in your browser, which shows your computer's print dialog (printer,
-  Save as PDF, pages).
+  what follows. In read mode it prints what read mode shows. It opens
+  your computer's print dialog: directly on a Mac, and through a small window of
+  an installed Edge, Chrome or other Chromium browser on Windows and Linux (the
+  default browser if there is none).
 - Password-protected Word files: opening one asks for the password (a wrong
   one says **Incorrect password.** and lets you try again) and opens it;
   saving writes a normal, unencrypted file. Word 2007
@@ -791,9 +804,9 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 **Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
 
-**In round:** nothing; printing still goes through the browser's print
-dialog (on purpose: it is the system dialog, and a native one per
-platform would add a lot for no visible gain).
+**In round:** nothing.
+
+**Linux:** a file can't be dragged out of the window into another app.
 
 **Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). A shared session's change
 history in Recover Previous Version (the "On close" label is read, but the Electron app never writes such a snapshot, so there is nothing to port) is left out.

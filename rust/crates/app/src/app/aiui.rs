@@ -526,7 +526,7 @@ impl App {
 
     pub(super) fn ai_fail(&mut self, label: &str, lease: u64, e: LlmError) {
         self.ai_release(lease);
-        self.status = Some((format!("{label} failed: {e}"), f64::MAX));
+        self.ai_problem(label, e);
     }
 
     fn ai_done(&mut self, task: Task, res: Result<Reply, LlmError>, ctx: &egui::Context) {
@@ -548,7 +548,7 @@ impl App {
                     Ok(c) => c,
                     Err(e) => {
                         self.ai_release(lease);
-                        self.status = Some((format!("Create Cite failed: {e}"), f64::MAX));
+                        self.ai_problem("Create Cite", e);
                         return;
                     }
                 };
@@ -599,7 +599,7 @@ impl App {
                 };
                 if reply.stop_reason.as_deref() == Some("max_tokens") {
                     self.ai_release(lease);
-                    self.status = Some(("Repair formatting failed: The formatting plan was cut off \u{2014} try a smaller selection.".into(), f64::MAX));
+                    self.ai_problem("Repair formatting", "The formatting plan was cut off \u{2014} try a smaller selection.");
                     return;
                 }
                 let known: BTreeSet<String> = st.results.last().map(|(a, _)| a.signatures.keys().cloned().collect()).unwrap_or_default();
@@ -614,7 +614,7 @@ impl App {
                     }
                     Err(e) => {
                         self.ai_release(lease);
-                        self.status = Some((format!("Repair formatting failed: {e}"), f64::MAX));
+                        self.ai_problem("Repair formatting", e);
                         return;
                     }
                 }
@@ -631,7 +631,7 @@ impl App {
         } else {
             self.ai_release(lease);
         }
-        self.status = Some((format!("{label} failed: {msg}"), f64::MAX));
+        self.ai_problem(label, msg);
     }
 
     fn repair_finish(&mut self, st: RepairState, lease: u64, ctx: &egui::Context) {
@@ -740,7 +740,7 @@ impl App {
             Err(e) => {
                 fatal = matches!(e.kind, Kind::Auth | Kind::Model);
                 if fatal {
-                    self.status = Some((format!("Reformat cites failed: {e}"), f64::MAX));
+                    self.ai_problem("Reformat cites", &e);
                 }
                 Err((e.message, fatal))
             }
@@ -815,7 +815,8 @@ impl App {
             parts.push("stopped".into());
         }
         let msg = parts.join(" \u{b7} ") + ".";
-        self.status = Some((msg, ctx.input(|i| i.time) + 14.0));
+        let level = if p.halted { super::notices::Level::Warning } else { super::notices::Level::Info };
+        self.notice(level, "Reformat All Cites finished", &msg, "cites-done", None);
     }
 
 }

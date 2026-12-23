@@ -35,6 +35,7 @@ mod mirror;
 mod menu;
 mod pairing;
 mod palette;
+mod os;
 mod placement;
 mod persist;
 mod plugin_install;
@@ -52,6 +53,7 @@ mod sessions;
 mod shared;
 mod testdrive;
 mod update;
+mod whatsnew;
 mod voice;
 
 fn main() -> eframe::Result<()> {

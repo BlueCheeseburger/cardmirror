@@ -189,7 +189,7 @@ impl App {
                 };
                 self.say(msg, ctx);
             }
-            Err(e) => self.status = Some((format!("Translate failed: {e}"), f64::MAX)),
+            Err(e) => self.ai_problem("Translate", e),
         }
     }
 

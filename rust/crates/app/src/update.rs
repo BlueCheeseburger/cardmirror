@@ -48,11 +48,13 @@ pub struct Updater {
     last_update: Option<Box<Update>>,
     /// "Restart to install" was clicked: open the app again after.
     restart: bool,
+    /// Settings' What's new was clicked.
+    pub show_notes: bool,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, last_update: None, restart: false }
+        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, last_update: None, restart: false, show_notes: false }
     }
 }
 
@@ -63,7 +65,7 @@ fn feed_url() -> String {
 
 /// Update checks run in packaged builds; a development build only with a feed
 /// set (`runUpdateCheck` is a no-op unless packaged).
-fn active() -> bool {
+pub fn active() -> bool {
     !cfg!(debug_assertions) || std::env::var_os("CARDMIRROR_UPDATE_FEED").is_some()
 }
 
@@ -80,14 +82,22 @@ fn url_ok(u: &str) -> bool {
     u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")
 }
 
-/// Read the Releases list and say what is newer than `current`.
-pub fn fetch_update(agent: &ureq::Agent, feed: &str, current: &Version, os: &str, arch: &str) -> Result<Option<Update>, String> {
+/// Every release, newest first.
+fn release_list(agent: &ureq::Agent, feed: &str) -> Result<Vec<update::Release>, String> {
     let resp = agent.get(feed).set("User-Agent", &user_agent()).set("Accept", "application/vnd.github+json").call().map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("the update server answered {code}"),
         other => other.to_string(),
     })?;
-    let releases: Vec<update::Release> = resp.into_json().map_err(|e| format!("couldn't read the release list: {e}"))?;
-    Ok(update::latest(&releases, current, os, arch))
+    resp.into_json().map_err(|e| format!("couldn't read the release list: {e}"))
+}
+
+pub fn releases() -> Result<Vec<update::Release>, String> {
+    release_list(&agent(), &feed_url())
+}
+
+/// Read the Releases list and say what is newer than `current`.
+pub fn fetch_update(agent: &ureq::Agent, feed: &str, current: &Version, os: &str, arch: &str) -> Result<Option<Update>, String> {
+    Ok(update::latest(&release_list(agent, feed)?, current, os, arch))
 }
 
 /// Download `u`'s installer into `dir`, check it against the published SHA-256
@@ -366,7 +376,8 @@ impl Updater {
             Phase::Available(u) => {
                 dlg::blurb(ui, &format!("You have {}.", crate::app::APP_VERSION));
                 if !u.notes.trim().is_empty() {
-                    notes_box(ui, &u.notes);
+                    let t = chrome::tokens_ui(ui);
+                    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| crate::whatsnew::show_notes(ui, &u.notes, 12.8, 240.0));
                 }
                 let can = u.installer.is_some() && u.checksum.is_some();
                 dlg::text(ui, match (&u.installer, &u.checksum) {
@@ -472,8 +483,8 @@ impl Updater {
             if ui.add_enabled(!busy, egui::Button::new("Check for updates")).on_hover_text("Always works, even with automatic checks off or paused").clicked() {
                 self.check(true, ctx);
             }
-            if ui.button("What\u{2019}s new").clicked() {
-                ctx.open_url(egui::OpenUrl::new_tab(update::RELEASES_URL));
+            if ui.button("What\u{2019}s new").on_hover_text("Show the release notes for this version").clicked() {
+                self.show_notes = true;
             }
         });
         let said = match self.phase() {
@@ -501,62 +512,6 @@ impl Updater {
             }
         }
     }
-}
-
-/// Release notes as plain text: the markdown's marks dropped, bullets kept.
-#[derive(Debug, PartialEq)]
-enum NoteLine {
-    Heading(String),
-    /// Whether it is a bullet, and its pieces: every second one is bold.
-    Text(bool, Vec<String>),
-}
-
-fn note_lines(md: &str) -> Vec<NoteLine> {
-    md.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("<!--"))
-        .map(|l| {
-            if l.starts_with('#') {
-                return NoteLine::Heading(l.trim_start_matches('#').trim().to_string());
-            }
-            let rest = l.strip_prefix("- ").or_else(|| l.strip_prefix("* "));
-            NoteLine::Text(rest.is_some(), rest.unwrap_or(l).replace('`', "").split("**").map(str::to_string).collect())
-        })
-        .collect()
-}
-
-/// A release's notes: headings as small capitals, bullets with a hanging
-/// indent, a bullet's bold lead kept bold.
-fn notes_box(ui: &mut egui::Ui, md: &str) {
-    let t = chrome::tokens_ui(ui);
-    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            for l in note_lines(md) {
-                let (bullet, parts) = match l {
-                    NoteLine::Heading(h) => {
-                        ui.add_space(3.0);
-                        ui.label(chrome::css_job(&h.to_uppercase(), 11.2, chrome::bold_family(), t.text_muted, 0.5, 400.0));
-                        continue;
-                    }
-                    NoteLine::Text(bullet, parts) => (bullet, parts),
-                };
-                let mut job = egui::text::LayoutJob::default();
-                for (i, part) in parts.iter().enumerate() {
-                    let family = if i % 2 == 1 { chrome::bold_family() } else { egui::FontFamily::Proportional };
-                    job.append(part, 0.0, egui::TextFormat { font_id: egui::FontId::new(12.8, family), color: t.text, line_height: Some(18.0), ..Default::default() });
-                }
-                ui.horizontal_top(|ui| {
-                    if bullet {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(RichText::new("•").size(12.8).color(t.text_muted));
-                    }
-                    ui.add(egui::Label::new(job).wrap());
-                });
-            }
-        });
-    });
 }
 
 #[cfg(test)]
@@ -698,11 +653,5 @@ mod tests {
         assert!(!url_ok("http://evil.example/a"));
         assert!(!url_ok("ftp://x"));
         assert!(!url_ok("file:///etc/passwd"));
-    }
-
-    #[test]
-    fn release_notes_lose_their_markdown_marks() {
-        let text = |b, parts: &[&str]| NoteLine::Text(b, parts.iter().map(|p| p.to_string()).collect());
-        assert_eq!(note_lines("## New\n\n- **faster** `x`\nplain"), [NoteLine::Heading("New".into()), text(true, &["", "faster", " x"]), text(false, &["plain"])]);
     }
 }

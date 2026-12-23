@@ -256,6 +256,7 @@ impl App {
             self.dialog_win = self.win_id;
         }
         self.apply_pending_bounds(ctx, now);
+        self.zoom_gesture(ctx);
         if std::mem::take(&mut self.refocus_editor) {
             let e = &mut self.tabs[self.active].editor;
             if e.cell_at_caret().is_some() {
@@ -341,6 +342,9 @@ impl App {
         if self.link_dialog.is_some() {
             self.link_dialog = None;
         }
+        let name = super::rename::bare(&self.tabs[i].title).to_string();
+        // Said where it lands, with a way back.
+        let from = (self.win_id, window_label(self.win_name.as_deref(), &self.tabs));
         let tab = self.tabs.remove(i);
         let uid = tab.uid;
         self.slot_of.remove(&uid);
@@ -366,6 +370,7 @@ impl App {
         };
         ctx.send_viewport_cmd_to(self.viewport_of(to), egui::ViewportCommand::Focus);
         self.dialog_win = to;
+        self.action_toast(to, format!("Moved \u{201c}{name}\u{201d} here from {}.", from.1), "Go back", super::notices::Act::Window(from.0, from.1.clone()));
         if last {
             // Its only document left: this window has nothing to show.
             self.close_win = true;

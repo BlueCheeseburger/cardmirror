@@ -44,12 +44,22 @@ needed.
 - **Click a footnote number to read the note.** A small panel shows it with **Edit** and **Delete**. It used to take a double-click.
 - **Choose which drafts to recover after a crash.** A panel lists each unsaved draft with **Save**, **Open** and **Discard**. Drafts you skip are offered again next time. Before, it was all or nothing.
 - **Save As… when you close a document with unsaved changes**, next to **Save** and **Don't save**. Press 1, 2 or 3 to pick.
-
 - **Edit a quick card's text in Manage Quick Cards.** Pick a card, change it like a document with your usual style keys, and press **Save**. You can also tick several to delete or export, filter by tag, and use **Import…** and **Export all**.
 - **Choose which quick cards Search Everything shows.** The tag button on the ribbon lists your tags. Tick the ones you want for the round and the rest stay out of the results.
 - **The Inbox can filter, tick and block.** Filter by sender, date or tag, tick several messages to archive or delete them together, and stop a sender with **Block sender**. A search now looks in the Archive too. Messages can go straight to the speech document or the dropzone.
+- **Paste a screenshot or a copied picture.** It goes in at the cursor. It used to do nothing.
+- **Resize and move pictures.** Click a picture, then drag a corner to resize it or drag the picture to move it (hold **Ctrl**, or **Option** on a Mac, to copy). A small toolbar has **25%**, **50%**, **75%**, **Original size**, **Fit width**, **Alt text**, **Replace** and **Delete**.
+- **Rename a file from its title.** Double-click the document's name, type a new one and press Enter. The file on disk is renamed in its folder, and another file is never replaced.
+- **Pinch, or hold Ctrl and scroll, to zoom** the document in 10% steps.
+- **Drag headings and cards with a line showing where they land.** Drag one heading, or several you have selected, within the outline, into the page, into another pane, or onto the dropzone or **Send**. Hold **Ctrl** (**Option** on a Mac) to copy. In the page, hold **Ctrl+Shift+Alt** (**Cmd+Shift+Option**) and drag a card. Items in the dropzone drag into the page too.
+- **Drag a document by its title** to another pane, a new window or another open window. Targets show along the bottom while you drag. When a document arrives in another window, **Go back** takes you to the one it came from. A pane's list of documents can be put in a new order by dragging.
+- **Problems are kept in a list.** When something fails, a red or amber count appears in the status bar. Click it to read, copy or dismiss each message, or to use **Save As…** when a file has gone missing.
+- **Find files that moved.** Opening a missing file from the home screen offers **Locate…** and **Remove from Recents**. Closing a document with unsaved changes whose file is gone offers **Bind new filepath…**.
+- **Drag a file out to another app** on a Mac or Windows. Drag the file badge, or the document's title, into Slack, Mail or a folder to share the saved file.
+- **What's new after an update.** The release notes show once, the first time a new version opens. **What's new** under **Settings → General → About this install** shows them again.
 
 ### Changed
+- **Print… opens your computer's print dialog.** On a Mac it opens over the document, without going through the browser. On Windows and Linux it uses Edge, Chrome or another Chromium browser in a small window, and your default browser if there is none. The page also matches the screen better: the same font, spacing and heading styles, and each pocket starts a new page.
 - **Every window looks like the Electron app's.** Manage Quick Cards, the Inbox, flashcards, Cut Card, Table, Clean, Recover Previous Version, sharing, plugins, updates and the rest were plain boxes. They now have the same layout, colors and buttons, in light and dark.
 - **Quick cards are searched in Search Everything.** The separate Quick Cards window is gone. Type **q** and a space to see only quick cards.
 - **The everyday pop-ups look like the Electron app's:** adding a link, starting and picking a speech document, adding a quick card, naming a window, and the questions about closing, reloading and files changed on disk.
@@ -61,6 +71,8 @@ needed.
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **Wrapped and centered lines with a picture in them draw correctly.** The picture could cover the text or sit on the wrong line.
+- **Folded headings in the outline stay folded when you edit above them.** The folds used to jump to other headings.
 - **A quick card that points at a file is up to date when you insert it from Search Everything.** It inserted the last saved copy. Now it reads the file again first, as elsewhere.
 - **Timer invitations in the Inbox can be joined.** They were listed without a name or a **Join** button.
 - **Quitting with ⌘Q on a Mac no longer throws away unsaved work.** It closed the app without asking and removed the recovery copies too; so did Quit in the Dock and logging out. Now each window with unsaved changes asks first, and **Cancel** keeps everything open.

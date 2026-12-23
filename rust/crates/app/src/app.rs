@@ -33,6 +33,10 @@ mod external;
 mod accountui;
 mod home;
 mod linked;
+mod rename;
+mod docdrag;
+mod notices;
+mod sectiondrag;
 mod quit;
 mod windows;
 
@@ -540,6 +544,13 @@ pub struct App {
     /// A document to send to another window once this window's frame is
     /// drawn: (tab uid, target window or None for a new one).
     pending_move: Option<(u64, Option<u64>)>,
+    /// A document's name being edited, and one typed but not yet applied.
+    renaming: Option<rename::Renaming>,
+    rename_ask: Option<(u64, String)>,
+    /// A message to read and close (`alertDialog`).
+    alert: Option<String>,
+    /// Pinching so far, short of a step.
+    pinch: f32,
     tabs: Vec<Tab>,
     active: usize,
     /// The speech doc, by tab uid (it may be in another window).
@@ -593,10 +604,10 @@ pub struct App {
     perf_sys: Option<(sysinfo::System, f64)>,
     shortcuts_filter: String,
     /// Outline: headings whose contents are folded, the tab and paragraph count they were set against, and the search box.
-    outline_folded: std::collections::HashSet<usize>,
+    outline_folded: std::collections::HashSet<u64>,
     /// Headings opened past the depth shown.
-    outline_opened: std::collections::HashSet<usize>,
-    outline_folded_for: (u64, usize),
+    outline_opened: std::collections::HashSet<u64>,
+    outline_seen: (u64, u64),
     outline_query: String,
     outline_search: bool,
     outline_focus: bool,
@@ -722,11 +733,27 @@ pub struct App {
     /// The outline's selected headings (paragraph indexes) in one document
     /// (tab uid), and the last one clicked (the Shift-click anchor).
     outline_sel: Vec<usize>,
+    /// The same headings by `heading_key`, the last being the anchor's: how they are found after an edit.
+    outline_sel_keys: Vec<u64>,
+    /// Sections being dragged (`app/sectiondrag.rs`).
+    sdrag: Option<sectiondrag::SectionDrag>,
+    /// A document being dragged by its title bar, and where the panes are drawn.
+    ddrag: Option<docdrag::DocDrag>,
+    whats_new: crate::whatsnew::WhatsNew,
+    /// A recent file that is gone: asking where it is now.
+    lost_recent: Option<String>,
+    pane_rects: [Option<egui::Rect>; 3],
+    /// The status bar's notices; its chip was just clicked; a bottom notice with a button.
+    notices: notices::Notices,
+    notices_opened: bool,
+    toast: Option<notices::Toast>,
     outline_sel_uid: u64,
     /// The other documents' selections and folds in the outline, by document.
     outline_stash: std::collections::HashMap<u64, OutlineFolds>,
     /// The heading the outline last scrolled to for the cursor.
     outline_followed: Option<(u64, usize)>,
+    /// The last plain click in the outline: document, heading, when.
+    outline_clicked: Option<(u64, usize, f64)>,
     /// Tabs already looked at for `autoMarkSpeechSlotDoc`.
     seen_tabs: std::collections::HashSet<u64>,
     /// The last command run, for Redo's repeat.
@@ -769,15 +796,14 @@ pub struct App {
 struct OutlineFolds {
     sel: Vec<usize>,
     anchor: Option<usize>,
-    folded: std::collections::HashSet<usize>,
-    opened: std::collections::HashSet<usize>,
-    of: (u64, usize),
+    sel_keys: Vec<u64>,
+    folded: std::collections::HashSet<u64>,
+    opened: std::collections::HashSet<u64>,
+    seen: (u64, u64),
 }
 
 enum OutlineAct {
     Jump(usize, usize),
-    /// Same tab: move; another tab: copy.
-    Move { src_tab: usize, from: usize, dst_tab: usize, to: usize },
     /// Star or unstar a heading (Starred Doc).
     Star(usize, usize),
     /// Cut, copy, delete or alphabetize the selected (or clicked) sections.
@@ -926,8 +952,14 @@ const SETTINGS_KEY: &str = "cardmirror-settings";
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>, plugins_cmd: Option<String>) -> Self {
+        let saved_settings = load_settings(cc.storage);
+        let mut whats_new = crate::whatsnew::WhatsNew::default();
+        whats_new.seen = cc.storage.and_then(|s| s.get_string(crate::whatsnew::SEEN_KEY));
+        if crate::update::active() && !crate::testdrive::on() {
+            whats_new.start(saved_settings.is_some(), &cc.egui_ctx);
+        }
         let mut settings: Settings =
-            load_settings(cc.storage).unwrap_or_else(|| Settings {
+            saved_settings.unwrap_or_else(|| Settings {
                 outline_max_level: 3,
                 desktop_defaults: true,
                 chrome_scale_pct: 100,
@@ -963,6 +995,11 @@ impl App {
         }
         crate::plugin_install::set_community(settings.plugin_community);
         let loaded = fonts::load(settings.display.font.as_deref(), settings.prefs.ui_font.as_deref());
+        cc.egui_ctx.options_mut(|o| {
+            o.input_options.zoom_modifier = egui::Modifiers::CTRL;
+            // One pixel of the wheel counts as one pixel of a pinch.
+            o.input_options.scroll_zoom_speed = 1.0 / 100.0;
+        });
         cc.egui_ctx.set_fonts(loaded.defs);
         settings.display.dark = theme_is_dark(&settings.display.theme, &cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.display.dark);
@@ -977,6 +1014,10 @@ impl App {
             main_win: 0,
             close_win: false,
             pending_move: None,
+            renaming: None,
+            rename_ask: None,
+            alert: None,
+            pinch: 0.0,
             doc_switcher: None,
             updater: Default::default(),
             plugin_installer: Default::default(),
@@ -1029,7 +1070,7 @@ impl App {
             shortcuts_filter: String::new(),
             outline_folded: Default::default(),
             outline_opened: Default::default(),
-            outline_folded_for: (0, 0),
+            outline_seen: (0, 0),
             outline_query: String::new(),
             outline_search: false,
             outline_focus: false,
@@ -1117,9 +1158,19 @@ impl App {
             arranged: None,
             wide_first: 0,
             outline_sel: Vec::new(),
+            outline_sel_keys: Vec::new(),
+            sdrag: None,
+            ddrag: None,
+            whats_new,
+            lost_recent: None,
+            pane_rects: [None; 3],
+            notices: Default::default(),
+            notices_opened: false,
+            toast: None,
             outline_sel_uid: 0,
             outline_stash: Default::default(),
             outline_followed: None,
+            outline_clicked: None,
             seen_tabs: Default::default(),
             last_command: None,
             warm_at: 0.0,
@@ -1283,6 +1334,20 @@ impl App {
         }
     }
 
+    /// Pinching, or Ctrl and the wheel: 10% for each 40 px of it, as in
+    /// Chromium, where a pinch counts as 100 times the log of its scale.
+    fn zoom_gesture(&mut self, ctx: &egui::Context) {
+        let d = ctx.input(|i| i.zoom_delta());
+        if d <= 0.0 || d == 1.0 {
+            return;
+        }
+        self.pinch += 100.0 * d.ln();
+        while self.pinch.abs() >= 40.0 {
+            self.exec(if self.pinch > 0.0 { "zoomIn" } else { "zoomOut" }, ctx);
+            self.pinch -= 40.0 * self.pinch.signum();
+        }
+    }
+
     fn say(&mut self, msg: impl Into<String>, ctx: &egui::Context) {
         self.status = Some((msg.into(), ctx.input(|i| i.time) + 6.0));
     }
@@ -1319,7 +1384,7 @@ impl App {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
-                self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                self.problem("Couldn't open a file", format!("Couldn't open {}: {e}", path.display()));
                 return;
             }
         };
@@ -1330,7 +1395,7 @@ impl App {
         if let Some(kind) = cardmirror_core::decrypt::classify(&bytes) {
             match kind {
                 Ok(()) => self.password_prompt = Some(crate::damaged::PasswordPrompt::new(path.to_path_buf(), bytes)),
-                Err(msg) => self.status = Some((format!("Couldn't open {title}: {msg}"), f64::MAX)),
+                Err(msg) => self.problem("Couldn't open a file", format!("Couldn't open {title}: {msg}")),
             }
             return;
         }
@@ -1346,7 +1411,7 @@ impl App {
                     (f.doc, String::new())
                 }
                 Err(e) => {
-                    self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                    self.problem("Couldn't open a file", format!("Couldn't open {}: {e}", path.display()));
                     return;
                 }
             },
@@ -1362,7 +1427,7 @@ impl App {
                     (doc, notes.join("; "))
                 }
                 Err(e) => {
-                    self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX));
+                    self.problem("Couldn't open a file", format!("Couldn't open {}: {e}", path.display()));
                     return;
                 }
             },
@@ -1430,7 +1495,7 @@ impl App {
                     .add_filter("Word document", &["docx"])
                     .add_filter("CardMirror document", &["cmir"])
                     .set_file_name(format!("{stem}.docx"));
-                if let Some(dir) = tab.path.as_ref().and_then(|p| p.parent()) {
+                if let Some(dir) = tab.path.as_deref().and_then(crate::disk::nearest_existing_dir) {
                     d = d.set_directory(dir);
                 }
                 match d.save_file() {
@@ -1545,7 +1610,7 @@ impl App {
                 export_docx(&out, &ExportOptions { default_font: self.settings.export_font.clone() })
             };
             if let Err(e) = crate::persist::write_atomic(&target, &bytes) {
-                self.status = Some((format!("Couldn't save: {e}"), f64::MAX));
+                self.problem("Save problem", format!("Couldn't save: {e}"));
                 return;
             }
         }
@@ -1578,10 +1643,9 @@ impl App {
                 }
                 OnDisk::Missing => {
                     let name = self.tabs[idx].title.clone();
-                    self.status = Some((
-                        format!("“{name}” was moved or deleted, so it wasn't saved there. Use Save As to put it somewhere new."),
-                        f64::MAX,
-                    ));
+                    let uid = self.tabs[idx].uid;
+                    let body = format!("“{name}” was moved or deleted, so it wasn't saved there. Use Save As to put it somewhere new.");
+                    self.notice(notices::Level::Error, "Save problem", &body, "autosave", Some(("Save As…", notices::Act::SaveAs(uid))));
                     self.request_save(idx, true, ctx);
                     return false;
                 }
@@ -1622,7 +1686,7 @@ impl App {
                 true
             }
             Err(e) => {
-                self.status = Some((format!("Couldn't save: {e}"), f64::MAX));
+                self.problem("Save problem", format!("Couldn't save: {e}"));
                 false
             }
         }
@@ -1709,23 +1773,43 @@ impl App {
     }
 
     fn insert_image_file(&mut self, path: &Path, ctx: &egui::Context) {
-        let Some(ct) = cardmirror_core::Image::content_type_for(&path.to_string_lossy()) else { return };
-        match std::fs::read(path) {
-            Ok(data) => {
-                // Size from the pixels at 96 dpi, like a picture pasted into Word.
-                let (w, h) = image::load_from_memory(&data).map(|d| (d.width() as u64, d.height() as u64)).unwrap_or((0, 0));
-                let emu = cardmirror_core::Image::EMU_PER_PX as u64;
-                let img = cardmirror_core::Image {
-                    data,
-                    content_type: ct.to_string(),
-                    width_emu: w * emu,
-                    height_emu: h * emu,
-                    alt: String::new(),
-                };
-                self.tabs[self.active].editor.insert_image(img);
-            }
-            Err(e) => self.say(format!("Couldn't read {}: {e}", path.display()), ctx),
+        match Self::read_picture(path) {
+            Ok(img) => self.tabs[self.active].editor.insert_image(img),
+            Err(e) => self.say(e, ctx),
         }
+    }
+
+    /// Picture files dropped on the window: where the pointer is, or at the
+    /// cursor when that isn't in a document.
+    fn drop_pictures(&mut self, files: &[PathBuf], ctx: &egui::Context) {
+        let (images, errors): (Vec<_>, Vec<_>) = files.iter().map(|p| Self::read_picture(p)).partition(Result::is_ok);
+        if let Some(Err(e)) = errors.into_iter().next() {
+            self.say(e, ctx);
+        }
+        let images: Vec<_> = images.into_iter().flatten().collect();
+        let pass = ctx.cumulative_pass_nr();
+        let over = crate::os::pointer(ctx).and_then(|at| {
+            let k = self.tabs.iter().position(|t| t.editor.drawn.is_some_and(|(r, p)| p + 2 >= pass && r.contains(at)))?;
+            Some((k, self.tabs[k].editor.pos_at_screen(at, &self.settings.display)))
+        });
+        let (k, at) = over.unwrap_or_else(|| (self.active, self.tabs[self.active].editor.sel.to()));
+        if self.tabs[k].editor.locked() {
+            return self.say("That document can't be edited right now", ctx);
+        }
+        self.focus_uid(self.tabs[k].uid);
+        self.tabs[k].editor.insert_images_at(at, images);
+        self.tabs[k].editor.request_focus = true;
+    }
+
+    pub(crate) fn read_picture(path: &Path) -> Result<cardmirror_core::Image, String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let ct = cardmirror_core::Image::content_type_for(&name).ok_or(format!("Couldn\u{2019}t read \u{201c}{name}\u{201d} as an image."))?;
+        let data = std::fs::read(path).map_err(|e| format!("Couldn\u{2019}t read \u{201c}{name}\u{201d}: {e}"))?;
+        Ok(crate::editor::pictures::from_bytes(data, ct))
+    }
+
+    pub(crate) fn pick_picture() -> Option<PathBuf> {
+        rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"]).pick_file()
     }
 
     /// Autosave (5 s after the last edit, like the TS app) and recovery
@@ -1881,7 +1965,7 @@ impl App {
             Pick::Compare => compare_with(self, &path, format!("{name} (on disk)"), format!("{name} (your version)")),
             Pick::Theirs => {
                 if let Err(e) = self.reload_tab(idx) {
-                    self.status = Some((format!("Reload problem: couldn't read {name}: {e}"), f64::MAX));
+                    self.notice(notices::Level::Error, "Reload problem", &format!("Couldn't read {name}: {e}"), "reload", None);
                 }
             }
             Pick::Mine => {
@@ -1931,7 +2015,7 @@ impl App {
         let name = self.tabs[idx].title.clone();
         match self.reload_tab(idx) {
             Ok(()) => self.say(format!("Reloaded {name} from disk."), ctx),
-            Err(e) => self.status = Some((format!("Reload problem: couldn't read {name}: {e}"), f64::MAX)),
+            Err(e) => self.notice(notices::Level::Error, "Reload problem", &format!("Couldn't read {name}: {e}"), "reload", None),
         }
     }
 
@@ -1989,15 +2073,18 @@ impl App {
                 (crate::persist::JobKind::Autosave, Err(e)) => {
                     tab.saving = false;
                     tab.autosave = false;
-                    failed = Some(format!("Autosave failed for {}, so it's off for this document: {e}", tab.title));
+                    // Save As is offered where it is the way out: the file is gone.
+                    let gone = tab.path.as_ref().is_some_and(|p| !p.exists());
+                    let why = if gone { "it no longer exists at its saved location. Use Save As to pick a new one.".to_string() } else { e.to_string() };
+                    failed = Some((format!("Autosave failed for \u{201c}{}\u{201d}, so it's off for this document: {why}", tab.title), gone.then_some(("Save As\u{2026}", notices::Act::SaveAs(tab.uid)))));
                 }
                 (crate::persist::JobKind::Recovery, _) => {}
             }
             if let Some((p, title, format)) = saved {
                 self.record_saved(&p, &title, format, true);
             }
-            if let Some(msg) = failed {
-                self.status = Some((msg, f64::MAX));
+            if let Some((msg, act)) = failed {
+                self.notice(notices::Level::Error, "Autosave problem", &msg, "autosave", act);
             }
         }
     }
@@ -2245,7 +2332,7 @@ impl App {
                             };
                             self.say(msg, ctx);
                         }
-                        Err(e) => self.status = Some((format!("Card cut failed: {e}"), f64::MAX)),
+                        Err(e) => self.problem("Card cut failed", e.to_string()),
                     }
                 }
             }
@@ -2650,10 +2737,14 @@ impl App {
 
     fn workspace_panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let slots = self.active_slots();
+        self.pane_rects = [None; 3];
+        // Empty panes open a little while a document is dragged.
+        let gaps = self.drag_gaps();
         let now = ui.input(|i| i.time);
         let n = slots.len().max(1);
         let display = self.settings.display.clone();
-        let total_w = ui.available_width();
+        let gap_w = docdrag::gap_width(ui.available_width());
+        let total_w = ui.available_width() - gap_w * gaps.len() as f32;
         let h = ui.available_height();
         let gap = 0.0;
         let wide = n == 3 && self.settings.wide_layout;
@@ -2690,7 +2781,9 @@ impl App {
                 Some([first, _]) => (left + (total_w * first).round(), total_w - (total_w * first).round()),
                 None => (x, pane_w),
             };
+            let x = x + gap_w * gaps.iter().filter(|g| **g < slot).count() as f32;
             let rect = egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(pane_w, h));
+            self.pane_rects[slot] = Some(rect.intersect(view));
             let focused = slot == self.focused_slot;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", slot)));
             child.set_clip_rect(rect.intersect(view));
@@ -2755,6 +2848,15 @@ impl App {
             // Last: a button in it can close the document.
             self.title_bar(&mut child, inner.with_max_y(inner.min.y + 26.0), i, Some(slot));
         }
+        for (k, &g) in gaps.iter().enumerate() {
+            let before: f32 = slots.iter().enumerate().filter(|(_, s)| **s < g).map(|(k, _)| match shares {
+                Some(s) => (total_w * s[k]).round(),
+                None => pane_w,
+            }).sum();
+            let r = egui::Rect::from_min_size(egui::pos2(left + before + gap_w * k as f32, top), egui::vec2(gap_w, h));
+            ui.painter().rect_filled(r, 0.0, crate::chrome::mix(tk.accent, tk.surface, 0.05));
+            self.pane_rects[g] = Some(r);
+        }
         if let Some(uid) = focus {
             self.focus_uid(uid);
         }
@@ -2802,7 +2904,7 @@ impl App {
                 self.tabs[self.active].collab = Some(h);
                 self.collab_share_open = true;
             }
-            Err(e) => self.status = Some((format!("Couldn't start a session: {e}"), f64::MAX)),
+            Err(e) => self.problem("Couldn't start a session", e.to_string()),
         }
     }
 
@@ -2845,7 +2947,7 @@ impl App {
                 self.active = self.tabs.len() - 1;
                 self.say(if code.view { "Watching: you see every edit live, but can't change the document." } else { "Joined the session." }, ctx);
             }
-            Err(e) => self.status = Some((format!("Couldn't join: {e}"), f64::MAX)),
+            Err(e) => self.problem("Couldn't join the session", e.to_string()),
         }
     }
 
@@ -2892,7 +2994,7 @@ impl App {
                 crate::sessions::delete(&rec.room);
                 self.say("That session has ended; your copy can't rejoin it.", ctx);
             }
-            Err(e) => self.status = Some((format!("Couldn't rejoin: {e}"), f64::MAX)),
+            Err(e) => self.problem("Couldn't rejoin the session", e.to_string()),
         }
     }
 
@@ -3009,8 +3111,8 @@ impl App {
                 let _ = h.tx.send(crate::collab::ToWorker::Cursor(sel.0, sel.1));
             }
         }
-        if let Some(n) = notices.pop() {
-            self.status = Some((n, f64::MAX));
+        for n in notices {
+            self.notice(notices::Level::Warning, "Shared session", &n, &format!("collab:{n}"), None);
         }
         if offer.is_some() {
             self.watch_offer = offer;
@@ -4189,7 +4291,7 @@ impl App {
             "addCutterContext" => self.add_note(true, ctx),
             "openCutterGuidance" => self.open_guidance(ctx),
             "insertImage" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp"]).pick_file() {
+                if let Some(p) = Self::pick_picture() {
                     self.insert_image_file(&p, ctx);
                 }
             }
@@ -4623,7 +4725,7 @@ impl App {
             }
             if ui.button("Insert picture…").clicked() {
                 ui.close();
-                if let Some(p) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"]).pick_file() {
+                if let Some(p) = Self::pick_picture() {
                     self.insert_image_file(&p, ctx);
                 }
             }
@@ -6113,8 +6215,8 @@ impl App {
         }
     }
 
-    /// Print… (Ctrl+Alt+P): the document (or what read mode shows) as a
-    /// print page opened in the default browser, which shows the print dialog.
+    /// Print… (Ctrl+Alt+P): the document (or what read mode shows) through the
+    /// computer's print dialog.
     fn print_doc(&mut self, ctx: &egui::Context) {
         let tab = &self.tabs[self.active];
         let doc = if tab.editor.read_mode { cardmirror_core::export::read_doc(&tab.editor.doc, true) } else { tab.editor.doc.clone() };
@@ -6122,14 +6224,16 @@ impl App {
             let msg = if tab.editor.read_mode { "Read mode is hiding everything, so there's nothing to print." } else { "There's nothing to print." };
             return self.say(msg, ctx);
         };
-        let safe: String = tab.title.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-        let path = std::env::temp_dir().join(format!("cardmirror-print-{safe}.html"));
-        match std::fs::write(&path, html) {
-            Ok(()) => {
-                ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", path.display())));
-                self.say("Opening the print preview in your browser…", ctx);
+        let path = std::env::temp_dir().join(format!("cardmirror-print-{}.html", std::process::id()));
+        let shown = std::fs::write(&path, html).map_err(|e| e.to_string()).and_then(|_| crate::os::print_page(&path));
+        match shown {
+            Ok(true) => ctx.request_repaint(),
+            // No way to the system's dialog but through the browser.
+            Ok(false) => {
+                ctx.open_url(egui::OpenUrl::new_tab(crate::os::file_url(&path)));
+                self.say("Opening the print page in your browser\u{2026}", ctx);
             }
-            Err(e) => self.say(format!("Couldn't prepare the print page: {e}"), ctx),
+            Err(e) => self.problem("Couldn\u{2019}t print", e),
         }
     }
 
@@ -6209,12 +6313,12 @@ impl App {
         };
         let (mut show, mut close, mut mark, mut new_doc, mut run) = (None, None, false, false, None);
         let mut move_win: Option<(u64, Option<u64>)> = None;
-        let mut move_slot = None;
+        let (mut move_slot, mut reorder) = (None, None);
         let row = egui::Rect::from_min_max(full.min + egui::vec2(6.4, 3.5), egui::pos2(full.max.x - 6.4, full.min.y + 21.5));
         // The documents in the stack (`.pmd-pane-chip-dropdown`): the speech
         // mic on its row (and room for it on every row while one has it), the
         // name without its .docx / .cmir, the one showing in bold, and a close.
-        let menu = |ui: &mut egui::Ui, show: &mut Option<u64>, close: &mut Option<u64>, app: &App| {
+        let menu = |ui: &mut egui::Ui, show: &mut Option<u64>, close: &mut Option<u64>, reorder: &mut Option<Vec<u64>>, app: &App| {
             ui.set_min_width(180.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let t = crate::chrome::tokens_ui(ui);
@@ -6224,15 +6328,31 @@ impl App {
             let longest = names.iter().map(|n| ui.painter().layout_no_wrap(n.clone(), egui::FontId::new(13.6, egui::FontFamily::Name(fonts::UI_BOLD.into())), t.text).size().x).fold(0.0_f32, f32::max);
             let w = (8.0 + if any_speech { 22.4 } else { 0.0 } + longest + 6.4 + 26.4 + 8.0).clamp(180.0, 360.0) - 2.0 * ui.spacing().menu_margin.left as f32;
             ui.set_width(w);
-            for u in &listed {
+            // A row drags to change the order; the one held rides over the rest.
+            let mut rows = docdrag::Rows::begin(ui, &listed);
+            let top = ui.cursor().min;
+            for (at, u) in rows.order(&listed).iter().enumerate() {
                 let Some(k) = app.tab_index(*u) else { continue };
                 let title = &app.tabs[k].title;
-                let bare = title.trim_end_matches(".docx").trim_end_matches(".cmir");
+                let bare = rename::bare(title);
                 // Keep the extension only where two rows would look alike.
-                let shown = if names.iter().filter(|n| n.trim_end_matches(".docx").trim_end_matches(".cmir") == bare).count() > 1 { title.as_str() } else { bare };
+                let shown = if names.iter().filter(|n| rename::bare(n) == bare).count() > 1 { title.as_str() } else { bare };
                 let dirty = if app.tabs[k].editor.dirty { " \u{2022}" } else { "" };
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
-                if resp.hovered() {
+                let lift = rows.lift(ui, *u);
+                let r = egui::Rect::from_min_size(top + egui::vec2(0.0, 26.0 * at as f32 + lift.unwrap_or(0.0)), egui::vec2(w, 26.0));
+                let mut b = egui::UiBuilder::new().max_rect(r).id_salt(("stack-row", *u));
+                if lift.is_some() {
+                    b = b.layer_id(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("stack-row-held")));
+                }
+                let mut over = ui.new_child(b);
+                if lift.is_some() {
+                    over.set_clip_rect(ui.ctx().screen_rect());
+                    over.painter().add(egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(51) }.as_shape(r, 0.0));
+                }
+                let ui = &mut over;
+                let resp = ui.interact(r, egui::Id::new(("stack-row", *u)), egui::Sense::click_and_drag());
+                rows.press(ui, &resp, *u, &listed);
+                if resp.hovered() || lift.is_some() {
                     ui.painter().rect_filled(r, 0.0, t.surface);
                 }
                 let mut x = r.min.x + 8.0;
@@ -6257,6 +6377,10 @@ impl App {
                     *show = Some(*u);
                     ui.close();
                 }
+            }
+            ui.allocate_space(egui::vec2(w, 26.0 * listed.len() as f32));
+            if let Some(o) = rows.end(ui, &listed) {
+                *reorder = Some(o);
             }
         };
         // Right cluster, laid from the right edge.
@@ -6319,19 +6443,37 @@ impl App {
             crate::chrome::paint_icon(ui, egui::pos2(b.min.x + 1.0 + 4.8 + 5.6, b.center().y), 11.2, "chevron-down", fg);
             ui.painter().text(egui::pos2(b.min.x + 1.0 + 4.8 + 11.2, b.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.2), fg);
             let resp = resp.on_hover_text("Switch document in this slot");
-            egui::Popup::menu(&resp).show(|ui| menu(ui, &mut show, &mut close, self));
+            egui::Popup::menu(&resp).show(|ui| menu(ui, &mut show, &mut close, &mut reorder, self));
             name_x = b.max.x + 4.0;
         }
         // The name. In a single-document window a click lists the open ones.
         let name_rect = egui::Rect::from_min_max(egui::pos2(name_x, full.min.y), egui::pos2(right - 4.0, full.max.y));
-        let resp = ui.interact(name_rect, egui::Id::new(("chip-name", self.win_id, slot)), egui::Sense::click());
-        let mut job = egui::text::LayoutJob::simple_singleline(self.tabs[i].label(), egui::FontId::proportional(12.48), look.name);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(name_rect.width().max(0.0));
-        let g = ui.ctx().fonts(|f| f.layout_job(job));
-        ui.painter().galley(egui::pos2(name_rect.min.x, name_rect.center().y - 0.5 - g.size().y / 2.0), g, look.name);
+        let resp = ui.interact(name_rect, egui::Id::new(("chip-name", self.win_id, slot)), egui::Sense::click_and_drag());
+        let resp = resp.on_hover_text(match (slot, crate::os::CAN_DRAG_FILES) {
+            (Some(_), true) => "Drag to another pane, window or app; double-click to rename",
+            (Some(_), false) => "Drag to another pane or window; double-click to rename",
+            (None, true) => "Drag into another app to share the file; double-click to rename",
+            (None, false) => "Double-click to rename",
+        });
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            match (slot, self.tabs[i].path.clone()) {
+                (Some(s), _) => self.begin_doc_drag(uid, s),
+                // Alone in its window it is the file's handle.
+                (None, Some(path)) => drop(crate::os::drag_file(ui.ctx(), &path)),
+                (None, None) => {}
+            }
+        }
+        if self.renaming.as_ref().is_some_and(|r| r.uid == uid) {
+            self.rename_field(ui, name_rect);
+        } else {
+            let mut job = egui::text::LayoutJob::simple_singleline(format!("{}{}", rename::bare(&self.tabs[i].title), if self.tabs[i].editor.dirty { " \u{2022}" } else { "" }), egui::FontId::proportional(12.48), look.name);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_rect.width().max(0.0));
+            let g = ui.ctx().fonts(|f| f.layout_job(job));
+            ui.painter().galley(egui::pos2(name_rect.min.x, name_rect.center().y - 0.5 - g.size().y / 2.0), g, look.name);
+        }
         if slot.is_none() {
             egui::Popup::menu(&resp).show(|ui| {
-                menu(ui, &mut show, &mut close, self);
+                menu(ui, &mut show, &mut close, &mut reorder, self);
                 ui.separator();
                 if ui.button("New document").clicked() {
                     new_doc = true;
@@ -6340,6 +6482,12 @@ impl App {
             });
         } else if resp.clicked() {
             show = Some(uid);
+        }
+        if resp.double_clicked() {
+            egui::Popup::close_all(&ctx);
+            self.focus_uid(uid);
+            show = None;
+            self.begin_rename(uid);
         }
         crate::chrome::context_menu(&resp, |ui| {
             if ui.button(if speech { "Unmark speech doc" } else { "Mark as speech doc" }).clicked() {
@@ -6387,16 +6535,10 @@ impl App {
             self.new_tab();
         }
         if let Some(to) = move_slot {
-            // `swapOnPaneDrop`: the document showing there trades places.
-            let from = self.slot_of.get(&uid).copied();
-            if let (true, Some(from), Some(other)) = (self.settings.prefs.swap_on_drop, from, self.slot_active[to]) {
-                self.slot_of.insert(other, from);
-                self.slot_active[from] = Some(other);
-            }
-            self.slot_of.insert(uid, to);
-            self.slot_active[to] = Some(uid);
-            self.focus_uid(uid);
-            self.sync_slots();
+            self.move_to_slot(uid, to);
+        }
+        if let Some(o) = reorder {
+            self.reorder_docs(&o);
         }
         if let Some(m) = move_win {
             self.pending_move = Some(m);
@@ -6421,7 +6563,8 @@ impl App {
             anchor: std::mem::replace(&mut self.outline_anchor, new.anchor),
             folded: std::mem::replace(&mut self.outline_folded, new.folded),
             opened: std::mem::replace(&mut self.outline_opened, new.opened),
-            of: std::mem::replace(&mut self.outline_folded_for, new.of),
+            sel_keys: std::mem::replace(&mut self.outline_sel_keys, new.sel_keys),
+            seen: std::mem::replace(&mut self.outline_seen, new.seen),
         };
         let was = std::mem::replace(&mut self.outline_sel_uid, uid);
         if self.tab_index(was).is_some() {
@@ -6576,7 +6719,6 @@ impl App {
         // What follows acts on the section that was used.
         let at = match &act {
             Some(OutlineAct::Star(ti, _) | OutlineAct::Edit(ti, ..) | OutlineAct::Run(ti, ..) | OutlineAct::Export(ti, _) | OutlineAct::Jump(ti, _)) => *ti,
-            Some(OutlineAct::Move { src_tab, .. }) => *src_tab,
             None => self.active,
         };
         let uid = self.tabs[at].uid;
@@ -6667,31 +6809,39 @@ impl App {
                 self.focus_uid(uid);
                 self.tabs[ti].editor.jump_to(p);
             }
-            Some(OutlineAct::Move { src_tab, from, dst_tab, to }) if src_tab == dst_tab => {
-                self.tabs[src_tab].editor.move_section(from, to);
-            }
-            Some(OutlineAct::Move { src_tab, from, dst_tab, to }) => {
-                let doc = &self.tabs[src_tab].editor.doc;
-                let r = doc.section_range(from);
-                let paras = doc.paras[r].to_vec();
-                self.tabs[dst_tab].editor.insert_blocks_before(to, &paras);
-            }
             None => {}
         }
+    }
+
+    /// After an edit, find the outline's selected headings where they are now.
+    /// (Folds are kept by heading already.)
+    fn outline_catch_up(&mut self, ti: usize) {
+        let ed = &self.tabs[ti].editor;
+        let now = (self.tabs[ti].uid, ed.changes);
+        if self.outline_seen != now && !self.outline_sel_keys.is_empty() {
+            let mut at = std::collections::HashMap::new();
+            for (i, p) in ed.doc.paras.iter().enumerate().filter(|(_, p)| p.kind.outline_level().is_some()) {
+                at.entry(sectiondrag::heading_key(p, i)).or_insert(i);
+            }
+            let (anchor, sel) = self.outline_sel_keys.split_last().unwrap();
+            self.outline_sel = sel.iter().filter_map(|k| at.get(k).copied()).collect();
+            self.outline_anchor = at.get(anchor).copied();
+        }
+        self.outline_seen = now;
+        let n = ed.doc.paras.len();
+        self.outline_sel.retain(|p| *p < n);
+        self.outline_anchor = self.outline_anchor.filter(|p| *p < n);
     }
 
     /// One document's outline (virtualized rows).
     fn outline_section(&mut self, ui: &mut egui::Ui, ti: usize, max: u8) -> Option<OutlineAct> {
         let uid = self.tabs[ti].uid;
         self.outline_state_for(uid);
+        self.outline_catch_up(ti);
         let ed = &self.tabs[ti].editor;
-        let nparas = ed.doc.paras.len();
-        self.outline_sel.retain(|p| *p < nparas);
-        if self.outline_folded_for != (uid, nparas) {
-            self.outline_folded.clear();
-            self.outline_opened.clear();
-            self.outline_folded_for = (uid, nparas);
-        }
+        let key_of = |p: usize| sectiondrag::heading_key(&ed.doc.paras[p], p);
+        type Keys = std::collections::HashSet<u64>;
+        let shut_of = |p: usize, level: u8, opened: &Keys, folded: &Keys| if level >= max { opened.is_empty() || !opened.contains(&key_of(p)) } else { !folded.is_empty() && folded.contains(&key_of(p)) };
         // The search is live only while its bar is open.
         let q = if self.outline_search { self.outline_query.trim().to_string() } else { String::new() };
         // Deeper headings are there to be opened, unless a search is listing.
@@ -6726,7 +6876,7 @@ impl App {
                     }
                     hide_below = None;
                 }
-                let shut = if it.level >= max { !self.outline_opened.contains(&it.para) } else { self.outline_folded.contains(&it.para) };
+                let shut = shut_of(it.para, it.level, &self.outline_opened, &self.outline_folded);
                 if shut && has_kids.contains(&it.para) {
                     hide_below = Some(it.level);
                 }
@@ -6808,6 +6958,10 @@ impl App {
             y += line * lines as f32 + 6.4;
         }
         tops.push(y);
+        let win = self.win_id;
+        let dragging = self.sdrag.as_ref().is_some_and(|d| d.win == win);
+        let mut lift: Option<usize> = None;
+        let mut drag_row: Option<(usize, u8, Option<bool>)> = None;
         // Only the visible rows are built, so a 5,000-card file costs nothing extra.
         egui::ScrollArea::vertical().id_salt(("outline", self.tabs[ti].uid)).auto_shrink([false, false]).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
@@ -6830,7 +6984,8 @@ impl App {
                 let r = ui
                     .interact(rect, egui::Id::new(("outline-row", uid, it.para)), egui::Sense::click_and_drag())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let over = ui.rect_contains_pointer(rect);
+                let under = ui.rect_contains_pointer(rect);
+                let over = under && !dragging;
                 // The current or picked heading: a tinted row with a blue bar.
                 let picked = self.outline_sel.contains(&it.para);
                 let lit = picked || (self.outline_sel.is_empty() && current == Some(it.para));
@@ -6928,7 +7083,7 @@ impl App {
                     ui.painter().circle(at, 3.0, c.current.to_opaque(), egui::Stroke::new(1.0_f32, c.outline.gamma_multiply(0.6)));
                 }
                 let folds = q.is_empty() && has_kids.contains(&it.para);
-                let shut = if it.level >= max { !self.outline_opened.contains(&it.para) } else { self.outline_folded.contains(&it.para) };
+                let shut = shut_of(it.para, it.level, &self.outline_opened, &self.outline_folded);
                 let line_y = rect.min.y + 3.2 + (font_id.size * 1.18) / 2.0;
                 if folds {
                     let size = font_id.size * 0.7;
@@ -6950,10 +7105,8 @@ impl App {
                         act = Some(OutlineAct::Star(ti, it.para));
                     }
                 }
-                let r = r.on_hover_text("Click to jump; Ctrl-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize); drag onto another heading to move this section before it (onto another pane's outline: copy it there)");
-                if r.double_clicked() && q.is_empty() && has_kids.contains(&it.para) {
-                    toggle = Some((it.para, it.level >= max));
-                } else if r.clicked() {
+                let r = r.on_hover_text(format!("Click to jump. {}-click or Shift-click to select several (right-click for Cut, Copy, Delete, Alphabetize). Drag to move it, or onto the page, another pane or the dropzone; hold {} to copy.", if cfg!(target_os = "macos") { "\u{2318}" } else { "Ctrl" }, if cfg!(target_os = "macos") { "Option" } else { "Ctrl" }));
+                if r.clicked() {
                     let m = ui.input(|i| i.modifiers);
                     if m.command {
                         if let Some(at) = self.outline_sel.iter().position(|p| *p == it.para) {
@@ -6971,6 +7124,15 @@ impl App {
                         self.outline_sel.clear();
                         self.outline_anchor = Some(it.para);
                         act = Some(OutlineAct::Jump(ti, it.para));
+                        // Two plain clicks on the same heading fold it, after the jump.
+                        let (now, was) = (ui.input(|i| i.time), self.outline_clicked.take());
+                        if was.is_some_and(|(u, p, t)| (u, p) == (uid, it.para) && now - t < 0.5) {
+                            if q.is_empty() && has_kids.contains(&it.para) {
+                                toggle = Some((it.para, it.level >= max));
+                            }
+                        } else {
+                            self.outline_clicked = Some((uid, it.para, now));
+                        }
                     }
                 }
                 {
@@ -7087,19 +7249,64 @@ impl App {
                         }
                     });
                 }
-                if r.dragged() && self.settings.prefs.drag_rearrange {
-                    r.dnd_set_drag_payload((ti, it.para));
+                if r.drag_started_by(egui::PointerButton::Primary) && self.settings.prefs.drag_rearrange && !dragging {
+                    lift = Some(it.para);
                 }
-                if let Some(src) = r.dnd_release_payload::<(usize, usize)>() {
-                    act = Some(OutlineAct::Move { src_tab: src.0, from: src.1, dst_tab: ti, to: it.para });
+                if under && dragging {
+                    let foldable = q.is_empty() && has_kids.contains(&it.para);
+                    drag_row = Some((it.para, it.level, (foldable && shut).then_some(it.level >= max)));
+                }
+                if self.sdrag.as_ref().is_some_and(|d| d.win == win && d.takes_row(uid, it.para)) {
+                    ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill.gamma_multiply(0.65));
+                }
+            }
+            // Where a drag would land: between the rows, or past the last. A
+            // search's rows aren't neighbours, so nothing lands between them.
+            if let Some(d) = self.sdrag.as_mut().filter(|d| d.win == win && !d.absorb && search.is_none() && !ed.read_only && !ed.reader_view) {
+                let zone = |k: usize| ed.doc.paras[items[k].para].zone;
+                let mut slots: Vec<(usize, f32)> = Vec::new();
+                for (k, it) in items.iter().enumerate() {
+                    let at = match zone(k) {
+                        // A linked copy is one thing: only the place above it.
+                        Some(_) if k > 0 && zone(k - 1) == zone(k) => continue,
+                        Some(z) => ed.doc.zone_range(z).map_or(it.para, |r| r.start),
+                        None if d.any || it.level <= d.level => it.para,
+                        None => continue,
+                    };
+                    slots.push((at, area.min.y + tops[k]));
+                }
+                slots.push((ed.doc.paras.len(), area.min.y + y));
+                let view = ui.clip_rect();
+                d.over_outline(ui.ctx(), uid, view, &slots);
+                if let Some(p) = ui.input(|i| i.pointer.latest_pos()).filter(|p| view.contains(*p)) {
+                    let step = 10.0 * ui.input(|i| i.stable_dt).min(0.1) * 60.0;
+                    let by = if p.y < view.min.y + 30.0 { step } else if p.y > view.max.y - 30.0 { -step } else { 0.0 };
+                    if by != 0.0 {
+                        ui.scroll_with_delta_animation(egui::vec2(0.0, by), egui::style::ScrollAnimation::none());
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
         });
-        if let Some((para, deep)) = toggle {
-            let set = if deep { &mut self.outline_opened } else { &mut self.outline_folded };
-            if !set.remove(&para) {
-                set.insert(para);
+        let searching = search.is_some();
+        let toggle = toggle.map(|(p, deep)| (key_of(p), deep));
+        self.outline_sel_keys = if self.outline_sel.is_empty() && self.outline_anchor.is_none() {
+            Vec::new()
+        } else {
+            self.outline_sel.iter().copied().chain([self.outline_anchor.unwrap_or(usize::MAX)]).map(|p| if p == usize::MAX { 0 } else { key_of(p) }).collect()
+        };
+        if let Some(para) = lift {
+            if !self.outline_sel.contains(&para) {
+                self.outline_sel.clear();
+                self.outline_anchor = Some(para);
             }
+            let starts = if self.outline_sel.is_empty() { vec![para] } else { self.outline_sel.clone() };
+            self.begin_section_drag(ti, &starts, searching, false);
+        } else if dragging {
+            self.section_drag_folds(&ui.ctx().clone(), ti, drag_row);
+        }
+        if let Some((key, deep)) = toggle {
+            self.flip_fold(key, deep);
         }
         act
     }
@@ -7135,6 +7342,13 @@ impl App {
                 dropbox_roots,
             }
         })
+    }
+
+    /// A message posted without a clock goes once there was time to read it.
+    fn time_status(&mut self, now: f64) {
+        if let Some((msg, until)) = self.status.as_mut().filter(|s| s.1 == f64::INFINITY) {
+            *until = now + notices::read_secs(msg);
+        }
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -7227,10 +7441,19 @@ impl App {
             }
             self.updater.chip(ui);
             self.plugin_installer.chip(ui);
+            self.notice_chip(ui);
+            self.time_status(now);
             if let Some((msg, until)) = &self.status {
                 if now < *until {
                     ui.separator();
-                    ui.label(msg);
+                    // Room left for the button after it and the zoom at the end.
+                    let room = (ui.available_width() - 130.0).max(60.0);
+                    let text = egui::WidgetText::from(msg.as_str()).into_galley(ui, Some(egui::TextWrapMode::Truncate), room, egui::TextStyle::Body);
+                    let cut = text.elided;
+                    let r = ui.label(text);
+                    if cut {
+                        r.on_hover_text(msg);
+                    }
                     let mut undo_send = false;
                     if msg.starts_with("Sent to speech doc:") && self.sent_undo.is_some() && ui.small_button("Undo").clicked() {
                         undo_send = true;
@@ -7299,7 +7522,7 @@ impl App {
         let cloud = self.cloud_for(&path);
         let t = crate::chrome::tokens_ui(ui);
         let (uid, disk) = (self.tabs[i].uid, &self.tabs[i].disk);
-        const HINT: &str = "Click to show it in its folder; right-click to copy its path.";
+        const HINT: &str = if crate::os::CAN_DRAG_FILES { "Drag it into another app to share the file. Click to show it in its folder; right-click to copy its path." } else { "Click to show it in its folder; right-click to copy its path." };
         let (label, tip, changed) = match disk {
             crate::disk::State::Changed { since, .. } => {
                 let when = crate::disk::relative_time(now - since);
@@ -7323,7 +7546,10 @@ impl App {
         let color = if !amber { t.text_muted } else if dark { Color32::from_rgb(0xf0, 0xb4, 0x29) } else { Color32::from_rgb(0x8a, 0x5a, 0x00) };
         let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.9), color);
         let w = 23.0 + if g.size().x > 0.0 { g.size().x + 3.0 } else { 0.0 };
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 17.0), egui::Sense::click());
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 17.0), if crate::os::CAN_DRAG_FILES { egui::Sense::click_and_drag() } else { egui::Sense::click() });
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            crate::os::drag_file(ui.ctx(), &path);
+        }
         if amber {
             let (fill, line) = if dark { (Color32::from_rgb(0x3a, 0x32, 0x20), Color32::from_rgb(0x6a, 0x5a, 0x30)) } else { (Color32::from_rgb(0xff, 0xf6, 0xdc), Color32::from_rgb(0xe0, 0xb2, 0x4a)) };
             ui.painter().rect(r, 8.5, fill, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Inside);
@@ -7727,16 +7953,26 @@ impl App {
         let one = names.len() == 1;
         // A document that was never saved has no file to write to.
         let filed = !one || docs.iter().any(|&i| self.tabs[i].path.is_some());
+        // Its file was moved, renamed or deleted: Save would have nowhere to go.
+        let lost = one && docs.iter().any(|&i| self.tabs[i].path.as_ref().is_some_and(|p| !p.exists()));
         let mut cards = Vec::new();
-        if filed {
+        if lost {
+            cards.push((1, "Bind new filepath\u{2026}", "Pick where this file lives now, then save and close."));
+        } else if filed {
             cards.push((0, "Save", if one { "Write to the existing file, then close." } else { "Write each to its file, then close." }));
         }
-        if one {
+        if one && !lost {
             cards.push((1, "Save As…", "Pick a location, then close."));
         }
         cards.push((2, "Don't save", "Discard changes and close."));
         let shown: Vec<(&str, &str)> = cards.iter().map(|c| (c.1, c.2)).collect();
-        let list = if one { String::new() } else { names.join(", ") };
+        let list = if lost {
+            "Its saved location can't be found \u{2014} it may have been moved, renamed, or deleted. Bind it to a new file to save your changes.".to_string()
+        } else if one {
+            String::new()
+        } else {
+            names.join(", ")
+        };
         let Some(pick) = crate::chrome::ask(ctx, "close", &question, &list, &shown, "Cancel") else { return };
         match pick.map(|i| cards[i].0) {
             None => {
@@ -7772,6 +8008,7 @@ impl App {
 impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::os::fix_input(raw);
         self.testdrive.feed(ctx, raw);
         if let Some((verb, what)) = self.testdrive.ask.take() {
             match (verb.as_str(), what.split_once(' ')) {
@@ -7828,6 +8065,21 @@ impl eframe::App for App {
                         let (uid, at, text) = (self.tabs[self.active].uid, self.tabs[self.active].editor.sel.head, "A chart of GDP by year".to_string());
                         if v == "alt" { self.ai.image.edit = Some((uid, at, text)) } else { self.ai.image.choose = Some((uid, at, text)) }
                     }
+                    "whatsnew" => self.whats_new.show_sample("### Added\n\n- **The Inbox has filters.** Pick a sender, a date or a tag, and the list shows only those messages. See [the manual](https://github.com/BlueCheeseburger/cardmirror) for more.\n- **Tick several messages** to archive them at once with `Ctrl+E`.\n\n### Fixed\n\n- **The page jumped.** It stays where you left it now."),
+                    // The system's own drag, with no button held: it ends at once.
+                    "dragout" => {
+                        let went = self.tabs[self.active].path.as_deref().is_some_and(|p| crate::os::start_drag(ctx, p));
+                        println!("dragging out: {went}");
+                    }
+                    "lost" => self.lost_recent = Some("/nowhere/2AC Case.docx".into()),
+                    "toast" => self.action_toast(self.win_id, "Moved \u{201c}Impact\u{201d} here from 1AC Warming, 2NC Politics.".into(), "Go back", notices::Act::Window(0, "1AC Warming".into())),
+                    "notices" => {
+                        self.notice(notices::Level::Info, "Reformat All Cites finished", "12 cites reformatted \u{b7} 2 already right.", "a", None);
+                        self.notice(notices::Level::Warning, "Shared session", "You have been disconnected for about 5 minutes with 3 edits waiting to send. Edits are saved locally and keep retrying.", "b", None);
+                        self.notice(notices::Level::Warning, "Shared session", "You have been disconnected for about 6 minutes with 3 edits waiting to send. Edits are saved locally and keep retrying.", "b", None);
+                        let uid = self.tabs[self.active].uid;
+                        self.notice(notices::Level::Error, "Autosave problem", "Autosave failed for \u{201c}Impact\u{201d}, so it's off for this document: it no longer exists at its saved location. Use Save As to pick a new one.", "autosave", Some(("Save As\u{2026}", notices::Act::SaveAs(uid))));
+                    }
                     "crossex" => self.panels.confirm_trim = Some(412_000),
                     "macro" => {
                         let mut e = Editor::new(Doc::new(vec![cardmirror_core::model::Para::text_para(cardmirror_core::model::Kind::Normal, "Extend our evidence")]), egui::Id::new("macro-editor"));
@@ -7850,6 +8102,7 @@ impl eframe::App for App {
                 }
                 ("set", Some(("bench", _))) => self.start_benchmark(ctx),
                 ("set", Some(("panes", v))) => self.settings.workspace = v == "on",
+                ("set", Some(("dropzone", v))) => self.settings.show_dropzone = v == "on",
                 ("set", Some(("font", v))) => {
                     self.settings.display.font = Some(v.to_string());
                     let loaded = fonts::load(Some(v), self.settings.prefs.ui_font.as_deref());
@@ -7911,6 +8164,9 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+        if let Some(v) = &self.whats_new.seen {
+            storage.set_string(crate::whatsnew::SEEN_KEY, v.clone());
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -7933,13 +8189,13 @@ impl App {
     fn frame_inner(&mut self, ctx: &egui::Context, dialogs: bool) {
         // Files dropped onto the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        for p in dropped {
-            // Pictures go into the document; documents open in a tab.
-            if cardmirror_core::Image::content_type_for(&p.to_string_lossy()).is_some() {
-                self.insert_image_file(&p, ctx);
-            } else {
-                self.open_picked(&p);
-            }
+        // Pictures go into the document, where they were let go; documents open in a tab.
+        let (pictures, docs): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| cardmirror_core::Image::content_type_for(&p.to_string_lossy()).is_some());
+        for p in docs {
+            self.open_picked(&p);
+        }
+        if !pictures.is_empty() {
+            self.drop_pictures(&pictures, ctx);
         }
         // Co-edited tabs don't hold up quitting: their sessions stay saved.
         if !self.quit_ok && ctx.input(|i| i.viewport().close_requested()) {
@@ -8242,16 +8498,31 @@ impl App {
         if dialogs {
             self.dialog_windows(ctx);
             self.name_prompt_ui(ctx);
+            self.lost_recent_ui(ctx);
             self.updater.dialog(ctx);
+            if std::mem::take(&mut self.updater.show_notes) {
+                self.whats_new.show(ctx);
+            }
+            if let Some(m) = self.whats_new.ui(ctx) {
+                self.say(m, ctx);
+            }
             self.plugin_install_dialogs(ctx);
         }
         self.flow_dialogs(ctx);
         self.shared_timer_dialogs(ctx);
         self.pill_dialogs(ctx);
         self.view_dialogs(ctx);
+        self.rename_pass(ctx);
         self.doc_switcher_ui(ctx);
         self.close_dialog(ctx);
         self.handle_text_drops(ctx);
+        self.section_drag_pass(ctx);
+        self.doc_drag_pass(ctx);
+        if crate::os::print_pass() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        let bar = ctx.screen_rect();
+        self.notices_ui(ctx, bar.with_min_y(bar.max.y - if home { 0.0 } else { 28.8 }));
         self.rejoin_offer_dialog(ctx);
     }
 
@@ -8621,7 +8892,7 @@ impl App {
                     match import_docx(&pkg) {
                         // It opens onto its own file; saving writes it unencrypted.
                         Ok((doc, _)) => self.open_doc(&path, Format::Docx, doc, String::new()),
-                        Err(e) => self.status = Some((format!("Couldn't open {}: {e}", path.display()), f64::MAX)),
+                        Err(e) => self.problem("Couldn't open a file", format!("Couldn't open {}: {e}", path.display())),
                     }
                 }
             }

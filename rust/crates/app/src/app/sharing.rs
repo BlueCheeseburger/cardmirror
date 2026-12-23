@@ -26,6 +26,8 @@ pub struct SubjectPrompt {
     custom: bool,
     code: String,
     picks: Vec<bool>,
+    /// Sections dropped on the recipient, sent in place of the card at the cursor.
+    paras: Option<Vec<Para>>,
 }
 
 use super::inbox::InboxView;
@@ -130,12 +132,18 @@ pub(super) fn when(ms: u64) -> String {
 impl SubjectPrompt {
     /// A subject for the card at the cursor, going to these people.
     pub(super) fn to(targets: Vec<(String, String)>, label: Option<String>, via: Option<String>) -> Self {
-        SubjectPrompt { targets, label, via, subject: String::new(), custom: false, code: String::new(), picks: Vec::new() }
+        SubjectPrompt { targets, label, via, subject: String::new(), custom: false, code: String::new(), picks: Vec::new(), paras: None }
+    }
+
+    /// ... or for these sections instead, dropped on them.
+    pub(super) fn of(mut self, paras: Option<Vec<Para>>) -> Self {
+        self.paras = paras;
+        self
     }
 
     /// Send custom: pick among `n` contacts, or paste a code.
     pub(super) fn custom(n: usize) -> Self {
-        SubjectPrompt { targets: Vec::new(), label: None, via: None, subject: String::new(), custom: true, code: String::new(), picks: vec![false; n] }
+        SubjectPrompt { targets: Vec::new(), label: None, via: None, subject: String::new(), custom: true, code: String::new(), picks: vec![false; n], paras: None }
     }
 }
 
@@ -461,16 +469,10 @@ impl App {
         sender_label_with(&self.settings.contacts, it)
     }
 
-    /// A section dragged from the outline and dropped on a recipient or group.
-    pub(super) fn send_section(&mut self, src: (usize, usize), t: sh::Target, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(src.0) else { return };
-        let doc = &tab.editor.doc;
-        if src.1 >= doc.paras.len() {
-            return;
-        }
-        let paras = doc.paras[doc.section_range(src.1)].to_vec();
-        let (label, kind) = crate::dropzone::label_for(&paras);
-        self.send_paras(&paras, &label, kind, t.recipients, Some(t.label), t.via, "", ctx);
+    /// Sections dragged onto a recipient or group.
+    pub(super) fn send_sections(&mut self, paras: &[Para], t: sh::Target, ctx: &egui::Context) {
+        let (label, kind) = crate::dropzone::label_for(paras);
+        self.send_paras(paras, &label, kind, t.recipients, Some(t.label), t.via, "", ctx);
     }
 
     /// Invite a contact into the active document's session (`room-invite`):
@@ -597,7 +599,13 @@ impl App {
             if targets.is_empty() {
                 return self.say("Pick a recipient or paste a pairing code.", ctx);
             }
-            self.send_card_via(targets, p.label.clone(), p.via.clone(), &p.subject, ctx);
+            match &p.paras {
+                Some(paras) => {
+                    let (label, kind) = crate::dropzone::label_for(paras);
+                    self.send_paras(paras, &label, kind, targets, p.label.clone(), p.via.clone(), &p.subject, ctx);
+                }
+                None => self.send_card_via(targets, p.label.clone(), p.via.clone(), &p.subject, ctx),
+            }
         }
     }
 

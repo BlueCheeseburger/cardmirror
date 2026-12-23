@@ -208,7 +208,8 @@ impl MenuBar {
                 "edit:copy" => MenuAction::Edit(egui::Event::Copy),
                 "edit:paste" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                     Ok(t) => MenuAction::Edit(egui::Event::Paste(t)),
-                    Err(_) => continue,
+                    // No text: a screenshot, or HTML alone.
+                    Err(_) => MenuAction::Edit(egui::Event::Paste(String::new())),
                 },
                 "edit:pastePlain" => MenuAction::Command("pasteAsText"),
                 "edit:delete" => MenuAction::Edit(key(egui::Key::Delete, egui::Modifiers::NONE)),

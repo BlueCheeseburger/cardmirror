@@ -192,7 +192,7 @@ impl App {
         let reply = match res {
             Ok(r) => r.text.trim().to_string(),
             Err(e) => {
-                self.status = Some((format!("AI failed: {e}"), f64::MAX));
+                self.ai_problem("Ask AI", e);
                 return;
             }
         };
@@ -216,7 +216,7 @@ impl App {
             }
             Target::Flashcard(th) => {
                 let Some(card) = aiask::parse_flashcard_reply(&reply) else {
-                    self.status = Some(("AI failed: Couldn't read a flashcard from the AI's reply.".into(), f64::MAX));
+                    self.ai_problem("Ask AI", "Couldn't read a flashcard from the AI's reply.");
                     return;
                 };
                 let Some(thread) = self.learn.store.ai_thread(&th) else { return };

@@ -15,6 +15,8 @@ use eframe::egui::{
 };
 
 pub mod find;
+pub mod pictures;
+pub mod sections;
 mod tables;
 
 use crate::display::Display;
@@ -107,6 +109,7 @@ enum EditKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageAct {
     EditAlt,
+    Replace,
     AltAi,
     TableAi,
 }
@@ -162,7 +165,7 @@ fn cell_pad(display: &Display) -> Vec2 {
 
 /// A cell's text laid out in `w`, each paragraph aligned its own way.
 fn cell_galley(ui: &Ui, display: &Display, cell: &Cell, w: f32) -> Arc<Galley> {
-    let mut g = ui.fonts(|f| f.layout_job(display.cell_job(cell, w)));
+    let mut g = ui.fonts(|f| crate::display::lay_out(display.cell_job(cell, w), &|j| f.layout_job(j)));
     if cell.paras.iter().all(|p| matches!(p.align.as_deref(), None | Some("left" | "start" | "justify"))) {
         return g;
     }
@@ -544,9 +547,17 @@ pub struct Editor {
     drag_shift: bool,
     /// Dragging selected text: its copy (the selection itself is left alone).
     text_drag: Option<RichClipboard>,
+    /// Where each picture in view was drawn, on the screen.
+    pics: Vec<(Pos, Rect)>,
+    resizing: Option<pictures::Resizing>,
     /// A text drag that just ended: what was dragged, whether Ctrl/Cmd asked
     /// for a copy, and where the pointer was. The app drops it wherever that is.
     pub drop_out: Option<TextDrop>,
+    /// Picked up from the page with Cmd/Ctrl+Option/Alt+Shift: its heading, for the app to drag.
+    pub unit_out: Option<usize>,
+    /// What such a press would take, and whether one is down.
+    pickup_at: Option<std::ops::Range<usize>>,
+    pickup_press: bool,
     /// Where this editor was drawn, and in which frame (to find a drop's target).
     pub drawn: Option<(Rect, u64)>,
     draw_origin: Pos2,
@@ -605,6 +616,8 @@ pub struct Editor {
     pub read_only: bool,
     /// Scroll offset seen last frame.
     last_scroll_top: f32,
+    /// How far to scroll next frame (a drag held near an edge).
+    pub nudge: f32,
     /// Linked-copy status from the last source check, by zone id.
     pub zone_status: std::collections::HashMap<u32, ZoneStatus>,
     /// A linked-copy header button the app should act on.
@@ -740,7 +753,12 @@ impl Editor {
             paint_stroke: None,
             drag_shift: false,
             text_drag: None,
+            pics: Vec::new(),
+            resizing: None,
             drop_out: None,
+            unit_out: None,
+            pickup_at: None,
+            pickup_press: false,
             drawn: None,
             draw_origin: Pos2::ZERO,
             disc_drag: None,
@@ -770,6 +788,7 @@ impl Editor {
             auto_scroll: None,
             read_only: false,
             last_scroll_top: 0.0,
+            nudge: 0.0,
             autocorrect: Default::default(),
             ac_undo: None,
             zone_status: Default::default(),
@@ -1576,6 +1595,7 @@ impl Editor {
         }
         match self.clipboard_paras(text, rich) {
             Some((paras, threads)) => self.paste_paras_with(paras, &threads),
+            None if text.trim_matches(|c: char| c.is_whitespace() || c == cardmirror_core::model::IMAGE_CHAR).is_empty() && self.paste_picture() => {}
             None => self.paste_lines(text.replace("\r\n", "\n").split(['\n', '\r']).filter(|l| !l.is_empty())),
         }
     }
@@ -3062,22 +3082,6 @@ impl Editor {
         self.scroll_to_cursor = true;
     }
 
-    /// Move a heading's whole section before paragraph `to` (outline drag).
-    pub fn move_section(&mut self, from: usize, to: usize) {
-        let r = self.doc.section_range(from);
-        if to >= r.start && to <= r.end {
-            return;
-        }
-        self.checkpoint(EditKind::Other);
-        let block: Vec<Para> = self.doc.paras.drain(r.clone()).collect();
-        let dest = if to > r.start { to - block.len() } else { to };
-        for (k, p) in block.into_iter().enumerate() {
-            self.doc.paras.insert(dest + k, p);
-        }
-        self.doc.ensure_nonempty();
-        self.jump_to(dest);
-    }
-
     fn moved(&mut self) {
         self.goal_x = None;
         self.scroll_to_cursor = true;
@@ -3349,7 +3353,7 @@ impl Editor {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
                 let (job, hid) = self.galley_job(i, display, w, numbers[i].as_ref().map(|(t, b)| (t.as_str(), *b)), places[i], &|k| &unread[k]);
                 let prefix = number.as_ref().map(|t| t.chars().count() + 1).unwrap_or(0);
-                let galley = ui.fonts(|f| f.layout_job_uncached(job));
+                let galley = ui.fonts(|f| crate::display::lay_out(job, &|j| f.layout_job_uncached(j).into()));
                 let (zone_start, above) = (zs, gap);
                 let pad = match p.kind {
                     // `.pmd-pocket`: 8 px padding inside a 3 px border, above and below.
@@ -3441,7 +3445,7 @@ impl Editor {
                 let (_, display, ctx) = self.lay_with.as_ref().unwrap();
                 let unread = |k: usize| self.layouts.get(k).and_then(|l| l.as_ref()).map_or(&[][..], |l| &l.unread[..]);
                 let (job, _) = self.galley_job(i, display, l.w, l.number.as_deref().map(|t| (t, l.number_bold)), l.place, &unread);
-                ctx.fonts(|f| f.layout_job(job))
+                ctx.fonts(|f| crate::display::lay_out(job, &|j| f.layout_job(j)))
             })
             .clone()
     }
@@ -3685,6 +3689,10 @@ impl Editor {
         if let Some(f) = self.scroll_frac.take() {
             scroll = scroll.vertical_scroll_offset(f * (total_h - ui.available_height()).max(0.0));
         }
+        let nudge = std::mem::take(&mut self.nudge);
+        if nudge != 0.0 {
+            scroll = scroll.vertical_scroll_offset((self.last_scroll_top + nudge).clamp(0.0, (total_h - ui.available_height()).max(0.0)));
+        }
         if self.auto_scroll.is_some() {
             if let Some(o) = self.auto_scroll_offset(ui, display, total_h) {
                 scroll = scroll.vertical_scroll_offset(o.max(0.0));
@@ -3732,7 +3740,8 @@ impl Editor {
             // ---- mouse ----
             // A click in a table cell types in that cell (a covered one edits
             // the cell that spans it).
-            let in_table = self.cell_mouse(ui, &resp, origin, display);
+            let lifting = self.pickup(ui, &resp, origin, display);
+            let in_table = lifting || self.cell_mouse(ui, &resp, origin, display);
             if (resp.clicked() || resp.drag_started()) && !in_table {
                 self.cell_edit = None;
                 self.cell_sel = None;
@@ -3786,6 +3795,15 @@ impl Editor {
                         self.goal_x = None;
                         return_disc = true;
                     }
+                    // A picture is selected by a click, and carried by a drag.
+                    let pic = (!shift && !return_disc).then(|| ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()).and_then(|o| self.picture_under(o))).flatten();
+                    if let Some(at) = pic {
+                        self.pick(at);
+                        self.last_click = None;
+                        if resp.drag_started() && !self.locked() {
+                            self.text_drag = self.copy();
+                        }
+                    }
                     // Pressing inside the selection and dragging carries the text.
                     let inside = resp.drag_started()
                         && self.opts.drag_rearrange
@@ -3797,7 +3815,9 @@ impl Editor {
                             let (a, b) = (self.sel.from(), self.sel.to());
                             (q.para, q.offset) >= (a.para, a.offset) && (q.para, q.offset) <= (b.para, b.offset)
                         });
-                    if inside && !return_disc {
+                    if pic.is_some() {
+                        return_disc = true;
+                    } else if inside && !return_disc {
                         self.text_drag = self.copy();
                         return_disc = self.text_drag.is_some();
                     }
@@ -3809,17 +3829,18 @@ impl Editor {
                             self.sel = Selection::caret(p);
                         }
                     }
-                    if resp.clicked() || resp.drag_started() {
+                    if pic.is_none() && (resp.clicked() || resp.drag_started()) {
                         self.last_click = Some((now, p, if resp.drag_started() { 1 } else { count }));
                     }
-                    if resp.clicked() && count == 2 {
+                    if pic.is_some() {
+                    } else if resp.clicked() && count == 2 {
                         // The desktop's word: apostrophes belong to it.
                         let (a, b) = self.doc.word_range(p).unwrap_or_else(|| self.doc.word_at(p));
                         self.sel = Selection { anchor: a, head: b };
                     } else if resp.clicked() && count == 3 {
                         self.sel = Selection { anchor: Pos::new(p.para, 0), head: Pos::new(p.para, self.doc.paras[p.para].len()) };
                     }
-                    if resp.clicked() && count >= 2 && !shift {
+                    if resp.clicked() && count >= 2 && !shift && pic.is_none() {
                         self.paint_stroke = Some(strip_key_held(ui));
                     }
                     self.typing_marks = None;
@@ -3882,7 +3903,8 @@ impl Editor {
             // A text drag ends: hand it to the app, which knows what is under the pointer.
             if resp.drag_stopped() {
                 if let Some(clip) = self.text_drag.take() {
-                    let (ptr, copy) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.modifiers.command));
+                    // Ctrl copies; Option (or ⌘) on a Mac.
+                    let (ptr, copy) = ui.input(|i| (i.pointer.latest_pos().or(i.pointer.interact_pos()), i.modifiers.command || cfg!(target_os = "macos") && i.modifiers.alt));
                     if let Some(pointer) = ptr {
                         self.drop_out = Some(TextDrop { clip, copy, pointer });
                     }
@@ -3898,10 +3920,10 @@ impl Editor {
                     return_disc = true;
                 }
             }
-            if resp.drag_stopped() && !self.drag_shift && self.paint_stroke.is_none() && !return_disc {
+            if resp.drag_stopped() && !self.drag_shift && self.paint_stroke.is_none() && !return_disc && !lifting {
                 self.paint_stroke = Some(strip_key_held(ui));
             }
-            if resp.hovered() {
+            if resp.hovered() && !lifting {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
             }
             // Right-click on a flagged word: suggestions, Add to Dictionary, Ignore.
@@ -4036,7 +4058,13 @@ impl Editor {
                     }
                     Some(2) => {
                         self.request_focus = true;
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        // The window's own paste only knows about text.
+                        if self.cell_edit.is_none() && !crate::testdrive::on() && arboard::Clipboard::new().is_ok_and(|mut c| c.get_text().is_err()) {
+                            let rich = clipboard.clone();
+                            self.paste("", Some(&rich));
+                        } else {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
                     }
                     Some(_) => self.search_request = cite.map(|who| format!("e a {who}")),
                     None => {}
@@ -4111,6 +4139,8 @@ impl Editor {
             let first = self.para_at_y(vis_top);
             self.top_para = first;
             let (sf, st) = (self.sel.from(), self.sel.to());
+            let picked = self.picked();
+            self.pics.clear();
             self.paint_rails(ui, &painter, origin, display, first, vis_bot);
             let mut i = first;
             while i < self.doc.paras.len() && self.tops[i] <= vis_bot {
@@ -4351,7 +4381,7 @@ impl Editor {
                     for r in &p.runs {
                         let n = r.text.chars().count();
                         if cardmirror_core::edit::is_marker_run(r) {
-                            let c = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
+                            let c = picture_end(&g, at + pre).translate(o.to_vec2());
                             // The first hidden letter comes after the room left for the pill.
                             let row = g.rows.get(g.layout_from_cursor(CCursor::new(at + pre)).row);
                             let base = row.and_then(|r| r.glyphs.iter().max_by(|a, b| a.font_ascent.total_cmp(&b.font_ascent)).map(|g| g.pos.y)).map_or(c.max.y, |b| o.y + row.map_or(0.0, |r| r.pos.y) + b);
@@ -4369,7 +4399,7 @@ impl Editor {
                     ci += r.text.chars().count();
                     let Some(n) = &r.note else { continue };
                     let label = crate::display::next_note(&mut before, n.endnote);
-                    let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
+                    let glyph = picture_end(&g, at + pre).translate(o.to_vec2());
                     let (font, w) = display.note_look(p.kind, &r.marks, &label);
                     let rect = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.min.y), Pos2::new(glyph.min.x, glyph.max.y.max(glyph.min.y + font.size * 1.2)));
                     painter.text(
@@ -4390,7 +4420,7 @@ impl Editor {
                 }
                 for (at, im) in imgs {
                     let (w, h) = display.image_size(&im, self.wrap - (indent_px(&self.doc.paras[i], display) + self.num_indent.get(i).copied().unwrap_or(0.0)));
-                    let glyph = caret_rect(&g, CCursor::new(at + pre)).translate(o.to_vec2());
+                    let glyph = picture_end(&g, at + pre).translate(o.to_vec2());
                     let r = Rect::from_min_max(Pos2::new(glyph.min.x - w, glyph.max.y - h), Pos2::new(glyph.min.x, glyph.max.y));
                     match self.texture(ui.ctx(), &im) {
                         Some(tex) => {
@@ -4401,14 +4431,15 @@ impl Editor {
                             painter.text(r.center(), egui::Align2::CENTER_CENTER, format!("[{}]", im.content_type), egui::FontId::proportional(12.0), pal.muted);
                         }
                     }
-                    let selected = !self.sel.is_empty() && Pos::new(i, at) >= sf && Pos::new(i, at + 1) <= st;
+                    self.pics.push((Pos::new(i, at), r));
+                    let selected = picked.is_none() && !self.sel.is_empty() && Pos::new(i, at) >= sf && Pos::new(i, at + 1) <= st;
                     if selected {
                         painter.rect_filled(r, 0.0, pal.selection);
                     }
                 }
                 let p = &self.doc.paras[i];
                 // Selection.
-                if !self.sel.is_empty() && i >= sf.para && i <= st.para {
+                if picked.is_none() && !self.sel.is_empty() && i >= sf.para && i <= st.para {
                     let a = if i == sf.para { sf.offset } else { 0 };
                     let b = if i == st.para { st.offset } else { p.len() };
                     let mut rects = range_rects(&g, a + pre, b + pre);
@@ -4467,11 +4498,13 @@ impl Editor {
             }
             self.type_in_cell(ui, display, origin, has_focus && !resp.clicked() && self.cell_drag.is_none(), clipboard);
             self.column_borders(ui, origin, display);
+            self.paint_pickup(ui, origin, display);
+            self.picture_tools(ui, display);
             // Cursor.
             if has_focus && !self.read_mode && self.cells_selected().is_none() {
                 let blink = self.opts.steady_caret || (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
                 let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2());
-                if blink {
+                if blink && picked.is_none() {
                     painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.5_f32, pal.cursor));
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -5380,7 +5413,7 @@ impl Editor {
                 }
                 let mut k = pre;
                 for run in &p.runs {
-                    let glyph = || caret_rect(&c.galley, CCursor::new(k)).translate(at.to_vec2());
+                    let glyph = || picture_end(&c.galley, k).translate(at.to_vec2());
                     if let Some(im) = &run.image {
                         let g = glyph();
                         let (w, h) = display.image_size(im, c.rect.width() - 2.0 * cell_pad(display).x);
@@ -5629,6 +5662,9 @@ impl Editor {
             return t.clone();
         }
         let tex = image::load_from_memory(&im.data).ok().map(|d| {
+            // The graphics card has a largest size.
+            let max = ctx.input(|i| i.max_texture_side) as u32;
+            let d = if d.width().max(d.height()) > max { d.thumbnail(max, max) } else { d };
             let rgba = d.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
@@ -5638,7 +5674,6 @@ impl Editor {
         tex
     }
 
-    /// Insert a picture at the cursor.
     /// The picture at or just before a caret position, as (paragraph, char offset).
     pub fn image_near(&self, p: Pos) -> Option<Pos> {
         let para = self.doc.paras.get(p.para)?;
@@ -5695,6 +5730,7 @@ impl Editor {
         para.touch();
     }
 
+    /// Insert a picture at the cursor.
     pub fn insert_image(&mut self, img: cardmirror_core::Image) {
         if self.locked() {
             return;
@@ -6022,6 +6058,12 @@ fn indent_px(p: &Para, display: &Display) -> f32 {
 /// out, which put every caret in a centered or right-aligned paragraph
 /// (pockets, hats) half a line to the right (its `cursor_from_pos` does
 /// subtract it, so clicks were right).
+/// Where the box held for a picture, note number or reading mark ends: on the
+/// next line when that character opened one.
+fn picture_end(g: &Galley, index: usize) -> Rect {
+    caret_rect(g, CCursor { index, prefer_next_row: true })
+}
+
 fn caret_rect(g: &Galley, c: CCursor) -> Rect {
     let r = g.pos_from_cursor(c);
     let dx = g.rows.get(g.layout_from_cursor(c).row).map_or(0.0, |row| row.pos.x);
@@ -6473,7 +6515,7 @@ impl Editor {
                 })
                 .collect();
             for (at, im) in pics {
-                let glyph = caret_rect(g, CCursor::new(at + prefix));
+                let glyph = picture_end(g, at + prefix);
                 if !in_row(glyph) {
                     continue;
                 }
@@ -6602,7 +6644,7 @@ mod reader_tests {
             ("Enter near the top", |e| { e.sel = Selection::caret(Pos::new(2, 4)); e.enter(false) }, 29),
             ("a heading at the top", |e| e.insert_blocks_before(0, &[Para::text_para(Kind::Pocket, "New")]), 30),
             ("typing", |e| { e.sel = Selection::caret(Pos::new(5, 1)); e.insert_text("x") }, 31),
-            ("a section moved", |e| e.move_section(4, 20), 25),
+            ("a section moved", |e| { e.place_sections(&[e.doc.section_range(4)], 20, false); }, 25),
             ("a section deleted", |e| { e.sel = Selection { anchor: Pos::new(3, 0), head: Pos::new(9, 0) }; e.backspace(false) }, 20),
             ("undo", |e| e.undo(), 20),
             ("redo", |e| e.redo(), 20),

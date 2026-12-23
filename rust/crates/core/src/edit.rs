@@ -315,6 +315,66 @@ impl Doc {
         self.place_blocks(idx, items)
     }
 
+    /// Move whole paragraph ranges (in document order, not overlapping) to
+    /// before paragraph `to` (`buildMoveTransaction`). Returns where the first
+    /// one landed; `None` when `to` is inside one or nothing would change.
+    pub fn move_ranges(&mut self, ranges: &[std::ops::Range<usize>], to: usize) -> Option<usize> {
+        let (n, to) = (self.paras.len(), to.min(self.paras.len()));
+        if ranges.is_empty() || ranges.iter().any(|r| to > r.start && to < r.end) {
+            return None;
+        }
+        let stays = |i: &usize| !ranges.iter().any(|r| r.contains(i));
+        let mut order: Vec<usize> = (0..to).filter(stays).collect();
+        let at = order.len();
+        order.extend(ranges.iter().cloned().flatten());
+        order.extend((to..n).filter(stays));
+        if order.iter().enumerate().all(|(k, i)| k == *i) {
+            return None;
+        }
+        let mut old: Vec<Option<Para>> = std::mem::take(&mut self.paras).into_iter().map(Some).collect();
+        self.paras = order.into_iter().map(|i| old[i].take().unwrap()).collect();
+        Some(at)
+    }
+
+    /// Copy whole paragraph ranges to before paragraph `to`
+    /// (`buildCopyTransaction`): new heading ids, and a linked copy stays
+    /// linked under an id of its own. Returns where the first one landed.
+    pub fn copy_ranges(&mut self, ranges: &[std::ops::Range<usize>], to: usize) -> Option<usize> {
+        let to = to.min(self.paras.len());
+        if ranges.is_empty() || ranges.iter().any(|r| to > r.start && to < r.end) {
+            return None;
+        }
+        let mut items: Vec<Para> = ranges.iter().flat_map(|r| self.paras[r.clone()].to_vec()).collect();
+        let mut zones: Vec<(u32, u32, bool)> = Vec::new();
+        for p in &mut items {
+            if p.kind.is_heading() {
+                p.id = Some(new_heading_id());
+            }
+            if let Some(z) = p.zone {
+                let known = zones.iter().find(|k| k.0 == z).map(|k| k.1);
+                p.zone = Some(known.unwrap_or_else(|| {
+                    let (new, edited) = (self.new_zone_id(), self.zone_edited(z));
+                    if let Some(mut copy) = self.zone(z).cloned() {
+                        copy.id = new;
+                        self.zones.push(copy);
+                    }
+                    zones.push((z, new, edited));
+                    new
+                }));
+            }
+            p.touch();
+        }
+        self.place_blocks(to, items);
+        // The hash a linked copy is compared with covers its heading ids.
+        for (_, id, _) in zones.into_iter().filter(|z| !z.2) {
+            let hash = crate::native::content_hash(&self.zone_paras(id));
+            if let Some(z) = self.zones.iter_mut().find(|z| z.id == id) {
+                z.source_content_hash = hash;
+            }
+        }
+        Some(to)
+    }
+
     fn place_blocks(&mut self, idx: usize, items: Vec<Para>) -> Pos {
         let n = items.len();
         for (k, p) in items.into_iter().enumerate() {
@@ -1008,5 +1068,39 @@ mod map_tests {
         d.apply_marks_kind(Pos::new(0, 0), Pos::new(1, 4), |k, m| m.size = Some(if k == Kind::Hat { 44 } else { 22 }));
         assert_eq!(d.paras[0].runs[0].marks.size, Some(44));
         assert_eq!(d.paras[1].runs[0].marks.size, Some(22));
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    fn doc() -> Doc {
+        Doc::new(["A", "a", "B", "b", "C", "c"].iter().map(|t| Para::text_para(if t.chars().all(char::is_uppercase) { Kind::Tag } else { Kind::Normal }, t)).collect())
+    }
+
+    fn text(d: &Doc) -> String {
+        d.paras.iter().map(|p| p.text()).collect()
+    }
+
+    #[test]
+    fn several_ranges_move_together_and_keep_their_order() {
+        let mut d = doc();
+        assert_eq!(d.move_ranges(&[0..2, 4..6], 4), Some(2));
+        assert_eq!(text(&d), "BbAaCc");
+        assert_eq!(d.move_ranges(&[4..6], 0), Some(0));
+        assert_eq!(text(&d), "CcBbAa");
+        assert_eq!(d.move_ranges(&[0..2], 1), None, "into itself");
+        assert_eq!(d.move_ranges(&[0..2], 2), None, "where it is already");
+        assert_eq!(text(&d), "CcBbAa");
+    }
+
+    #[test]
+    fn a_copy_leaves_the_original_and_gets_ids_of_its_own() {
+        let mut d = doc();
+        d.paras[0].id = Some(new_heading_id());
+        assert_eq!(d.copy_ranges(&[0..2], 6), Some(6));
+        assert_eq!(text(&d), "AaBbCcAa");
+        assert!(d.paras[6].id.is_some() && d.paras[6].id != d.paras[0].id);
     }
 }

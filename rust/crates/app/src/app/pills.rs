@@ -20,6 +20,8 @@ pub enum Pill {
 #[derive(Default)]
 pub struct Pills {
     open: Option<Pill>,
+    /// Where the row of pills was last drawn.
+    pub(super) tray: Option<Rect>,
     scroll: f32,
     /// Leaving (or with true, ending) the session, waiting for a yes.
     exit: Option<bool>,
@@ -152,6 +154,7 @@ impl App {
     /// Draw the tray over the bottom left of `area` (the documents).
     pub(super) fn pills(&mut self, ctx: &egui::Context, area: Rect) {
         self.send_waiting_invites(ctx);
+        self.pills.tray = None;
         let sharing = self.settings.pairing_enabled;
         let shelf = self.settings.show_dropzone;
         if !sharing && !shelf {
@@ -160,7 +163,8 @@ impl App {
         let t = chrome::tokens(ctx);
         let dark = ctx.style().visuals.dark_mode;
         // Dragging a section out of the outline opens Send: drop it on someone.
-        let dragging = sharing && egui::DragAndDrop::has_payload_of_type::<(usize, usize)>(ctx);
+        let lifted = self.section_drag().is_some();
+        let dragging = sharing && self.section_drag().is_some_and(|d| !d.from_shelf());
         if std::mem::take(&mut self.sharing.send_open) {
             self.pills.open = Some(Pill::Send);
         }
@@ -221,11 +225,17 @@ impl App {
                     p.rect_stroke(r, 6.0, Stroke::new(3.0 * k, t.accent.gamma_multiply(k)), StrokeKind::Outside);
                     ctx.request_repaint();
                 }
+                // A section over the shelf's pill (`.pmd-dropzone-root-drop-target`).
+                let take = lifted && kind == Pill::Dropzone && self.section_drag().is_some_and(|d| d.over_shelf(ctx, r));
+                let (drop, _, glow) = crate::editor::sections::drop_colors(dark);
+                if take {
+                    p.rect_stroke(r, 6.0, Stroke::new(2.0_f32, glow), StrokeKind::Outside);
+                }
                 let hot = on || lit || (resp.hovered() && kind != Pill::Dropzone);
-                p.rect(r, 6.0, if resp.hovered() && kind != Pill::Receive { t.hover } else { soft }, Stroke::new(1.0_f32, if hot { t.accent } else { t.border_soft }), StrokeKind::Inside);
+                p.rect(r, 6.0, if resp.hovered() && kind != Pill::Receive { t.hover } else { soft }, Stroke::new(1.0_f32, if take { drop } else if hot { t.accent } else { t.border_soft }), StrokeKind::Inside);
                 let col = if on || (resp.hovered() && kind == Pill::Send) { t.text } else { t.text_muted };
                 let mut cx = x + 9.8;
-                paint_icon(ui, pos2(cx + 8.0, r.center().y), 16.0, icon, t.text_muted);
+                paint_icon(ui, pos2(cx + 8.0, r.center().y), 16.0, icon, if take { drop } else { t.text_muted });
                 cx += 16.0 + 5.6;
                 if let Some(g) = lg {
                     let gw = g.size().x;
@@ -250,6 +260,7 @@ impl App {
             ui.allocate_rect(all, Sense::hover());
             all
         });
+        self.pills.tray = Some(row.inner);
         if let Some(k) = toggled {
             self.pills.open = if self.pills.open == Some(k) { None } else { Some(k) };
             self.pills.scroll = 0.0;
@@ -279,6 +290,11 @@ impl App {
             Pill::Send => self.send_list(ctx, max, dragging),
             Pill::Receive => self.receive_list(ctx, max),
         };
+        if open == Pill::Dropzone {
+            if let Some(d) = self.section_drag() {
+                d.over_shelf(ctx, popup);
+            }
+        }
         let away = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !popup.contains(p) && !row.inner.contains(p)));
         if (away && open != Pill::Dropzone && !dragging) || (self.pills.open.is_some() && ctx.input(|i| i.key_pressed(Key::Escape))) {
             self.pills.open = None;
@@ -348,7 +364,8 @@ impl App {
         let collab = self.tabs[self.active].collab.as_ref().map(|h| (h.host, h.spectator));
         let foot_h = if collab.is_some() && !dragging { 5.0 + 4.0 + 58.0 } else { 36.0 };
         let mut close = false;
-        let mut send: Option<(sh::Target, Option<(usize, usize)>, bool)> = None;
+        let mut send: Option<(sh::Target, bool, bool)> = None;
+        let let_go = dragging && ctx.input(|i| i.pointer.any_released());
         let mut invite: Option<(sh::Target, bool)> = None;
         let mut timer: Option<sh::Target> = None;
         let mut run: Option<&'static str> = None;
@@ -375,19 +392,18 @@ impl App {
                     let mut right = r.max.x - 7.2;
                     let mid = r.center().y;
                     if dragging {
-                        let resp = u.ui.interact(r.intersect(u.view), u.ui.id().with(("to", title, k)), Sense::click());
                         // The pencil: drop there to add a subject first.
                         let pen = Rect::from_min_max(pos2(r.max.x - 30.0, r.min.y + 2.0), pos2(r.max.x - 4.0, r.max.y - 2.0));
                         let ptr = ctx.input(|i| i.pointer.interact_pos());
                         let on_pen = ptr.is_some_and(|p| pen.contains(p));
-                        let over = ptr.is_some_and(|p| r.contains(p));
+                        let over = ptr.is_some_and(|p| r.intersect(u.view).contains(p));
                         if over && !on_pen {
                             u.p.rect(r, 6.0, t.accent.gamma_multiply(0.15), Stroke::new(2.0_f32, t.accent), StrokeKind::Inside);
                         }
                         u.p.rect(pen, 5.0, if on_pen { t.accent } else { Color32::TRANSPARENT }, Stroke::new(1.0_f32, if on_pen { t.accent } else { t.border_soft }), StrokeKind::Inside);
                         paint_icon(u.ui, pen.center(), 14.0, "edit", if on_pen { Color32::WHITE } else { t.text_muted });
-                        if let Some(src) = resp.dnd_release_payload::<(usize, usize)>() {
-                            send = Some((target.clone(), Some(*src), on_pen));
+                        if over && let_go {
+                            send = Some((target.clone(), true, on_pen));
                         }
                         right = pen.min.x - 6.4;
                     } else {
@@ -416,10 +432,10 @@ impl App {
                         let nr = Rect::from_min_max(r.min, pos2(right, r.max.y));
                         let resp = u.click(nr, ("name", title, k), "Click to send the card at the cursor \u{b7} Right-click to add a subject");
                         if resp.clicked() {
-                            send = Some((target.clone(), None, false));
+                            send = Some((target.clone(), false, false));
                         }
                         if resp.secondary_clicked() {
-                            send = Some((target.clone(), None, true));
+                            send = Some((target.clone(), false, true));
                         }
                     }
                 }
@@ -478,17 +494,15 @@ impl App {
         });
         if let Some((to, src, subject)) = send {
             close = true;
-            match (src, subject) {
-                (Some(src), false) => self.send_section(src, to, ctx),
+            let clip = src.then(|| self.section_drag_clip()).flatten().filter(|c| !c.paras.is_empty());
+            if src {
+                self.sdrag = None;
+            }
+            match (clip, subject) {
+                (Some(c), false) => self.send_sections(&c.paras, to, ctx),
                 (None, false) => self.send_card_via(to.recipients, Some(to.label), to.via, "", ctx),
-                // A subject first: the section becomes the selection, so the card sent is the one dropped.
-                (src, true) => {
-                    if let Some((tab, para)) = src.filter(|s| s.0 < self.tabs.len()) {
-                        self.active = tab;
-                        self.tabs[tab].editor.sel = cardmirror_core::Selection::caret(cardmirror_core::Pos::new(para, 0));
-                    }
-                    self.sharing.subject = Some(SubjectPrompt::to(to.recipients, Some(to.label), to.via));
-                }
+                // A subject first; it goes with what was dropped, or the card at the cursor.
+                (c, true) => self.sharing.subject = Some(SubjectPrompt::to(to.recipients, Some(to.label), to.via).of(c.map(|c| c.paras))),
             }
         }
         if let Some((to, view)) = invite {
@@ -722,18 +736,19 @@ impl App {
             j.wrap.max_rows = 3;
             ctx.fonts(|f| f.layout_job(j))
         };
-        let rows: Vec<_> = self.dropzone.items.iter().rev().map(|i| (i.id, i.kind, i.paras.clone(), lay(&i.label))).collect();
+        let rows: Vec<_> = self.dropzone.items.iter().rev().map(|i| (i.id, i.kind, i.paras.clone(), lay(&i.label), i.label.clone())).collect();
         let list_h: f32 = if rows.is_empty() { 36.0 } else { rows.iter().map(|r| r.3.size().y + 12.8).sum() };
         let mut insert = None;
         let mut remove = None;
         let mut preview = None;
+        let mut lift: Option<(String, Vec<cardmirror_core::Para>)> = None;
         let mut clear = false;
         let r = self.pill_card(ctx, max, list_h, if rows.is_empty() { 0.0 } else { 36.0 }, |_, u, list, foot| {
             let mut y = list.min.y;
             if rows.is_empty() {
-                css_put(u.p, pos2(list.min.x + 8.0, y + 9.6), u.p.layout_job(css_job("Nothing here yet. Press Ctrl+` to park the card at the cursor.", 12.48, FontFamily::Proportional, t.text_muted, 0.0, list.width() - 16.0)), 12.48);
+                css_put(u.p, pos2(list.min.x + 8.0, y + 9.6), u.p.layout_job(css_job("Drag a card or heading onto the pill, or press Ctrl+` to park the card at the cursor.", 12.48, FontFamily::Proportional, t.text_muted, 0.0, list.width() - 16.0)), 12.48);
             }
-            for (id, kind, paras, g) in &rows {
+            for (id, kind, paras, g, label) in &rows {
                 let h = g.size().y + 12.8;
                 let r = Rect::from_min_size(pos2(list.min.x, y), vec2(list.width(), h));
                 y += h;
@@ -746,7 +761,11 @@ impl App {
                 }
                 let x = u.chip(pos2(r.min.x + 7.2, r.min.y + 6.4), crate::dropzone::badge(kind)) + 6.4;
                 u.p.galley(pos2(x, r.min.y + 6.4), g.clone(), t.text);
-                let resp = u.click(Rect::from_min_max(r.min, pos2(right, r.max.y)), ("dz", id), "Click to insert at the cursor \u{b7} Right-click to preview");
+                let at = Rect::from_min_max(r.min, pos2(right, r.max.y)).intersect(u.view);
+                let resp = u.ui.interact(at, u.ui.id().with(("dz", id)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to insert at the cursor \u{b7} Drag into a document \u{b7} Right-click to preview");
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    lift = Some((label.clone(), paras.clone()));
+                }
                 if resp.clicked() {
                     insert = Some(paras.clone());
                 }
@@ -761,6 +780,9 @@ impl App {
         });
         if let Some(p) = insert {
             self.tabs[self.active].editor.send_paras(&p, false);
+        }
+        if let Some((label, paras)) = lift {
+            self.begin_shelf_drag(&label, paras);
         }
         if let Some(id) = remove {
             self.dropzone.items.retain(|i| i.id != id);

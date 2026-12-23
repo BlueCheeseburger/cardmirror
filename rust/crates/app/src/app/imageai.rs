@@ -34,6 +34,11 @@ impl App {
             let Some(im) = self.tabs[self.active].editor.image_at(at) else { return };
             match act {
                 ImageAct::EditAlt => self.ai.image.edit = Some((uid, at, im.alt.clone())),
+                ImageAct::Replace => {
+                    if let Some(new) = App::pick_picture().and_then(|p| App::read_picture(&p).map_err(|e| self.say(e, ctx)).ok()) {
+                        self.tabs[self.active].editor.replace_image(at, new);
+                    }
+                }
                 ImageAct::AltAi if !im.alt.trim().is_empty() => self.ai.image.choose = Some((uid, at, im.alt.clone())),
                 ImageAct::AltAi => self.image_alt_ai(at, ctx),
                 ImageAct::TableAi => self.image_table_ai(at, ctx),
