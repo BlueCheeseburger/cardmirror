@@ -328,7 +328,7 @@ impl App {
         let Manage { query, tag_filter, by_name, ticked, draft, read_mode, tag_input, active_filter, .. } = &mut m;
         let head = |ui: &mut egui::Ui| {
             ui.spacing_mut().button_padding = egui::vec2(12.8, 5.5);
-            let b = |ui: &mut egui::Ui, s: &str| ui.add(egui::Button::new(RichText::new(s).size(13.6).color(t.text)).fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(4));
+            let b = |ui: &mut egui::Ui, s: &str| crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new(s).size(13.6).color(t.text)).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(4), t.bg);
             export_all = b(ui, "Export all").clicked();
             import = b(ui, "Import…").clicked();
             let a = b(ui, &if active.is_empty() { "Active tags: all".to_string() } else { format!("Active tags: {}", active.len()) }).on_hover_text("This controls which quick cards appear in search results");

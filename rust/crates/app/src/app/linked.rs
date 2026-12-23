@@ -211,7 +211,7 @@ impl App {
                 ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 27.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
                     let word = |s: &str, c| egui::RichText::new(s).size(13.6).color(c);
-                    if ui.add(egui::Button::new(word("Go to it", egui::Color32::WHITE)).fill(t.accent).stroke(egui::Stroke::new(1.0_f32, t.accent)).corner_radius(4)).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if crate::chrome::fill_btn(ui, true, egui::Button::new(word("Go to it", egui::Color32::WHITE)).stroke(egui::Stroke::new(1.0_f32, t.accent)).corner_radius(4), t.accent).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         pick = Some(1);
                     }
                     let r = ui.add_enabled(!shared, egui::Button::new(word("Open a second view", t.text)).corner_radius(4));

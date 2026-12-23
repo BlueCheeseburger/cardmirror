@@ -461,8 +461,9 @@ Once the Rust edition is done testing, its releases move to `main`.
   **Calibrate voice control…** learns how your microphone hears each word.
   Settings under **Settings → Voice control**.
 - **Settings → Appearance → Custom ribbon buttons**: up to 10 buttons after
-  the comment buttons, each running a command you pick, with your own label
-  (the Electron app's buttons show an icon you choose instead).
+  the comment buttons, each running a command you choose, with one of the
+  Electron app's 54 icons (click the button at the start of its row). The
+  arrows change their order; they fill each column of two before the next.
 - Verbatim Flow (Windows): **Send to Flow** (one cell per line, or a
   single cell), **Send Headings to Flow** (tags, headings and the short
   cite only), **Pull Selection from Flow**, **Create New Flow** and **Start

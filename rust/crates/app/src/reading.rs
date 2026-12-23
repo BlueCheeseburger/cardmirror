@@ -197,9 +197,11 @@ impl ReadingSettings {
         if text.is_empty() {
             return;
         }
-        let rt = if e.lay { RichText::new(text).color(Color32::from_rgb(0x2F, 0x6F, 0xEB)) } else { RichText::new(text) };
+        let tk = crate::chrome::tokens_ui(ui);
+        let color = if e.lay { tk.accent } else { ui.visuals().widgets.noninteractive.fg_stroke.color };
         let can = e.lay || self.has_lay();
-        let r = ui.add(egui::Label::new(rt).truncate().sense(if can { egui::Sense::click() } else { egui::Sense::hover() }));
+        // Underlined under the pointer when a click would change it (`.pmd-wc-lay-capable:hover`).
+        let r = crate::chrome::link_label(ui, RichText::new(text), color, color, can);
         let r = if can { r.on_hover_text(if e.lay { "Lay-speaking times — click for flow" } else { "Click for lay-speaking times" }) } else { r };
         if r.clicked() && can {
             e.lay = !e.lay;
@@ -638,8 +640,8 @@ pub fn speed_card(ctx: &egui::Context, e: &mut Editor) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Shift: bigger steps").size(10.9).color(t.text_muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let b = egui::Button::new(RichText::new("Stop").size(12.0).color(t.text)).fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(6).min_size(egui::vec2(0.0, 22.0));
-                            if ui.add(b).on_hover_text("Stop Auto-Scroll").clicked() {
+                            let b = egui::Button::new(RichText::new("Stop").size(12.0).color(t.text)).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(6).min_size(egui::vec2(0.0, 22.0));
+                            if crate::chrome::fill_btn(ui, true, b, t.bg).on_hover_text("Stop Auto-Scroll").clicked() {
                                 stop = true;
                             }
                         });

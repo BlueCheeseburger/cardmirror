@@ -1151,7 +1151,7 @@ fn read_settings_file(json: &str) -> Result<super::Settings, String> {
             "this isn\u{2019}t a CardMirror Native settings file. Nothing was changed.".into()
         });
     }
-    serde_json::from_value(v).map_err(|e| e.to_string())
+    serde_json::from_value::<super::Settings>(v).map(super::Settings::carry_over).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

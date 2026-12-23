@@ -18,6 +18,7 @@
 //! zoom 1.2             a pinch
 //! copy                 copy, or cut; kept inside the app
 //! shot out.png         save the window as a picture
+//! hovers out.txt       put the pointer on each clickable thing and note how much of it changes
 //! set theme light      a setting: theme light|dark, panes on|off, dropzone on|off; run <command id>
 //! stay                 stop playing and leave the app running as usual
 //! ```
@@ -30,6 +31,8 @@ pub struct TestDrive {
     wait: u32,
     at: Pos2,
     shot: Option<String>,
+    hunt: Option<Hunt>,
+    quiet: bool,
     on: bool,
     held: Modifiers,
     /// A `set` or `run` line, for the app to do.
@@ -70,6 +73,66 @@ fn mods(names: &str) -> Modifiers {
     m
 }
 
+/// A `hovers` line at work: what's left to point at, and how it looked before.
+struct Hunt {
+    out: String,
+    todo: Vec<(egui::Rect, String)>,
+    now: Option<(egui::Rect, String)>,
+    before: Option<std::sync::Arc<egui::ColorImage>>,
+    frames: u32,
+    found: String,
+}
+
+impl Hunt {
+    fn new(ctx: &egui::Context, out: &str) -> Self {
+        let screen = ctx.screen_rect();
+        let all: Vec<(egui::LayerId, egui::Rect, String)> = ctx.viewport(|v| {
+            let w = &v.prev_pass.widgets;
+            let all = w.layers().flat_map(|(_, l)| l.iter()).filter(|r| r.sense.senses_click() && r.enabled && screen.contains(r.interact_rect.center()) && r.interact_rect.area() < 0.2 * screen.area() && r.interact_rect.is_positive());
+            all.map(|r| (r.layer_id, r.interact_rect, w.info(r.id).map(|i| format!("{:?} {}", i.typ, i.label.as_deref().unwrap_or(""))).unwrap_or_default())).collect()
+        });
+        // Not what lies under a dialog.
+        let todo = all.into_iter().filter(|(l, r, _)| ctx.layer_id_at(r.center()).is_none_or(|top| top == *l)).map(|(_, r, n)| (r, n)).collect();
+        Hunt { out: out.into(), todo, now: None, before: None, frames: 0, found: String::new() }
+    }
+
+    /// The share of the thing's own pixels that changed when pointed at.
+    fn compare(&mut self, ctx: &egui::Context, image: std::sync::Arc<egui::ColorImage>) {
+        let (Some(before), Some((r, name))) = (&self.before, self.now.take()) else {
+            self.before = Some(image);
+            return;
+        };
+        let (p, [w, h]) = (ctx.pixels_per_point(), image.size);
+        let (mut n, mut hit) = (0, 0);
+        for y in (r.min.y * p) as usize..((r.max.y * p) as usize).min(h) {
+            for x in (r.min.x * p) as usize..((r.max.x * p) as usize).min(w) {
+                n += 1;
+                hit += usize::from(before.pixels[y * w + x] != image.pixels[y * w + x]);
+            }
+        }
+        self.found += &format!("{:.1}%\t{:.0},{:.0} {:.0}x{:.0}\t{name}\n", 100.0 * hit as f32 / n.max(1) as f32, r.min.x, r.min.y, r.width(), r.height());
+    }
+
+    /// One frame: true when every thing was pointed at.
+    fn step(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) -> bool {
+        self.frames += 1;
+        match self.frames {
+            1 if self.before.is_none() => raw.events.push(Event::PointerGone),
+            1 => {
+                let Some(next) = self.todo.pop() else {
+                    let _ = std::fs::write(&self.out, &self.found);
+                    return true;
+                };
+                raw.events.push(Event::PointerMoved(next.0.center()));
+                self.now = Some(next);
+            }
+            4 => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default())),
+            _ => {}
+        }
+        false
+    }
+}
+
 impl TestDrive {
     pub fn from_env() -> Self {
         let Some(text) = std::env::var_os("CARDMIRROR_SCRIPT").and_then(|p| std::fs::read_to_string(p).ok()) else { return Self::default() };
@@ -93,6 +156,18 @@ impl TestDrive {
             }
         }
         ctx.request_repaint();
+        if let Some(mut hunt) = self.hunt.take() {
+            for e in &raw.events {
+                if let Event::Screenshot { image, .. } = e {
+                    hunt.compare(ctx, image.clone());
+                    hunt.frames = 0;
+                }
+            }
+            if !hunt.step(ctx, raw) {
+                self.hunt = Some(hunt);
+            }
+            return;
+        }
         if self.shot.is_some() {
             return;
         }
@@ -152,6 +227,13 @@ impl TestDrive {
                     raw.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: m });
                 }
             }
+            // Words that can be selected would count as clickable.
+            "hovers" if !std::mem::replace(&mut self.quiet, true) => {
+                ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
+                self.lines.push_front(line.clone());
+                self.wait = 4;
+            }
+            "hovers" => self.hunt = Some(Hunt::new(ctx, rest)),
             "shot" => {
                 self.shot = Some(rest.to_string());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));

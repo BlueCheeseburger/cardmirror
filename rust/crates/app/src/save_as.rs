@@ -556,7 +556,7 @@ impl SaveAsDialog {
                 ui.add_space(20.0);
                 ui.spacing_mut().item_spacing.x = 9.6;
                 ui.spacing_mut().button_padding = egui::vec2(14.4, 7.0);
-                let btn = |ui: &mut egui::Ui, text: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(text).size(14.4).color(t.text)).fill(t.bg).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(4).min_size(egui::vec2(0.0, 32.0))).clicked();
+                let btn = |ui: &mut egui::Ui, text: &str, enabled: bool| crate::chrome::fill_btn(ui, enabled, egui::Button::new(egui::RichText::new(text).size(14.4).color(t.text)).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(4).min_size(egui::vec2(0.0, 32.0)), t.bg).clicked();
                 if btn(ui, "Save As", !self.name.trim().is_empty()) {
                     submit = true;
                 }

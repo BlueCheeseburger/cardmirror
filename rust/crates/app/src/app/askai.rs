@@ -306,7 +306,7 @@ impl App {
                         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !draft.trim().is_empty() {
                             acts.push(A::Send(th.thread_id.clone()));
                         }
-                        if !th.comments.is_empty() && ui.add_enabled(!converting, egui::Button::new(if converting { "Generating\u{2026}" } else { "Convert to Flashcard" }).fill(egui::Color32::from_rgb(0x2B, 0x6C, 0xD9))).clicked() {
+                        if !th.comments.is_empty() && crate::chrome::fill_btn(ui, !converting, egui::Button::new(if converting { "Generating\u{2026}" } else { "Convert to Flashcard" }), egui::Color32::from_rgb(0x2B, 0x6C, 0xD9)).clicked() {
                             acts.push(A::Convert(th.thread_id.clone()));
                         }
                     });

@@ -1124,7 +1124,7 @@ impl App {
                     }
                     ui.allocate_ui_with_layout(vec2(w, 24.5), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().button_padding = vec2(9.6, 4.0);
-                        if ui.add(egui::Button::new(RichText::new("Cancel").size(12.8).color(tk.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, tk.border_soft))).clicked() {
+                        if crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Cancel").size(12.8).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border_soft)), Color32::TRANSPARENT).clicked() {
                             pick = Some(Pick::Cancel);
                         }
                     });
@@ -1165,7 +1165,7 @@ impl App {
                         }
                     });
                     ui.allocate_ui_with_layout(vec2(w, 24.5), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Cancel").size(12.8).color(tk.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, tk.border_soft))).clicked() {
+                        if crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Cancel").size(12.8).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border_soft)), Color32::TRANSPARENT).clicked() {
                             pick = Some(9);
                         }
                     });
@@ -1293,8 +1293,8 @@ impl App {
                     ui.spacing_mut().button_padding = vec2(14.4, 6.4);
                     ui.add(egui::Label::new(RichText::new(text).size(15.2).color(tk.text)).wrap_mode(egui::TextWrapMode::Extend));
                     ui.add_space(8.0);
-                    cancel = ui.add(egui::Button::new(RichText::new("Cancel").size(13.6).color(tk.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(6)).clicked();
-                    save = ui.add(egui::Button::new(RichText::new("Save preset").size(13.6).color(Color32::WHITE)).fill(tk.accent).stroke(Stroke::new(1.0_f32, tk.accent)).corner_radius(6)).clicked();
+                    cancel = crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Cancel").size(13.6).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(6), Color32::TRANSPARENT).clicked();
+                    save = crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Save preset").size(13.6).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, tk.accent)).corner_radius(6), tk.accent).clicked();
                 });
             });
         });

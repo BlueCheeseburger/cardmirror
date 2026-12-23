@@ -339,8 +339,8 @@ impl App {
                     let label = row_label(it);
                     ui.label(RichText::new(label).size(12.5).color(t.text_secondary));
                     ui.add_space(4.0);
-                    let r = ui.add(egui::Label::new(RichText::new(&who).size(12.5).color(t.text_muted)).selectable(false).sense(egui::Sense::click()));
-                    if !it.sender_code.is_empty() && r.on_hover_text("Copy this sender\u{2019}s pairing code").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let r = crate::chrome::link_label(ui, RichText::new(&who).size(12.5), t.text_muted, t.text, !it.sender_code.is_empty());
+                    if !it.sender_code.is_empty() && r.on_hover_text("Copy this sender\u{2019}s pairing code").clicked() {
                         ui.ctx().copy_text(it.sender_code.clone());
                     }
                     ui.label(RichText::new(format!("· {}", super::pills::rel_time(it.received_at))).size(12.5).color(t.text_muted)).on_hover_text(super::sharing::when(it.received_at));

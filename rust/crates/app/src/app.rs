@@ -304,8 +304,11 @@ pub struct Settings {
     /// list. Only `--plugins=community-on` sets it (`pluginCommunityInstalls`).
     pub plugin_community: bool,
     /// Up to 10 ribbon buttons after the comment buttons, each running a
-    /// command (`ribbonCustomButtons`): (command id, label; empty = the
-    /// command's own name). The desktop's pick an icon; here they're text.
+    /// command (`ribbonCustomButtons`).
+    pub ribbon_custom: Vec<RibbonButton>,
+    /// What 0.4.0 saved for them, (command id, label): only read, then moved
+    /// into `ribbon_custom` by `carry_over`.
+    #[serde(skip_serializing)]
     pub ribbon_buttons: Vec<(String, String)>,
     /// When F3 merges, it joins with spaces instead of pilcrows.
     pub no_pilcrows: bool,
@@ -4803,7 +4806,7 @@ impl App {
                 _ => true,
             });
         }
-        if !self.settings.ribbon_buttons.is_empty() {
+        if !self.settings.ribbon_custom.is_empty() {
             panels.push("custom");
         }
         let budget = full.width() - right_w - 12.0;
@@ -5302,27 +5305,22 @@ impl App {
             "custom" => {
                 panel_rule(ui);
                 let plugin_cmds = self.plugin_commands();
+                // A command that isn't there (its plugin is off) has no button.
                 let buttons: Vec<(String, String, String)> = self
                     .settings
-                    .ribbon_buttons
+                    .ribbon_custom
                     .iter()
                     .take(MAX_RIBBON_BUTTONS)
-                    .map(|(cmd, label)| {
-                        let name = plugin_cmds.iter().find(|c| &c.id == cmd).map_or_else(|| crate::keymap::label(cmd), |c| c.label.as_str());
-                        let text = if label.trim().is_empty() { name.to_string() } else { label.clone() };
-                        let text = if text.chars().count() > 12 { format!("{}\u{2026}", text.chars().take(11).collect::<String>()) } else { text };
-                        (cmd.clone(), text, self.with_key(name, cmd))
+                    .filter_map(|b| {
+                        let name = plugin_cmds.iter().find(|c| c.id == b.command).map_or_else(|| crate::keymap::label(&b.command), |c| c.label.as_str());
+                        (!name.is_empty()).then(|| (b.command.clone(), b.icon.clone(), self.with_key(name, &b.command)))
                     })
                     .collect();
-                let half = buttons.len().div_ceil(2);
                 let mut go = None;
+                // Down each column of two, then across, as they're listed in Settings.
                 Self::ribbon_rows(ui, |ui, r| {
-                    let chunk = if r == 0 { &buttons[..half] } else { &buttons[half..] };
-                    for (cmd, text, t) in chunk {
-                        let j = job(text, crate::chrome::fmt(0.78 * REM, false, tk.text));
-                        let w = job_width(ui, &j) + 0.5 * REM;
-                        let (resp, _) = text_btn(ui, j, w.max(ib), ROW_H, false);
-                        if resp.on_hover_text(t.as_str()).clicked() {
+                    for (cmd, icon, tip) in buttons.iter().skip(r).step_by(2) {
+                        if icon_btn(ui, icon, ib, ROW_H, 0.85 * REM, false, true).on_hover_text(tip.as_str()).clicked() {
                             go = Some(cmd.clone());
                         }
                     }
@@ -6588,7 +6586,7 @@ impl App {
                 let on = max == lvl;
                 let rect = egui::Rect::from_min_size(full.min + egui::vec2(16.0 + 28.6 * (lvl - 1) as f32, 8.0), egui::vec2(25.6, 25.6));
                 let r = ui.interact(rect, egui::Id::new(("nav-depth", self.win_id, slot, lvl)), egui::Sense::click());
-                let (fill, stroke, fg) = if on { (tk.accent, tk.accent, Color32::WHITE) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
+                let (fill, stroke, fg) = if on { let c = if r.hovered() { tk.accent_hover } else { tk.accent }; (c, c, Color32::WHITE) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
                 ui.painter().rect(rect, 3.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lvl.to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), fg);
                 if r.on_hover_text(format!("Show headings down to {name}")).clicked() {
@@ -7432,8 +7430,10 @@ impl App {
                 // The desktop's icon-only search pill.
                 let t = crate::chrome::tokens_ui(ui);
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(34.8, 17.2), egui::Sense::click());
-                ui.painter().rect_stroke(r, 8.6, egui::Stroke::new(1.0_f32, t.text_secondary), egui::StrokeKind::Inside);
-                crate::chrome::paint_icon(ui, r.center(), 15.2, "search", t.text_secondary);
+                // Filled under the pointer (`#status-search-btn:hover`).
+                let over = resp.hovered();
+                ui.painter().rect(r, 8.6, if over { t.text_secondary } else { Color32::TRANSPARENT }, egui::Stroke::new(1.0_f32, t.text_secondary), egui::StrokeKind::Inside);
+                crate::chrome::paint_icon(ui, r.center(), 15.2, "search", if !over { t.text_secondary } else if ui.visuals().dark_mode { t.bg } else { Color32::WHITE });
                 if resp.on_hover_text("Search Everything (Ctrl+Shift+Space)").clicked() {
                     let ctx = ui.ctx().clone();
                     self.open_palette(&ctx);
@@ -7503,6 +7503,9 @@ impl App {
                     self.settings.display.zoom = (self.settings.display.zoom + 0.1).min(3.0);
                 }
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(48.0, 18.0), egui::Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 3.0, t.hover);
+                }
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", flow.map_or(self.settings.display.zoom * 100.0, |z| z as f32)), egui::FontId::proportional(12.8), t.text_secondary);
                 if resp.on_hover_text("Reset zoom").clicked() && !self.flows.zoom_by(self.win_id, None) {
                     self.settings.display.zoom = 1.0;
@@ -7740,7 +7743,7 @@ impl App {
                 ui.label(crate::chrome::bold("Settings").size(17.6).color(tk.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(20.0);
-                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(22.0).color(tk.text_secondary)).frame(false)).on_hover_text("Close (Esc)").clicked() {
+                    if crate::chrome::quiet_btn(ui, "\u{d7}", 22.0, tk.text_secondary, tk.text).on_hover_text("Close (Esc)").clicked() {
                         close_now = true;
                     }
                     ui.add_space(14.0);
@@ -9001,6 +9004,58 @@ fn settings_tab_of(section: &str) -> usize {
 /// Custom ribbon buttons (`MAX_RIBBON_CUSTOM_BUTTONS`).
 const MAX_RIBBON_BUTTONS: usize = 10;
 
+/// The icons a custom ribbon button can have (`CUSTOM_BUTTON_ICONS`).
+const RIBBON_ICONS: [&str; 54] = [
+    "star", "bookmark", "flag", "check", "heart", "zap", "lightbulb", "bell", "bold",
+    "italic", "underline", "list", "edit", "highlight", "tag", "link", "search", "copy",
+    "scissors", "trash", "download", "upload", "printer", "timer", "rocket", "target", "globe",
+    "compass", "calendar", "mail", "send", "camera", "music", "palette", "megaphone", "book",
+    "pin", "shield", "lock", "key", "sun", "moon", "smile", "thumbs-up", "trophy",
+    "gift", "puzzle", "filter", "tool", "coins", "archive", "infinity", "anchor", "hash",
+];
+
+/// A custom ribbon button: a command and one of `RIBBON_ICONS`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RibbonButton {
+    pub command: String,
+    pub icon: String,
+}
+
+impl Settings {
+    /// Settings an earlier version kept another way.
+    fn carry_over(mut self) -> Self {
+        let old = std::mem::take(&mut self.ribbon_buttons);
+        if self.ribbon_custom.is_empty() {
+            self.ribbon_custom = old.into_iter().filter(|b| !b.0.is_empty()).map(|b| RibbonButton { command: b.0, icon: String::new() }).collect();
+        }
+        for b in &mut self.ribbon_custom {
+            if !RIBBON_ICONS.contains(&b.icon.as_str()) {
+                b.icon = RIBBON_ICONS[0].into();
+            }
+        }
+        self
+    }
+}
+
+/// A button showing `icon`, opening a grid of the others.
+fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
+    let b = crate::chrome::icon_btn(ui, icon, 30.0, 24.0, 15.0, false, true).on_hover_text(format!("Icon: {icon}. Click to choose another."));
+    crate::dlg::popup(&b, 9.0 * 30.0 + 12.0, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+        for row in RIBBON_ICONS.chunks(9) {
+            ui.horizontal(|ui| {
+                for name in row {
+                    if crate::chrome::icon_btn(ui, name, 28.0, 28.0, 16.0, icon == name, true).on_hover_text(*name).clicked() {
+                        *icon = name.to_string();
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// The default warning lines around "Shrink to N pt" text.
 const SHRINK_TO_BEFORE: &str = "<<TEXT CONDENSED, NONE OMITTED>>";
 const SHRINK_TO_AFTER: &str = "<<PARAGRAPH BREAKS RESUME>>";
@@ -9593,7 +9648,7 @@ fn load_settings(storage: Option<&dyn eframe::Storage>) -> Option<Settings> {
             *t = bad;
         }
     }
-    Some(settings)
+    Some(settings.carry_over())
 }
 
 /// Settings from RON text, field by field: (settings, the fields that
@@ -9660,6 +9715,21 @@ fn ron_fields(raw: &str) -> Option<Vec<(String, String)>> {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[test]
+    fn custom_ribbon_buttons_get_icons() {
+        let old = settings_from_ron("(ribbon_buttons:[(\"openSettings\",\"Set\"),(\"\",\"\")])").unwrap();
+        assert!(old.1.is_empty());
+        let s = old.0.carry_over();
+        assert_eq!(s.ribbon_custom, [RibbonButton { command: "openSettings".into(), icon: "star".into() }]);
+        let mut s = s;
+        s.ribbon_custom[0].icon = "rocket".into();
+        let back = settings_from_ron(&ron::to_string(&s).unwrap()).unwrap().0.carry_over();
+        assert_eq!(back.ribbon_custom, s.ribbon_custom, "a chosen icon is kept");
+        for i in RIBBON_ICONS {
+            assert!(crate::icons_data::ICONS.iter().any(|x| x.0 == i), "{i} can be drawn");
+        }
+    }
 
     #[test]
     fn one_bad_field_keeps_the_rest() {
@@ -9916,38 +9986,48 @@ impl App {
     /// Settings → Appearance → Custom ribbon buttons (`ribbonCustomButtons`).
     fn ribbon_button_settings(&mut self, ui: &mut egui::Ui) {
         let plugin_cmds: Vec<(String, String)> = self.plugin_commands().into_iter().map(|c| (c.id, c.label)).collect();
-        let list = &mut self.settings.ribbon_buttons;
-        let (mut remove, mut up) = (None, None);
-        for (k, (cmd, label)) in list.iter_mut().enumerate() {
+        let list = &mut self.settings.ribbon_custom;
+        let mut all: Vec<(String, String)> = crate::keymap::commands().map(|c| (c.0.to_string(), c.1.to_string())).collect();
+        all.extend(plugin_cmds);
+        all.sort_by_key(|c| c.1.to_lowercase());
+        if list.is_empty() {
+            ui.label(RichText::new("No custom buttons yet. Add one to place it on the ribbon.").weak());
+        }
+        let (mut remove, mut swap) = (None, None);
+        let n = list.len();
+        for (k, b) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                let current = crate::keymap::label(cmd);
-                let plugin_label = plugin_cmds.iter().find(|c| &c.0 == cmd).map(|c| c.1.clone());
-                let shown = plugin_label.unwrap_or_else(|| if current.is_empty() { "Choose a command…".into() } else { current.to_string() });
-                egui::ComboBox::from_id_salt(("ribbon-btn", k)).width(260.0).selected_text(shown).show_ui(ui, |ui| {
-                    let mut all: Vec<(String, String)> = crate::keymap::commands().map(|c| (c.0.to_string(), c.1.to_string())).collect();
-                    all.extend(plugin_cmds.iter().cloned());
-                    all.sort_by(|a, b| a.1.cmp(&b.1));
-                    for (id, label) in all {
-                        ui.selectable_value(cmd, id, label);
+                ui.push_id(("ribbon-btn", k), |ui| {
+                    icon_picker(ui, &mut b.icon);
+                    let shown = all.iter().find(|c| c.0 == b.command).map_or_else(|| format!("{} (unavailable)", b.command), |c| c.1.clone());
+                    egui::ComboBox::from_id_salt("command").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                        for (id, label) in &all {
+                            ui.selectable_value(&mut b.command, id.clone(), label);
+                        }
+                    });
+                    let mut tool = |icon: &str, tip: &str, on: bool| crate::chrome::icon_btn(ui, icon, 24.0, 24.0, 13.0, false, on).on_hover_text(tip).clicked();
+                    if tool("chevron-up", "Move up", k > 0) {
+                        swap = Some((k - 1, k));
+                    }
+                    if tool("chevron-down", "Move down", k + 1 < n) {
+                        swap = Some((k, k + 1));
+                    }
+                    if tool("close", "Remove button", true) {
+                        remove = Some(k);
                     }
                 });
-                ui.add(egui::TextEdit::singleline(label).hint_text("label (optional)").desired_width(120.0));
-                if k > 0 && ui.small_button("Up").clicked() {
-                    up = Some(k);
-                }
-                if ui.small_button("Remove").clicked() {
-                    remove = Some(k);
-                }
             });
         }
-        if let Some(k) = up {
-            list.swap(k - 1, k);
+        if let Some((a, b)) = swap {
+            list.swap(a, b);
         }
         if let Some(k) = remove {
             list.remove(k);
         }
-        if list.len() < MAX_RIBBON_BUTTONS && ui.small_button("Add a button").clicked() {
-            list.push((String::new(), String::new()));
+        if list.len() < MAX_RIBBON_BUTTONS && ui.small_button("+ Add button").clicked() {
+            if let Some(c) = all.first() {
+                list.push(RibbonButton { command: c.0.clone(), icon: RIBBON_ICONS[0].into() });
+            }
         }
     }
 

@@ -58,6 +58,8 @@ needed.
 - **Drag a file out to another app** on a Mac or Windows. Drag the file badge, or the document's title, into Slack, Mail or a folder to share the saved file.
 - **What's new after an update.** The release notes show once, the first time a new version opens. **What's new** under **Settings → General → About this install** shows them again.
 
+- **Pick an icon for your custom ribbon buttons.** Under **Settings → Appearance → Custom ribbon buttons**, click the button at the start of a row and choose from the Electron app's 54 icons. Buttons you already had start with a star. They used to show as words.
+
 ### Changed
 - **Print… opens your computer's print dialog.** On a Mac it opens over the document, without going through the browser. On Windows and Linux it uses Edge, Chrome or another Chromium browser in a small window, and your default browser if there is none. The page also matches the screen better: the same font, spacing and heading styles, and each pocket starts a new page.
 - **Every window looks like the Electron app's.** Manage Quick Cards, the Inbox, flashcards, Cut Card, Table, Clean, Recover Previous Version, sharing, plugins, updates and the rest were plain boxes. They now have the same layout, colors and buttons, in light and dark.
@@ -71,6 +73,8 @@ needed.
 - **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **Buttons light up when you point at them.** Most buttons in dialogs and panels, the search button, the zoom percentage and buttons that were switched on didn't change at all. Now they do, as in the Electron app.
+- **Read times are underlined when you point at them**, to show that a click switches to your lay-speaking times.
 - **Wrapped and centered lines with a picture in them draw correctly.** The picture could cover the text or sit on the wrong line.
 - **Folded headings in the outline stay folded when you edit above them.** The folds used to jump to other headings.
 - **A quick card that points at a file is up to date when you insert it from Search Everything.** It inserted the last saved copy. Now it reads the file again first, as elsewhere.

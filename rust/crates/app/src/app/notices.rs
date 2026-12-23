@@ -138,6 +138,9 @@ impl App {
         let (r, resp) = ui.allocate_exact_size(vec2(16.0 + g.size().x, 18.4), egui::Sense::click());
         let at = egui::pos2(r.min.x + 6.0, r.center().y);
         let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(r.expand2(vec2(4.0, 0.0)), 3.0, t.hover);
+        }
         let line = Stroke::new(1.2_f32, c);
         if worst == Level::Info {
             p.circle_stroke(at, 5.6, line);
@@ -268,7 +271,7 @@ impl App {
                     ui.spacing_mut().button_padding = vec2(9.6, 2.4);
                     let g = ui.painter().layout(msg, egui::FontId::proportional(12.48), ink, 416.0);
                     ui.label(g);
-                    ui.add(egui::Button::new(chrome::bold(label).size(12.48).color(ink)).fill(ink.gamma_multiply(0.14)).stroke(Stroke::new(1.0_f32, ink.gamma_multiply(0.45))).corner_radius(4)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                    crate::chrome::fill_btn(ui, true, egui::Button::new(chrome::bold(label).size(12.48).color(ink)).stroke(Stroke::new(1.0_f32, ink.gamma_multiply(0.45))).corner_radius(4), ink.gamma_multiply(0.14)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                 })
                 .inner
             })

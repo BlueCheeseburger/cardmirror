@@ -227,8 +227,8 @@ impl App {
                         }
                         ui.spacing_mut().button_padding = vec2(8.0, 3.2);
                         for (label, tip, a) in [("Replace", "Replace current match", Act::Replace), ("Replace All", "Replace every match", Act::ReplaceAll)] {
-                            let b = egui::Button::new(RichText::new(label).size(13.6).color(tk.text)).fill(tk.bg).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(3);
-                            if ui.add_enabled(n > 0 && !locked, b).on_hover_text(tip).clicked() {
+                            let b = egui::Button::new(RichText::new(label).size(13.6).color(tk.text)).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(3);
+                            if crate::chrome::fill_btn(ui, n > 0 && !locked, b, tk.bg).on_hover_text(tip).clicked() {
                                 act = Some(a);
                             }
                         }
@@ -348,8 +348,8 @@ pub(super) fn text_box(ui: &mut egui::Ui, tk: &Tokens, text: &mut String, hint: 
 /// An on/off button. True when clicked.
 pub(super) fn toggle(ui: &mut egui::Ui, tk: &Tokens, on: &mut bool, label: &str, tip: &str) -> bool {
     ui.spacing_mut().button_padding = vec2(5.6, 2.4);
-    let b = egui::Button::new(RichText::new(label).size(13.6).color(tk.text)).fill(if *on { tk.hover_strong } else { tk.bg }).stroke(Stroke::new(1.0_f32, if *on { tk.accent } else { tk.border_soft })).corner_radius(3);
-    let hit = ui.add(b).on_hover_text(tip).clicked();
+    let b = egui::Button::new(RichText::new(label).size(13.6).color(tk.text)).stroke(Stroke::new(1.0_f32, if *on { tk.accent } else { tk.border_soft })).corner_radius(3);
+    let hit = crate::chrome::fill_btn(ui, true, b, if *on { tk.hover_strong } else { tk.bg }).on_hover_text(tip).clicked();
     *on ^= hit;
     hit
 }

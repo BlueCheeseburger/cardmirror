@@ -387,7 +387,7 @@ pub fn section_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// A link-like text button with no frame (the home screen's "Settings", "Clear").
 pub fn text_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let t = tokens_ui(ui);
-    let r = ui.add(egui::Button::new(RichText::new(text).size(12.5).color(t.text_secondary)).frame(false));
+    let r = quiet_btn(ui, text, 12.5, t.text_secondary, t.text);
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -745,6 +745,8 @@ pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, size: f32, name: &str, colo
 /// `--pmd-c-border`, 3 px corners; hover tints it, `aria-pressed` darkens it.
 pub fn button_face(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, on: bool, enabled: bool) {
     let t = tokens_ui(ui);
+    // As in the desktop's style sheet, the hover color wins over the pressed one.
+    let on = on && !(enabled && resp.hovered());
     let fill = if on {
         if ui.visuals().dark_mode { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(31) }
     } else if enabled && resp.hovered() {
@@ -772,6 +774,60 @@ pub fn split_face(ui: &egui::Ui, rect: egui::Rect, halves: [(egui::Rect, bool, b
         }
     }
     p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+}
+
+/// A button with a fill of its own. egui paints a `.fill()` whether or not the
+/// pointer is on it, so the fill goes in as the style's color instead, with a
+/// hover color to match (`:hover` in the desktop's style sheet).
+pub fn fill_btn(ui: &mut egui::Ui, enabled: bool, b: egui::Button<'_>, fill: Color32) -> egui::Response {
+    let t = tokens_ui(ui);
+    let over = if fill == t.bg || fill == Color32::TRANSPARENT {
+        t.hover
+    } else if fill == t.accent {
+        t.accent_hover
+    } else if fill.a() < 255 {
+        // A tint of the text color (`color-mix(currentColor 14%)`): about twice it.
+        fill.gamma_multiply(1.85)
+    } else {
+        mix(fill, if ui.visuals().dark_mode { Color32::WHITE } else { Color32::BLACK }, 0.88)
+    };
+    let old = ui.style().clone();
+    let w = &mut ui.style_mut().visuals.widgets;
+    for (v, c) in [(&mut w.noninteractive, fill), (&mut w.inactive, fill), (&mut w.hovered, over), (&mut w.active, over), (&mut w.open, over)] {
+        v.weak_bg_fill = c;
+    }
+    let r = ui.add_enabled(enabled, b);
+    ui.set_style(old);
+    r
+}
+
+/// Words with no frame that darken under the pointer (a dialog's ×, the home
+/// screen's links).
+pub fn quiet_btn(ui: &mut egui::Ui, text: &str, size: f32, color: Color32, over: Color32) -> egui::Response {
+    let old = ui.style().clone();
+    let v = &mut ui.style_mut().visuals;
+    v.override_text_color = None;
+    v.widgets.inactive.fg_stroke.color = color;
+    v.widgets.hovered.fg_stroke.color = over;
+    v.widgets.active.fg_stroke.color = over;
+    let r = ui.add(egui::Button::new(RichText::new(text).size(size)).frame(false));
+    ui.set_style(old);
+    r
+}
+
+/// One line of clickable words (when `can`), underlined and in `over` under
+/// the pointer.
+pub fn link_label(ui: &mut egui::Ui, text: RichText, color: Color32, over: Color32, can: bool) -> egui::Response {
+    let sense = if can { egui::Sense::click() } else { egui::Sense::hover() };
+    let (pos, galley, r) = egui::Label::new(text).truncate().selectable(false).sense(sense).layout_in_ui(ui);
+    let on = can && r.hovered();
+    let color = if on { over } else { color };
+    let line = galley.rows.first().and_then(|row| row.glyphs.first().map(|g| (pos.y + row.pos.y + g.pos.y + 1.5, pos.x + row.pos.x + row.size.x)));
+    ui.painter().galley_with_override_text_color(pos, galley, color);
+    if let (true, Some((y, end))) = (on, line) {
+        ui.painter().hline(pos.x..=end, y, Stroke::new(1.0_f32, color));
+    }
+    if can { r.on_hover_cursor(egui::CursorIcon::PointingHand) } else { r }
 }
 
 /// A square-ish icon button: `w` × `h` with the icon at `icon` points.
@@ -1333,7 +1389,7 @@ pub fn big_dialog<R>(ctx: &egui::Context, id: &str, title: &str, open: &mut bool
                 ui.label(bold(title).size(17.6).color(t.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(20.0);
-                    if ui.add(egui::Button::new(RichText::new("\u{d7}").size(22.0).color(t.text_secondary)).frame(false)).on_hover_text("Close (Esc)").clicked() {
+                    if quiet_btn(ui, "\u{d7}", 22.0, t.text_secondary, t.text).on_hover_text("Close (Esc)").clicked() {
                         close = true;
                     }
                 });
@@ -1415,10 +1471,10 @@ pub fn route_buttons(ui: &mut egui::Ui, ok: &str, cancel: &str) -> Option<bool> 
     let mut out = None;
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 25.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
-        if ui.add(egui::Button::new(RichText::new(ok).size(13.6).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4)).clicked() {
+        if fill_btn(ui, true, egui::Button::new(RichText::new(ok).size(13.6).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4), t.accent).clicked() {
             out = Some(true);
         }
-        if ui.add(egui::Button::new(RichText::new(cancel).size(13.6).color(t.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4)).clicked() {
+        if fill_btn(ui, true, egui::Button::new(RichText::new(cancel).size(13.6).color(t.text_muted)).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4), Color32::TRANSPARENT).clicked() {
             out = Some(false);
         }
     });
@@ -1467,7 +1523,7 @@ pub fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
 pub fn small_button(ui: &mut egui::Ui, label: &str, size: f32, color: Option<Color32>, w: f32) -> egui::Response {
     let t = tokens_ui(ui);
     let c = color.unwrap_or(t.text);
-    ui.add(egui::Button::new(RichText::new(label).size(size).color(c)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).min_size(egui::vec2(w, 0.0)))
+    fill_btn(ui, true, egui::Button::new(RichText::new(label).size(size).color(c)).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4).min_size(egui::vec2(w, 0.0)), Color32::TRANSPARENT)
 }
 
 /// A message with only an OK (`alertDialog`): true once it is closed.
@@ -1543,7 +1599,7 @@ pub fn route_card(ui: &mut egui::Ui, size: egui::Vec2, title: &str, sub: &str, k
     let t = tokens_ui(ui);
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let p = ui.painter();
-    let fill = if enabled && resp.hovered() { if dashed { t.hover } else { t.surface } } else if dashed { t.bg } else { t.surface };
+    let fill = if enabled && resp.hovered() { t.hover } else if dashed { t.bg } else { t.surface };
     p.rect_filled(rect, 6.0, fill);
     if dashed {
         let r = rect.shrink(0.5);
@@ -1597,8 +1653,8 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Res
     let t = tokens_ui(ui);
     // The desktop keeps the fill when the button is unavailable (the click is
     // just ignored).
-    let b = egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::NONE).corner_radius(4).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    ui.add(b)
+    let b = egui::Button::new(RichText::new(text).color(Color32::WHITE)).stroke(Stroke::NONE).corner_radius(4).sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    fill_btn(ui, true, b, t.accent)
 }
 
 /// A browser's "normal" line for the UI font at `size`: its height and how

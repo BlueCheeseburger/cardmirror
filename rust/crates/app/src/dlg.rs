@@ -191,25 +191,25 @@ pub fn btn(ui: &mut Ui, text: &str) -> Response {
 
 pub fn btn_if(ui: &mut Ui, text: &str, enabled: bool) -> Response {
     let t = tokens_ui(ui);
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.4).color(t.text)).fill(t.bg).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(4))
+    crate::chrome::fill_btn(ui, enabled, egui::Button::new(RichText::new(text).size(14.4).color(t.text)).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(4), t.bg)
 }
 
 /// The accent button; `full` makes it as wide as the dialog.
 pub fn primary(ui: &mut Ui, text: &str, enabled: bool, full: bool) -> Response {
     let t = tokens_ui(ui);
     let w = if full { ui.available_width() } else { 0.0 };
-    let b = egui::Button::new(RichText::new(text).size(14.4).color(Color32::WHITE)).fill(t.accent).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4).min_size(egui::vec2(w, if full { 32.0 } else { 0.0 }));
+    let b = egui::Button::new(RichText::new(text).size(14.4).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4).min_size(egui::vec2(w, if full { 32.0 } else { 0.0 }));
     if full {
         // Centered: in a column a wide button's words sit at its left.
-        return ui.allocate_ui_with_layout(egui::vec2(w, 32.0), Layout::top_down(Align::Center), |ui| ui.add_enabled(enabled, b)).inner;
+        return ui.allocate_ui_with_layout(egui::vec2(w, 32.0), Layout::top_down(Align::Center), |ui| chrome::fill_btn(ui, enabled, b, t.accent)).inner;
     }
-    ui.add_enabled(enabled, b)
+    chrome::fill_btn(ui, enabled, b, t.accent)
 }
 
 /// The accent button's place for something that can't be undone.
 pub fn danger(ui: &mut Ui, text: &str, enabled: bool) -> Response {
     let t = tokens_ui(ui);
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.4).color(Color32::WHITE)).fill(t.danger).stroke(Stroke::new(1.0_f32, t.danger)).corner_radius(4))
+    crate::chrome::fill_btn(ui, enabled, egui::Button::new(RichText::new(text).size(14.4).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, t.danger)).corner_radius(4), t.danger)
 }
 
 /// The buttons at a dialog's bottom right. Added right to left.
@@ -333,8 +333,8 @@ pub fn segments(ui: &mut Ui, on: usize, names: &[&str]) -> Option<usize> {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (i, name) in names.iter().enumerate() {
             let c = if i == on { Color32::WHITE } else { t.text };
-            let b = egui::Button::new(RichText::new(*name).size(13.1).color(c)).fill(if i == on { t.accent } else { t.bg }).stroke(Stroke::new(1.0_f32, if i == on { t.accent } else { t.border })).corner_radius(4);
-            if ui.add(b).clicked() {
+            let b = egui::Button::new(RichText::new(*name).size(13.1).color(c)).stroke(Stroke::new(1.0_f32, if i == on { t.accent } else { t.border })).corner_radius(4);
+            if chrome::fill_btn(ui, true, b, if i == on { t.accent } else { t.bg }).clicked() {
                 hit = Some(i);
             }
         }
@@ -352,7 +352,7 @@ pub fn head_btn(ui: &mut Ui, text: &str, enabled: bool, accent: bool) -> Respons
     };
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(11.0, 4.5);
-        ui.add(egui::Button::new(RichText::new(text).size(13.1).color(c)).fill(fill).stroke(Stroke::new(1.0_f32, line)).corner_radius(6).sense(if enabled { Sense::click() } else { Sense::hover() }))
+        crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new(text).size(13.1).color(c)).stroke(Stroke::new(1.0_f32, line)).corner_radius(6).sense(if enabled { Sense::click() } else { Sense::hover() }), fill)
     })
     .inner
 }
@@ -676,7 +676,7 @@ pub fn popup_row(ui: &mut Ui, on: bool, radio: bool, text: &str) -> bool {
 pub fn popup_button(ui: &mut Ui, text: &str) -> bool {
     let t = tokens_ui(ui);
     ui.add_space(6.0);
-    ui.add(egui::Button::new(RichText::new(text).size(13.1).color(t.text)).fill(t.bg).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(4).min_size(egui::vec2(ui.available_width(), 26.0))).clicked()
+    crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new(text).size(13.1).color(t.text)).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(4).min_size(egui::vec2(ui.available_width(), 26.0)), t.bg).clicked()
 }
 
 /// The Tags pop-up: find a tag or make one, tick the ones to use. Returns the

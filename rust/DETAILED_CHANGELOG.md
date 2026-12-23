@@ -98,6 +98,27 @@ dialog does open); a screenshot pasted from the real clipboard; a real trackpad
 pinch; **What's new** against a real new release; dropping a section on **Send**;
 moving a picture between documents.
 
+### Hover states and custom button icons
+
+- **Hover** (`chrome::fill_btn`). egui paints a button's own `.fill()` in every
+  state, so about 25 places, the shared dialog buttons among them, had no hover.
+  The fill now goes in as the style's color with a hover color beside it, taken from
+  the Electron app's `:hover` rules. Don't call `.fill()` on a button again. A
+  switched-on ribbon button takes the hover color too, as its style sheet does.
+- **How it was checked.** The test driver has a new line, `hovers <file>`: it points
+  at every clickable thing on screen and writes how much of it changed. On 21
+  screens, in light and dark, what is left at 0% is text boxes, words beside a tick
+  box, backgrounds and choices already selected.
+- **Custom ribbon buttons** (`Settings.ribbon_custom`). Buttons were saved as a
+  command and a label, with no icon. They have a new field because changing the shape of
+  the old one would have made it unreadable; the old one is still read once and moved
+  over. Labels are dropped, as the Electron app has none. The picker is a grid,
+  not the Electron app's list of icon names, so you see what you choose. Buttons now
+  fill each column of two before the next, as there. Icons chosen in the Electron app
+  don't carry over: its settings can't be read here.
+
+**Not verified:** Windows and Linux by hand; menus and less used dialogs.
+
 ### Every window in the Electron app's look
 
 No plain egui windows are left. `dlg.rs` holds what they share, with sizes and

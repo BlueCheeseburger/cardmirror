@@ -276,7 +276,7 @@ impl App {
                     ui.spacing_mut().item_spacing = vec2(4.8, 4.8);
                     ui.spacing_mut().button_padding = vec2(8.0, 2.0);
                     for t in more {
-                        if ui.add(egui::Button::new(RichText::new(&t).size(12.5).color(tk.text_muted)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, tk.border)).corner_radius(10)).clicked() {
+                        if crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new(&t).size(12.5).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border)).corner_radius(10), Color32::TRANSPARENT).clicked() {
                             add.commit(&t);
                             tag.request_focus();
                         }
