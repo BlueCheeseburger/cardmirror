@@ -4216,6 +4216,14 @@ impl App {
             }
             return;
         }
+        if id == "refreshLiveZone" || id == "detachLiveZone" {
+            let e = &mut self.tabs[a].editor;
+            match e.doc.paras[e.sel.head.para].zone {
+                Some(z) => e.zone_action = Some(if id == "refreshLiveZone" { crate::editor::ZoneAction::Refresh(z) } else { crate::editor::ZoneAction::Detach(z) }),
+                None => self.say("Put the cursor in a linked copy first.", ctx),
+            }
+            return;
+        }
         if id == "applyEmphasisAndShading" {
             let pen = self.settings.colors.shading.clone();
             self.tabs[a].editor.emphasis_and_shading(pen.as_deref());
@@ -7102,13 +7110,18 @@ impl App {
                 let end = items.get(k + 1).map_or(usize::MAX, |n| n.para);
                 ed.find.matches.iter().any(|m| (items[k].para..end).contains(&m.para))
             };
+            let mut ids = std::collections::HashSet::new();
             for (k, it) in items.iter().enumerate().take(last).skip(first) {
+                // A row is its heading, not its place: a menu left open on it
+                // stays with it when a partner adds or deletes above.
+                let key = key_of(it.para);
+                let row = if ids.insert(key) { (key, 0) } else { (key, it.para + 1) };
                 let rect = egui::Rect::from_min_max(egui::pos2(left, area.min.y + tops[k]), egui::pos2(area.max.x, area.min.y + tops[k + 1]));
                 let title = title_of(it);
                 let hit = search.as_ref().and_then(|s| s.hits.get(&item_idx[k]).copied());
                 let starred = ed.doc.paras[it.para].starred;
                 let r = ui
-                    .interact(rect, egui::Id::new(("outline-row", uid, it.para)), egui::Sense::click_and_drag())
+                    .interact(rect, egui::Id::new(("outline-row", uid, row)), egui::Sense::click_and_drag())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let under = ui.rect_contains_pointer(rect);
                 let over = under && !dragging;
@@ -7214,7 +7227,7 @@ impl App {
                 if folds {
                     let size = font_id.size * 0.7;
                     let at = egui::Rect::from_center_size(egui::pos2(left + chevron_x(it.level) + size / 2.0, line_y), egui::vec2(size + 4.0, rect.height()));
-                    let resp = ui.interact(at, egui::Id::new(("outline-fold", uid, it.para)), egui::Sense::click()).on_hover_text(if shut { "Expand" } else { "Collapse" });
+                    let resp = ui.interact(at, egui::Id::new(("outline-fold", uid, row)), egui::Sense::click()).on_hover_text(if shut { "Expand" } else { "Collapse" });
                     crate::chrome::paint_icon(ui, at.center(), size, if shut { "chevron-right" } else { "chevron-down" }, if resp.hovered() { tk.text } else { tk.text_faint });
                     if resp.clicked() {
                         toggle = Some((it.para, it.level >= max));
@@ -7223,7 +7236,7 @@ impl App {
                 // The star, in the indent: there on hover, gold once set.
                 if it.kind != Kind::Pocket && (starred || over) && search.is_none() {
                     let at = egui::Rect::from_center_size(egui::pos2(left + 3.0 + 4.8 + 6.0, rect.center().y), egui::vec2(13.3, 13.3));
-                    let resp = ui.interact(at, egui::Id::new(("outline-star", uid, it.para)), egui::Sense::click()).on_hover_text(if starred { "Unstar" } else { "Star" });
+                    let resp = ui.interact(at, egui::Id::new(("outline-star", uid, row)), egui::Sense::click()).on_hover_text(if starred { "Unstar" } else { "Star" });
                     let gold = Color32::from_rgb(0xe0, 0xa1, 0x00);
                     let c = if starred || resp.hovered() { gold } else { tk.text_muted.gamma_multiply(0.7) };
                     crate::chrome::paint_icon(ui, at.center(), 12.0, if starred { "star-filled" } else { "star" }, c);
