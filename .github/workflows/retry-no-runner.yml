@@ -53,7 +53,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           MAX_ATTEMPTS: '3'
-          # Before the 2nd and 3rd attempts. The 3rd runs on an Intel Mac
-          # (ci.yml / release.yml `runs-on`), so keep MAX_ATTEMPTS at 3.
+          # Before the 2nd and 3rd attempts. Each asks for another
+          # kind of Mac (ci.yml / release.yml `runs-on`), so keep MAX_ATTEMPTS at 3.
           RETRY_DELAYS_MINUTES: '30 60'
         run: bash .github/scripts/retry-no-runner.sh

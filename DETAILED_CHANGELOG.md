@@ -41,6 +41,10 @@ Rejected: replacing this app in place (no way back if Native breaks), and linkin
 
 Verified on a Mac with a packaged build in a scratch home folder: there and back with two documents open, Cancel at the save question on both sides, saving on the way, and uninstalling with Native open (refused) and closed. Unit tests cover the release choice, checksums, and the Windows and Linux commands. Not verified by hand: Windows and Linux.
 
+### CI and releases: Intel Macs first
+
+On 2026-12-24 the Mac test job for this release found no runner on `macos-15` twice, then none on `macos-15-intel` either. The Mac jobs in ci.yml and release.yml now ask for Intel first (user's choice), a different pool per attempt: `macos-26-intel`, `macos-15-intel`, then `macos-15`. The CI job's timeout goes from 20 to 30 minutes, because Intel runners are slower. The app is still universal: electron-builder downloads both Electron builds, and the koffi step installs both CPUs' binaries.
+
 ## 1.21.1-bcb.1 — 2026-12-19
 
 ### From upstream: 1.20.1 to 1.21.1

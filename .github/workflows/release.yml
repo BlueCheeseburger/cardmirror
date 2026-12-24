@@ -186,11 +186,12 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
       fail-fast: false
-    # retry-no-runner.yml's last attempt (3) builds the Mac app on an Intel
-    # Mac: Apple Silicon runners sometimes run out for hours. The steps keyed
-    # on matrix.os still run; the koffi step installs both arch binaries and
-    # the dmg / zip are universal, so the output is the same.
-    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt >= 3 && 'macos-15-intel' || matrix.os }}
+    # The Mac app builds on an Intel Mac first (macOS 26, then 15) and on
+    # Apple Silicon last, one pool per attempt, because Apple Silicon runners
+    # sometimes run out for hours. The steps keyed on matrix.os still run; the
+    # koffi step installs both arch binaries and the dmg / zip are universal,
+    # so the output is the same.
+    runs-on: ${{ matrix.os != 'macos-latest' && matrix.os || github.run_attempt == 1 && 'macos-26-intel' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     permissions:
       contents: write
@@ -224,15 +225,12 @@ jobs:
         run: npm --prefix apps/desktop ci
 
       - name: Bundle both macOS koffi arch binaries
-        # macos-latest runners are Apple Silicon, so the `ci` above only
-        # installs koffi's arm64 native package — the @koromix/koffi-darwin-*
-        # binaries are optional deps gated on `cpu`, so the x64 one is
-        # skipped. electron-builder then builds BOTH the x64 and arm64 dmgs
-        # from that single install, so the x64 dmg would ship with no koffi
-        # binary and Intel Macs (or Apple Silicon under Rosetta) hit
-        # "Cannot find the native Koffi module". Force-install both arch
-        # packages at koffi's own version so each dmg carries the binary it
-        # needs. --force bypasses the cpu guard; --no-save keeps the lockfile
+        # The `ci` above only installs koffi's native package for the runner's
+        # own CPU: the @koromix/koffi-darwin-* binaries are optional deps gated
+        # on `cpu`, so the other one is skipped. electron-builder then builds
+        # the universal app from that single install, so Macs with the other
+        # CPU would hit "Cannot find the native Koffi module". Force-install
+        # both arch packages at koffi's own version so the app carries both. --force bypasses the cpu guard; --no-save keeps the lockfile
         # untouched (the package still lands in the hidden lockfile, so
         # electron-builder's dependency collector bundles it).
         if: matrix.os == 'macos-latest'

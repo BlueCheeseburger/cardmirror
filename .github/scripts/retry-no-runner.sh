@@ -12,7 +12,7 @@
 # attempt ("30 60": 30 minutes after the first attempt, 60 after the second).
 # A shortage of macOS runners can last hours (19:09–23:43 UTC on 2026-11-30);
 # re-running at once put all three attempts inside the first 45 minutes of it.
-# The last attempt asks for an Intel Mac instead (see `runs-on` in ci.yml and
+# Each attempt asks for a different kind of Mac (see `runs-on` in ci.yml and
 # release.yml, keyed on github.run_attempt), a separate pool of machines.
 #
 # Env: REPO (owner/name), RUN_ID, MAX_ATTEMPTS (default 3), GH_TOKEN,
