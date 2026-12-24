@@ -1485,26 +1485,6 @@ pub fn setting_below<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, cont
     })
 }
 
-/// A desktop setting this edition does not have yet: its title and
-/// description, dimmed like the desktop's unavailable rows, and a note.
-pub fn setting_missing(ui: &mut egui::Ui, title: &str, desc: Option<&str>) {
-    if !row_visible(ui, title, desc.unwrap_or("")) {
-        return;
-    }
-    with_target(ui, title, |ui| {
-        let t = tokens_ui(ui);
-        let w = ui.available_width();
-        ui.add_space(12.0);
-        ui.scope(|ui| {
-            ui.multiply_opacity(0.55);
-            setting_text(ui, w, title, desc);
-            ui.add_space(3.0);
-            ui.label(RichText::new("Not in CardMirror Native yet.").size(12.8).italics().color(t.text_muted));
-        });
-        setting_rule(ui);
-    });
-}
-
 /// A tab with no section titles (Comments & AI, Collaboration, ...): rows
 /// belong to `name` for search, but no heading is drawn unless searching.
 pub fn setting_section(ui: &mut egui::Ui, name: &str) {

@@ -267,12 +267,6 @@ pub fn secret(ui: &mut egui::Ui, key: &str, v: &mut String) -> bool {
     row(ui, key, |ui| chrome::settings_text(ui, v, "", true).changed()).unwrap_or(false)
 }
 
-/// A desktop setting this edition doesn't have yet.
-pub fn missing(ui: &mut egui::Ui, key: &str) {
-    let (t, desc) = meta(key);
-    chrome::setting_missing(ui, t, d(desc));
-}
-
 /// A folder setting: the folder (or "(not set)"), Browse… and Clear.
 pub fn folder(ui: &mut egui::Ui, key: &str, v: &mut String) {
     below(ui, key, |ui| {

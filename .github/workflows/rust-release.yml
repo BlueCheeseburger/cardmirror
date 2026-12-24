@@ -2,12 +2,16 @@ name: Rust release
 
 # Preview releases of the native Rust edition (macOS, Windows and Linux), cut from the `cardmirror-rust` branch. Raising `[workspace.package] version` in
 # rust/Cargo.toml and pushing to the branch is the whole release: when no
-# `native-vX.Y.Z-bcb.N` release exists for that version yet, this tests, builds the
-# AppImage, .deb and pacman package, a universal .dmg and a Windows setup, writes SHA256SUMS
-# over all of them, and publishes a
+# `native-vX.Y.Z-bcb.N` release exists for that version yet, this tests, builds an
+# AppImage, a universal .dmg and a Windows setup, writes SHA256SUMS over them,
+# and publishes a
 # GitHub *pre-release* (creating the tag on the pushed commit). It is never
 # marked "latest", so the Electron app's updater (which skips pre-releases)
-# never sees it. The Rust app's updater reads every `native-v*` release,
+# never sees it. People don't download these files: the Electron app's Settings
+# fetches the one for their computer (`native-switch.ts` there), and after that
+# the Rust app updates itself. So the files are named `native-update_...`, and
+# the notes send visitors to the Electron app. Keep the ends of the names:
+# native-v0.4.0 looks for .dmg, -setup.exe and .AppImage. The Rust app's updater reads every `native-v*` release,
 # pre-releases included, that has an installer for its OS. A push whose
 # version already has a release does nothing.
 # The version is that of the Electron release Native matches (see
@@ -59,6 +63,8 @@ jobs:
     # 0.2.0 was built on ubuntu-latest, needed glibc 2.43 and launched nowhere.
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -87,7 +93,7 @@ jobs:
           cargo test --workspace --locked
       - name: Build installers
         working-directory: rust/crates/app
-        run: cargo packager --release -f deb,appimage,pacman
+        run: cargo packager --release -f appimage
       - name: Check the binary runs on older Linux
         shell: bash
         run: |
@@ -108,19 +114,8 @@ jobs:
           mkdir out
           cd rust/target/installers
           ls -la
-          # GitHub turns spaces in asset names into dots; name them ourselves
-          # so SHA256SUMS lists exactly the names the updater downloads.
-          for f in *.AppImage *.deb *.tar.gz; do
-            [ -e "$f" ] || continue
-            cp "$f" "../../../out/${f// /-}"
-          done
-          # pacman allows no hyphen in a version (1.19.0-bcb.1 -> 1.19.0_bcb.1).
-          if [ -e PKGBUILD ]; then
-            sed -i '/^pkgver=/s/-/_/g' PKGBUILD
-            grep '^pkgver=' PKGBUILD
-            cp PKGBUILD ../../../out/
-          fi
-          ls ../../../out/*.AppImage ../../../out/*.deb >/dev/null
+          cp *.AppImage "../../../out/native-update_${VERSION}_x86_64.AppImage"
+          ls -la ../../../out
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -172,13 +167,18 @@ jobs:
           lipo "$exe" -verify_arch arm64 x86_64
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          lipo -archs "$app/Contents/MacOS/"* 
+          lipo -archs "$app/Contents/MacOS/"*
+          # What the Electron app checks before it installs or removes this.
+          plist() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
+          [ "$(basename "$app")" = "CardMirror Native.app" ]
+          [ "$(plist CFBundleIdentifier)" = com.cardmirror.native ]
+          [ "$(plist CFBundleShortVersionString)" = "$VERSION" ]
           stage=$(mktemp -d)
           cp -R "$app" "$stage/"
           ln -s /Applications "$stage/Applications"
           mkdir out
           hdiutil create -volname "CardMirror Native" -srcfolder "$stage" -ov -format UDZO \
-            "out/CardMirror-Native_${VERSION}_universal.dmg"
+            "out/native-update_${VERSION}_universal.dmg"
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
@@ -192,6 +192,8 @@ jobs:
     if: needs.check.outputs.release == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -215,9 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          for f in rust/target/installers/*.exe; do
-            n=$(basename "$f"); cp "$f" "out/${n// /-}"
-          done
+          cp rust/target/installers/*-setup.exe "out/native-update_${VERSION}_x64-setup.exe"
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
@@ -256,20 +256,16 @@ jobs:
             echo "::error::rust/CHANGELOG.md has no '## $VERSION' section"; exit 1
           fi
           {
-            echo
-            echo "---"
-            echo "Preview of the native Rust edition, built from the \`cardmirror-rust\` branch. It installs beside the regular CardMirror app and updates itself from these pre-releases."
-            echo
-            echo "- **Mac (Apple Silicon and Intel):** the **.dmg**. Drag the app to Applications. It isn't notarized, so the first time right-click it and choose **Open**; if macOS still says it's damaged, run \`xattr -cr \"/Applications/CardMirror Native.app\"\` in Terminal."
-            echo "- **Windows:** the **.exe**. It isn't signed, so Windows may warn you: choose **More info**, then **Run anyway**."
-            echo "- **Linux:** the **.AppImage** (any distro: make it executable and run it), the **.deb** (Debian / Ubuntu) or the pacman package (Arch)."
-          } >> notes.md
+            echo "**Nothing to download here.** CardMirror uses these files to install and update Native. To use Native, install [CardMirror](https://github.com/$GITHUB_REPOSITORY/releases/latest), then open **Settings → General → CardMirror Native**."
+            cat notes.md
+          } > body.md
       - name: Checksums
         shell: bash
         run: |
           set -euo pipefail
           cd out
-          ls *.AppImage *.deb *.dmg *-setup.exe *.tar.gz PKGBUILD >/dev/null
+          ls "native-update_${VERSION}_universal.dmg" "native-update_${VERSION}_x64-setup.exe" "native-update_${VERSION}_x86_64.AppImage" >/dev/null
+          [ "$(ls | wc -l)" -eq 3 ]
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       - name: Publish
@@ -284,5 +280,5 @@ jobs:
             --prerelease \
             --latest=false \
             --title "CardMirror Native v$VERSION" \
-            --notes-file notes.md
+            --notes-file body.md
           gh release view "$TAG" --json isPrerelease,isDraft,assets --jq '{isPrerelease, isDraft, assets: [.assets[].name]}'

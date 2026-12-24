@@ -8340,6 +8340,7 @@ impl eframe::App for App {
                     self.font_family = loaded.family;
                 }
                 // Scroll the paragraph that starts with this text to the top.
+                ("set", Some(("switching", v))) => self.show_switching(v),
                 ("set", Some(("jump", v))) => {
                     let e = &mut self.tabs[self.active].editor;
                     if let Some(p) = e.doc.paras.iter().position(|p| p.text().trim_start().starts_with(v)) {

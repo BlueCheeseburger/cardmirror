@@ -188,8 +188,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cm-launch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(claim(&dir, &[]));
-        assert!(!claim(&dir, &[PathBuf::from("/x/1AC.docx"), PathBuf::from("/x/flow.xlsx")]));
-        assert_eq!(take(), (vec![PathBuf::from("/x/1AC.docx"), PathBuf::from("/x/flow.xlsx")], true));
+        // As this system writes a whole path (Windows adds the drive).
+        let files: Vec<PathBuf> = ["/x/1AC.docx", "/x/flow.xlsx"].iter().map(|f| std::path::absolute(f).unwrap()).collect();
+        assert!(!claim(&dir, &files));
+        assert_eq!(take(), (files, true));
         // A stranger without the token is turned away.
         let port = serde_json::from_slice::<Value>(&std::fs::read(dir.join("instance.json")).unwrap()).unwrap()["port"].as_u64().unwrap();
         let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port as u16)).unwrap();

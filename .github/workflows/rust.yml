@@ -34,7 +34,7 @@ jobs:
       # Dropping the folder makes the build script fetch the archive again.
       - shell: bash
         run: rm -rf target/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   # Installers for the native app, uploaded as workflow artifacts. Linux
   # pre-releases are published by rust-release.yml on a `native-v*` tag.
