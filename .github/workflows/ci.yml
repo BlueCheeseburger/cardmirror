@@ -20,23 +20,15 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
         include:
-          - os: macos-latest
-            # Pinned (2026-11-05). The floating `macos-latest` label sometimes
-            # got no runner at all: the job sat queued with no steps for 15
-            # minutes and was cancelled, which GitHub emails as a failure.
-            # The pin did not stop that (it is GitHub's macOS arm64 capacity,
-            # not the label), so retry-no-runner.yml re-runs a job that never
-            # got a runner, up to twice, 30 then 60 minutes later; the third
-            # attempt runs on an Intel Mac (`runs-on` below), another pool.
-            # `os` stays `macos-latest` so the check keeps its displayed name
-            # ("Typecheck + tests (macos-latest)"); only `runner` changes.
-            runner: macos-15
           - os: windows-latest
             test-scope: tests/desktop
-    # Attempt 3 is retry-no-runner.yml's last: an Intel Mac, whose machines
-    # are a separate pool from the Apple Silicon ones that run out.
-    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt >= 3 && 'macos-15-intel' || matrix.runner || matrix.os }}
-    timeout-minutes: 20
+    # Apple Silicon runners can run out for hours, so the Mac job asks for a
+    # different pool on each attempt: Intel macOS 26, Intel macOS 15, then
+    # Apple Silicon (retry-no-runner.yml makes attempts 2 and 3). The check
+    # keeps its name, "Typecheck + tests (macos-latest)", whichever runs it.
+    runs-on: ${{ matrix.os != 'macos-latest' && matrix.os || github.run_attempt == 1 && 'macos-26-intel' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
+    # Intel runners are slower than the Apple Silicon ones (~7 minutes there).
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4

@@ -7,8 +7,8 @@ setting turns it on or off.
 
 It covers the Electron app only, the second of the
 [three editions](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust#three-editions). CardMirror Native, the Rust edition,
-is catching up with it; what Native has so far is in
-[its own README](https://github.com/BlueCheeseburger/cardmirror/blob/cardmirror-rust/rust/README.md).
+has these features too; you can switch to it from
+[Settings](#19-smaller-things).
 
 Settings are written as **Settings → Tab → Section** (open Settings with
 **Ctrl+,** or **⌘,**, and use its search box to find any setting by name). A
@@ -403,6 +403,11 @@ you'll see "Close this dialog first."
 
 ## 19. Smaller things
 
+- **Try CardMirror Native.** **Settings → General → CardMirror Native → Switch to
+  CardMirror Native…** installs the Rust edition next to this app and opens it with
+  your settings and open documents. It starts faster and uses less memory, but it's a
+  preview, so expect some rough edges. Go back from the same place in Native's
+  settings. **Uninstall CardMirror Native…** removes it again.
 - **Follow a partner while co-editing.** Click someone's colored dot (status bar
   or a pane's footer) and your view keeps their cursor on screen. An eye over the
   dot shows who you follow; scroll yourself, press **Esc** or click the dot again

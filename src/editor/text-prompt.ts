@@ -541,6 +541,9 @@ export interface RouteChoiceOptions<T extends string> {
    *  for details too long for a button description (e.g. a list of
    *  what a destructive action will remove). Newlines are kept. */
   detail?: string;
+  /** Anything more than text between the title and the buttons: a list, a
+   *  checkbox the caller reads afterwards. */
+  body?: HTMLElement;
   /** Buttons in display order, rendered as two-line `pmd-route-btn`s and
    *  numbered 1..N. Number keys 1-9 (no modifier) activate them; Enter picks
    *  the first; Esc / overlay-click / Cancel resolves to null. */
@@ -581,6 +584,7 @@ export function promptForRouteChoice<T extends string>(
       detail.textContent = opts.detail;
       dialog.appendChild(detail);
     }
+    if (opts.body) dialog.appendChild(opts.body);
 
     const buttons = document.createElement('div');
     buttons.className = 'pmd-route-buttons';

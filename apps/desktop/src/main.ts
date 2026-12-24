@@ -56,6 +56,7 @@ import { decideNavigation, decideWindowOpen } from './navigation-guard.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { autoUpdater } from 'electron-updater';
 import { bundlePathFromExe, launchSwapHelper, macBundleSelfUpdatable } from './mac-swap-update.js';
+import * as nativeSwitch from './native-switch.js';
 import {
   externalOpenMessage,
   lastViewedWindowId,
@@ -3205,6 +3206,8 @@ ipcMain.handle('host:close-cancelled', () => {
   quitInitiated = false;
   // A restart the user backed out of shouldn't fire on a later quit.
   relaunchAfterQuit = false;
+  // Nor should opening CardMirror Native.
+  nativeAfterQuit = null;
 });
 
 // ─── Speech-doc registry ──────────────────────────────────────────
@@ -3834,6 +3837,8 @@ ipcMain.handle(
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || typeof p !== 'string' || !p) return null;
     const norm = canonicalOpenPath(p);
+    // Saved for the first time while the app closes for Native.
+    nativeAfterQuit?.files.add(norm);
     const prevOwner = openPathOwners.get(norm);
     const compareWindowId = compareWindowToNotify(prevOwner, win.id, takenOverWindows);
     if (prevOwner !== win.id) {
@@ -5248,6 +5253,149 @@ ipcMain.handle('host:update-chip-action', async () => {
   }
 });
 
+// ─── CardMirror Native (native-switch.ts) ───────────────────────────
+
+interface NativeAfterQuit {
+  target: string;
+  settings: Record<string, unknown> | null;
+  files: Set<string>;
+}
+/** Set once Native is installed and this app is closing for it. Cleared if
+ *  the person backs out of a save question. */
+let nativeAfterQuit: NativeAfterQuit | null = null;
+/** The switch under way, one at a time for the whole app. */
+let nativeDownload: AbortController | null = null;
+/** Installing or removing: neither can be stopped half way. */
+let nativeBusy = false;
+
+/** This app as the person knows it: the bundle, the AppImage or the .exe. */
+function ownAppPath(): string {
+  const exe = app.getPath('exe');
+  return (process.platform === 'darwin' ? bundlePathFromExe(exe) : process.env['APPIMAGE']) || exe;
+}
+
+function handOverToNative(next: NativeAfterQuit): void {
+  try {
+    nativeSwitch.writeHandoff(nativeSwitch.nativeDataDir(app.getPath('userData')), {
+      app: ownAppPath(),
+      settings: next.settings,
+      files: [...next.files],
+    });
+  } catch (err) {
+    // Native still opens, with its own settings and no documents.
+    console.warn('Could not write the hand-off for CardMirror Native:', err);
+  }
+  nativeSwitch.openAfterExit(process.platform as nativeSwitch.NativePlatform, next.target, ownAppPath());
+}
+
+ipcMain.handle('host:native-state', async () => {
+  const platform = process.platform;
+  if (!nativeSwitch.nativeSupported(platform, process.arch)) return { supported: false };
+  const native = await nativeSwitch.findNative(platform, app.getPath('home'), ownAppPath());
+  return {
+    supported: true,
+    installed: native !== null,
+    // Older than the first one that takes settings: it is updated first.
+    needsUpdate: native !== null && !nativeSwitch.canHandOver(native),
+    version: native?.version ?? null,
+    downloadMb: nativeSwitch.DOWNLOAD_MB[platform],
+  };
+});
+
+ipcMain.handle('host:native-switch', async (event, settings: unknown): Promise<{ status: 'closing' | 'cancelled' | 'error'; message?: string }> => {
+  const platform = process.platform;
+  if (!nativeSwitch.nativeSupported(platform, process.arch)) {
+    return { status: 'error', message: 'CardMirror Native isn’t made for this computer.' };
+  }
+  if (nativeDownload || nativeBusy) return { status: 'cancelled' };
+  const sender = event.sender;
+  const abort = new AbortController();
+  nativeDownload = abort;
+  // The window that asked is gone: nothing shows the download any more.
+  const gone = (): void => abort.abort();
+  sender.once('destroyed', gone);
+  const tell = (payload: { done: number; total: number } | { installing: true }): void => {
+    if (!sender.isDestroyed()) sender.send('native:progress', payload);
+  };
+  const home = app.getPath('home');
+  const self = ownAppPath();
+  const downloads = path.join(app.getPath('temp'), `cardmirror-native-download-${process.pid}`);
+  try {
+    let native = await nativeSwitch.findNative(platform, home, self);
+    if (!native || !nativeSwitch.canHandOver(native)) {
+      if (native && (await nativeSwitch.nativeRunning(platform))) {
+        return { status: 'error', message: 'CardMirror Native is open. Close it, then try again.' };
+      }
+      let last = -1;
+      const got = await nativeSwitch.downloadNative(platform, downloads, abort.signal, (done, total) => {
+        const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
+        if (pct === last) return;
+        last = pct;
+        tell({ done, total });
+      });
+      if (abort.signal.aborted) return { status: 'cancelled' };
+      nativeBusy = true;
+      tell({ installing: true });
+      native = await nativeSwitch.installNative(platform, got.file, got.version, home, self, native);
+    }
+    if (abort.signal.aborted) return { status: 'cancelled' };
+    nativeAfterQuit = {
+      target: native.path,
+      settings: settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : null,
+      files: new Set(openPathOwners.keys()),
+    };
+    // Every window asks about unsaved work, as for any quit.
+    app.quit();
+    return { status: 'closing' };
+  } catch (err) {
+    if (abort.signal.aborted) return { status: 'cancelled' };
+    console.warn('Switching to CardMirror Native failed:', err);
+    return {
+      status: 'error',
+      message:
+        err instanceof nativeSwitch.SwitchError
+          ? err.message
+          : 'Something went wrong. Nothing was changed, and you’re still in CardMirror.',
+    };
+  } finally {
+    nativeDownload = null;
+    nativeBusy = false;
+    if (!sender.isDestroyed()) sender.removeListener('destroyed', gone);
+    void fs.rm(downloads, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+/** Stop the download. Once it is installing there is nothing to stop. */
+ipcMain.handle('host:native-switch-cancel', () => {
+  if (!nativeBusy) nativeDownload?.abort();
+});
+
+ipcMain.handle('host:native-uninstall', async (): Promise<{ status: 'done' | 'waiting' | 'error'; message?: string }> => {
+  const platform = process.platform;
+  if (!nativeSwitch.nativeSupported(platform, process.arch) || nativeDownload || nativeBusy) {
+    return { status: 'error', message: 'Try again in a moment.' };
+  }
+  nativeBusy = true;
+  try {
+    const native = await nativeSwitch.findNative(platform, app.getPath('home'), ownAppPath());
+    if (!native) return { status: 'done' };
+    if (await nativeSwitch.nativeRunning(platform)) {
+      return { status: 'error', message: 'CardMirror Native is open. Close it, then try again.' };
+    }
+    if (nativeSwitch.hasWaitingCards(nativeSwitch.nativeDataDir(app.getPath('userData')))) return { status: 'waiting' };
+    await nativeSwitch.uninstallNative(platform, native, app.getPath('home'), (p) => shell.trashItem(p));
+    return { status: 'done' };
+  } catch (err) {
+    console.warn('Uninstalling CardMirror Native failed:', err);
+    return {
+      status: 'error',
+      message: err instanceof nativeSwitch.SwitchError ? err.message : 'It couldn’t be removed. Nothing was changed.',
+    };
+  } finally {
+    nativeBusy = false;
+  }
+});
+
 function startAutoUpdate(): void {
   if (!app.isPackaged) return;
   // macOS: Squirrel.Mac can't INSTALL into unsigned/self-signed builds,
@@ -5579,6 +5727,7 @@ app.on('will-quit', (event) => {
   // The plugins-updated chip asked for a restart and every window has
   // now confirmed, so this quit really is going through.
   if (relaunchAfterQuit) app.relaunch();
+  if (nativeAfterQuit) handOverToNative(nativeAfterQuit);
   void stopFastPasteBridge();
   // Clears only the SESSION half (port/token); the identity file persists
   // so flow-app pickers can still list a closed CardMirror.

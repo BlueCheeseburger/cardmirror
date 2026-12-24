@@ -16,8 +16,8 @@ This is the manual for the
 fork of CardMirror. Features this fork adds on top of the upstream project
 are marked **(fork)** in [New in CardMirror](#new-in-cardmirror) and where
 they're described; everything else comes from upstream. CardMirror Native, the
-Rust edition, looks and works the same but doesn't have every feature yet (see
-[the three editions](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust#three-editions)).
+Rust edition, looks and works the same; see
+[CardMirror Native](#cardmirror-native) to try it.
 
 > Throughout this manual, **Mod** means the platform's main modifier key:
 > **Ctrl** on Windows and Linux, **⌘ Cmd** on macOS. Every keyboard
@@ -1047,7 +1047,11 @@ Mouse selection mirrors Word too:
   first word it snaps up to selecting whole words (and back to characters
   if you drag back inside that first word), again matching Word. To
   select exactly what you drag over instead, turn off **Dragging selects
-  whole words** in Settings → General.
+  whole words** in Settings → General. For one drag at a time, give
+  yourself a precision key (Settings → Accessibility → **Precision key
+  for mouse drags**; there is none until you set one): held during a
+  drag, it makes that drag exact to the letter for as long as you hold
+  it.
 - **Shift-click** extends the current selection to where you click, using
   whatever unit you last selected by: Shift-click after a double-click
   extends by word, after a triple-click by paragraph.
@@ -1060,6 +1064,18 @@ Mouse selection mirrors Word too:
   Ctrl/Cmd-click a word that is already selected to drop the stretch it
   belongs to — handy for fixing a mis-click without starting over.
   Dropping the last stretch leaves the cursor where you clicked.
+
+### Marking up without dragging
+
+Everything above assumes a click and a drag. If holding a button down
+while you move the pointer is uncomfortable, or just slow on a trackpad,
+CardMirror has three ways to underline, emphasize and highlight without
+it: **hover select** (F1), where the pointer only hovers and keys do the
+pressing; the **mouse wheel**, which moves the end of a span a word at a
+time; and **hat mode** (Shift-F1), which needs no pointer at all. They
+are described in full under
+[Selecting and formatting without dragging](#selecting-and-formatting-without-dragging)
+in the accessibility chapter.
 
 ### Files in Dropbox and other shared folders
 
@@ -4120,6 +4136,34 @@ available"):
 An app update takes the chip first. Plugin updates show once there's
 no app update waiting.
 
+### CardMirror Native
+
+**(Desktop only.)** **(Fork)** CardMirror Native is this app rebuilt in Rust. It looks and works
+the same, starts faster and uses less memory. It's a preview: newer, and less tested.
+The two apps install side by side, so trying it doesn't replace anything.
+
+**To switch,** open Settings → General → CardMirror Native and choose **Switch to
+CardMirror Native…**. CardMirror downloads it, checks the download, asks about any
+unsaved changes, closes, and opens Native.
+
+- **Comes with you:** your settings, open documents, quick cards, flashcards and
+  plugins.
+- **Set up again:** API keys, and pairing for shared documents.
+
+The next time, the button says **Open CardMirror Native…** and nothing is downloaded.
+Native keeps its own settings from then on. Tick **Copy my settings to Native again,
+over its own** to bring yours across once more.
+
+**To go back,** choose **Go back to CardMirror…** in the same place in Native. Your open
+documents reopen here. Settings you changed in Native stay there.
+
+**To remove Native,** close it, then choose **Uninstall CardMirror Native…** here. Your
+documents, quick cards, flashcards and plugins aren't touched, and Native's own
+settings are kept in case you come back.
+
+The section doesn't show on computers Native has no version for: Windows and Linux on
+ARM.
+
 <a id="the-notice-chip"></a>
 ### The notice chip
 
@@ -4303,6 +4347,13 @@ headers shown inside each tab.
   Start/Pause becomes a full-height button beside the display (a fourth
   duration field appears above). Expanded layout only — compact drops
   all presets. Off by default.
+
+**CardMirror Native** **(Fork)**
+
+- **Switch to CardMirror Native…** — installs the Rust edition and opens it with
+  your settings and documents. Once it's installed, the section has **Open CardMirror
+  Native…** and **Uninstall CardMirror Native…** instead
+  (see [CardMirror Native](#cardmirror-native)).
 
 ### Files
 
@@ -4894,6 +4945,59 @@ use the Control key show as **⌃** and Command shortcuts as **⌘**.
 
 ---
 
+
+#### Selecting without dragging
+
+See [Selecting and formatting without dragging](#selecting-and-formatting-without-dragging).
+
+- **Hover select keys** — the four keys hover select uses: the home row
+  (four neighbouring letters, A S D F unless you move them; letters stop
+  typing while the mode is on), the F row (four function keys, F8 to F11
+  unless you move them), or four keys you bind yourself. Home row by
+  default.
+- **Turn hover select on when CardMirror starts** — off by default.
+- **Show the keys on screen** — the bar of key caps at the bottom of
+  the pane while hover select or hat mode is on. Off, the bar shrinks
+  to the mode's name and its × so an armed mode is never invisible. On
+  by default.
+- **Mouse wheel moves the end of a span** — Auto (a wheel that clicks
+  in notches moves the end, a trackpad scrolls the page), On, or Off.
+  Auto by default.
+- **Wheel distance per word** — for a wheel that scrolls smoothly
+  instead of in notches. 40 to 200, default 100.
+- **Seconds to add a second format** — how long after a format a second
+  format key still applies to the same words. 0 to 3, default 1.5; 0
+  turns it off.
+- **Chunk key** — the key that, held while a span is open, moves its
+  end a phrase at a time. Space by default.
+- **Wheel adjusts a span just formatted** — a notch straight after a
+  format moves the end of those words. On by default.
+- **Ends hold at likely places** — an end resting before punctuation
+  or at the edge of formatting holds on a little. On by default.
+- **Steadier word outline** — Off, Light or Firm: how far into the
+  next word the pointer goes before the outline moves. Off by default.
+- **Resting the pointer applies the format** — a rest at the end of a
+  span stands in for the second key press. Off by default. **Seconds
+  of rest before it applies**: 0.3 to 2, default 0.7.
+- **Precision key for mouse drags** — a key or chord of your choice
+  that, held during an ordinary click-and-drag, makes it exact to the
+  letter. None by default.
+- **Precision key stays on after one press** — makes the precision key
+  a toggle for one span instead of a key to hold. Off by default.
+- **Hat mode: order of the letters** — home row first (the easiest keys
+  go to the first words), or alphabetical. Either way the hats are the
+  20 letters the left hand and the right index finger reach, less Q.
+- **Hat mode: the wheel** — *Moves the labels* (and the page follows),
+  or *Scrolls the page*. Moves the labels by default.
+- **Hat mode: move on after each format** — the hats move to start at
+  the word after the span you just formatted. On by default.
+- **Hat mode: end the labels at a sentence end** — the labelled stretch
+  stops at a sentence end when that still leaves at least 12 words. On
+  by default.
+- **Keep a tally of spans and keys** — a session count for hover select
+  and hat mode, shown from a # button on their bar. In memory only.
+  Off by default.
+
 ## 18. Appearance and accessibility
 
 Everything visual in CardMirror is customizable, and — importantly — your
@@ -4941,6 +5045,455 @@ everyone, apply direct formatting in the document itself).
   scroll. **(Desktop only:)** **Mod-Alt-=** /
   **Mod-Alt--** scale the whole interface uniformly across windows, not just
   the document.
+- **Selecting without dragging.** Hover select, the mouse wheel and hat
+  mode mark up a card without a press-and-drag. They have their own
+  section, next.
+- **Voice control.** Dictation and spoken commands; see
+  [Voice control](#15-voice-control).
+
+### Selecting and formatting without dragging
+
+These modes enable you to cut cards without having to click and drag. In all of them no mouse or
+trackpad button is ever held down while anything moves. 
+
+There are three interfaces:
+
+| | What your pointer does | What your keys do | Best for |
+|---|---|---|---|
+| **Hover select** | Hovers over the first word, then the last. Never pressed. | One press starts a span, a second applies a format. | A hand that can point but should not press and drag. Trackpads. |
+| **The wheel** (inside hover select) | Stays parked on the first word. | One press to start, one to apply. The wheel sets the length. | A hand for which even gliding to the far end is too much. One-handed use with a mouse button that sends a key. |
+| **Hat mode** | Nothing. | Everything: letters pick words, three keys format. | No pointing at all. Fast runs of short marks. |
+
+Everything works the same while your modes are off. 
+
+#### Turning the modes on and off
+
+- **Hover select: F1**, or *Toggle Hover Select* in the command bar. It
+  stays on, for every document and pane, until you turn it off. **Turn
+  hover select on when CardMirror starts** (Settings → Accessibility)
+  has it on from launch.
+- **Hat mode: Shift-F1**, or *Toggle Hat Mode*, with the cursor in the
+  card you want to work on. It works on one card at a time and follows
+  you to the next.
+- Both keys can be changed under Settings → Keyboard shortcuts. On a
+  Mac laptop the function keys are media keys unless you hold **fn** or
+  set the system to use them as standard function keys; the command bar
+  works either way.
+- Only one of hover select, hat mode, Morph mode and the paintbrush can
+  be on at a time. Turning one on turns the others off.
+- While a mode is on, **a bar at the bottom of the pane** names it and
+  shows its keys. The bar's **×** turns the mode off, and its gear opens
+  these settings. If you do not see the bar, the mode is off.
+- **Esc and Q never turn a mode off.** They only drop what you have
+  started or picked. That is deliberate: a reflexive Esc must not leave
+  you typing letters into a card.
+
+#### Hover select
+
+Run **Toggle Hover Select** (F1 by default, or from the command bar).
+The pointer changes, and a bar at the bottom of the pane shows four
+keys and what each will do right now. The pointer now only hovers:
+
+1. Point at a word. It gets an outline.
+2. Press any of the three format keys. The word is selected: that
+   starts a span, and commits to nothing yet.
+3. Glide to the last word you want. The selection follows, a word at a
+   time.
+4. Press the format you want: underline, emphasis or highlight. It is
+   applied from the first word to the last, and the selection
+   disappears so you can see the result.
+
+So a single word is point, press, press; a run is point, press, glide,
+press. Any point inside a word is enough at both ends, so the pointing
+is coarse. The second press decides which format is applied, so you can change your
+mind halfway and there is no separate "start" key. To put two formats
+on the same words (underline and highlight is the usual pair), press
+the second format key right after the first without moving the
+pointer; the bar ticks off each one.
+
+**Esc** drops a span you have started and puts the cursor back where
+it was, and so does **Q**, which is there so the hand does not have to
+reach. (Q does this only while a span is open; the rest of the time it
+is an ordinary key.) Neither turns the mode off: only the key that
+turned it on does, or the × on the bar.
+
+**The four keys** sit in a row for four fingers, always in this
+order: precision, underline, emphasis, highlight. Choose them under
+Settings → Accessibility → **Hover select keys**:
+
+- **Home row** (the default): four neighbouring letter keys, A S D F
+  unless you slide them. No reach, which is easier on the wrist than
+  the F row and the better choice on a laptop. While the mode is on,
+  letters do not type (the bar says "Typing off"), so turn the mode off
+  to type.
+- **F row**: four function keys in a row, F8 to F11 unless you slide
+  them. Starting at F8 keeps underline, emphasis and highlight on F9,
+  F10 and F11, where they already are. You can still type while the
+  mode is on, except while a span is open.
+- **Custom**: bind each of the four keys yourself.
+
+While hover select is on, the four keys do not run their usual
+commands. On the home row that means letters do not type. With the F
+row from F8 it means Cite has no key; it is still on the ribbon and in
+the command bar. Shortcuts with Ctrl, ⌘ or
+Alt (undo, save, copy, Alt-F11 and the rest) always work.
+
+**The precision key** (the first of the four) makes an end exact to
+the letter for as long as you hold it. Hold it when you start a span
+to start in the middle of a word; hold it as you glide to end in the
+middle of one; let go and the end snaps back to whole words, so what
+you see is always what a press would format. If holding a key is a
+problem, **Precision key stays on after one press** makes it a toggle
+that turns itself off after each span.
+
+This key belongs to hover select and does nothing when the mode is
+off, so with the home row an A held during an ordinary click-and-drag
+is just an A. Ordinary drags can have a precision key of their own:
+set **Precision key for mouse drags** (there is none by default) to a
+key or chord that does not type, and holding it during a drag makes
+that drag exact to the letter until you let go.
+
+**With the mouse wheel.** Once a span is started you can leave the
+pointer parked on the first word and roll the wheel: each notch moves
+the end one word, taking the punctuation between words with it, and
+rolling back takes words away again, past the first word and out the
+other side if you keep going. With the precision key held, a notch is
+one letter. The wheel stops at the end of the card. Gliding and
+rolling mix freely: you never choose one up front. Roll, and the
+pointer lets go of the end until you move it on purpose; move it, and
+the end is under the pointer again. If your mouse has a button that
+can send a key, set it to send the highlight key and you can do the
+whole thing with one hand: button, roll, button.
+
+**A phrase at a time.** Hold the **chunk key** (Space, unless you
+change it) while a span is open and the end moves by phrases instead
+of words. Each wheel notch runs to the next comma, full stop or other
+clause punctuation, or to the edge of underlining, emphasis or
+highlighting, whichever comes first; under the pointer, the end lands
+on the end of the phrase you are pointing at. Rolling back goes by
+phrase too. Let go to adjust by single words, so a long span is a few
+notches and a correction. CardMirror does not parse the sentence to do
+this. It looks for punctuation and formatting, so text that is not
+ordinary prose cannot confuse it: where a stretch has neither, a step
+stops in front of a joining word (*and*, *that*, *because*) or after
+ten words. The bar's wheel chip says which unit a notch is: a word, a
+phrase, or with the precision key a letter.
+
+**Fixing a span after the fact.** Straight after a format is applied,
+and before you move the pointer, a wheel notch moves the end of the
+words you just formatted: one notch forward when the span stopped a
+word short, one back when it took a word too many. The formatting
+follows as if you had ended the span there to begin with, including a
+second format you added. This lasts as long as the bar offers a second
+format (1.5 seconds unless you change it), and for that moment the
+wheel does not scroll the page. **Wheel adjusts a span just
+formatted** turns it off.
+
+**Resting instead of pressing.** With **Resting the pointer applies
+the format** on, you do not need the second key press. Start a span
+with the key for the format you want, glide (or roll) to the last
+word, and hold still: a small ring at the end of the span fills, and
+that format is applied. Move on before it fills and nothing happens.
+Resting never starts a span, and does nothing while the end is still
+on the first word. It is off by default: it trades a key press for a
+hand held still, and it can apply while you are only reading.
+
+**A steadier pointer.** Two settings make the end less jumpy. While a
+span is open, an end that rests where spans usually end (before a
+comma or full stop, or at the edge of underlining, emphasis or
+highlighting) holds on a little as the pointer moves into the next
+word, and the line the end is on is a little taller to the pointer
+than the lines above and below it, since the next word you want is
+usually on the same line. That is **Ends hold at likely places**, on
+by default. **Steadier word outline** (Off, Light, Firm) does the same
+for every word, for a hand that shakes or a pointer that drifts as the
+other hand reaches for a key. Neither applies with the precision key
+held, and neither can make a word unreachable.
+
+A trackpad's two-finger scroll keeps coasting after you let go, which
+would send the end flying, so by default only a wheel that clicks in
+notches moves the end and a trackpad scrolls the page as usual. A
+mouse on a Mac can look like a trackpad to CardMirror; if your wheel
+scrolls the page instead of moving the end, set **Mouse wheel moves
+the end of a span** to On.
+
+A few details:
+
+- If you already have a selection (from Shift-arrows, a drag,
+  Ctrl/Cmd-click), a format key formats it, as always.
+- With **Highlight underlined text only** on (Settings → Editing), a
+  highlight from either mode lands only on the underlined or
+  emphasized part of the span, exactly as F11 does, so a highlighting
+  pass can use loose spans: sweep past the plain words and only the
+  underlining is painted. The brief flash after a format shows what
+  was actually painted. A span with nothing underlined in it is left
+  open with a note on the bar, so you can underline it and then
+  highlight it, in that order.
+- A format key that has nothing to do leaves the span open and says so
+  on the bar.
+- On a Mac, while the four keys are letters, the editor stops taking
+  text entry altogether so that holding the precision key does not
+  raise the accented-letter menu. The text cursor is not drawn and the
+  arrow keys do not move it until the mode is off.
+- A tap or click while a span is open does not lose it; a deliberate
+  drag does, and starts an ordinary selection.
+- A span can run from one card into the next when you glide, but not
+  from one pane to another.
+- Hover select, hat mode, Morph mode and the paintbrush cannot be on
+  together: turning one on turns the others off.
+
+#### Hat mode
+
+Hat mode is for cutting a card from the keyboard alone. Put the cursor
+in a card (or an analytic) and run **Toggle Hat Mode** (Shift-F1 by
+default). The card is outlined, its lines open up a little, and a
+stretch of its words gets one small letter each: a "hat".
+
+The keyboard is split between the hands. The hats are 20 letters: the
+ones the four fingers of the left hand and the index finger of the
+right reach, less Q. The rest of the right hand never leaves its
+place: **K**, **L** and **;** apply underline, emphasis and highlight.
+
+- **Type a hat's letter** to pick that word.
+- **Type a second hat** to make it a run from the first word to that
+  one. Typing another hat moves the end, so a wrong end is one key to
+  fix.
+- **Press K, L or ;** to underline, emphasize or highlight. The format
+  is applied, and the hats move on to start at the next word, so they
+  follow your work down the card.
+- **Press Space** to clear the formatting of the picked words instead
+  (what F12 does to a selection).
+
+One word is two keys; a run is three. To add a second format to the
+same words, press it straight after the first. **Undo** after a format
+takes you back to the moment before the format key: the same words
+picked (or the same letters marked), the hats where they were, and
+every key working on them, so the wrong format is undo and the right
+key. Your usual format keys
+(F9, F10, F11, F12 unless you have rebound them) work as well, and any
+other command that acts on a selection works on a picked span too.
+
+**Moving the hats.** **O** moves them forward to the next stretch of
+words and **I** back: the two keys right above K and L, so the same
+fingers reach up for them. (**.** and **,** do the same.) Hold either
+one and the hats keep moving. With **Shift**, O and I go to the next
+or previous paragraph, as **↓** and **↑** do; **Home** goes to the
+start of the card. A
+step back undoes a step forward exactly. Past the end of a card the
+hats carry on into the next card, and past the start into the one
+before; clicking in another card moves them there. A run can start in
+one stretch and end in the next: first hat, **O**, last hat.
+
+The stretch with the hats is always held in the same place, about a
+third of the way down the pane: when the hats move, the page glides to
+keep them there, so you never look for them. The mouse wheel moves the
+hats too, a stretch per notch, which makes it the way to scroll while
+the mode is on. If you would rather the wheel scrolled the page freely
+and left the hats where they are, set **Hat mode: the wheel** to
+*Scrolls the page*. Two keys then bring the hats and the view back
+together: **'** (apostrophe) brings the view to the hats, and **/**
+puts the hats on what is on screen.
+
+**P** puts the hats back on the words you formatted last, in whichever
+card they are. Before you have formatted anything, it goes to the last
+formatted words in the card, which is where work on it left off.
+
+**Inside a word.** With one word picked, press **Enter** to mark part
+of it, then type the letters you want:
+
+- A letter marks its first occurrence in the word that is not marked
+  yet. Typing `p r o l i` in *proliferation* marks the prefix, with no
+  questions asked about the second `o` or `i`.
+- **Shift** with a letter marks everything from the last mark through
+  that letter: `p`, then Shift-`f`, marks *prolif* in two keys.
+- When the letter you typed appears more than once, small numbers
+  appear over each one. Type a number to move the mark there, or just
+  carry on to keep the first: `n`, `2` marks only the second `n` of
+  *nonproliferation*.
+- Letters do not have to be next to each other: `w`, `s` in *weapons*
+  marks both.
+- **Backspace** unmarks the last one. **Esc** goes back to the whole
+  word.
+
+Press **Enter** again when the letters are marked, then K, L, ; or
+Space. The second Enter is what lets K and L be format keys again:
+while you are marking, every letter is a letter of the word. (**;**,
+Space and your own format keys apply straight from the marking, with
+no second Enter.)
+
+**Q drops what you have picked**, and so does Esc; Q is there so the
+hand does not have to reach for it. (While you are marking letters
+inside a word, Q is a letter like any other, and Esc or Backspace
+backs out.) Letters never type while hat mode is on, and **neither Q
+nor Esc leaves it**. Leave with the key that entered it, or the × on
+the bar. That is deliberate. If Esc left the mode, a
+reflexive Esc would leave you typing hat letters into the card.
+
+With **Highlight underlined text only** on, **;** paints only the
+underlined or emphasized part of what you picked, as F11 does.
+
+One thing hat mode does not do yet: a single span that starts in the
+middle of one word and runs on into others (mark the letters, then
+format the words after; the space between is bridged for you).
+
+#### Quick reference
+
+**Hover select** (the four keys are in a row: A S D F on the home row by
+default, or F8 to F11, or your own):
+
+| Key | What it does |
+|---|---|
+| Underline, emphasis or highlight key, pointer on a word | Starts a span on that word |
+| The same three keys, with a span open | Applies that format to the span |
+| A second format key straight after | Adds that format to the same words |
+| Precision key, held (first of the four) | Ends are exact to the letter, not the word |
+| Mouse wheel, with a span open | Moves the end one word per notch |
+| Space, held, with a span open | The wheel and the pointer move the end a phrase at a time |
+| Mouse wheel, straight after a format | Moves the end of the words just formatted |
+| Q or Esc | Drops the open span |
+| F1 | Turns hover select off |
+
+**Hat mode:**
+
+| Key | What it does |
+|---|---|
+| A hat's letter | Picks that word; a second hat makes a run; another moves the end |
+| K, L, ; | Underline, emphasis, highlight |
+| Space | Clears the formatting of the picked words |
+| A second format key straight after | Adds that format to the same words |
+| I, O | Moves the hats back, forward. Hold to keep going |
+| Shift-I, Shift-O (or ↑, ↓) | Previous, next paragraph |
+| Mouse wheel | Moves the hats, or scrolls the page, by setting |
+| P | Hats back to the words you formatted last |
+| Home | Hats to the start of the card |
+| ' and / | View to the hats; hats to what is on screen |
+| Enter | Inside the picked word: type letters to mark them, Enter again when done |
+| Backspace | Unmarks the last letter; out of the word when none are left |
+| Q or Esc | Drops what is picked |
+| Undo | Takes back the last format and picks the same words again |
+| Shift-F1 | Turns hat mode off |
+
+#### Setting it up for your hands
+
+The defaults are hover select on the home row with the wheel on *Auto*,
+which suits a mouse or a trackpad. Some arrangements, all under
+Settings → Accessibility → **Selecting without dragging**:
+
+- **A sore pointing hand, mouse with a wheel.** Use hover select with
+  the wheel. Point at the first word, press a format key, roll to the
+  length, press again. The pointing hand makes one small move per span
+  and the wheel does the rest. Hold Space to roll by phrases when a span
+  is long. If your mouse has a spare button that can send a key, set it
+  to your highlight key: button, roll, button, with the keyboard hand
+  resting.
+- **A laptop, on the trackpad.** The default home-row keys are under
+  your fingers, where the function keys are a reach on a laptop. The
+  trackpad only has to slide; a tap while a span
+  is open does not lose it. Leave **Mouse wheel moves the end of a
+  span** on *Auto*, so two-finger scrolling still scrolls.
+- **Holding a key down is a problem.** Turn on **Precision key stays on
+  after one press**. The precision key and the chunk key then switch on
+  with one press and switch themselves off after each span.
+- **Pressing keys is the problem.** Turn on **Resting the pointer
+  applies the format**. Each span is then one key press and a pause.
+- **A hand that shakes, or a pointer that drifts** as the other hand
+  reaches for a key. Set **Steadier word outline** to *Light* or *Firm*,
+  and leave **Ends hold at likely places** on.
+- **No pointing at all.** Use hat mode. Leave **Hat mode: the wheel** on
+  *Moves the labels* if you have a wheel you like, since it then both
+  moves the hats and scrolls; otherwise I and O do the same from the
+  keyboard.
+- **You want to keep typing while the mode is on.** Set **Hover select
+  keys** to *F row*. Letters then type as usual except while a span is
+  open, and underline, emphasis and highlight stay on F9, F10 and F11.
+- **You already know the keys.** Turn off **Show the keys on screen**.
+  The bar shrinks to the mode's name and its ×.
+
+#### The bar
+
+The bar at the bottom of the pane is the modes' whole interface, so it
+is worth knowing what it tells you.
+
+- **Each key is drawn with what it will do now.** In hover select the
+  three format keys read "Start" until a span is open, then the name of
+  the format. The letter on each of those keys is drawn in its format
+  the whole time (the underline key underlined, the emphasis key in a
+  box, the highlight key on your current highlight color), so you can
+  always tell which is which.
+- **A ticked key** has just been applied; another format pressed now
+  goes on the same words.
+- **A dimmed key** would do nothing at the moment.
+- **The chip** beside the keys says what a wheel notch is: a word, a
+  phrase, a letter, or, straight after a format, a move of that span's
+  end.
+- **The line underneath** says what to do next. When a key does nothing,
+  the reason appears there for a moment ("Nothing underlined here to
+  highlight", "Pick a word first").
+- **"Typing off"** means letter keys are the mode's and will not type.
+- The bar never takes the keyboard focus and clicks pass through it,
+  apart from its small buttons. It moves up out of the way of the Send
+  and Receive pills when the window is narrow, and while it is showing
+  the document has extra room at its end, so the last lines can always
+  be scrolled clear of it.
+
+#### Keeping count
+
+With **Keep a tally of spans and keys** on, a **#** button on the bar of
+either mode shows, for this session: spans formatted, words, keys and
+wheel notches per span, ends moved after formatting, and formats undone
+within two seconds. It is there so you can compare two ways of working
+(the F row and the home row, gliding and rolling, hover select and hat
+mode) on your own cards instead of going by feel. Nothing is saved or
+sent, and the count is gone when the window closes.
+
+#### If something is not working
+
+- **F1 changes the screen brightness, or does nothing.** On a Mac
+  laptop, hold **fn**, or run *Toggle Hover Select* from the command
+  bar, or give the command another key under Settings → Keyboard
+  shortcuts.
+- **Letters are going into my card.** The mode is off: there is no bar.
+  Turn it back on. (This is why Esc never turns a mode off.)
+- **Letters will not type.** Hover select is on with its keys on the
+  home row, or hat mode is on: the bar says "Typing off". Turn the mode
+  off to type, or move hover select's keys to the F row, where typing
+  stays on except while a span is open.
+- **The wheel scrolls the page instead of moving the end.** CardMirror
+  only takes the wheel when it looks like a wheel that clicks in
+  notches, and a mouse on a Mac can look like a trackpad. Set **Mouse
+  wheel moves the end of a span** to *On*.
+- **The end runs away when I scroll on a trackpad.** That is a
+  trackpad's coasting. Set the wheel back to *Auto* (the trackpad then
+  scrolls the page), or raise **Wheel distance per word**.
+- **The highlight key does nothing.** With **Highlight underlined text
+  only** on, there has to be something underlined or emphasized in the
+  span. The bar says so, and the span stays open so you can underline it
+  first.
+- **Cite (F8) stopped working.** With hover select on the F row starting
+  at F8, F8 is the precision key while the mode is on. Cite is still on
+  the ribbon and in the command bar. To keep the key, start the row
+  somewhere else or use the home row.
+- **Hat mode will not start.** It needs the cursor in a card or an
+  analytic that has body text, in a document you can edit.
+- **The hats are crowded.** Hats are the same size at every zoom, so on
+  very small text they are wider than the words under them. Zoom the
+  document in.
+- **I applied the wrong format.** Undo. In hat mode the same words are
+  picked again and the right key finishes the job; in hover select,
+  point and press again.
+
+#### What these modes do not do
+
+- They do not work from a touch screen; they follow a mouse, a trackpad
+  or the keyboard.
+- A hover span cannot run from one pane into another, and the wheel will
+  not carry its end past the end of the card.
+- Hat mode's own keys (K, L, ;, Space, I, O, P, Q) cannot be changed
+  yet. Your own format keys work beside them.
+- In hat mode, one span cannot start in the middle of a word and run on
+  into others: mark the letters, then format the words after.
+- When you are co-editing, undo in hat mode takes the format back but
+  does not pick the words again.
 
 ---
 
@@ -5027,6 +5580,9 @@ types its plain text instead.
 | Alt-F8 | Copy previous cite |
 | Tab / Shift-Tab | Indent / Outdent |
 | Mod-Alt-Up / Mod-Alt-Down | Move container (card / section) up / down |
+| F1 | Toggle hover select ([format without dragging](#selecting-and-formatting-without-dragging)) |
+| Shift-F1 | Toggle hat mode on the card at the cursor |
+| A (held, hover select on) | Precision key: ends exact to the letter. It is the first hover select key, so F8 if you put them on the F row. Ordinary mouse drags have their own, unset by default |
 
 ### Moving and selecting
 On macOS, use **Alt/Option** in place of **Ctrl**. Add **Shift** to any of

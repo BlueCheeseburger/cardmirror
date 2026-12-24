@@ -669,6 +669,24 @@ button {
   --pmd-c-button-press-soft: rgba(0, 0, 0, 0.1);
   --pmd-c-button-press-soft-border: rgba(0, 0, 0, 0.2);
 
+  /* Armed modes (hover select, hat mode): marks drawn over the text and
+     the on-screen key caps. All derived from the accent, so a custom
+     accent or the color-vision palette carries through. */
+  --pmd-c-mode-accent: var(--pmd-c-accent);
+  --pmd-c-mode-lens-fill: color-mix(in srgb, var(--pmd-c-accent) 12%, transparent);
+  --pmd-c-mode-lens-ring: color-mix(in srgb, var(--pmd-c-accent) 70%, transparent);
+  --pmd-c-mode-span: color-mix(in srgb, var(--pmd-c-accent) 26%, transparent);
+  --pmd-c-mode-shine: color-mix(in srgb, var(--pmd-c-bg) 70%, transparent);
+  --pmd-c-mode-cap-edge: color-mix(in srgb, var(--pmd-c-text-strong) 22%, transparent);
+  --pmd-c-mode-panel: color-mix(in srgb, var(--pmd-c-bg) 96%, var(--pmd-c-accent));
+  --pmd-c-mode-panel-shadow: color-mix(in srgb, var(--pmd-c-text-strong) 16%, transparent);
+  --pmd-c-mode-hat-bg: var(--pmd-c-text-strong);
+  --pmd-c-mode-hat-text: var(--pmd-c-bg);
+  --pmd-c-mode-hat-picked: var(--pmd-c-accent);
+  /* Text set on a highlight-color swatch. The swatch is a document
+     color, bright in every theme, so its text is dark in every theme. */
+  --pmd-c-mode-on-swatch: #141414;
+
   /* Accent (primary action / brand) */
   --pmd-c-accent: #2563eb;
   --pmd-c-accent-hover: #1d4ed8;
@@ -7445,6 +7463,67 @@ html.pmd-nav-flat .pmd-nav-type-analytic:hover .pmd-nav-label {
 .pmd-install-info-btn:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+/* Settings → General → CardMirror Native, its dialog and download panel
+   (native-switch-ui.ts). */
+.pmd-native-section { margin-bottom: 1.25rem; }
+.pmd-native-pill {
+  font-size: 0.68rem;
+  letter-spacing: 0;
+  text-transform: none;
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 99px;
+  padding: 0.05rem 0.45rem;
+  margin-left: 0.3rem;
+}
+.pmd-native-text {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin: 0 0 0.6rem;
+  max-width: 62ch;
+}
+.pmd-native-muted { color: var(--pmd-c-text-muted); }
+.pmd-native-dialog { max-width: 27rem; }
+.pmd-native-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.pmd-native-list li { margin: 0.15rem 0; }
+.pmd-native-copy { margin: 0.75rem 0 0; }
+.pmd-native-panel {
+  position: fixed;
+  right: 1rem;
+  bottom: 2.5rem;
+  /* Over the editor and the managers, under dialogs. */
+  z-index: 1350;
+  width: 21rem;
+  box-sizing: border-box;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  background: var(--pmd-c-bg);
+  color: var(--pmd-c-text);
+  border: 1px solid var(--pmd-c-border-soft);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px var(--pmd-c-shadow-deep);
+}
+.pmd-native-panel .pmd-native-text { margin: 0; }
+.pmd-native-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--pmd-c-surface);
+}
+.pmd-native-bar {
+  width: 0;
+  height: 100%;
+  background: var(--pmd-c-accent);
 }
 
 /* Plugins tab body — install field, installed-plugin rows, dev loader.
@@ -18495,6 +18574,548 @@ body.pmd-mobile-tablet.pmd-mobile-rail-collapsed .pmd-mobile-movesheet {
   color: #e7ddf8;
 }
 .pmd-morph-adv input { margin: 0; }
+
+/* ─── Armed modes: hover select and hat mode ───────────────────────
+   Marks that follow the pointer or label words are boxes on a layer of
+   their own (mode-overlay.ts), never part of the document's DOM. Each
+   box is placed with a transform and animated on transform and opacity
+   only, so the compositor moves it without the main thread. Geometry
+   properties (width, height) are written once per move, not per frame. */
+.pmd-mode-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 0;
+  pointer-events: none;
+  z-index: 5;
+  contain: layout style;
+}
+.pmd-mode-layer > div {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.pmd-pane-editor {
+  position: relative;
+}
+
+/* The lens: the word a key press would pick. */
+.pmd-hover-lens {
+  border-radius: 4px;
+  background: var(--pmd-c-mode-lens-fill);
+  box-shadow: inset 0 0 0 1.5px var(--pmd-c-mode-lens-ring);
+  opacity: 0;
+  transition: opacity 110ms ease-out;
+}
+.pmd-hover-lens.is-on {
+  opacity: 1;
+}
+/* With the precision key held the lens is a caret at a letter edge. */
+.pmd-hover-lens.is-caret {
+  border-radius: 1px;
+  background: var(--pmd-c-mode-accent);
+  box-shadow: none;
+}
+
+/* The dwell ring at the far end of a pending span: it fills while the
+   pointer rests, and the format applies when it is full. */
+.pmd-hover-dwell {
+  border-radius: 50%;
+  background: var(--pmd-c-bg);
+  box-shadow: 0 0 0 1.5px var(--pmd-c-mode-accent);
+  overflow: hidden;
+}
+.pmd-hover-dwell > i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--pmd-c-mode-accent);
+  transform: scale(0);
+  will-change: transform;
+}
+
+/* The pending span, one bar per line. It stands in for the native
+   selection highlight, which cannot be animated. */
+.pmd-mode-span {
+  border-radius: 3px;
+  background: var(--pmd-c-mode-span);
+}
+/* Outweighs the editor's own `::selection` rule, which is keyed on an id. */
+:is(#editor, .pmd-pane-editor) .ProseMirror.pmd-mode-span-on ::selection,
+:is(#editor, .pmd-pane-editor) .ProseMirror.pmd-mode-span-on::selection {
+  background: transparent;
+}
+
+/* A brief mark of the format just applied, over the words it went on. */
+.pmd-mode-ink {
+  border-radius: 3px;
+  animation: pmd-mode-ink 380ms ease-out forwards;
+}
+/* Highlight arrives as a brief shine that settles into its color:
+   tinting it with the accent would show a third color for a moment. */
+.pmd-mode-ink.is-highlight {
+  background: var(--pmd-c-mode-shine);
+  animation-duration: 260ms;
+}
+.pmd-mode-ink.is-emphasis {
+  box-shadow: inset 0 0 0 2px var(--pmd-c-mode-lens-ring);
+}
+.pmd-mode-ink.is-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--pmd-c-mode-accent);
+  transform-origin: 0 50%;
+  animation: pmd-mode-ink-sweep 160ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+/* Clear: a pale wash that fades, where formatting came off. */
+.pmd-mode-ink.is-clear {
+  background: var(--pmd-c-mode-shine);
+}
+@keyframes pmd-mode-ink {
+  0% { opacity: 1; }
+  45% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes pmd-mode-ink-sweep {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.ProseMirror.pmd-hover-armed {
+  cursor: var(--pmd-hover-cursor, text);
+}
+.ProseMirror.pmd-hover-armed.pmd-hover-precise {
+  cursor: var(--pmd-hover-cursor-precise, text);
+}
+
+/* Hat mode. The card being worked on is outlined and its lines open
+   up to make room for the hats; that one reflow happens on entering
+   the mode and never again while the window moves. */
+.ProseMirror .pmd-hatmode-card {
+  outline: 2px solid var(--pmd-c-mode-lens-ring);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+/* Room for a hat over every line. Each line is as tall as its own text
+   plus `--pmd-hat-room`, the height of a hat in the editor's own
+   pixels (hat-mode-ui.ts sets it, since a hat keeps its size on screen
+   whatever the zoom). It is declared on every element, not inherited,
+   because `em` in a line height is fixed where it is declared and the
+   text of a cut card is many sizes. `!important` is needed: a shrunken
+   paragraph carries its line height as an inline style
+   (font-size-class-plugin.ts), and without outweighing it the lines of
+   exactly the cards that get cut would stay closed, with each row of
+   hats lying on the line above. */
+.ProseMirror .pmd-hatmode-card .pmd-card-body,
+.ProseMirror .pmd-hatmode-card .pmd-card-body *,
+.ProseMirror .pmd-analytic.pmd-hatmode-card,
+.ProseMirror .pmd-analytic.pmd-hatmode-card * {
+  line-height: calc(1.2em + var(--pmd-hat-room, 15px)) !important;
+}
+/* A shrunken paragraph's own line height is only the floor under its
+   lines; here the floor is the hat's room, so a line of small text is
+   no taller than its text and a hat. */
+.ProseMirror .pmd-hatmode-card .pmd-card-body.pmd-fs-shrunk {
+  line-height: var(--pmd-hat-room, 15px) !important;
+}
+.ProseMirror .pmd-hatmode-card .pmd-card-body,
+.ProseMirror .pmd-analytic.pmd-hatmode-card {
+  /* A line's extra room is split above and below it, so a paragraph's
+     first line has only half of it overhead; this is the other half. */
+  padding-top: calc(var(--pmd-hat-room, 15px) / 2);
+}
+.pmd-hatlabel {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  /* A share of the box, not pixels: the box is sized against the
+     editor's zoom and the corners have to follow it. */
+  border-radius: 28%;
+  font-family: var(--pmd-ui-font);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--pmd-c-mode-hat-text);
+  background: var(--pmd-c-mode-hat-bg);
+  box-shadow: 0 1px 2px var(--pmd-c-mode-panel-shadow);
+}
+.pmd-hatlabel.is-first,
+.pmd-hatlabel.is-far {
+  background: var(--pmd-c-mode-hat-picked);
+  color: var(--pmd-c-text-on-accent);
+}
+.pmd-hatlabel.is-digit {
+  border-radius: 50%;
+  background: var(--pmd-c-mode-hat-picked);
+  color: var(--pmd-c-text-on-accent);
+}
+.pmd-hatmode-rail {
+  border-radius: 2px;
+  background: var(--pmd-c-mode-lens-ring);
+}
+.pmd-hatmode-wordbox {
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--pmd-c-mode-lens-ring);
+  background: var(--pmd-c-mode-lens-fill);
+}
+.pmd-hatmode-mark {
+  border-radius: 2px;
+  background: var(--pmd-c-mode-span);
+  box-shadow: inset 0 -2px 0 var(--pmd-c-mode-accent);
+}
+
+/* The on-screen key display. Opaque on purpose: a blurred backdrop
+   would be redrawn on every frame the text scrolls beneath it. */
+.pmd-keydisplay {
+  position: fixed;
+  z-index: 210;
+  transform: translate(-50%, 0);
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--pmd-ui-font);
+  color: var(--pmd-c-text);
+  background: var(--pmd-c-mode-panel);
+  border: 1px solid var(--pmd-c-border-soft);
+  border-radius: 14px;
+  padding: 9px 10px 8px 14px;
+  box-sizing: border-box;
+  width: max-content;
+  box-shadow: 0 8px 28px var(--pmd-c-mode-panel-shadow);
+}
+/* Room at the end of the document under the key display, so the last
+   lines can be scrolled above it: the same runway the pill trays get
+   (`pmd-pill-tray-active`), sized to what the display covers, which
+   includes any pills it has stepped over. mode-key-display.ts measures
+   it and sets the variable; `!important` because the pills' runway is
+   set by rules keyed on an id. */
+.ProseMirror.pmd-keydisplay-over {
+  padding-bottom: var(--pmd-keydisplay-runway, 0px) !important;
+}
+/* It steps up over the pill trays when it would cover them, and back
+   down when they go. */
+.pmd-keydisplay {
+  transition: bottom 140ms ease-out;
+}
+.pmd-keydisplay[hidden] {
+  display: none;
+}
+.pmd-keydisplay-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+}
+.pmd-keydisplay-name {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pmd-keydisplay-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pmd-c-mode-accent);
+  white-space: nowrap;
+  transform-origin: 0 50%;
+}
+.pmd-keydisplay-note {
+  font-size: 11px;
+  color: var(--pmd-c-warning);
+  white-space: nowrap;
+}
+.pmd-keydisplay-note:empty {
+  display: none;
+}
+.pmd-keydisplay-buttons {
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  pointer-events: auto;
+}
+.pmd-keydisplay-buttons button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--pmd-c-text-muted);
+  font: 12px/1 var(--pmd-ui-font);
+  cursor: pointer;
+}
+.pmd-keydisplay-buttons button[hidden] {
+  display: none;
+}
+.pmd-keydisplay-buttons button:hover {
+  background: var(--pmd-c-button-hover);
+  color: var(--pmd-c-text);
+}
+/* Caps turned off in Settings: the mode's name and its buttons stay. */
+.pmd-keydisplay.is-compact {
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+}
+.pmd-keydisplay.is-compact .pmd-keydisplay-caps,
+.pmd-keydisplay.is-compact .pmd-keydisplay-chip,
+.pmd-keydisplay.is-compact .pmd-keydisplay-hint {
+  display: none;
+}
+.pmd-keydisplay.is-compact .pmd-keydisplay-hint.is-flash {
+  display: block;
+}
+.pmd-keydisplay.is-compact .pmd-keydisplay-name {
+  flex-direction: row;
+  gap: 8px;
+}
+.pmd-keydisplay-caps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 4px;
+  min-width: 0;
+}
+.pmd-keycap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 68px;
+  padding: 0 3px;
+  transition: opacity 120ms ease-out;
+}
+.pmd-keycap-key {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 28px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  font: 700 12.5px/1 var(--pmd-ui-font);
+  color: var(--pmd-c-text);
+  background: var(--pmd-c-bg);
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 7px;
+  box-shadow: 0 2.5px 0 var(--pmd-c-mode-cap-edge);
+  transition: transform 70ms ease-out, box-shadow 70ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+.pmd-keycap.is-pressed .pmd-keycap-key {
+  transform: translateY(2.5px);
+  box-shadow: 0 0 0 var(--pmd-c-mode-cap-edge);
+  transition-duration: 0ms;
+}
+.pmd-keycap-action {
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--pmd-c-text-secondary);
+  white-space: nowrap;
+}
+.pmd-keycap[data-state="lit"] .pmd-keycap-key {
+  background: var(--pmd-c-mode-accent);
+  border-color: var(--pmd-c-mode-accent);
+  color: var(--pmd-c-text-on-accent);
+}
+.pmd-keycap[data-state="dim"] {
+  opacity: 0.42;
+}
+.pmd-keycap[data-state="done"] .pmd-keycap-action::before {
+  content: "\2713  ";
+  color: var(--pmd-c-success);
+  font-weight: 700;
+}
+.pmd-keycap[data-tone="underline"] .pmd-keycap-action {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  color: var(--pmd-c-text);
+}
+.pmd-keycap[data-tone="emphasis"] .pmd-keycap-action {
+  font-weight: 700;
+  color: var(--pmd-c-text);
+}
+.pmd-keycap[data-tone="highlight"] .pmd-keycap-action {
+  color: var(--pmd-c-text);
+}
+.pmd-keycap.has-swatch .pmd-keycap-action {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--pmd-keycap-swatch);
+  color: var(--pmd-c-mode-on-swatch);
+}
+/* The key's own letter wears the format the key applies: underlined,
+   boxed (emphasis), or on the current highlight color. */
+.pmd-keycap-glyph {
+  display: inline-block;
+  padding: 2px 3px;
+  border: 1.5px solid transparent;
+  border-radius: 2px;
+}
+.pmd-keycap[data-format="underline"] .pmd-keycap-glyph {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2.5px;
+}
+.pmd-keycap[data-format="emphasis"] .pmd-keycap-glyph {
+  border-color: currentColor;
+}
+.pmd-keycap.has-ink .pmd-keycap-glyph {
+  background: var(--pmd-keycap-ink);
+  color: var(--pmd-c-mode-on-swatch);
+}
+.pmd-keydisplay-chip {
+  align-self: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--pmd-c-mode-accent);
+  background: var(--pmd-c-accent-soft);
+}
+.pmd-keydisplay-chip[hidden] {
+  display: none;
+}
+.pmd-keydisplay-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--pmd-c-text-muted);
+}
+/* A message standing in for the hint: why a key did nothing. */
+.pmd-keydisplay-hint.is-flash {
+  color: var(--pmd-c-text);
+  font-weight: 600;
+}
+/* The session tally, opened from the # button. */
+.pmd-keydisplay-tally {
+  margin: 0 4px 8px 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--pmd-c-border-soft);
+  font-size: 11.5px;
+  pointer-events: auto;
+}
+.pmd-keydisplay-tally[hidden] {
+  display: none;
+}
+.pmd-keydisplay-tally table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.pmd-keydisplay-tally th,
+.pmd-keydisplay-tally td {
+  padding: 2px 10px 2px 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pmd-keydisplay-tally th {
+  font-weight: 600;
+  color: var(--pmd-c-text-muted);
+}
+.pmd-keydisplay-tally th:first-child,
+.pmd-keydisplay-tally td:first-child {
+  text-align: left;
+}
+.pmd-keydisplay.is-compact .pmd-keydisplay-tally {
+  display: none;
+}
+.pmd-keydisplay-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Settings: the hover-select keys editor. */
+.pmd-hoverkeys-editor {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.pmd-hoverkeys-start {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--pmd-c-text-secondary);
+}
+.pmd-hoverkeys-start[hidden],
+.pmd-hoverkeys-custom[hidden] {
+  display: none;
+}
+.pmd-hoverkeys-custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.pmd-hoverkeys-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--pmd-c-text-secondary);
+}
+.pmd-hoverkeys-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--pmd-c-text-secondary);
+}
+.pmd-hoverkeys-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.pmd-hoverkeys-cap kbd {
+  min-width: 1.6rem;
+  padding: 0.1rem 0.4rem;
+  text-align: center;
+  font: 600 0.78rem var(--pmd-ui-font);
+  color: var(--pmd-c-text);
+  background: var(--pmd-c-bg);
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 5px;
+  box-shadow: 0 1.5px 0 var(--pmd-c-mode-cap-edge);
+}
+.pmd-hoverkeys-note {
+  color: var(--pmd-c-warning);
+}
+
+:root[data-motion="reduce"] .pmd-hover-lens,
+:root[data-motion="reduce"] .pmd-keydisplay,
+:root[data-motion="reduce"] .pmd-keycap,
+:root[data-motion="reduce"] .pmd-keycap-key {
+  transition: none;
+}
+:root[data-motion="reduce"] .pmd-mode-ink {
+  animation: none;
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pmd-hover-lens,
+  .pmd-keydisplay,
+  .pmd-keycap,
+  .pmd-keycap-key {
+    transition: none;
+  }
+  .pmd-mode-ink {
+    animation: none;
+    display: none;
+  }
+}
 
 /* ─── Recover Previous Version (collab-recover-ui.ts) ─────────────── */
 .pmd-recover-dialog {

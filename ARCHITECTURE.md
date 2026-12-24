@@ -622,6 +622,44 @@ anticipated by the wiring: high-contrast palettes, a dyslexia-font
 preset library, and a document accessibility checker (flagging empty
 alt, low-contrast slots, out-of-order headings).
 
+### Armed modes and the overlay layer
+
+Four modes change what plain keys or the pointer mean: hover select,
+hat mode, Morph mode and the paintbrush. Each registers a way to disarm
+it with `armed-modes.ts`, and arming one disarms the rest, since two
+would disagree about the same key press. Whether a mode is armed is a
+module-level flag, not plugin state, so that rebuilding a pane's
+plugins does not disarm it; what must survive edits (a pending span's
+ends, hat mode's card and window) is plugin state, mapped through every
+transaction.
+
+Hover select and hat mode draw on a per-view overlay layer
+(`mode-overlay.ts`): a child of the element that holds the editor's
+content, so it scrolls and zooms with the text. Marks that follow the
+pointer or label words are boxes there, never decorations in the
+document, so drawing them costs no transaction and reflows nothing.
+Boxes are animated on `transform` and `opacity` only. A layer remembers
+its own window position between geometry changes (it listens for every
+scroll and resize itself); code that reflows text by other means (an
+edit, a class that changes line spacing) calls `geometryChanged()`.
+
+Both modes explain themselves through one component,
+`mode-key-display.ts`: a bar of key caps showing each key and what it
+will do now, which also holds the way out of the mode, the polite live
+region for screen readers, a line for short messages (why a key did
+nothing) and the optional session tally.
+
+Both end in an ordinary selection and a ribbon format command, and
+both read what that command did from the documents before and after it
+(`mark-diff.ts`, `format-report.ts`) instead of assuming it formatted
+the whole span. The same comparison lets hover select move the end of
+a span after formatting it: the earlier marks are put back and the
+commands run again on the moved span.
+
+While a mode has typing off on letter keys, `typing-surface.ts` marks
+the editor's element not editable on macOS, which is the only way to
+keep the system's accented-letter menu from opening over the text.
+
 ## 16. Tournament reliability
 
 The desktop edition is the production surface for rounds:
