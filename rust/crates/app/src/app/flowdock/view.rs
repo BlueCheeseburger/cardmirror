@@ -69,6 +69,7 @@ struct Geometry {
     numbers: f32,
     col: f32,
     header: f32,
+    cols: usize,
     /// Top of each row, and the bottom of the last.
     tops: Vec<f32>,
     width: f32,
@@ -90,7 +91,7 @@ impl Geometry {
     /// The nearest cell to a point.
     fn at(&self, p: Pos2) -> CellPos {
         let row = self.tops.partition_point(|t| *t <= p.y).saturating_sub(1).min(self.rows() - 1);
-        CellPos::new(row, (((p.x - self.numbers) / self.col).max(0.0) as usize).min(COLS - 1))
+        CellPos::new(row, (((p.x - self.numbers) / self.col).max(0.0) as usize).min(self.cols - 1))
     }
 }
 
@@ -102,6 +103,7 @@ impl FlowDock {
         let Some(o) = self.open(win) else { return };
         let title = if making && o.name.is_none() { "New preset".to_string() } else { o.title() };
         let (dirty, autosave, has_file, name) = (o.dirty, o.autosave, o.path.is_some(), o.name.clone());
+        let first = o.doc.pf_first();
         let tab = self.views.get(&win).and_then(|v| o.doc.sheet(&v.sheet)).map_or(String::new(), |s| s.name.clone());
         let shared = self.coflow.is_some() || self.session.as_ref().is_some_and(|s| s.host);
         let online = self.session.as_ref().is_some_and(|s| s.status == Status::Live || (s.status == Status::Connecting && self.coflow.is_none()));
@@ -237,6 +239,21 @@ impl FlowDock {
         if dirty {
             ui.painter().circle_filled(pos2(at.max.x - 4.5, at.min.y + 4.5), 2.5, muted);
         }
+        // Public Forum: who speaks first.
+        if let Some(first) = first {
+            let (now, other) = if first == Side::Aff { ("Aff", "neg") } else { ("Neg", "aff") };
+            let g = ui.painter().layout_no_wrap(format!("{now} first"), FontId::proportional(11.2), text);
+            let w = g.size().x + 18.0;
+            let at = Rect::from_min_size(pos2(x + 18.0 - w - 4.0, y - 9.0), vec2(w, 18.0));
+            let r = ui.interact(at, id("order"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let bg = if r.hovered() { Color32::from_rgba_unmultiplied(127, 127, 127, 64) } else { Color32::TRANSPARENT };
+            ui.painter().rect(at, 9.0, bg, Stroke::new(1.0_f32, text), StrokeKind::Inside);
+            ui.painter().galley(at.center() - g.size() / 2.0, g, text);
+            if r.on_hover_text(format!("{now} speaks first: click to switch to {other} first")).clicked() {
+                self.switch_order(win);
+            }
+            x -= w + 4.0;
+        }
         let right = x + 18.0;
 
         // Left: the speech mark (a faint ghost until the pointer is here).
@@ -342,6 +359,9 @@ impl FlowDock {
     /// The grid, its arrows and the row of controls under it.
     fn grid(&mut self, ui: &mut egui::Ui, rect: Rect, win: u64, st: &FlowSettings, tk: &Tokens) {
         let Some(sheet) = self.open(win).and_then(|o| o.doc.sheet(&self.views.get(&win)?.sheet)).cloned() else { return };
+        let Some(names) = self.open(win).map(|o| (0..o.doc.cols()).map(|c| (o.doc.column_name(c).to_string(), o.doc.is_aff(c))).collect::<Vec<_>>()) else { return };
+        let policy = self.open(win).is_some_and(|o| o.doc.columns.is_none());
+        let cols = names.len();
         let v = self.view(win);
         let z = v.zoom as f32 / 100.0;
         let (focused, head, range, drawing) = (v.focused, v.head, v.range(), v.drawing);
@@ -350,13 +370,21 @@ impl FlowDock {
         let row_h = st.row_height as f32 * z;
         let family = if st.mono { FontFamily::Monospace } else { FontFamily::Proportional };
         let (aff, neg) = (st.color(true), st.color(false));
-        let side = |c: usize| if fd::is_aff_column(c) { aff } else { neg };
-        let unused = |c: usize| c == 0 && sheet.side == Side::Neg;
+        let side = |c: usize| if names[c].1 { aff } else { neg };
+        // A neg tab starts in the 1NC, so its 1AC column is dimmed. Only in a
+        // policy flow: in Public Forum either side can speak first.
+        let unused = |c: usize| c == 0 && sheet.side == Side::Neg && policy;
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let lines = fd::lines::line_colors(rgb(aff), rgb(neg), rgb(tk.bg));
+        let line = |c: fd::lines::Rgb| Color32::from_rgb(c[0], c[1], c[2]);
+        let row_line = |c: usize| line(if names[c].1 { lines.aff_row } else { lines.neg_row });
+        let (col_line, head_line) = (line(lines.col), line(lines.head));
         let pad = |indent: u8| 6.0 + indent as f32 * 0.55 * size;
 
         // Lay everything out first: a row is as tall as its tallest cell.
-        let mut g = Geometry { numbers: if st.row_numbers { 1.9 * size } else { 0.0 }, col: 0.0, header: row_h.max(size * 0.85 * 1.3 + 7.0), tops: Vec::with_capacity(sheet.rows + 1), width: rect.width().max(COLS as f32 * 7.5 * size) };
-        g.col = (g.width - g.numbers) / COLS as f32;
+        let mut g = Geometry { numbers: if st.row_numbers { 1.9 * size } else { 0.0 }, col: 0.0, cols, header: row_h.max(size * 0.85 * 1.3 + 7.0), tops: Vec::with_capacity(sheet.rows + 1), width: rect.width().max(cols as f32 * 7.5 * size) };
+        g.col = (g.width - g.numbers) / cols as f32;
+        self.view(win).gutter = (g.numbers / g.width) as f64;
         let edit = self.views.get(&win).and_then(|v| v.edit.as_ref()).map(|e| (e.row, e.col, e.text.clone(), e.indent));
         let mut heights = vec![row_h; sheet.rows];
         let mut laid: HashMap<(usize, usize), Arc<egui::Galley>> = HashMap::new();
@@ -374,8 +402,7 @@ impl FlowDock {
             let w = g.col - 1.0 - 6.0 - pad(*indent);
             let n = ui.fonts(|f| f.layout_job(cell_job(text, &cell, size, family.clone(), w, tk.text))).rows.len();
             if let Some(h) = heights.get_mut(*r) {
-                // The browser's text box is two lines tall at least.
-                *h = h.max(n.max(2) as f32 * size * 1.3 + 7.0);
+                *h = h.max(n as f32 * size * 1.3 + 7.0);
             }
         }
         let mut y = g.header;
@@ -385,7 +412,7 @@ impl FlowDock {
         }
         g.tops.push(y);
 
-        let peers: Vec<(Color32, usize, usize)> = self.session.iter().flat_map(|s| s.peers()).filter(|p| p.sheet == sheet.id && p.row < g.rows() && p.col < COLS).map(|p| (crate::editor::hsl(p.hue, 0.7, 0.45), p.row, p.col)).collect();
+        let peers: Vec<(Color32, usize, usize)> = self.session.iter().flat_map(|s| s.peers()).filter(|p| p.sheet == sheet.id && p.row < g.rows() && p.col < cols).map(|p| (crate::editor::hsl(p.hue, 0.7, 0.45), p.row, p.col)).collect();
         let find = self.views.get(&win).map(|v| &v.find).filter(|f| f.open).map(|f| (f.query.clone(), f.case, f.word, f.matches.get(f.current).filter(|m| m.sheet_id == sheet.id).map(|m| m.pos)));
 
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("flow-scroll", win)).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -403,7 +430,7 @@ impl FlowDock {
             let end = (g.tops.partition_point(|t| origin.y + t < clip.max.y)).min(g.rows());
 
             for r in top..end {
-                for c in 0..COLS {
+                for c in 0..cols {
                     let at = place(r, c);
                     let pos = CellPos::new(r, c);
                     let selected = range.contains(pos);
@@ -415,8 +442,8 @@ impl FlowDock {
                         mix(side(c), tk.bg, 0.14)
                     };
                     p.rect_filled(at, 0.0, bg);
-                    p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, tk.divider_faint);
-                    p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, tk.border_soft);
+                    p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, row_line(c));
+                    p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, col_line);
                     let cell = sheet.cell(r, c);
                     if cell.is_some_and(|c| c.src.is_some()) {
                         p.rect_filled(Rect::from_min_max(at.min, pos2(at.min.x + 3.0, at.max.y - 1.0)), 0.0, TEAL);
@@ -480,28 +507,28 @@ impl FlowDock {
                 for r in top..end {
                     let at = snap(Rect::from_x_y_ranges(x..=x + g.numbers, origin.y + g.tops[r]..=origin.y + g.tops[r + 1]));
                     p.rect_filled(at, 0.0, tk.surface);
-                    p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, tk.divider_faint);
-                    p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, tk.border_soft);
+                    p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, line(lines.aff_row));
+                    p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, col_line);
                     p.text(pos2(at.center().x - 0.5, at.min.y + 4.0 + size * 0.75 * 0.65), egui::Align2::CENTER_CENTER, r + 1, FontId::new(size * 0.75, family.clone()), tk.text_faint);
                 }
             }
-            for (c, name) in COLUMNS.iter().enumerate() {
+            for (c, (name, _)) in names.iter().enumerate() {
                 let at = snap(Rect::from_min_size(pos2(origin.x + g.numbers + c as f32 * g.col, clip.min.y), vec2(g.col, g.header)));
                 let (bg, fg) = if unused(c) { (tk.bg_soft, tk.text_faint) } else { (mix(side(c), tk.bg, 0.32), tk.text) };
                 p.rect_filled(at, 0.0, bg);
                 if c == head.col {
                     p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 4.0), pos2(at.max.x - 1.0, at.max.y - 1.0)), 0.0, side(c));
                 }
-                p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, tk.border);
-                p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, tk.border_soft);
+                p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, head_line);
+                p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, head_line);
                 let f = if st.mono { family.clone() } else { chrome::heavy_family() };
                 p.text(at.center() - vec2(0.5, 0.5), egui::Align2::CENTER_CENTER, name, FontId::new(size * 0.85, f), fg);
             }
             if st.row_numbers {
                 let at = snap(Rect::from_min_size(clip.min, vec2(g.numbers, g.header)));
                 p.rect_filled(at, 0.0, tk.surface);
-                p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, tk.border);
-                p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, tk.border_soft);
+                p.rect_filled(Rect::from_min_max(pos2(at.min.x, at.max.y - 1.0), at.max), 0.0, head_line);
+                p.rect_filled(Rect::from_min_max(pos2(at.max.x - 1.0, at.min.y), at.max), 0.0, head_line);
             }
 
             // Arrows: fractions of the grid's own size.
@@ -828,10 +855,10 @@ impl FlowDock {
             if r.clicked() {
                 self.commit(win);
                 self.change_doc(win, |d| d.add_sheet(side));
-                let s = self.open(win).map(|o| o.doc.active().clone());
-                if let Some(s) = s {
+                let s = self.open(win).map(|o| (o.doc.active().id.clone(), o.doc.first_column(side)));
+                if let Some((s, col)) = s {
                     let v = self.view(win);
-                    v.home_on(&s);
+                    v.home_on(&s, col);
                     v.take_focus = true;
                 }
             }
@@ -1063,7 +1090,6 @@ impl App {
                     Make,
                     Edit(usize),
                     Delete(usize),
-                    Join,
                     Cancel,
                 }
                 const KEYS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
@@ -1115,13 +1141,10 @@ impl App {
                         if f.presets.is_empty() {
                             ui.allocate_space(vec2(w, 0.0));
                         } else {
-                            let room = (ctx.screen_rect().height() * 0.85 - 330.0).max(60.0);
+                            let room = (ctx.screen_rect().height() * 0.85 - 270.0).max(60.0);
                             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| list(ui, &mut pick));
                         }
                     });
-                    if chrome::route_card(ui, vec2(w, 53.3), "Join a shared flow", "Paste the code someone sent you", None, true, false, true).clicked() {
-                        pick = Some(Pick::Join);
-                    }
                     ui.allocate_ui_with_layout(vec2(w, 24.5), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().button_padding = vec2(9.6, 4.0);
                         if crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Cancel").size(12.8).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border_soft)), Color32::TRANSPARENT).clicked() {
@@ -1133,7 +1156,7 @@ impl App {
                 match pick {
                     None if open => keep = Some(Ask::NewFlow),
                     None | Some(Pick::Cancel) => {}
-                    Some(Pick::Blank) => f.settle(win, Then::Start(Box::new(FlowDoc::new(st.stock_issues))), &st),
+                    Some(Pick::Blank) => f.settle(win, Then::Start(Box::new(st.blank())), &st),
                     Some(Pick::Use(i)) => {
                         let doc = f.presets[i].doc.clone();
                         f.settle(win, Then::Start(Box::new(doc)), &st);
@@ -1144,11 +1167,6 @@ impl App {
                         f.enter_preset(win, Some(p), &st);
                     }
                     Some(Pick::Delete(i)) => keep = Some(Ask::DeletePreset(f.presets[i].id.clone())),
-                    Some(Pick::Join) if !self.settings.pairing_enabled => f.say("Turn on Enable collaboration in Settings → Collaboration first."),
-                    Some(Pick::Join) => {
-                        keep = Some(Ask::JoinCode(String::new()));
-                        f.ask_fresh = true;
-                    }
                 }
             }
             Ask::Unsaved(then) => {

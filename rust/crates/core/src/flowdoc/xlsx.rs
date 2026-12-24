@@ -10,7 +10,7 @@ use std::io::{Cursor, Read, Write as _};
 use roxmltree::{Document, Node};
 use serde_json::{json, Value};
 
-use super::{is_aff_column, parse_cell_key, Arrow, Cell, FlowDoc, Sheet, Side, COLS, COLUMNS, DEFAULT_ROWS, MAX_ROWS};
+use super::{clean_columns, own_columns, parse_cell_key, Arrow, Cell, FlowDoc, Sheet, Side, COLUMNS, DEFAULT_ROWS, MAX_COLUMNS, MAX_ROWS, PF_COLUMNS, PF_COLUMNS_NEG_FIRST};
 
 const META_SHEET: &str = "_cardmirror";
 /// Excel's cell limit is 32,767 characters.
@@ -151,10 +151,10 @@ fn inline_cell(r: &str, text: &str, xf: usize) -> String {
     format!(r#"<c r="{r}" t="inlineStr"{s}><is><t xml:space="preserve">{}</t></is></c>"#, esc(text))
 }
 
-fn sheet_xml(sheet: &Sheet, styles: &mut Styles, aff: &str, neg: &str) -> String {
-    let side = |c: usize| if is_aff_column(c) { aff } else { neg };
+fn sheet_xml(doc: &FlowDoc, sheet: &Sheet, styles: &mut Styles, aff: &str, neg: &str) -> String {
+    let side = |c: usize| if doc.is_aff(c) { aff } else { neg };
     let mut rows = String::from(r#"<row r="1">"#);
-    for (c, name) in COLUMNS.iter().enumerate() {
+    for (c, name) in doc.column_names().iter().enumerate() {
         rows += &inline_cell(&format!("{}1", col_letter(c)), name, styles.xf((true, false, 0, false), 0, tint(side(c), 0.32), true));
     }
     rows.push_str("</row>");
@@ -168,7 +168,7 @@ fn sheet_xml(sheet: &Sheet, styles: &mut Styles, aff: &str, neg: &str) -> String
         let _ = write!(rows, r#"<row r="{}">{cells}</row>"#, r + 2);
     }
     let mut cols = String::new();
-    for c in 0..COLS {
+    for c in 0..doc.cols() {
         let xf = styles.xf((false, false, 0, false), 0, tint(side(c), 0.14), false);
         let _ = write!(cols, r#"<col min="{0}" max="{0}" width="32" customWidth="1" style="{xf}"/>"#, c + 1);
     }
@@ -215,8 +215,11 @@ pub fn flow_to_xlsx(doc: &FlowDoc, aff: &str, neg: &str) -> Vec<u8> {
             v
         })
         .collect();
-    let meta = json!({ "app": "cardmirror-flow", "v": 1, "activeSheet": doc.active_sheet, "sheets": sheets });
-    let mut parts: Vec<(String, String)> = doc.sheets.iter().zip(&names).map(|(s, n)| (n.clone(), sheet_xml(s, &mut styles, aff, neg))).collect();
+    let mut meta = json!({ "app": "cardmirror-flow", "v": 1, "activeSheet": doc.active_sheet, "sheets": sheets });
+    if let Some(c) = &doc.columns {
+        meta["columns"] = json!(c);
+    }
+    let mut parts: Vec<(String, String)> = doc.sheets.iter().zip(&names).map(|(s, n)| (n.clone(), sheet_xml(doc, s, &mut styles, aff, neg))).collect();
     parts.push((META_SHEET.into(), meta_xml(&meta.to_string())));
     let (mut entries, mut rels, mut overrides) = (String::new(), String::new(), String::new());
     for (i, (name, _)) in parts.iter().enumerate() {
@@ -331,7 +334,12 @@ pub fn xlsx_to_flow(bytes: &[u8]) -> Result<FlowDoc, String> {
 
     let mut sheets: Vec<Sheet> = Vec::new();
     let mut meta: Option<Value> = None;
-    for s in by_local(book.root_element(), "sheet") {
+    // The first header row, for a spreadsheet with no CardMirror data.
+    let mut first_header: Option<Vec<String>> = None;
+    // CardMirror's own data first: it says what the columns are called.
+    let mut listed: Vec<Node> = by_local(book.root_element(), "sheet").collect();
+    listed.sort_by_key(|s| s.attribute("name") != Some(META_SHEET));
+    for s in listed {
         let name = s.attribute("name").unwrap_or("Sheet");
         let rid = s.attributes().find(|a| a.name() == "id").map_or("", |a| a.value());
         let Some(xml) = targets.get(rid).and_then(|t| part(&mut zip, t)) else { continue };
@@ -358,15 +366,34 @@ pub fn xlsx_to_flow(bytes: &[u8]) -> Result<FlowDoc, String> {
             meta = serde_json::from_str::<Value>(&text).ok().filter(|m| m["app"] == "cardmirror-flow");
             continue;
         }
-        // Row 1 is the speech header when it names a speech.
-        let header = cells.iter().any(|(r, _, c)| *r == 0 && COLUMNS.iter().any(|n| n.eq_ignore_ascii_case(c.text.trim())));
+        // Row 1 is the speech header when it names one of the flow's own
+        // columns in its place, one of policy's speeches, or all of Public
+        // Forum's (AS or AR alone could be anything).
+        let mut top: Vec<(usize, String)> = cells.iter().filter(|(r, _, _)| *r == 0).map(|(_, c, x)| (*c, x.text.trim().to_string())).collect();
+        top.sort_by_key(|(c, _)| *c);
+        let own = meta.as_ref().and_then(|m| m["columns"].as_array().cloned()).unwrap_or_default();
+        let header = top.iter().any(|(c, n)| own.get(*c).is_some_and(|o| o == n.as_str()) || COLUMNS.iter().any(|p| p.eq_ignore_ascii_case(n)));
+        let names: Vec<String> = top.into_iter().map(|(_, n)| n).collect();
+        let header = header || pf_header(&names).is_some();
+        if header {
+            first_header.get_or_insert(names);
+        }
         let mut sheet = Sheet::new(name, None);
         for (r, c, cell) in cells {
-            let Some(r) = r.checked_sub(header as usize).filter(|r| *r < MAX_ROWS && c < COLS) else { continue };
+            let Some(r) = r.checked_sub(header as usize).filter(|r| *r < MAX_ROWS && c < MAX_COLUMNS) else { continue };
             sheet.set_cell(r, c, Some(cell));
         }
         sheet.rows = sheet.rows.max(DEFAULT_ROWS);
         sheets.push(sheet);
+    }
+    // Columns past the last speech go once the flow's own are known.
+    let columns = match &meta {
+        Some(m) if m["columns"].is_array() => clean_columns(m["columns"].as_array().into_iter().flatten().filter_map(Value::as_str)),
+        _ => first_header.as_deref().and_then(pf_header),
+    };
+    let ncols = columns.as_ref().map_or(COLUMNS.len(), Vec::len);
+    for s in &mut sheets {
+        s.cells.retain(|k, _| k.1 < ncols);
     }
     let mut active = sheets.first().ok_or(NO_SHEETS)?.id.clone();
     if let Some(meta) = meta {
@@ -396,7 +423,13 @@ pub fn xlsx_to_flow(bytes: &[u8]) -> Result<FlowDoc, String> {
             }
         }
     }
-    Ok(FlowDoc { v: 1, sheets, active_sheet: active })
+    Ok(FlowDoc { v: 1, sheets, active_sheet: active, columns: own_columns(columns) })
+}
+
+/// Public Forum's columns when a header row names exactly its speeches (a PF
+/// flow saved without CardMirror's data).
+fn pf_header(names: &[String]) -> Option<Vec<String>> {
+    [PF_COLUMNS, PF_COLUMNS_NEG_FIRST].into_iter().find(|c| c.len() == names.len() && c.iter().zip(names).all(|(a, b)| a.eq_ignore_ascii_case(b))).map(|c| c.map(String::from).to_vec())
 }
 
 /// Did CardMirror save this .xlsx? (It carries the hidden data sheet.)
@@ -433,21 +466,38 @@ mod tests {
         assert_eq!(back, d);
     }
 
-    #[test]
-    fn without_our_data_excels_formatting_is_read() {
-        let bytes = flow_to_xlsx(&sample(), "#1d4ed8", "#b91c1c");
-        // Drop the hidden sheet from the workbook, as another app would.
-        let mut zin = zip::ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+    /// The file with its hidden data sheet renamed, as another app would leave it.
+    fn without_data(bytes: &[u8]) -> Vec<u8> {
+        let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..zin.len() {
             let mut f = zin.by_index(i).unwrap();
             let (name, mut s) = (f.name().to_string(), String::new());
             f.read_to_string(&mut s).unwrap();
-            let s = s.replace(META_SHEET, "Notes");
             z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(s.as_bytes()).unwrap();
+            z.write_all(s.replace(META_SHEET, "Notes").as_bytes()).unwrap();
         }
-        let plain = z.finish().unwrap().into_inner();
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn other_columns_are_kept() {
+        for (format, custom) in [("pf", ""), ("custom", "One,Two,Three")] {
+            let mut d = FlowDoc::with_columns(false, super::super::columns_for_format(format, custom));
+            d.sheets[0].set_text(0, 2, "third");
+            assert_eq!(xlsx_to_flow(&flow_to_xlsx(&d, "#1d4ed8", "#b91c1c")).unwrap(), d);
+        }
+        let mut d = FlowDoc::with_columns(false, super::super::columns_for_format("pf", ""));
+        d.swap_pf_order(0.0);
+        d.sheets[1].set_text(3, 7, "last");
+        let got = xlsx_to_flow(&without_data(&flow_to_xlsx(&d, "#1d4ed8", "#b91c1c"))).unwrap();
+        assert_eq!((got.pf_first(), got.sheets[1].cell(3, 7).unwrap().text.as_str()), (Some(Side::Neg), "last"));
+    }
+
+    #[test]
+    fn without_our_data_excels_formatting_is_read() {
+        let bytes = flow_to_xlsx(&sample(), "#1d4ed8", "#b91c1c");
+        let plain = without_data(&bytes);
         assert!(!is_cardmirror_xlsx(&plain));
         let d = xlsx_to_flow(&plain).unwrap();
         let hat = d.sheets[3].cell(0, 1).unwrap();

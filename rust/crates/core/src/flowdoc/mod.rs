@@ -7,12 +7,14 @@
 //! - [`cite`], [`receive`]: turning a sent card into rows
 //!   (`flow-cite.ts`, `flow-receive.ts`)
 //! - [`find`]: ⌘F in the flow (`flow-find.ts`)
+//! - [`lines`]: the colors of the lines between cells (`flow-lines.ts`)
 //!
 //! (`flow.rs` beside this folder is the unrelated Verbatim Flow bridge.)
 
 pub mod cite;
 pub mod classify;
 pub mod find;
+pub mod lines;
 pub mod ops;
 pub mod receive;
 pub mod xlsx;
@@ -23,9 +25,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The speech columns, left to right (`FLOW_COLUMNS`).
+/// Policy's speech columns, left to right (`FLOW_COLUMNS`): every flow's
+/// unless it carries its own ([`FlowDoc::columns`]).
 pub const COLUMNS: [&str; 7] = ["1AC", "1NC", "2AC", "2NC/1NR", "1AR", "2NR", "2AR"];
-pub const COLS: usize = COLUMNS.len();
+/// Public Forum's speeches when aff speaks first, and when neg does.
+pub const PF_COLUMNS: [&str; 8] = ["AC", "NC", "AR", "NR", "AS", "NS", "AFF", "NFF"];
+pub const PF_COLUMNS_NEG_FIRST: [&str; 8] = ["NC", "AC", "NR", "AR", "NS", "AS", "NFF", "AFF"];
+const SHEETS_PF: [&str; 2] = ["Pro", "Con"];
+pub const MIN_COLUMNS: usize = 2;
+pub const MAX_COLUMNS: usize = 12;
 pub const DEFAULT_ROWS: usize = 100;
 /// The most rows a tab has.
 pub const MAX_ROWS: usize = 999;
@@ -33,9 +41,44 @@ pub const MAX_ROWS: usize = 999;
 const SHEETS_ADVANTAGE: [&str; 7] = ["Adv 1", "Adv 2", "Adv 3", "Off 1", "Off 2", "Off 3", "Off 4"];
 const SHEETS_STOCK_ISSUES: [&str; 7] = ["Inherency", "Harms", "Solvency", "Off 1", "Off 2", "Off 3", "Off 4"];
 
-/// Aff speeches sit in the even columns (1AC, 2AC, 1AR, 2AR).
-pub fn is_aff_column(col: usize) -> bool {
-    col % 2 == 0
+/// Who speaks first in a Public Forum flow with these columns; None when
+/// they aren't Public Forum's.
+pub fn pf_first_side(columns: Option<&[String]>) -> Option<Side> {
+    let c = columns?;
+    if *c == PF_COLUMNS {
+        Some(Side::Aff)
+    } else if *c == PF_COLUMNS_NEG_FIRST {
+        Some(Side::Neg)
+    } else {
+        None
+    }
+}
+
+/// `cleanColumns`: trimmed, blanks dropped, each at most 24 characters, at
+/// most [`MAX_COLUMNS`]. None when fewer than [`MIN_COLUMNS`] are left.
+pub fn clean_columns<'a>(raw: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
+    let out: Vec<String> = raw.into_iter().map(|n| n.trim().chars().take(24).collect::<String>()).filter(|n| !n.is_empty()).take(MAX_COLUMNS).collect();
+    (out.len() >= MIN_COLUMNS).then_some(out)
+}
+
+/// The columns a format ("policy", "pf" or "custom") gives a new flow; None
+/// means policy's. `custom` is a comma-separated list.
+pub fn columns_for_format(format: &str, custom: &str) -> Option<Vec<String>> {
+    match format {
+        "pf" => Some(PF_COLUMNS.map(String::from).to_vec()),
+        "custom" => clean_columns(custom.split(',')),
+        _ => None,
+    }
+}
+
+/// Columns worth storing: not policy's.
+fn own_columns(c: Option<Vec<String>>) -> Option<Vec<String>> {
+    c.filter(|c| *c != COLUMNS)
+}
+
+/// Where a column goes when a PF flow's speaking order is switched.
+pub fn swap_pf_column(col: usize) -> usize {
+    col ^ 1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +241,9 @@ pub struct FlowDoc {
     pub sheets: Vec<Sheet>,
     #[serde(rename = "activeSheet")]
     pub active_sheet: String,
+    /// The speech columns, when not policy's. Set when the flow starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, PartialOrd, Ord)]
@@ -429,7 +475,8 @@ impl Sheet {
     }
 
     /// Paste tab-separated text with its top-left at `at`.
-    pub fn paste_tsv(&mut self, at: CellPos, tsv: &str) -> Range {
+    /// Columns past the last speech (`ncols`) are dropped.
+    pub fn paste_tsv(&mut self, at: CellPos, tsv: &str, ncols: usize) -> Range {
         let t = tsv.replace("\r\n", "\n").replace('\r', "\n");
         let t = t.strip_suffix('\n').unwrap_or(&t);
         let mut max_col = at.col;
@@ -441,7 +488,7 @@ impl Sheet {
             }
             for (j, text) in line.split('\t').enumerate() {
                 let col = at.col + j;
-                if col < COLS {
+                if col < ncols {
                     max_col = max_col.max(col);
                     self.set_text(at.row + i, col, text);
                 }
@@ -518,12 +565,77 @@ impl FlowDoc {
     pub fn new(stock_issues: bool) -> Self {
         let names = if stock_issues { SHEETS_STOCK_ISSUES } else { SHEETS_ADVANTAGE };
         let sheets: Vec<Sheet> = names.iter().map(|n| Sheet::new(*n, None)).collect();
-        FlowDoc { v: 1, active_sheet: sheets[0].id.clone(), sheets }
+        FlowDoc { v: 1, active_sheet: sheets[0].id.clone(), sheets, columns: None }
+    }
+
+    /// A new flow with another format's speeches. A Public Forum flow starts
+    /// with Pro and Con tabs instead of the layout's.
+    pub fn with_columns(stock_issues: bool, columns: Option<Vec<String>>) -> Self {
+        let mut d = FlowDoc::new(stock_issues);
+        if pf_first_side(columns.as_deref()).is_some() {
+            d.sheets = vec![Sheet::new(SHEETS_PF[0], Some(Side::Aff)), Sheet::new(SHEETS_PF[1], Some(Side::Neg))];
+            d.active_sheet = d.sheets[0].id.clone();
+        }
+        d.columns = own_columns(columns);
+        d
+    }
+
+    /// How many speech columns this flow has.
+    pub fn cols(&self) -> usize {
+        self.columns.as_ref().map_or(COLUMNS.len(), Vec::len)
+    }
+
+    pub fn column_name(&self, col: usize) -> &str {
+        match &self.columns {
+            Some(c) => c.get(col).map_or("", String::as_str),
+            None => COLUMNS.get(col).copied().unwrap_or(""),
+        }
+    }
+
+    pub fn column_names(&self) -> Vec<String> {
+        (0..self.cols()).map(|c| self.column_name(c).to_string()).collect()
+    }
+
+    pub fn pf_first(&self) -> Option<Side> {
+        pf_first_side(self.columns.as_deref())
+    }
+
+    /// Aff speeches sit in the even columns; in a neg-first PF flow, the odd.
+    pub fn is_aff(&self, col: usize) -> bool {
+        (col % 2 == 0) != (self.pf_first() == Some(Side::Neg))
+    }
+
+    /// The column a tab starts in: its side's first speech.
+    pub fn first_column(&self, side: Side) -> usize {
+        (self.is_aff(0) != (side == Side::Aff)) as usize
+    }
+
+    /// Switch who speaks first in a Public Forum flow (`swapPfOrder`). What
+    /// is written moves with its speech, and so do arrow ends. `gutter`: the
+    /// share of the grid's width the row numbers take.
+    pub fn swap_pf_order(&mut self, gutter: f64) {
+        let Some(first) = self.pf_first() else { return };
+        let to = if first == Side::Aff { PF_COLUMNS_NEG_FIRST } else { PF_COLUMNS };
+        self.columns = Some(to.map(String::from).to_vec());
+        let width = (1.0 - gutter) / to.len() as f64;
+        let swap_x = |fx: f64| {
+            let col = ((fx - gutter) / width).floor();
+            if col < 0.0 || col >= to.len() as f64 {
+                return fx;
+            }
+            (fx + (swap_pf_column(col as usize) as f64 - col) * width).clamp(0.0, 1.0)
+        };
+        for s in &mut self.sheets {
+            s.cells = std::mem::take(&mut s.cells).into_iter().map(|((r, c), v)| ((r, swap_pf_column(c)), v)).collect();
+            for a in &mut s.arrows {
+                (a.fx1, a.fx2) = (swap_x(a.fx1), swap_x(a.fx2));
+            }
+        }
     }
 
     /// A doc with no tabs, the starting point for sending a whole flow.
     pub fn empty() -> Self {
-        FlowDoc { v: 1, sheets: Vec::new(), active_sheet: String::new() }
+        FlowDoc { v: 1, sheets: Vec::new(), active_sheet: String::new(), columns: None }
     }
 
     pub fn active_index(&self) -> usize {
@@ -595,6 +707,8 @@ impl FlowDoc {
 
     /// `coerceFlowDoc`: validate something from storage or a file.
     pub fn from_json(v: &Value) -> Option<FlowDoc> {
+        let columns = v.get("columns").and_then(Value::as_array).and_then(|c| clean_columns(c.iter().filter_map(Value::as_str)));
+        let ncols = columns.as_ref().map_or(COLUMNS.len(), Vec::len);
         let mut sheets = Vec::new();
         for o in v.get("sheets")?.as_array()? {
             if !o.is_object() {
@@ -611,7 +725,7 @@ impl FlowDoc {
                 s.id = id.to_string();
             }
             for (k, c) in o.get("cells").and_then(Value::as_object).into_iter().flatten() {
-                let Some((r, col)) = parse_cell_key(k).filter(|(r, c)| *c < COLS && *r < MAX_ROWS) else { continue };
+                let Some((r, col)) = parse_cell_key(k).filter(|(r, c)| *c < ncols && *r < MAX_ROWS) else { continue };
                 s.set_cell(r, col, Cell::from_json(c));
             }
             if let Some(n) = o.get("rows").and_then(Value::as_f64).filter(|n| *n > s.rows as f64) {
@@ -622,7 +736,7 @@ impl FlowDoc {
         }
         let first = sheets.first()?.id.clone();
         let active = v.get("activeSheet").and_then(Value::as_str).filter(|a| sheets.iter().any(|s| s.id == *a)).map_or(first, str::to_string);
-        Some(FlowDoc { v: 1, sheets, active_sheet: active })
+        Some(FlowDoc { v: 1, sheets, active_sheet: active, columns: own_columns(columns) })
     }
 }
 
@@ -708,11 +822,34 @@ mod tests {
     }
 
     #[test]
+    fn other_formats_have_their_own_columns() {
+        assert_eq!(columns_for_format("policy", "a, b"), None);
+        assert_eq!(columns_for_format("custom", " a ,, b ,"), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(columns_for_format("custom", "a"), None);
+        let mut d = FlowDoc::with_columns(true, columns_for_format("pf", ""));
+        assert_eq!((d.cols(), d.sheets.len(), d.sheets[1].name.as_str(), d.sheets[1].side), (8, 2, "Con", Side::Neg));
+        assert_eq!((d.first_column(Side::Aff), d.first_column(Side::Neg), d.is_aff(2)), (0, 1, true));
+        d.sheets[0].set_text(0, 2, "ar");
+        d.sheets[0].arrows.push(Arrow { id: "x".into(), fx1: 0.1, fy1: 0.0, fx2: 0.05, fy2: 1.0 });
+        let was = d.clone();
+        d.swap_pf_order(0.1);
+        assert_eq!((d.column_name(0), d.column_name(3), d.sheets[0].cell(0, 3).unwrap().text.as_str()), ("NC", "AR", "ar"));
+        assert_eq!((d.first_column(Side::Aff), d.is_aff(0)), (1, false));
+        assert!((d.sheets[0].arrows[0].fx1 - 0.2125).abs() < 1e-9 && d.sheets[0].arrows[0].fx2 == 0.05);
+        assert_eq!(FlowDoc::from_json(&d.to_json()).unwrap(), d);
+        d.swap_pf_order(0.1);
+        assert_eq!(d.columns, was.columns);
+        assert_eq!(d.sheets[0].cells, was.sheets[0].cells);
+        // Policy's own names aren't stored.
+        assert_eq!(FlowDoc::with_columns(false, Some(COLUMNS.map(String::from).to_vec())).columns, None);
+    }
+
+    #[test]
     fn tsv_and_json_round_trip() {
         let mut s = sheet(&["a\nb", "c"]);
         s.set_text(0, 2, "x");
         assert_eq!(s.to_tsv(Range { r1: 0, c1: 1, r2: 1, c2: 2 }), "a b\tx\nc\t");
-        let r = s.paste_tsv(CellPos::new(3, 5), "1\t2\t3\r\n4\n");
+        let r = s.paste_tsv(CellPos::new(3, 5), "1\t2\t3\r\n4\n", 7);
         assert_eq!(r, Range { r1: 3, c1: 5, r2: 4, c2: 6 });
         assert_eq!(s.cell(3, 6).unwrap().text, "2");
         let mut d = FlowDoc::new(false);

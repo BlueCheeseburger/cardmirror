@@ -2945,6 +2945,9 @@ impl App {
     }
 
     fn join_session(&mut self, input: &str, ctx: &egui::Context) {
+        if cardmirror_core::flowdoc::ops::is_flow_code(input) {
+            return self.join_shared_flow(Some(input));
+        }
         let Some(code) = crate::collab::decode(input) else {
             self.say("That isn't a CardMirror session code or join link.", ctx);
             return;
@@ -4575,6 +4578,7 @@ impl App {
                     self.start_session(ctx);
                 }
             }
+            "joinSharedFlow" => self.join_shared_flow(None),
             "collabJoinSession" => self.collab_join = Some(String::new()),
             "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" => match self.tabs[a].collab.as_ref() {
                 None => say = Some("This document has no active session".into()),
@@ -9060,7 +9064,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "toggleRoundMode" | "roundModeHistory" | "exportRoundModeLog" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "toggleRoundMode" | "roundModeHistory" | "exportRoundModeLog" | "joinSharedFlow" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
             | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"

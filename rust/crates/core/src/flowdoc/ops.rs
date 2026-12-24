@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{cell_key, parse_cell_key, Arrow, Cell, FlowDoc, Sheet, Side, MAX_ROWS};
+use super::{cell_key, clean_columns, own_columns, pf_first_side, parse_cell_key, Arrow, Cell, FlowDoc, Sheet, Side, MAX_ROWS};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Stamp {
@@ -31,6 +31,8 @@ pub enum Op {
     Sheet { s: String, name: String, side: Side, st: Stamp },
     Rows { s: String, n: usize, st: Stamp },
     Order { ids: Vec<String>, st: Stamp },
+    /// The flow's speech columns (None: policy's).
+    Cols { names: Option<Vec<String>>, st: Stamp },
     Cell { s: String, k: String, v: Option<Cell>, st: Stamp },
     Arrow { s: String, id: String, v: Option<Arrow>, st: Stamp },
 }
@@ -55,6 +57,7 @@ impl Op {
             "sheet" => Op::Sheet { s: text(v, "s")?, name: text(v, "name")?, side: side(v), st },
             "rows" => Op::Rows { s: text(v, "s")?, n: rows(v.get("n")), st },
             "order" => Op::Order { ids: v.get("ids")?.as_array()?.iter().filter_map(|i| i.as_str().map(str::to_string)).collect(), st },
+            "cols" => Op::Cols { names: v.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(|i| i.as_str().map(str::to_string)).collect()), st },
             "cell" => Op::Cell { s: text(v, "s")?, k: text(v, "k")?, v: v.get("v").and_then(Cell::from_json), st },
             "arrow" => Op::Arrow { s: text(v, "s")?, id: text(v, "id")?, v: v.get("v").and_then(Arrow::from_json), st },
             _ => return None,
@@ -63,7 +66,7 @@ impl Op {
 
     fn stamp(&self) -> &Stamp {
         match self {
-            Op::Add { st, .. } | Op::Del { st, .. } | Op::Sheet { st, .. } | Op::Rows { st, .. } | Op::Order { st, .. } | Op::Cell { st, .. } | Op::Arrow { st, .. } => st,
+            Op::Add { st, .. } | Op::Del { st, .. } | Op::Sheet { st, .. } | Op::Rows { st, .. } | Op::Order { st, .. } | Op::Cols { st, .. } | Op::Cell { st, .. } | Op::Arrow { st, .. } => st,
         }
     }
 
@@ -75,6 +78,7 @@ impl Op {
             Op::Sheet { s, .. } => format!("p|{s}"),
             Op::Rows { s, .. } => format!("r|{s}"),
             Op::Order { .. } => "o".into(),
+            Op::Cols { .. } => "k".into(),
             Op::Cell { s, k, .. } => format!("c|{s}|{k}"),
             Op::Arrow { s, id, .. } => format!("w|{s}|{id}"),
         }
@@ -85,7 +89,7 @@ impl Op {
         match self {
             Op::Add { sheet, .. } => Some(&sheet.id),
             Op::Sheet { s, .. } | Op::Rows { s, .. } | Op::Cell { s, .. } | Op::Arrow { s, .. } => Some(s),
-            Op::Del { .. } | Op::Order { .. } => None,
+            Op::Del { .. } | Op::Order { .. } | Op::Cols { .. } => None,
         }
     }
 }
@@ -139,6 +143,9 @@ pub fn diff_docs(prev: &FlowDoc, next: &FlowDoc, clock: &mut Clock) -> Vec<Op> {
             let v = s.arrows.iter().find(|x| x.id == a).cloned();
             ops.push(Op::Arrow { s: id.clone(), id: a, v, st: clock.next() });
         }
+    }
+    if prev.columns != next.columns {
+        ops.push(Op::Cols { names: next.columns.clone(), st: clock.next() });
     }
     let kept: Vec<&String> = prev.sheets.iter().filter(|s| next.sheet(&s.id).is_some()).map(|s| &s.id).collect();
     let ids: Vec<&String> = next.sheets.iter().map(|s| &s.id).collect();
@@ -206,6 +213,7 @@ pub fn apply_ops(doc: &mut FlowDoc, ops: &[Op]) {
                 }
             }
             Op::Order { ids, .. } => reorder(doc, ids),
+            Op::Cols { names, .. } => doc.columns = own_columns(names.as_ref().and_then(|n| clean_columns(n.iter().map(String::as_str)))),
             Op::Cell { s, k, v, .. } => {
                 if let (Some(i), Some(k)) = (find(doc, s), parse_cell_key(k)) {
                     match v {
@@ -240,8 +248,26 @@ fn fix_active(doc: &mut FlowDoc) {
 
 /// Take back one change (`before` → `after`) on top of `current`, which may
 /// have other people's edits since. Redo is the same with the two swapped.
-pub fn revert_change(current: &FlowDoc, before: &FlowDoc, after: &FlowDoc) -> FlowDoc {
+/// `gutter`: see [`FlowDoc::swap_pf_order`].
+pub fn revert_change(current: &FlowDoc, before: &FlowDoc, after: &FlowDoc, gutter: f64) -> FlowDoc {
     let mut out = current.clone();
+    let order = pf_first_side(after.columns.as_deref());
+    if order.is_some() && before.pf_first().is_some() && before.columns != after.columns {
+        // The change switched a PF flow's speaking order, and nothing else.
+        if out.pf_first() == order {
+            out.swap_pf_order(gutter);
+        }
+        return out;
+    }
+    let (mut b2, mut a2);
+    let (mut before, mut after) = (before, after);
+    if order.is_some() && out.pf_first().is_some() && out.columns != after.columns {
+        // Someone else has switched it since: look at the change in today's order.
+        (b2, a2) = (before.clone(), after.clone());
+        b2.swap_pf_order(gutter);
+        a2.swap_pf_order(gutter);
+        (before, after) = (&b2, &a2);
+    }
     for (n, b) in before.sheets.iter().enumerate() {
         let at = out.sheets.iter().position(|s| s.id == b.id);
         let Some(a) = after.sheet(&b.id) else {
@@ -298,6 +324,12 @@ pub fn encode_code(room: &str, key: &[u8; 32]) -> String {
     format!("{CODE_PREFIX}.{room}.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key))
 }
 
+/// Whether text pasted as a share code is meant for a flow (it may still be
+/// cut short; [`decode_code`] says).
+pub fn is_flow_code(text: &str) -> bool {
+    text.trim().starts_with("cmflow1.")
+}
+
 pub fn decode_code(code: &str) -> Option<(String, [u8; 32])> {
     use base64::Engine;
     let parts: Vec<&str> = code.trim().split('.').collect();
@@ -336,6 +368,23 @@ mod tests {
     }
 
     #[test]
+    fn switching_who_speaks_first_syncs_and_undoes() {
+        let base = FlowDoc::with_columns(false, super::super::columns_for_format("pf", ""));
+        let mut typed = base.clone();
+        typed.sheets[0].set_text(0, 0, "case");
+        let mut switched = typed.clone();
+        switched.swap_pf_order(0.0);
+        let ops = over_the_wire(&diff_docs(&typed, &switched, &mut clock("a")));
+        let mut got = typed.clone();
+        apply_ops(&mut got, &ops);
+        assert_eq!(got, switched);
+        assert_eq!(revert_change(&switched, &typed, &switched, 0.0), typed);
+        // Undoing the typing after the switch takes it out of its new place.
+        let undone = revert_change(&switched, &base, &typed, 0.0);
+        assert!(!undone.sheets[0].written() && undone.columns == switched.columns);
+    }
+
+    #[test]
     fn everyone_ends_up_the_same() {
         let base = FlowDoc::new(false);
         let (mut a, mut b) = (base.clone(), base.clone());
@@ -370,12 +419,12 @@ mod tests {
         after.add_sheet(Side::Neg);
         let mut now = after.clone();
         now.sheets[0].set_text(5, 2, "partner");
-        let back = revert_change(&now, &before, &after);
+        let back = revert_change(&now, &before, &after, 0.0);
         assert!(back.sheets[0].cell(0, 0).is_none());
         assert_eq!(back.sheets[0].cell(5, 2).unwrap().text, "partner");
         assert_eq!(back.sheets.len(), 7);
-        assert_eq!(revert_change(&back, &after, &before), now_but_active(&now, &back));
-        assert_eq!(revert_change(&after, &before, &after).sheets, before.sheets);
+        assert_eq!(revert_change(&back, &after, &before, 0.0), now_but_active(&now, &back));
+        assert_eq!(revert_change(&after, &before, &after, 0.0).sheets, before.sheets);
     }
 
     fn now_but_active(now: &FlowDoc, back: &FlowDoc) -> FlowDoc {

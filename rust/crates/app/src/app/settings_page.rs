@@ -45,6 +45,7 @@ pub(super) const SECTION_TABS: &[(&str, &str)] = &[
     ("Translation", "Editing"),
     ("Cards from Logos", "Editing"),
     ("New flows", "Flow"),
+    ("Other debate formats", "Flow"),
     ("Look", "Flow"),
     ("Sending cards", "Flow"),
     ("Flow files", "Flow"),
@@ -853,6 +854,12 @@ impl App {
                 ui.selectable_value(&mut f.stock_issues, false, "Advantages");
                 ui.selectable_value(&mut f.stock_issues, true, "Stock issues");
             });
+        }
+        if show("Other debate formats") {
+            head(ui, "Other debate formats");
+            row::radio(ui, "flowFormat", &mut f.format, &[("policy".to_string(), "Policy"), ("pf".to_string(), "Public Forum"), ("custom".to_string(), "Custom")]);
+            let custom = f.format == "custom";
+            ui.add_enabled_ui(custom, |ui| row::text(ui, "flowCustomColumns", &mut f.custom_columns, ""));
         }
         if show("Look") {
             head(ui, "Look");

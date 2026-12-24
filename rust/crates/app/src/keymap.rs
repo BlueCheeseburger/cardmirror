@@ -59,6 +59,7 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("openShortcutsReference", "Keyboard Shortcuts", "Help", &[]),
     ("startUiTour", "Take the UI Tour", "Help", &[]),
     ("checkForUpdates", "Check for CardMirror Updates", "Help", &[]),
+    ("joinSharedFlow", "Join a Shared Flow…", "Flow", &[]),
     ("toggleRoundMode", "Toggle Round Mode", "Round Mode", &[]),
     ("roundModeHistory", "Round Mode History", "Round Mode", &[]),
     ("exportRoundModeLog", "Export Round Mode Log", "Round Mode", &[]),

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cardmirror_core::flowdoc::{self as fd, find, ops, receive, xlsx, Arrow, Cell, CellPos, FlowDoc, Mark, Range, Sheet, Side, COLS, COLUMNS, MAX_ROWS};
+use cardmirror_core::flowdoc::{self as fd, find, ops, receive, xlsx, Arrow, Cell, CellPos, FlowDoc, Mark, Range, Sheet, Side, MAX_ROWS};
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, FontId, Key, Modifiers, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,6 +47,9 @@ const ADD_ROWS_H: f32 = 34.0;
 pub struct FlowSettings {
     /// New flows start with Inherency / Harms / Solvency, not Adv 1 to 3.
     pub stock_issues: bool,
+    /// Which speeches a new flow has: "policy", "pf" or "custom".
+    pub format: String,
+    pub custom_columns: String,
     pub aff: String,
     pub neg: String,
     pub font_size: u32,
@@ -59,11 +62,16 @@ pub struct FlowSettings {
 
 impl Default for FlowSettings {
     fn default() -> Self {
-        FlowSettings { stock_issues: false, aff: "#2563eb".into(), neg: "#16a34a".into(), font_size: 13, row_height: 26, mono: false, row_numbers: true, section_titles: true, autosave: true }
+        FlowSettings { stock_issues: false, format: "policy".into(), custom_columns: String::new(), aff: "#2563eb".into(), neg: "#16a34a".into(), font_size: 13, row_height: 26, mono: false, row_numbers: true, section_titles: true, autosave: true }
     }
 }
 
 impl FlowSettings {
+    /// A blank flow with the tabs and speeches chosen here.
+    fn blank(&self) -> FlowDoc {
+        FlowDoc::with_columns(self.stock_issues, fd::columns_for_format(&self.format, &self.custom_columns))
+    }
+
     fn color(&self, aff: bool) -> Color32 {
         let (v, or) = if aff { (&self.aff, 0x2563eb) } else { (&self.neg, 0x16a34a) };
         let n = u32::from_str_radix(v.trim_start_matches('#'), 16).unwrap_or(or);
@@ -187,6 +195,8 @@ struct View {
     /// The selection a drag is growing.
     selecting: bool,
     resize_from: Option<(f32, f32)>,
+    /// The share of the grid's width the row numbers took when last drawn.
+    gutter: f64,
 }
 
 impl Default for View {
@@ -212,6 +222,7 @@ impl Default for View {
             add_rows: "100".into(),
             selecting: false,
             resize_from: None,
+            gutter: 0.0,
         }
     }
 }
@@ -227,9 +238,9 @@ impl View {
     }
 
     /// Go to a tab's first usable cell.
-    fn home_on(&mut self, s: &Sheet) {
-        self.sheet = s.id.clone();
-        self.select(CellPos::new(0, (s.side == Side::Neg) as usize));
+    fn home_on(&mut self, id: &str, col: usize) {
+        self.sheet = id.to_string();
+        self.select(CellPos::new(0, col));
     }
 
     fn shown(&self) -> bool {
@@ -415,18 +426,19 @@ impl FlowDock {
     /// The view's tab exists and its selection is on it.
     fn settle_view(&mut self, win: u64) {
         let Some(doc) = self.open(win).map(|o| &o.doc) else { return };
+        let cols = doc.cols();
         let (id, rows) = match self.views.get(&win).and_then(|v| doc.sheet(&v.sheet)) {
             Some(s) => (None, s.rows),
-            None => (Some(doc.active().clone()), doc.active().rows),
+            None => (Some((doc.active().id.clone(), doc.first_column(doc.active().side))), doc.active().rows),
         };
         let v = self.view(win);
-        if let Some(s) = id {
-            v.home_on(&s);
+        if let Some((id, col)) = id {
+            v.home_on(&id, col);
             v.edit = None;
         }
         for p in [&mut v.anchor, &mut v.head] {
             p.row = p.row.min(rows - 1);
-            p.col = p.col.min(COLS - 1);
+            p.col = p.col.min(cols - 1);
         }
     }
 
@@ -444,7 +456,7 @@ impl FlowDock {
         let before = o.doc.clone();
         f(&mut o.doc);
         let now = o.doc.active_sheet.clone();
-        if before.sheets != o.doc.sheets {
+        if before.sheets != o.doc.sheets || before.columns != o.doc.columns {
             o.undo.push((Arc::new(before), Arc::new(o.doc.clone())));
             if o.undo.len() > UNDO_LIMIT {
                 o.undo.remove(0);
@@ -471,12 +483,47 @@ impl FlowDock {
         }
     }
 
+    /// The bar's button in a Public Forum flow: switch who speaks first.
+    fn switch_order(&mut self, win: u64) {
+        self.commit(win);
+        let gutter = self.view(win).gutter;
+        let was = self.open(win).and_then(|o| o.doc.pf_first());
+        self.change_doc(win, |d| d.swap_pf_order(gutter));
+        let only = self.editing_preset(win).then_some(win);
+        self.follow_order(was, only);
+    }
+
+    /// The speaking order may have been switched (here, by undo or by someone
+    /// else): keep each window's selection and the cell being typed in on the
+    /// speech they were on. `only`: a preset is open in just one window.
+    fn follow_order(&mut self, was: Option<Side>, only: Option<u64>) {
+        let now = match only {
+            Some(w) => self.open(w).and_then(|o| o.doc.pf_first()),
+            None => self.flow.as_ref().and_then(|f| f.doc.pf_first()),
+        };
+        if was.is_none() || now.is_none() || was == now {
+            return;
+        }
+        let making = self.preset.as_ref().map(|(p, _)| p.win);
+        for (w, v) in &mut self.views {
+            if only.map_or(making == Some(*w), |o| o != *w) {
+                continue;
+            }
+            for c in [&mut v.anchor.col, &mut v.head.col].into_iter().chain(v.edit.as_mut().map(|e| &mut e.col)) {
+                *c = fd::swap_pf_column(*c);
+            }
+        }
+    }
+
     fn undo(&mut self, win: u64, redo: bool) {
+        let (preset, gutter) = (self.editing_preset(win), self.view(win).gutter);
         let Some(o) = self.open_mut(win) else { return };
         let Some((b, a)) = (if redo { o.redo.pop() } else { o.undo.pop() }) else { return };
         let (from, to) = if redo { (&a, &b) } else { (&b, &a) };
-        o.doc = ops::revert_change(&o.doc, from, to);
+        let was = o.doc.pf_first();
+        o.doc = ops::revert_change(&o.doc, from, to, gutter);
         if redo { &mut o.undo } else { &mut o.redo }.push((b, a));
+        self.follow_order(was, preset.then_some(win));
         self.touched(win);
         self.settle_view(win);
     }
@@ -518,9 +565,15 @@ impl FlowDock {
         }
     }
 
+    /// How many speech columns the flow in this window has.
+    fn cols(&self, win: u64) -> usize {
+        self.open(win).map_or(1, |o| o.doc.cols())
+    }
+
     /// Move the selected cell; walking off the bottom grows the tab.
     fn move_to(&mut self, win: u64, row: isize, col: isize, extend: bool) {
-        let p = CellPos::new((row.max(0) as usize).min(MAX_ROWS - 1), (col.max(0) as usize).min(COLS - 1));
+        let cols = self.cols(win);
+        let p = CellPos::new((row.max(0) as usize).min(MAX_ROWS - 1), (col.max(0) as usize).min(cols - 1));
         let id = self.view(win).sheet.clone();
         if let Some(s) = self.open_mut(win).and_then(|o| o.doc.sheets.iter_mut().find(|s| s.id == id)) {
             if p.row + 2 >= s.rows && s.rows < MAX_ROWS {
@@ -601,9 +654,9 @@ impl FlowDock {
             return;
         }
         self.commit(win);
-        let Some(s) = self.open(win).and_then(|o| o.doc.sheet(id)).cloned() else { return };
+        let Some(col) = self.open(win).and_then(|o| Some(o.doc.first_column(o.doc.sheet(id)?.side))) else { return };
         let v = self.view(win);
-        v.home_on(&s);
+        v.home_on(id, col);
         v.reveal = true;
     }
 
@@ -833,7 +886,7 @@ impl FlowDock {
         }
         self.commit(win);
         let back = self.view(win).mode;
-        let (id, name, doc) = from.map_or_else(|| (fd::new_id(), None, FlowDoc::new(st.stock_issues)), |p| (p.id, Some(p.name), p.doc));
+        let (id, name, doc) = from.map_or_else(|| (fd::new_id(), None, st.blank()), |p| (p.id, Some(p.name), p.doc));
         let edit = PresetEdit { win, id, start: doc.sheets.clone(), back };
         self.preset = Some((edit, Open::new(doc, name, None, false)));
         self.view(win).sheet.clear();
@@ -910,7 +963,9 @@ impl FlowDock {
                         self.adopt(win, Open::new(doc, None, None, true), st);
                         self.session = session;
                     } else if let Some(f) = &mut self.flow {
+                        let was = f.doc.pf_first();
                         f.doc = doc;
+                        self.follow_order(was, None);
                     }
                     if let Some(s) = &self.session {
                         let host = self.coflow.as_ref().is_some_and(|c| c.1);
@@ -935,6 +990,7 @@ impl FlowDock {
                 }
                 Event::Remote(won) => {
                     let Some(f) = &mut self.flow else { continue };
+                    let was = f.doc.pf_first();
                     ops::apply_ops(&mut f.doc, &won);
                     // A flow with a file keeps that file current.
                     if f.path.is_some() {
@@ -942,6 +998,7 @@ impl FlowDock {
                         self.autosave_at = Some(0.0);
                     }
                     self.store_at.get_or_insert(0.0);
+                    self.follow_order(was, None);
                 }
                 Event::Status(Status::Ended) => {
                     self.leave_sharing();
@@ -1050,7 +1107,7 @@ fn grid_key(key: Key, m: Modifiers) -> Option<GridKey> {
 /// the app, not on a document (`PASS_THROUGH`).
 const PASS_THROUGH: &[&str] = &[
     "newDocument", "openFile", "openQuickCardSearch", "openShortcutsReference", "zoomIn", "zoomOut", "zoomReset", "toggleNavPane", "goHome", "newSpeechDocument", "resetDefaultColors", "closeDocOrWindow", "switchWindow",
-    "cycleDocNext", "cycleDocPrev", "toggleSlotExpand", "hideSlot", "revealAllSlots", "manageQuickCards", "collabStartSession", "collabJoinSession", "collabCopyShareCode", "collabCopyInviteLink", "collabInviteStarred",
+    "cycleDocNext", "cycleDocPrev", "toggleSlotExpand", "hideSlot", "revealAllSlots", "manageQuickCards", "collabStartSession", "joinSharedFlow", "collabJoinSession", "collabCopyShareCode", "collabCopyInviteLink", "collabInviteStarred",
     "collabEndSession", "sharedTimerLeave", "showPerformanceStats", "timerStartPause", "timerStartAffPrep", "timerStartNegPrep", "timerReset", "timerToggleVisible", "cycleTimerPreset", "openSettings",
 ];
 
@@ -1123,7 +1180,8 @@ impl App {
                 }
                 egui::Event::Paste(t) if !t.is_empty() => {
                     let mut got = r;
-                    self.flows.change(win, |s| got = s.paste_tsv(CellPos::new(r.r1, r.c1), &t));
+                    let cols = self.flows.cols(win);
+                    self.flows.change(win, |s| got = s.paste_tsv(CellPos::new(r.r1, r.c1), &t, cols));
                     let v = self.flows.view(win);
                     (v.anchor, v.head) = (CellPos::new(got.r1, got.c1), CellPos::new(got.r2, got.c2));
                     self.flows.settle_view(win);
@@ -1190,8 +1248,9 @@ impl App {
             }
             GridKey::Jump => f.jump_from(win, head),
             GridKey::All => {
+                let cols = f.cols(win);
                 let v = f.view(win);
-                (v.anchor, v.head) = (CellPos::new(0, 0), CellPos::new(rows - 1, COLS - 1));
+                (v.anchor, v.head) = (CellPos::new(0, 0), CellPos::new(rows - 1, cols - 1));
             }
             GridKey::Tab(back) => f.step_tab(win, back),
             GridKey::InsertRows => f.change(win, |s| s.insert_rows(r.r1, r.r2 - r.r1 + 1)),
@@ -1209,7 +1268,7 @@ impl App {
                 }
             }
             GridKey::Home(s) => f.move_to(win, row, 0, s),
-            GridKey::End(s) => f.move_to(win, row, COLS as isize - 1, s),
+            GridKey::End(s) => f.move_to(win, row, isize::MAX, s),
             GridKey::Page(dir, s) => {
                 let n = ((f.view(win).height - 54.0) / row_h).floor().max(2.0) as isize - 1;
                 f.move_to(win, row + dir * n, col, s);
@@ -1304,11 +1363,34 @@ impl App {
 
     // ---- what the rest of the app calls ----
 
-    /// Start a new flow: the pop-up with a blank one, presets and Join.
+    /// Start a new flow: the pop-up with a blank one and the presets.
     pub(super) fn new_flow(&mut self) {
         if !self.flows.preset_busy() {
             self.home_open = false;
             self.flows.ask = Some((self.win_id, Ask::NewFlow));
+        }
+    }
+
+    /// `joinSharedFlow`: join someone's shared flow by its code, the one
+    /// given (a join box) or one asked for (Search Everything).
+    pub(super) fn join_shared_flow(&mut self, code: Option<&str>) {
+        if self.flows.preset_busy() {
+            return;
+        }
+        if !self.settings.pairing_enabled {
+            return self.flows.say("Turn on Enable collaboration in Settings → Collaboration first.");
+        }
+        let (win, st) = (self.win_id, self.settings.flow.clone());
+        match code.map(str::trim) {
+            None => {
+                self.flows.ask = Some((win, Ask::JoinCode(String::new())));
+                self.flows.ask_fresh = true;
+            }
+            Some(c) if ops::decode_code(c).is_some() => {
+                self.home_open = false;
+                self.flows.settle(win, Then::Join(c.to_string()), &st);
+            }
+            Some(_) => self.flows.say("That isn’t a flow share code."),
         }
     }
 
