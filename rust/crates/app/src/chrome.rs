@@ -1790,12 +1790,14 @@ pub fn ask(ctx: &egui::Context, id: &str, question: &str, detail: &str, choices:
                 pick = Some(Some(i));
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
-            if small_button(ui, cancel, 13.6, Some(t.text_muted), 0.0).clicked() {
-                pick = Some(None);
-            }
-        });
+        if !cancel.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
+                if small_button(ui, cancel, 13.6, Some(t.text_muted), 0.0).clicked() {
+                    pick = Some(None);
+                }
+            });
+        }
         pick
     })
     .unwrap_or(Some(None))

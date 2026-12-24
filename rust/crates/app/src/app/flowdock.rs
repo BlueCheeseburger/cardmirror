@@ -834,6 +834,11 @@ impl FlowDock {
         self.note_recent();
     }
 
+    /// The open flow's file, when it holds everything.
+    pub(super) fn saved_file(&self) -> Option<PathBuf> {
+        self.flow.as_ref().filter(|f| !f.dirty).and_then(|f| f.path.clone())
+    }
+
     /// What happens before the open flow goes away: autosave finishes
     /// quietly; other unsaved changes are asked about.
     fn settle(&mut self, win: u64, then: Then, st: &FlowSettings) {

@@ -159,6 +159,19 @@ pub fn radio<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts
     below(ui, key, |ui| chrome::radio_list(ui, v, opts)).unwrap_or(false)
 }
 
+/// Radio buttons with more controls under the last one.
+pub fn radio_and<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)], more: impl FnOnce(&mut egui::Ui)) -> bool {
+    if let Some(changed) = probed_choice(ui, key, v, opts) {
+        return changed;
+    }
+    below(ui, key, |ui| {
+        let changed = chrome::radio_list(ui, v, opts);
+        more(ui);
+        changed
+    })
+    .unwrap_or(false)
+}
+
 /// A row with a drop-down at the right.
 pub fn select<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)]) -> bool {
     if let Some(changed) = probed_choice(ui, key, v, opts) {

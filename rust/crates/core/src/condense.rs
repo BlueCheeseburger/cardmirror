@@ -233,10 +233,13 @@ impl Doc {
     }
 
     /// Condense with warning: the selected body paragraphs of one card,
-    /// merged with spaces, between marker lines.
-    pub fn condense_with_warning(&mut self, from: Pos, to: Pos, open: &str, close: &str) -> Result<Pos, &'static str> {
+    /// merged with spaces, between the two marker lines.
+    pub fn condense_with_warning(&mut self, from: Pos, to: Pos, pause: &str, resume: &str) -> Result<Pos, &'static str> {
         if from == to {
             return Err("Select the paragraphs to condense first");
+        }
+        if pause.is_empty() || resume.is_empty() {
+            return Err("Set both custom markers first, in Settings \u{2192} Editing");
         }
         let idx: Vec<usize> = (from.para..=to.para).collect();
         let head = self.card_head(from.para);
@@ -245,8 +248,8 @@ impl Doc {
             return Err("Condense with warning works on body text inside one card");
         }
         let merged = merge(&self.paras[from.para..=to.para], false);
-        let pause = Para::text_para(Kind::Normal, &format!("{open}PARAGRAPH INTEGRITY PAUSES{close}"));
-        let resume = Para::text_para(Kind::Normal, &format!("{open}PARAGRAPH INTEGRITY RESUMES{close}"));
+        let pause = Para::text_para(Kind::Normal, pause);
+        let resume = Para::text_para(Kind::Normal, resume);
         self.paras.splice(from.para..=to.para, [pause, merged, resume]);
         Ok(Pos::new(from.para + 1, 0))
     }
@@ -389,9 +392,9 @@ mod tests {
     #[test]
     fn warning_and_case() {
         let mut d = card();
-        d.condense_with_warning(Pos::new(4, 0), Pos::new(5, 5), "[", "]").unwrap();
+        d.condense_with_warning(Pos::new(4, 0), Pos::new(5, 5), "[PARAGRAPH INTEGRITY PAUSES]", "[PARAGRAPH INTEGRITY RESUMES]").unwrap();
         assert_eq!(&d.plain_text()[d.plain_text().find("[PARA").unwrap()..], "[PARAGRAPH INTEGRITY PAUSES]\nsecond third\n[PARAGRAPH INTEGRITY RESUMES]");
-        assert!(d.condense_with_warning(Pos::new(0, 0), Pos::new(1, 3), "[", "]").is_err());
+        assert!(d.condense_with_warning(Pos::new(0, 0), Pos::new(1, 3), "a", "b").is_err());
         let mut d = Doc::new(vec![Para::text_para(Kind::Normal, "hello world it's here")]);
         let (a, b) = (Pos::new(0, 0), Pos::new(0, 21));
         d.toggle_case(a, b);

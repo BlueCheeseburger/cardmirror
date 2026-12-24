@@ -44,7 +44,13 @@ pub struct Display {
     /// Size of body text that is not underlined, emphasized or cited, as
     /// a fraction of `body_pt` (Verbatim users "shrink" it). 1.0 = off.
     pub small_body_ratio: f32,
-    /// Max width of the text column, in px at zoom 1.
+    /// `maxTextWidthPx`: the text column's widest, in px at zoom 1 (0 = as
+    /// wide as the window), and `maxTextWidthAlign`: "left", "center", "right".
+    pub max_text_px: u32,
+    pub text_align: String,
+    /// What versions before 1.22.0 kept instead (780 = no cap): only read,
+    /// then moved by `Settings::carry_over`.
+    #[serde(skip_serializing)]
     pub page_width: f32,
     /// Default highlight color for F11.
     pub highlight: String,
@@ -58,6 +64,10 @@ pub struct Display {
     pub sub_format: String,
     pub sub_caps: bool,
     pub sub_bold: bool,
+    /// Numbers take their heading's color (`cardNumberingMatchHeadingColor`).
+    pub num_match: bool,
+    /// No emphasis boxes in read mode (`hideEmphasisBordersInReadMode`).
+    pub hide_read_boxes: bool,
     /// Indent numbered / lettered cards: "off", "tag" (the tag line) or "card" (the whole card).
     pub num_indent: String,
     pub sub_indent: String,
@@ -241,6 +251,8 @@ impl Default for Display {
             body_pt: 11.0,
             cite_pt: 13.0,
             small_body_ratio: 1.0,
+            max_text_px: 0,
+            text_align: "center".into(),
             page_width: 780.0,
             highlight: "yellow".into(),
             read: Default::default(),
@@ -250,6 +262,8 @@ impl Default for Display {
             sub_format: "period".into(),
             sub_caps: false,
             sub_bold: true,
+            num_match: false,
+            hide_read_boxes: false,
             num_indent: "off".into(),
             sub_indent: "off".into(),
             distinguish_shading: true,
@@ -493,6 +507,31 @@ impl Display {
         if sep == "brackets" { format!("[{t}]") } else { format!("{t}{glyph}") }
     }
 
+    /// The text column's widest on screen.
+    pub fn text_cap(&self) -> f32 {
+        if self.max_text_px == 0 { f32::MAX } else { self.max_text_px as f32 * self.zoom }
+    }
+
+    /// Where a capped column sits: 0 at the left edge, 1 at the right.
+    pub fn text_side(&self) -> f32 {
+        match self.text_align.as_str() {
+            "left" => 0.0,
+            "right" => 1.0,
+            _ => 0.5,
+        }
+    }
+
+    /// A card number's color: its own, or its heading's.
+    pub fn number_color(&self, p: &Para) -> Color32 {
+        if !self.num_match {
+            return crate::chrome::override_color("pmd-c-card-number").unwrap_or(Color32::from_rgb(0x1F, 0x4E, 0x9C));
+        }
+        whole_color(p).and_then(hex).unwrap_or_else(|| {
+            let plain = cardmirror_core::model::Marks::default();
+            self.format(p.kind, &plain, 11.0, false).color
+        })
+    }
+
     /// Lay out a paragraph, with a card number drawn first when given.
     pub fn layout_job_numbered(&self, p: &Para, wrap: f32, read_mode: bool, hidden: Option<&[bool]>, faded: &[bool], number: Option<(&str, bool)>, place: Place) -> LayoutJob {
         let mut job = self.layout_job_inner(p, wrap, read_mode, hidden, faded);
@@ -521,7 +560,7 @@ impl Display {
             let base = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
             let f = TextFormat {
                 font_id: FontId::new(base.font_id.size, fonts::family(bold, false)),
-                color: crate::chrome::override_color("pmd-c-card-number").unwrap_or(Color32::from_rgb(0x1F, 0x4E, 0x9C)),
+                color: self.number_color(p),
                 background: Color32::TRANSPARENT,
                 ..base
             };
@@ -948,6 +987,52 @@ pub fn hex(s: &str) -> Option<Color32> {
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// The one font color a whole heading has, if it isn't black
+/// (`wholeHeadingFontColor`).
+pub fn whole_color(p: &Para) -> Option<&str> {
+    let mut runs = p.runs.iter().filter(|r| !r.text.is_empty() && r.image.is_none());
+    let c = runs.next()?.marks.color.as_deref().filter(|c| !c.trim_start_matches('#').bytes().all(|b| b == b'0'))?;
+    runs.all(|r| r.marks.color.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(c))).then_some(c)
+}
+
 pub fn luma(c: Color32) -> f32 {
     (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+    use cardmirror_core::model::{Marks, Run};
+
+    fn heading(parts: &[(&str, Option<&str>)]) -> Para {
+        let mut p = Para::text_para(Kind::Tag, "");
+        p.runs = parts.iter().map(|(t, c)| Run::new(*t, Marks { color: c.map(String::from), ..Default::default() })).collect();
+        p
+    }
+
+    #[test]
+    fn a_number_takes_its_headings_color() {
+        let mut d = Display::default();
+        let red = heading(&[("One ", Some("C00000")), ("card", Some("c00000"))]);
+        assert_eq!(d.number_color(&red), Color32::from_rgb(0x1F, 0x4E, 0x9C));
+        d.num_match = true;
+        assert_eq!(d.number_color(&red), Color32::from_rgb(0xC0, 0, 0));
+        let text = d.palette().text;
+        for p in [heading(&[("One ", Some("C00000")), ("card", None)]), heading(&[("x", Some("000000"))]), heading(&[])] {
+            assert_eq!(d.number_color(&p), text);
+        }
+    }
+
+    #[test]
+    fn the_text_columns_cap_and_side() {
+        let mut d = Display::default();
+        assert_eq!(d.text_cap(), f32::MAX);
+        d.max_text_px = 600;
+        d.zoom = 1.5;
+        assert_eq!(d.text_cap(), 900.0);
+        for (v, side) in [("left", 0.0), ("center", 0.5), ("right", 1.0)] {
+            d.text_align = v.into();
+            assert_eq!(d.text_side(), side);
+        }
+    }
 }

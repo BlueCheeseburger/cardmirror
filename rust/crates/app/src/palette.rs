@@ -729,6 +729,7 @@ impl Palette {
             let app = format!("CardMirror Native {}", crate::app::APP_VERSION);
             extra(&["keyboard macros", "keyboard macro", "macro", "macros", "snippet", "text expansion"], "Keyboard macros".into(), "Keyboard", "Keyboard");
             extra(&["update", "updates", "check for updates", "upgrade"], app.clone(), "Check for updates", "Updates");
+            extra(&["cardmirror native", "native", "go back to cardmirror", "switch", "electron"], app.clone(), "CardMirror Native", "Go back to CardMirror");
             extra(&["version", "about this install", "about", "release"], app, "About this install", "Updates");
             v.extend(src.tabs.iter().filter(|t| tokens.iter().all(|w| t.0.to_lowercase().contains(w.as_str()))).map(|t| Row::SettingsTab(t.0.into(), "Section".into(), t.1).into()));
             let all = src.settings.iter().filter_map(|s| meta(s.0).map(|m| (Row::Setting(s.0), crate::settings_meta::meta(s.0).0.to_string(), m.3.to_string())));

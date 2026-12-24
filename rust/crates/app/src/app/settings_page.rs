@@ -18,6 +18,7 @@ pub(super) const SECTION_TABS: &[(&str, &str)] = &[
     ("Timer", "General"),
     ("Backup", "General"),
     ("Performance benchmark", "General"),
+    ("CardMirror Native", "General"),
     ("About this install", "General"),
     ("New documents", "Files"),
     ("Send / Read / Marked / Starred docs", "Files"),
@@ -288,6 +289,10 @@ impl App {
                 self.start_benchmark(ctx);
             }
         }
+        if show("CardMirror Native") {
+            head(ui, "CardMirror Native");
+            self.switching_section(ui);
+        }
         if show("About this install") {
             head(ui, "About this install");
             if chrome::settings_query(ui.ctx()).is_empty() || "about this install updates check for updates".contains(&chrome::settings_query(ui.ctx())) {
@@ -475,6 +480,7 @@ impl App {
                 });
             });
             {
+                let hide = &mut self.settings.display.hide_read_boxes;
                 let ty = &mut self.settings.display.typo;
                 row::below(ui, "displayTypography", |ui| {
                     egui::Grid::new("typography").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
@@ -488,6 +494,8 @@ impl App {
                         ui.end_row();
                         ui.label("Emphasis box thickness:");
                         ui.add(egui::DragValue::new(&mut ty.emphasis_box_pt).range(0.25..=6.0).speed(0.05).suffix(" pt"));
+                        ui.end_row();
+                        ui.checkbox(hide, "Hide all emphasis borders in read mode");
                         ui.end_row();
                         ui.label("Pocket box thickness:");
                         ui.add(egui::DragValue::new(&mut ty.pocket_box_pt).range(0.25..=6.0).speed(0.05).suffix(" pt"));
@@ -584,6 +592,10 @@ impl App {
                 let ov = &mut self.settings.prefs.color_overrides;
                 row::below(ui, "customColorOverrides:cardNumberColor", |ui| {
                     ui.horizontal(|ui| {
+                        ui.checkbox(&mut d.num_match, "Match heading");
+                        if d.num_match {
+                            ui.disable();
+                        }
                         let mut c = ov.get("pmd-c-card-number").cloned().unwrap_or_else(|| "#1f4e9c".into());
                         if row::color_cell(ui, &mut c) {
                             ov.insert("pmd-c-card-number".into(), c);
@@ -731,8 +743,16 @@ impl App {
                 let close: String = o.chars().rev().map(|c| match c { '[' => ']', '<' => '>', _ => '}' }).collect();
                 (o.to_string(), format!("{o}PARAGRAPH INTEGRITY PAUSES{close}"))
             }).collect();
-            let opts: Vec<(String, &str)> = opts.iter().map(|(k, l)| (k.clone(), l.as_str())).collect();
-            row::radio(ui, "condenseWarningDelimiter", &mut s.warning_delim, &opts);
+            let mut opts: Vec<(String, &str)> = opts.iter().map(|(k, l)| (k.clone(), l.as_str())).collect();
+            opts.push(("custom".into(), "Custom (must set both):"));
+            row::radio_and(ui, "condenseWarningDelimiter", &mut s.warning_delim, &opts, |ui| {
+                for (v, hint) in [(&mut s.warning_pause, "replaces [PARAGRAPH INTEGRITY PAUSES]"), (&mut s.warning_resume, "replaces [PARAGRAPH INTEGRITY RESUMES]")] {
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.add(egui::TextEdit::singleline(v).hint_text(hint).desired_width(300.0));
+                    });
+                }
+            });
         }
         if show("Formatting operations") {
             head(ui, "Formatting operations");
@@ -1065,7 +1085,32 @@ impl App {
             head(ui, "Text width");
             let d = &mut self.settings.display;
             row::below(ui, "maxTextWidthPx", |ui| {
-                ui.add_sized([165.0, 24.0], egui::DragValue::new(&mut d.page_width).range(500.0..=1400.0).suffix(" px"));
+                ui.horizontal(|ui| {
+                    let mut on = d.max_text_px > 0;
+                    let key = ui.id().with("last-cap");
+                    if ui.checkbox(&mut on, "Limit to").changed() {
+                        let last = ui.data(|m| m.get_temp::<u32>(key)).unwrap_or(900);
+                        d.max_text_px = if on { last } else { 0 };
+                    }
+                    let mut px = if on { d.max_text_px } else { ui.data(|m| m.get_temp::<u32>(key)).unwrap_or(900) };
+                    if ui.add_enabled(on, egui::DragValue::new(&mut px).range(400..=3000).suffix(" px")).changed() {
+                        d.max_text_px = px;
+                    }
+                    if on {
+                        ui.data_mut(|m| m.insert_temp(key, px));
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Column position");
+                    ui.add_enabled_ui(d.max_text_px > 0, |ui| {
+                        chrome::segmented(ui, |ui| {
+                            for (v, l) in [("left", "Left"), ("center", "Center"), ("right", "Right")] {
+                                ui.selectable_value(&mut d.text_align, v.to_string(), l);
+                            }
+                        });
+                    });
+                });
             });
         }
         if show("Accessibility") {
@@ -1121,6 +1166,7 @@ impl App {
                 // A shared settings file must not open the plugin installer up.
                 s.plugin_community = old.plugin_community;
                 self.settings = s;
+                self.settings_replaced(ctx);
                 "Settings imported".to_string()
             }
             Err(e) => format!("Couldn't import settings: {e}"),

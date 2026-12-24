@@ -77,8 +77,10 @@ binaries = [{ path = "cardmirror-native", main = true }]
 icons = ["../../packaging/icons/icon.icns", "../../packaging/icons/32x32.png", "../../packaging/icons/128x128.png", "../../packaging/icons/256x256.png", "../../packaging/icons/512x512.png", "../../packaging/icons/1024x1024.png", "../../packaging/icons/icon.ico"]
 # Only .cmir is a full association. .docx must never become the default
 # (on Windows that stamps Word's ProgId and breaks New > Word Document;
-# see CLAUDE.md), so it is declared per platform below instead.
-file-associations = [{ extensions = ["cmir"], mime-type = "application/x-cardmirror", description = "CardMirror Document", name = "CardMirror Document" }]
+# see CLAUDE.md), so it is declared per platform below instead. The name is
+# the Windows ProgId: the Electron app's is "CardMirror Document", and each
+# uninstaller removes its own.
+file-associations = [{ extensions = ["cmir"], mime-type = "application/x-cardmirror", description = "CardMirror Document", name = "CardMirror Native Document" }]
 
 [package.metadata.packager.macos]
 info-plist-path = "../../packaging/Info.plist"

@@ -30,6 +30,8 @@ mod inbox;
 mod timershare;
 mod settings_page;
 mod external;
+mod electron_settings;
+mod switching;
 mod accountui;
 mod home;
 mod linked;
@@ -336,8 +338,11 @@ pub struct Settings {
     pub ribbon_buttons: Vec<(String, String)>,
     /// When F3 merges, it joins with spaces instead of pilcrows.
     pub no_pilcrows: bool,
-    /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{".
+    /// Condense with warning's marker brackets: "[" "[[" "<" "<<" "{" "{{",
+    /// or "custom": the two whole lines after it.
     pub warning_delim: String,
+    pub warning_pause: String,
+    pub warning_resume: String,
     /// Typing aids.
     pub autocorrect: cardmirror_core::autocorrect::Config,
     #[serde(skip)]
@@ -583,6 +588,7 @@ pub struct App {
     rename_ask: Option<(u64, String)>,
     /// A message to read and close (`alertDialog`).
     alert: Option<String>,
+    switching: switching::Switching,
     /// Pinching so far, short of a step.
     pinch: f32,
     tabs: Vec<Tab>,
@@ -1029,6 +1035,8 @@ impl App {
         if settings.card_cutter_emphasis.is_empty() {
             settings.card_cutter_emphasis = "voice".into();
         }
+        let mut switching = switching::Switching::default();
+        let came = switching.start(&mut settings);
         let mut plugins_said = None;
         if let Some(cmd) = plugins_cmd {
             let (to, said) = crate::plugin_install::community_command(&cmd, settings.plugin_community);
@@ -1049,6 +1057,7 @@ impl App {
 
         let (cut_tx, cut_rx) = std::sync::mpsc::channel();
         let mut app = App {
+            switching,
             logos_at_end: false,
             win_id: 0,
             win_name: None,
@@ -1272,7 +1281,7 @@ impl App {
         // The previous session's record becomes the last workspace.
         app.load_home();
         crate::launch::listen(&cc.egui_ctx);
-        for f in files.into_iter().chain(crate::launch::take().0) {
+        for f in came.into_iter().chain(files).chain(crate::launch::take().0) {
             if is_flow_file(&f) {
                 app.open_flow_path(&f);
             } else {
@@ -1314,6 +1323,7 @@ impl App {
                         app.settings_query = q.to_string();
                     }
                 }
+                "switching" => app.show_switching(arg),
                 "wordcount" => app.word_count_open = true,
                 "flashcards" => app.learn.manage_open = true,
                 "quickcards" => app.qc_manage = true,
@@ -8039,10 +8049,15 @@ impl App {
         self.settings_query = query;
         self.show_settings = open;
         if refont {
-            let loaded = fonts::load(self.settings.display.font.as_deref(), self.settings.prefs.ui_font.as_deref());
-            ctx.set_fonts(loaded.defs);
-            self.font_family = loaded.family;
+            self.settings_replaced(ctx);
         }
+    }
+
+    /// The fonts chosen in Settings, when they may have changed.
+    fn settings_replaced(&mut self, ctx: &egui::Context) {
+        let loaded = fonts::load(self.settings.display.font.as_deref(), self.settings.prefs.ui_font.as_deref());
+        ctx.set_fonts(loaded.defs);
+        self.font_family = loaded.family;
     }
 
     /// Selected text dragged and let go: moved within its document, or moved /
@@ -8369,6 +8384,7 @@ impl eframe::App for App {
         }
         self.other_windows(ctx, dialogs);
         self.downfile_windows(ctx);
+        self.switching_step(ctx);
         self.quit_step(ctx);
         if let Some(b) = &mut self.bench {
             b.worked(frame_start.elapsed().as_secs_f32() * 1000.0);
@@ -8402,6 +8418,7 @@ impl eframe::App for App {
             crate::persist::clear_recovery(t.uid);
         }
         self.updater.on_exit();
+        self.switching_on_exit();
     }
 }
 
@@ -8470,7 +8487,7 @@ impl App {
             self.sync_slots();
         }
         self.background_saves(ctx);
-        let (open, close) = match self.settings.warning_delim.as_str() {
+        let brackets = match self.settings.warning_delim.as_str() {
             "[[" => ("[[", "]]"),
             "<" => ("<", ">"),
             "<<" => ("<<", ">>"),
@@ -8478,6 +8495,17 @@ impl App {
             "{{" => ("{{", "}}"),
             _ => ("[", "]"),
         };
+        let (pause, resume) = if self.settings.warning_delim == "custom" {
+            (self.settings.warning_pause.clone(), self.settings.warning_resume.clone())
+        } else {
+            let (open, close) = brackets;
+            (format!("{open}PARAGRAPH INTEGRITY PAUSES{close}"), format!("{open}PARAGRAPH INTEGRITY RESUMES{close}"))
+        };
+        // Custom markers stay full size too, like the built-in ones.
+        let mut shrink_rules = self.settings.shrink_rules.clone();
+        if self.settings.warning_delim == "custom" {
+            shrink_rules.extend([&pause, &resume].into_iter().filter(|m| !m.is_empty()).map(|m| (m.clone(), false)));
+        }
         // Read times and the timer: the marker label, each document's default
         // speed, and the pace bar on the document you're looking at.
         let now = crate::reading::now_ms();
@@ -8530,11 +8558,11 @@ impl App {
             }
             t.editor.use_pilcrows = !self.settings.no_pilcrows;
             t.editor.heading_mode = self.settings.heading_mode;
-            t.editor.warning_open = open.into();
-            t.editor.warning_close = close.into();
+            t.editor.warning_pause.clone_from(&pause);
+            t.editor.warning_resume.clone_from(&resume);
             t.editor.autocorrect = self.settings.autocorrect.clone();
-            if t.editor.shrink_rules != self.settings.shrink_rules {
-                t.editor.shrink_rules = self.settings.shrink_rules.clone();
+            if t.editor.shrink_rules != shrink_rules {
+                t.editor.shrink_rules = shrink_rules.clone();
             }
             if let Some(m) = t.editor.last_message.take() {
                 msg = Some(m);
@@ -9285,6 +9313,11 @@ impl Settings {
         if self.ribbon_custom.is_empty() {
             self.ribbon_custom = old.into_iter().filter(|b| !b.0.is_empty()).map(|b| RibbonButton { command: b.0, icon: String::new() }).collect();
         }
+        let d = &mut self.display;
+        if (d.page_width - 780.0).abs() >= 0.5 && d.max_text_px == 0 {
+            d.max_text_px = d.page_width.round() as u32;
+        }
+        d.page_width = 780.0;
         for b in &mut self.ribbon_custom {
             if !RIBBON_ICONS.contains(&b.icon.as_str()) {
                 b.icon = RIBBON_ICONS[0].into();

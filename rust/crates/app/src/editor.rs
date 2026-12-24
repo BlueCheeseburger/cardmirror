@@ -542,8 +542,9 @@ pub struct Editor {
     /// Condense's heading handling for a selection (Settings → Editing).
     pub heading_mode: cardmirror_core::condense::HeadingMode,
     pub use_pilcrows: bool,
-    pub warning_open: String,
-    pub warning_close: String,
+    /// Condense with warning's two marker lines, whole.
+    pub warning_pause: String,
+    pub warning_resume: String,
     /// Typing-aid settings, set by the app.
     pub autocorrect: cardmirror_core::autocorrect::Config,
     /// Last typing-aid fix: (para, from, inserted chars, text to restore).
@@ -769,8 +770,8 @@ impl Editor {
             last_paste_event: -10.0,
             paragraph_integrity: true,
             use_pilcrows: true,
-            warning_open: "[".into(),
-            warning_close: "]".into(),
+            warning_pause: "[PARAGRAPH INTEGRITY PAUSES]".into(),
+            warning_resume: "[PARAGRAPH INTEGRITY RESUMES]".into(),
             last_message: None,
             highlight_pen: Some("yellow".into()),
             shading_pen: Some(cardmirror_core::colors::LOCKED_GRAY.into()),
@@ -2991,7 +2992,7 @@ impl Editor {
             CondenseMode::Pilcrows => d.condense_merge_mode(a, b, true, self.heading_mode),
             CondenseMode::Uncondense => d.uncondense(a, b),
             CondenseMode::ToggleCase => d.toggle_case(a, b),
-            CondenseMode::Warning => match d.condense_with_warning(a, b, &self.warning_open, &self.warning_close) {
+            CondenseMode::Warning => match d.condense_with_warning(a, b, &self.warning_pause, &self.warning_resume) {
                 Ok(_) => true,
                 Err(e) => return Some(e),
             },
@@ -3006,7 +3007,7 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         // The caret stays by the text it was in, whichever paragraph that is
         // in now.
-        let extra = if mode == CondenseMode::Warning { self.warning_open.chars().chain("PARAGRAPHINTEGRITYPAUSES".chars()).chain(self.warning_close.chars()).filter(|c| solid(*c)).count() } else { 0 };
+        let extra = if mode == CondenseMode::Warning { self.warning_pause.chars().filter(|c| solid(*c)).count() } else { 0 };
         let marks = [self.sel.anchor, self.sel.head].map(|p| (solid_before(&self.doc, p) + extra, p.offset == 0));
         self.doc = d;
         let [anchor, head] = marks.map(|(n, start)| at_solid(&self.doc, n, start));
@@ -3752,6 +3753,15 @@ impl Editor {
     // ---------- the widget ----------
 
     pub fn ui(&mut self, ui: &mut Ui, display: &Display, clipboard: &mut RichClipboard) {
+        let bare;
+        let display = if self.read_mode && display.hide_read_boxes && display.typo.emphasis_box {
+            let mut d = display.clone();
+            d.typo.emphasis_box = false;
+            bare = d;
+            &bare
+        } else {
+            display
+        };
         self.shadow_follow_selection(display);
         if self.reader_view {
             self.reader_ui(ui, display, clipboard);
@@ -3759,11 +3769,9 @@ impl Editor {
         }
         let pal = display.palette();
         let avail = ui.available_width();
-        // The desktop's text column fills the pane with 20 px either side; a
-        // narrower width is only used when the user asked for one (780 was the
-        // old default, so it counts as "not asked").
-        let want = if (display.page_width - 780.0).abs() < 0.5 { f32::MAX } else { display.page_width * display.zoom };
-        let page_w = want.min(avail - 40.0).max(200.0);
+        // The desktop's text column fills the pane with 20 px either side,
+        // unless the user capped it.
+        let page_w = display.text_cap().min(avail - 40.0).max(200.0);
         let wrap = page_w;
         self.wrap = wrap;
         self.ensure_layouts(ui, display, wrap);
@@ -3820,7 +3828,7 @@ impl Editor {
             // One widget id for clicks and keyboard focus, so a click focuses it.
             let resp = ui.interact(rect, self.id, Sense::click_and_drag());
             let origin = rect.min;
-            self.text_left = ((avail - page_w) / 2.0).max(20.0);
+            self.text_left = 20.0 + (avail - 40.0 - page_w).max(0.0) * display.text_side();
             let painter = ui.painter_at(ui.clip_rect());
 
             let has_focus = ui.memory(|m| m.has_focus(self.id));
@@ -5226,7 +5234,7 @@ impl Editor {
         }
         let (a, b) = (self.sel.from(), self.sel.to());
         let mut d = self.doc.clone();
-        let mid = match d.condense_with_warning(a, b, &self.warning_open, &self.warning_close) {
+        let mid = match d.condense_with_warning(a, b, &self.warning_pause, &self.warning_resume) {
             Ok(p) => p,
             Err(e) => return Some(e),
         };
@@ -6388,7 +6396,11 @@ impl Editor {
     fn reader_ui(&mut self, ui: &mut Ui, display: &Display, _clipboard: &mut RichClipboard) {
         let pal = display.palette();
         let rect = ui.available_rect_before_wrap();
-        let (count, col_w) = reader_layout(rect.width());
+        // The cap and its side place the pages inside the two flip lanes.
+        let inner = (rect.width() - READER_EDGE_W * 2.0).max(READER_MIN_COL);
+        let page = display.text_cap().max(READER_MIN_COL).min(inner);
+        let shift = (inner - page) * (display.text_side() - 0.5);
+        let (count, col_w) = reader_layout(rect.width() - (inner - page));
         self.wrap = col_w;
         self.ensure_layouts(ui, display, col_w);
         // The desktop's strip: the pane's height, 14 px above the text and
@@ -6444,7 +6456,7 @@ impl Editor {
             self.request_focus = false;
         }
         let total_w = count as f32 * col_w + (count as f32 - 1.0) * READER_GAP;
-        let left = area.center().x - total_w / 2.0;
+        let left = area.center().x + shift - total_w / 2.0;
         let top = area.top() + top_margin;
         let col_x = |c: usize, page: usize| left + (c as f32 - (page * count) as f32) * (col_w + READER_GAP);
 
@@ -7184,8 +7196,6 @@ mod shrink_tests {
             Doc::new(vec![Para::text_para(Kind::Tag, "Tag"), Para::text_para(Kind::Normal, "one"), Para::text_para(Kind::Normal, "two")]),
             egui::Id::new("cs"),
         );
-        e.warning_open = "[".into();
-        e.warning_close = "]".into();
         e.sel = Selection { anchor: Pos::new(1, 0), head: Pos::new(2, 3) };
         assert_eq!(e.condense_and_shrink(11.0, true), None);
         let t: Vec<String> = e.doc.paras.iter().map(|p| p.text()).collect();

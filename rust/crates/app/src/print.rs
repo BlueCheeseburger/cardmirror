@@ -70,7 +70,8 @@ fn run_style(kind: Kind, m: &Marks, d: &Display) -> String {
 fn para_html(p: &Para, number: Option<String>, d: &Display) -> String {
     let mut inner = String::new();
     if let Some(n) = number {
-        inner.push_str(&format!("<span class=\"num\">{} </span>", esc(&n)));
+        let color = if d.num_match { format!(" style=\"color:{}\"", crate::display::whole_color(p).map_or("inherit".into(), |c| format!("#{}", c.trim_start_matches('#')))) } else { String::new() };
+        inner.push_str(&format!("<span class=\"num\"{color}>{} </span>", esc(&n)));
     }
     if p.kind == Kind::Raw {
         let Some(g) = p.grid.as_deref() else { return String::new() };
