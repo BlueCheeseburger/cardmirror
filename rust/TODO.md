@@ -122,3 +122,17 @@ Version (the Electron app never writes it).
   session and a send's subject.
 - **Copy and paste** with Word and browsers on Windows, and tables copied from the
   real Word, Excel and Google Sheets.
+
+## In progress: switching from the Electron app (paused 2026-12-24)
+
+Done: the Electron half, on `claude/changes` (Settings → General → CardMirror Native: switch, download, uninstall; tests in `tests/desktop/native-switch.test.ts`). Not released, and never tried in a running app. It writes `<app data>/CardMirror/switch-from-electron.json` (`{version, at, app, settings, files}`) and needs Native 1.22.0-bcb.1 or later.
+
+Still to do here:
+
+- Read that file at launch and on focus, import the settings, open the files (skip them if `at` is over 10 minutes old), then delete it. Show the first-launch dialog.
+- Settings importer, with a test that every one of the Electron app's 333 keys is mapped or ignored on purpose.
+- Four Electron options Native lacks: card numbers matching the heading's color (`cardNumberingMatchHeadingColor`), hiding emphasis borders in read mode (`hideEmphasisBordersInReadMode`), the text column's position (`maxTextWidthAlign`, with an on/off for the width), and custom condense-with-warning markers (`condenseWarningCustomPauseMarker` / `ResumeMarker`).
+- "Go back to CardMirror…" in Settings → General.
+- Rename the Windows file association: "CardMirror Document" is also the Electron app's, so uninstalling Native would remove it.
+- `rust-release.yml`: publish only `native-update_<version>_…` files and `SHA256SUMS`, with "Nothing to download here" notes.
+- Then test both ways, update the docs, release Native first, and the Electron app after.
