@@ -110,6 +110,8 @@ pub struct CompareUi {
     results: Option<Box<Results>>,
     merge: Option<MergeView>,
     error: Option<String>,
+    /// Two files to show side by side in a window of their own.
+    pub window: Option<(PathBuf, PathBuf)>,
 }
 
 fn side_of(p: PathBuf) -> Side {
@@ -281,24 +283,31 @@ impl CompareUi {
         self.a = Some(side_of(a));
         self.b = Some(side_of(b));
         self.run_compare();
-        if self.results.is_none() {
+        if self.window.is_none() {
             self.open = true;
         }
     }
 
+    /// Show the two picked files side by side, once both can be read.
     fn run_compare(&mut self) {
-        let (Some(a), Some(b)) = (&self.a, &self.b) else { return };
+        if self.load().is_some() {
+            self.window = self.a.take().zip(self.b.take()).map(|(a, b)| (a.path, b.path));
+            self.open = false;
+        }
+    }
+
+    fn load(&mut self) -> Option<(Doc, Doc)> {
+        let (Some(a), Some(b)) = (&self.a, &self.b) else { return None };
         let load = |s: &Side| load_doc(&s.path).map_err(|e| format!("Couldn't compare these documents: {}: {e}", s.name));
         let (doc_a, doc_b) = match (load(a), load(b)) {
             (Ok(x), Ok(y)) => (x, y),
             (Err(e), _) | (_, Err(e)) => {
                 self.error = Some(e);
-                return;
+                return None;
             }
         };
         self.error = None;
-        let (a, b) = (Side { name: a.name.clone(), path: a.path.clone() }, Side { name: b.name.clone(), path: b.path.clone() });
-        self.show(a, b, doc_a, doc_b);
+        Some((doc_a, doc_b))
     }
 
     /// Compare two documents already in hand (e.g. the file on disk and the
@@ -771,8 +780,8 @@ mod tests {
         let a = write("a.docx", &doc(&[(Kind::Block, "Block"), (Kind::Tag, "Same tag"), (Kind::Normal, "the quick brown fox"), (Kind::Tag, "Gone")]));
         let b = write("b.cmir", &doc(&[(Kind::Block, "Block"), (Kind::Tag, "Same tag"), (Kind::Normal, "the slow brown fox")]));
         let mut ui = CompareUi { a: Some(side_of(a.clone())), b: Some(side_of(b.clone())), ..Default::default() };
-        ui.run_compare();
-        assert!(ui.error.is_none(), "{:?}", ui.error);
+        let (x, y) = ui.load().expect("both open");
+        ui.compare_docs(("a".into(), a.clone(), x), ("b".into(), b.clone(), y));
         let r = ui.results.as_ref().unwrap();
         assert_eq!((r.cmp.summary.added, r.cmp.summary.removed), (1, 3));
         // The block heading pairs across, and its section is partly changed.
@@ -789,7 +798,7 @@ mod tests {
         std::fs::write(&a, b"PK nope").unwrap();
         let mut ui = CompareUi { a: Some(side_of(a.clone())), b: Some(side_of(a.clone())), ..Default::default() };
         ui.run_compare();
-        assert!(ui.results.is_none());
+        assert!(ui.window.is_none());
         assert!(ui.error.as_deref().unwrap().starts_with("Couldn't compare these documents"));
         let _ = std::fs::remove_file(a);
     }

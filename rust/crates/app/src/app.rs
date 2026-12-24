@@ -35,6 +35,7 @@ mod home;
 mod linked;
 mod rename;
 mod docdrag;
+mod downfile;
 mod notices;
 mod sectiondrag;
 mod quit;
@@ -774,6 +775,11 @@ pub struct App {
     notices: notices::Notices,
     notices_opened: bool,
     toast: Option<notices::Toast>,
+    /// Downfile and Compare windows, and the dialog that opens one.
+    downfiles: Vec<downfile::Window>,
+    downfile_pick: Option<downfile::Pick>,
+    /// Testing: draw the Downfile window in the main one.
+    downfile_here: bool,
     outline_sel_uid: u64,
     /// The other documents' selections and folds in the outline, by document.
     outline_stash: std::collections::HashMap<u64, OutlineFolds>,
@@ -1200,6 +1206,9 @@ impl App {
             notices: Default::default(),
             notices_opened: false,
             toast: None,
+            downfiles: Vec::new(),
+            downfile_pick: None,
+            downfile_here: false,
             outline_sel_uid: 0,
             outline_stash: Default::default(),
             outline_followed: None,
@@ -1258,6 +1267,12 @@ impl App {
                 app.open_flow_path(&f);
             } else {
                 app.open_path(&f);
+            }
+        }
+        // Testing hook: CARDMIRROR_DOWNFILE="canon|mine" opens Downfile on them.
+        if let Some(pair) = std::env::var_os("CARDMIRROR_DOWNFILE") {
+            if let Some((a, b)) = pair.to_string_lossy().split_once('|') {
+                app.open_downfile(a.into(), b.into(), false);
             }
         }
         // Testing hook: CARDMIRROR_COMPARE="first|second" opens Compare on them.
@@ -1393,6 +1408,9 @@ impl App {
     fn open_path(&mut self, path: &Path) {
         if let Some(i) = self.tabs.iter().position(|t| t.path.as_deref() == Some(path)) {
             self.active = i;
+            return;
+        }
+        if self.downfile_has(path, None) {
             return;
         }
         self.open_path_inner(path);
@@ -2077,6 +2095,9 @@ impl App {
         let now = ctx.input(|i| i.time);
         self.watch_disk(now);
         self.schedule_saves(now, self.recovery_due, ctx);
+        if self.recovery_due {
+            self.downfile_recovery();
+        }
     }
 
     /// Finished background saves, for tabs in any window.
@@ -4505,6 +4526,7 @@ impl App {
             }
             "openShortcutsReference" => self.shortcuts_open = true,
             "startUiTour" => self.tour = Some(0),
+            "openDownfile" => self.downfile_pick = Some(Default::default()),
             "toggleRoundMode" => self.toggle_round_mode(),
             "roundModeHistory" => self.round.ask = Some(roundui::Ask::History),
             "exportRoundModeLog" => self.export_round_log(ctx),
@@ -4735,6 +4757,10 @@ impl App {
             if ui.button("Compare documents…").on_hover_text("A line-by-line diff of two documents, or merge them into a new file").clicked() {
                 ui.close();
                 self.compare.open = true;
+            }
+            if ui.button("Downfile…").on_hover_text("Bring changes from a canon file into your own copy, side by side").clicked() {
+                ui.close();
+                self.downfile_pick = Some(Default::default());
             }
             if ui.button("Clean .docx files…").on_hover_text("Clean a .docx's styles to the Verbatim standard").clicked() {
                 ui.close();
@@ -8217,6 +8243,8 @@ impl eframe::App for App {
                         println!("dragging out: {went}");
                     }
                     "tips" => self.tips_offer_later = false,
+                    // "downfile:<what>": see `downfile_script`.
+                    p if p.starts_with("downfile:") => self.downfile_script(&p[9..]),
                     // "partner:<para>": Alex joins with their caret there; "follow": the view follows them.
                     p if p.starts_with("partner:") => {
                         let at = Some(cardmirror_core::Pos { para: p[8..].parse().unwrap_or(0), offset: 3 });
@@ -8302,7 +8330,9 @@ impl eframe::App for App {
         let dialogs = self.dialog_win;
         self.main_win = self.win_id;
         self.global_tick(ctx);
-        self.window_pass(ctx, dialogs);
+        if !self.downfile_here || self.downfiles.is_empty() {
+            self.window_pass(ctx, dialogs);
+        }
         if std::mem::take(&mut self.close_win) && !self.others.is_empty() {
             // The main window closes but others stay: it shows the next one.
             let mut w = self.others.remove(0);
@@ -8311,6 +8341,7 @@ impl eframe::App for App {
             self.main_win = self.win_id;
         }
         self.other_windows(ctx, dialogs);
+        self.downfile_windows(ctx);
         self.quit_step(ctx);
         if let Some(b) = &mut self.bench {
             b.worked(frame_start.elapsed().as_secs_f32() * 1000.0);
@@ -8384,6 +8415,10 @@ impl App {
             if !self.allow_close && self.tabs.iter().any(|t| self.holds_up_close(t)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm_close = Some(CloseRequest::Window);
+            } else if self.others.is_empty() && self.downfile_unsaved() {
+                // The last window: the app goes, and its Downfile windows with it.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.request_quit(ctx);
             } else if !self.others.is_empty() {
                 // Other windows stay open: only this one goes.
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -8738,6 +8773,7 @@ impl App {
         self.paint_strokes(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
+        self.downfile_dialog(ctx);
         self.open_guards(ctx);
         self.palette_frame(ctx);
         self.sharing_frame(ctx);
@@ -8989,6 +9025,7 @@ impl App {
                 }
             }
             Compare => self.compare.open = true,
+            Downfile => self.downfile_pick = Some(Default::default()),
             Clean => self.clean.open = true,
             CloseTab => self.request_close_tab(a),
             Settings => self.show_settings = true,
@@ -9156,7 +9193,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "toggleRoundMode" | "roundModeHistory" | "exportRoundModeLog" | "joinSharedFlow" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "openDownfile" | "toggleRoundMode" | "roundModeHistory" | "exportRoundModeLog" | "joinSharedFlow" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
             | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"

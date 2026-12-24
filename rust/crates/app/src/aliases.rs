@@ -49,6 +49,7 @@ pub const ALIASES: &[(&str, &[&str])] = &[
     ("toggleReaderView", &["reading view", "reader view", "paginated view", "read view", "book view", "columns"]),
     ("reloadFromDisk", &["reload", "refresh", "revert", "revert to saved", "discard changes", "refresh from disk", "reload document", "reload file"]),
     ("printDocument", &["print", "print document", "print speech doc", "print speech", "printer", "paper", "hard copy", "pdf"]),
+    ("openDownfile", &["downfile", "compare files", "merge", "canon", "canon file", "diff", "sync from canon", "update my copy"]),
     ("openContainingFolder", &["reveal in finder", "show in folder", "show in explorer", "reveal file", "file location", "containing folder"]),
     ("saveWorkspace", &["save workspace", "save layout", "save session", "save open documents", "remember open documents", "save tabs", "save windows"]),
     ("reopenWorkspace", &["restore session", "reopen session", "open previous session", "reopen last session", "restore workspace", "reopen documents", "reopen tabs"]),

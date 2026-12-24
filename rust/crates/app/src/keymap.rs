@@ -60,6 +60,7 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("startUiTour", "Take the UI Tour", "Help", &[]),
     ("checkForUpdates", "Check for CardMirror Updates", "Help", &[]),
     ("joinSharedFlow", "Join a Shared Flow…", "Flow", &[]),
+    ("openDownfile", "Downfile…", "File", &[]),
     ("toggleRoundMode", "Toggle Round Mode", "Round Mode", &[]),
     ("roundModeHistory", "Round Mode History", "Round Mode", &[]),
     ("exportRoundModeLog", "Export Round Mode Log", "Round Mode", &[]),

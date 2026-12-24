@@ -15,6 +15,7 @@ use eframe::egui::{
 };
 
 pub mod find;
+pub mod markers;
 pub mod pictures;
 pub mod sections;
 mod tables;
@@ -509,6 +510,10 @@ pub struct Editor {
     pub id: Id,
     /// Paragraph index at the top of the viewport (for the outline).
     pub top_para: usize,
+    /// Downfile's markers, in its window's documents.
+    pub markers: Option<Box<markers::Markers>>,
+    /// The room they take above each paragraph, and below the last.
+    marker_room: Vec<f32>,
     last_click: Option<(Instant, Pos, u8)>,
     text_left: f32,
     wrap: f32,
@@ -737,6 +742,8 @@ impl Editor {
             dirty: false,
             id,
             top_para: 0,
+            markers: None,
+            marker_room: Vec::new(),
             last_click: None,
             text_left: 0.0,
             wrap: 600.0,
@@ -3365,6 +3372,8 @@ impl Editor {
             }
             self.fuse_tables = tbl_text;
         }
+        let n = self.doc.paras.len();
+        self.marker_room = self.markers.as_mut().map(|m| m.measure(ui, wrap, n)).unwrap_or_default();
         let mut y = 0.0;
         for (i, p) in self.doc.paras.iter().enumerate() {
             let notes = (fns, ens);
@@ -3396,7 +3405,8 @@ impl Editor {
             };
             // The desktop's 12 px editor padding, then CSS-style collapsed margins.
             let gap = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { para_gap(display, &self.doc.paras[i - 1], p, places[i - 1], places[i]) }
-                + if zs { 4.0 * display.zoom } else { 0.0 };
+                + if zs { 4.0 * display.zoom } else { 0.0 }
+                + self.marker_room.get(i).copied().unwrap_or(0.0);
             let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i] && l.place == places[i] && l.gap == gap && l.notes == notes);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
@@ -3727,7 +3737,7 @@ impl Editor {
         self.wrap = wrap;
         self.ensure_layouts(ui, display, wrap);
         self.refresh_find();
-        let total_h = *self.tops.last().unwrap_or(&0.0) + 200.0;
+        let total_h = *self.tops.last().unwrap_or(&0.0) + self.marker_room.last().copied().unwrap_or(0.0) + 200.0;
 
         let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]).drag_to_scroll(false);
         if let Some(p) = self.scroll_to_para.take() {
@@ -3737,6 +3747,9 @@ impl Editor {
         }
         if let Some(f) = self.scroll_frac.take() {
             scroll = scroll.vertical_scroll_offset(f * (total_h - ui.available_height()).max(0.0));
+        }
+        if let Some(o) = self.reveal_offset(ui.available_height()) {
+            scroll = scroll.vertical_scroll_offset(o.min((total_h - ui.available_height()).max(0.0)));
         }
         let nudge = std::mem::take(&mut self.nudge);
         if nudge != 0.0 {
@@ -4196,6 +4209,7 @@ impl Editor {
             let (sf, st) = (self.sel.from(), self.sel.to());
             let picked = self.picked();
             self.pics.clear();
+            self.paint_markers(&painter, origin, ui.input(|i| i.time));
             self.paint_rails(ui, &painter, origin, display, first, vis_bot);
             let mut i = first;
             while i < self.doc.paras.len() && self.tops[i] <= vis_bot {
@@ -4551,6 +4565,7 @@ impl Editor {
                     painter.galley(tag.min + Vec2::new(3.0, 1.0), galley, egui::Color32::WHITE);
                 }
             }
+            self.marker_bars(ui, origin, display);
             self.type_in_cell(ui, display, origin, has_focus && !resp.clicked() && self.cell_drag.is_none(), clipboard);
             self.column_borders(ui, origin, display);
             self.paint_pickup(ui, origin, display);

@@ -49,10 +49,10 @@ impl App {
             if mac::ASKED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 self.request_quit(ctx);
             }
-            let unsaved = self.all_tabs().any(|t| t.editor.dirty && t.collab.is_none());
+            let unsaved = self.downfile_unsaved() || self.all_tabs().any(|t| t.editor.dirty && t.collab.is_none());
             mac::UNSAVED.store(unsaved && !self.quit_ok, std::sync::atomic::Ordering::Relaxed);
         }
-        if !self.quitting || self.quit_ok || self.confirm_close.is_some() || self.others.iter().any(|w| w.confirm_close.is_some()) {
+        if !self.quitting || self.quit_ok || self.confirm_close.is_some() || self.others.iter().any(|w| w.confirm_close.is_some()) || self.downfiles.iter().any(|w| w.asking) {
             return;
         }
         let waiting = |app: &App, tabs: &[Tab], allowed: bool| !allowed && tabs.iter().any(|t| app.holds_up_close(t));
@@ -62,6 +62,9 @@ impl App {
         } else if let Some(i) = self.others.iter().position(|w| waiting(self, &w.tabs, w.allow_close)) {
             self.others[i].confirm_close = Some(CloseRequest::Window);
             super::windows::viewport_id(self.others[i].id)
+        } else if let Some(w) = self.downfiles.iter_mut().find(|w| w.tab.editor.dirty && !w.let_go) {
+            w.asking = true;
+            w.viewport()
         } else {
             self.quit_ok = true;
             ctx.send_viewport_cmd_to(ViewportId::ROOT, Cmd::Close);
