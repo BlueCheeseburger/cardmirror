@@ -29,6 +29,7 @@ mod history;
 mod kbmap;
 mod keymap;
 mod keymap_table;
+mod launch;
 mod learn;
 mod logos;
 mod mirror;
@@ -91,6 +92,17 @@ fn main() -> eframe::Result<()> {
     };
     let viewport = viewport.with_icon(icon);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    // One copy at a time uses the data folder. macOS sees to that itself for
+    // an installed app; its files come as an event.
+    #[cfg(target_os = "macos")]
+    launch::mac::install();
+    if !cfg!(target_os = "macos") || std::env::var_os("CARDMIRROR_ONE_COPY").is_some() {
+        if let Some(dir) = eframe::storage_dir("CardMirror") {
+            if !launch::claim(&dir, &files) {
+                return Ok(());
+            }
+        }
+    }
     shared::adopt_folders();
     eframe::run_native("CardMirror", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, files, plugins_cmd)))))
 }

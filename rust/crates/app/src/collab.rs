@@ -664,6 +664,16 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, lease_ads: Vec::new(), lease_sent: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false, declared: false, edited_by: Vec::new() }
 }
 
+/// A session with nobody behind it, for the test script: what is sent on the
+/// returned channel shows as if it came from the room.
+pub fn pretend() -> (Handle, Sender<FromWorker>) {
+    let (tx, wrx) = channel();
+    let (wtx, rx) = channel();
+    std::mem::forget(wrx);
+    let h = Handle { tx, rx, share_code: String::new(), join_link: String::new(), host: true, sent: 0, status: "connected".into(), peers: Vec::new(), me: ("1".into(), 210), sent_sel: None, presence_cfg: None, lease_ads: Vec::new(), lease_sent: None, spectator: false, room: "test".into(), key: [0; 32], view_pass: None, view_asked: true, watchers: 0, threads_base: Vec::new(), doc_id_noted: true, declared: true, edited_by: Vec::new() };
+    (h, wtx)
+}
+
 // collab-cursors.ts timings.
 const FRAME_CURSOR: u8 = 0x01;
 const CURSOR_THROTTLE: Duration = Duration::from_millis(250);

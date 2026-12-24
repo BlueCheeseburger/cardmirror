@@ -487,6 +487,10 @@ pub struct Editor {
     on_shadow: bool,
     /// Partners' carets and selections in a shared session.
     pub remote_cursors: Vec<RemoteCaret>,
+    /// The partner (their id and name) whose caret the view keeps in sight.
+    pub follow: Option<(String, String)>,
+    /// Scrolling here just stopped following this partner.
+    pub follow_stopped: Option<String>,
     pub read_mode: bool,
     /// Paged Reading view (session-only, per document).
     pub reader_view: bool,
@@ -719,6 +723,8 @@ impl Editor {
             heading_mode: Default::default(),
             on_shadow: false,
             remote_cursors: Vec::new(),
+            follow: None,
+            follow_stopped: None,
             read_mode: false,
             reader_view: false,
             reader_page: 0,
@@ -1017,6 +1023,32 @@ impl Editor {
     }
 
     /// The next scroll offset while Auto-Scroll runs in the scrolling view.
+    /// Where to scroll so the followed partner's caret is mid-view, when it
+    /// has left the middle half (`followTick`). Scrolling by hand, Esc and the
+    /// scrolling keys stop it (`onFollowEscape`).
+    fn follow_offset(&mut self, ui: &Ui, display: &Display) -> Option<f32> {
+        let (peer, name) = self.follow.clone()?;
+        let view = ui.available_rect_before_wrap();
+        let stop = ui.input(|i| {
+            let over = i.pointer.hover_pos().is_some_and(|p| view.contains(p));
+            let on_bar = i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| view.contains(p) && p.x > view.right() - 12.0);
+            let key = i.events.iter().any(|e| {
+                matches!(e, Event::Key { key: Key::Escape | Key::PageUp | Key::PageDown, pressed: true, .. })
+                    || matches!(e, Event::Key { key: Key::Home | Key::End, pressed: true, modifiers, .. } if modifiers.command)
+            });
+            (over && i.raw_scroll_delta.y != 0.0) || on_bar || key
+        });
+        if stop {
+            self.follow = None;
+            self.follow_stopped = Some(name);
+            return None;
+        }
+        let head = self.doc.clamp(self.remote_cursors.iter().find(|c| c.peer == peer)?.head);
+        let (y, h, top) = (self.cursor_rect(head, display), view.height(), self.last_scroll_top);
+        let seen = y.top() >= top + h * 0.25 && y.bottom() <= top + h * 0.75;
+        (!seen).then(|| y.center().y - h / 2.0)
+    }
+
     fn auto_scroll_offset(&mut self, ui: &Ui, display: &Display, total_h: f32) -> Option<f32> {
         let a = self.auto_scroll.clone()?;
         let vh = self.viewport_h;
@@ -3717,6 +3749,12 @@ impl Editor {
             ui.ctx().request_repaint();
         }
 
+        if self.follow.is_some() {
+            if let Some(o) = self.follow_offset(ui, display) {
+                scroll = scroll.vertical_scroll_offset(o.clamp(0.0, (total_h - ui.available_height()).max(0.0)));
+            }
+        }
+
         scroll.show_viewport(ui, |ui, viewport| {
             self.viewport_h = viewport.height();
             self.last_scroll_top = viewport.min.y;
@@ -6114,6 +6152,7 @@ fn paint_pill(ui: &Ui, p: &egui::Painter, at: Pos2, w: f32, text: &str, display:
 /// A partner's caret and selection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoteCaret {
+    pub peer: String,
     pub name: String,
     pub color: egui::Color32,
     pub anchor: Pos,

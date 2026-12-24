@@ -31,6 +31,7 @@ pub mod collab;
 pub mod condense;
 pub mod decrypt;
 pub mod doc_diff;
+pub mod downfile;
 pub mod docid;
 pub mod docx_export;
 pub mod docx_import;

@@ -20,6 +20,13 @@
       <key>CFBundleTypeRole</key><string>Editor</string>
       <key>LSHandlerRank</key><string>Alternate</string>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Excel Spreadsheet (CardMirror flow)</string>
+      <key>CFBundleTypeExtensions</key><array><string>xlsx</string></array>
+      <key>LSItemContentTypes</key><array><string>org.openxmlformats.spreadsheetml.sheet</string></array>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+    </dict>
   </array>
   <!-- Voice control: without it macOS ends the app when it opens the mic. -->
   <key>NSMicrophoneUsageDescription</key>

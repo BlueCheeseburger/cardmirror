@@ -1252,8 +1252,13 @@ impl App {
         }
         // The previous session's record becomes the last workspace.
         app.load_home();
-        for f in files {
-            app.open_path(&f);
+        crate::launch::listen(&cc.egui_ctx);
+        for f in files.into_iter().chain(crate::launch::take().0) {
+            if is_flow_file(&f) {
+                app.open_flow_path(&f);
+            } else {
+                app.open_path(&f);
+            }
         }
         // Testing hook: CARDMIRROR_COMPARE="first|second" opens Compare on them.
         if let Some(pair) = std::env::var_os("CARDMIRROR_COMPARE") {
@@ -2993,6 +2998,7 @@ impl App {
     fn leave_session(&mut self, tab: usize, end_room: bool) {
         if let Some(h) = self.tabs[tab].collab.take() {
             self.tabs[tab].editor.remote_cursors.clear();
+            self.tabs[tab].editor.follow = None;
             // The copy stays and becomes an ordinary document.
             if h.spectator {
                 self.tabs[tab].editor.read_only = false;
@@ -3060,6 +3066,9 @@ impl App {
             if !h.spectator && !std::mem::replace(&mut h.declared, true) {
                 let _ = h.tx.send(crate::collab::ToWorker::Declare(who.clone()));
             }
+            if let Some(name) = t.editor.follow_stopped.take() {
+                notices.push(format!("Stopped following {name}."));
+            }
             let mut ended = None;
             let mut full: Option<Option<String>> = None;
             if h.presence_cfg.as_ref() != Some(&presence) {
@@ -3072,8 +3081,11 @@ impl App {
                     crate::collab::FromWorker::Peers(p) => {
                         t.editor.remote_cursors = p
                             .iter()
-                            .filter_map(|q| Some(crate::editor::RemoteCaret { name: q.name.clone(), color: crate::editor::hsl(q.hue, 0.7, 0.45), anchor: q.anchor?, head: q.head? }))
+                            .filter_map(|q| Some(crate::editor::RemoteCaret { peer: q.peer.clone(), name: q.name.clone(), color: crate::editor::hsl(q.hue, 0.7, 0.45), anchor: q.anchor?, head: q.head? }))
                             .collect();
+                        if let Some((_, name)) = t.editor.follow.take_if(|(who, _)| !p.iter().any(|q| q.peer == *who)) {
+                            notices.push(format!("Stopped following {name}: they left the session."));
+                        }
                         h.peers = p;
                     }
                     crate::collab::FromWorker::Leases(l) => {
@@ -3135,6 +3147,7 @@ impl App {
             if let Some(f) = full {
                 t.collab = None;
                 t.editor.remote_cursors.clear();
+                t.editor.follow = None;
                 match f {
                     Some(link) => offer = Some((t.uid, link)),
                     None => notices.push("That session is full. A seat opens when someone leaves.".into()),
@@ -3147,6 +3160,7 @@ impl App {
                 }
                 t.collab = None;
                 t.editor.remote_cursors.clear();
+                t.editor.follow = None;
                 notices.push(format!("The session ended: {e}"));
                 continue;
             }
@@ -3176,6 +3190,10 @@ impl App {
             self.round_edited(uid, &by, change, place);
         }
         for n in notices {
+            if n.starts_with("Stopped following ") {
+                self.say(n, ctx);
+                continue;
+            }
             self.notice(notices::Level::Warning, "Shared session", &n, &format!("collab:{n}"), None);
         }
         if offer.is_some() {
@@ -7470,9 +7488,20 @@ impl App {
                     let me = self.settings.pairing_name.trim();
                     let me = if me.is_empty() { "Partner" } else { me };
                     let own = cardmirror_core::usercolor::hue_for_code(&self.sharing.keys.own_code()).unwrap_or(h.me.1);
-                    let dots = std::iter::once((format!("{me} (you)"), own, 0)).chain(h.peers.iter().map(|p| (if p.away { format!("{} (in another document)", p.name) } else { p.name.clone() }, p.hue, if p.away { 2 } else { 1 })));
-                    for (name, hue, kind) in dots {
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    let following = self.tabs[self.active].editor.follow.as_ref().map(|f| f.0.as_str());
+                    let dots = std::iter::once((format!("{me} (you)"), own, 0, None)).chain(h.peers.iter().map(|p| {
+                        let tip = if following == Some(p.peer.as_str()) {
+                            format!("Following {}. Scroll, or click again, to stop.", p.name)
+                        } else if p.away {
+                            format!("{} (in another document right now). Click to follow them.", p.name)
+                        } else {
+                            format!("{}. Click to follow them.", p.name)
+                        };
+                        (tip, p.hue, if p.away { 2 } else { 1 }, Some(p))
+                    }));
+                    let mut picked = None;
+                    for (name, hue, kind, peer) in dots {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), if peer.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
                         let col = crate::editor::hsl(hue, 0.7, 0.45);
                         let (p, t) = (ui.painter(), crate::chrome::tokens_ui(ui));
                         match kind {
@@ -7489,7 +7518,35 @@ impl App {
                                 }
                             }
                         }
-                        resp.on_hover_text(name);
+                        if let Some(p) = peer {
+                            let followed = following == Some(p.peer.as_str());
+                            if followed || resp.hovered() {
+                                p_ring(ui, r.center(), col, if followed { 6.2 } else { 5.8 });
+                            }
+                            // A small eye above the dot of the one followed.
+                            if followed {
+                                crate::chrome::paint_icon(ui, r.center() - egui::vec2(0.0, 10.5), 9.5, "eye", col);
+                            }
+                            let resp = if resp.hovered() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+                            if resp.on_hover_text(name).clicked() {
+                                picked = Some((p.peer.clone(), p.name.clone(), p.away, followed));
+                            }
+                        } else {
+                            resp.on_hover_text(name);
+                        }
+                    }
+                    if let Some((peer, name, away, followed)) = picked {
+                        let msg = if followed {
+                            format!("Stopped following {name}.")
+                        } else if away {
+                            format!("Following {name}. They're in another document; your view moves once they're back here.")
+                        } else {
+                            format!("Following {name}. Scroll to stop.")
+                        };
+                        self.tabs.iter_mut().for_each(|t| t.editor.follow = None);
+                        self.tabs[self.active].editor.follow = (!followed).then_some((peer, name));
+                        let ctx = ui.ctx().clone();
+                        self.say(msg, &ctx);
                     }
                 }
             }
@@ -8160,6 +8217,20 @@ impl eframe::App for App {
                         println!("dragging out: {went}");
                     }
                     "tips" => self.tips_offer_later = false,
+                    // "partner:<para>": Alex joins with their caret there; "follow": the view follows them.
+                    p if p.starts_with("partner:") => {
+                        let at = Some(cardmirror_core::Pos { para: p[8..].parse().unwrap_or(0), offset: 3 });
+                        let t = &mut self.tabs[self.active];
+                        let (mut h, tx) = crate::collab::pretend();
+                        h.sent = t.editor.changes;
+                        let _ = tx.send(crate::collab::FromWorker::Peers(vec![
+                            crate::collab::Peer { peer: "7".into(), name: "Alex".into(), hue: 120, away: false, anchor: at, head: at },
+                            crate::collab::Peer { peer: "8".into(), name: "Kai".into(), hue: 20, away: true, anchor: None, head: None },
+                        ]));
+                        std::mem::forget(tx);
+                        t.collab = Some(h);
+                    }
+                    "follow" => self.tabs[self.active].editor.follow = Some(("7".into(), "Alex".into())),
                     "lost" => self.lost_recent = Some("/nowhere/2AC Case.docx".into()),
                     "toast" => self.action_toast(self.win_id, "Moved \u{201c}Impact\u{201d} here from 1AC Warming, 2NC Politics.".into(), "Go back", notices::Act::Window(0, "1AC Warming".into())),
                     "notices" => {
@@ -8259,6 +8330,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::launch::release();
         self.home_on_exit();
         self.round_on_exit();
         self.external.close();
@@ -8275,14 +8347,34 @@ impl eframe::App for App {
     }
 }
 
+/// The ring around a partner's dot in the status bar.
+fn p_ring(ui: &egui::Ui, at: egui::Pos2, col: Color32, radius: f32) {
+    ui.painter().circle_stroke(at, radius, egui::Stroke::new(1.5_f32, col));
+}
+
+/// A spreadsheet opens as the flow; anything else as a document.
+fn is_flow_file(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+}
+
 impl App {
     fn frame_inner(&mut self, ctx: &egui::Context, dialogs: bool) {
         // Files dropped onto the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         // Pictures go into the document, where they were let go; documents open in a tab.
         let (pictures, docs): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| cardmirror_core::Image::content_type_for(&p.to_string_lossy()).is_some());
-        for p in docs {
-            self.open_picked(&p);
+        // Files opened from Finder or Explorer while the app runs.
+        let (opened, forward) = crate::launch::take();
+        if forward {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        for p in docs.into_iter().chain(opened) {
+            if is_flow_file(&p) {
+                self.open_flow_path(&p);
+            } else {
+                self.open_picked(&p);
+            }
         }
         if !pictures.is_empty() {
             self.drop_pictures(&pictures, ctx);
