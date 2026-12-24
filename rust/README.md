@@ -45,30 +45,45 @@ the **Rust** workflow (Actions → Rust → the run → Artifacts):
 
 They install as **CardMirror Native** (`com.cardmirror.native`), so they sit
 next to the Electron app instead of replacing it. Builds are unsigned, like
-the Electron betas: right-click → Open on macOS, More info → Run anyway on
-Windows. `.cmir` is associated with the app; `.docx` only appears under
-"Open with" (on Windows it is never made the default, which would break
-Word's New > Word Document).
+the Electron app's. `.cmir` is associated with the app; `.docx` and `.xlsx`
+only appear under "Open with" (on Windows `.docx` is never made the default,
+which would break Word's New > Word Document).
 
 To build locally: `cargo install cargo-packager --locked`, then
 `cd rust/crates/app && cargo packager --release`.
 
-**Preview releases (macOS, Windows and Linux).** Tagged
-`native-vX.Y.Z-bcb.N` on this branch and published as GitHub **pre-releases**
-(never "latest", so the Electron app's updater never sees them) with the
-AppImage, .deb, pacman package, the Windows `-setup.exe`, an ad-hoc-signed
-universal `.dmg` (Apple Silicon and Intel; not notarized: right-click → Open
-the first time) and a `SHA256SUMS`. Notes come from `rust/CHANGELOG.md`. The version is that of the
-Electron release Native matches (now **1.19.0-bcb.1**), so the two show the same
-number and "Native" in the name tells them apart. To cut one: set
-`[workspace.package] version` in `rust/Cargo.toml`, add its `## X.Y.Z-bcb.N`
-section to `rust/CHANGELOG.md` and push; the **Rust release** workflow
-(`rust-release.yml`) sees a version with no release yet, then tests, builds,
-tags and publishes.
+**Releases.** People don't download these. The Electron app installs Native from
+**Settings → General → CardMirror Native**, and Native then updates itself. So a
+release, tagged `native-vX.Y.Z-bcb.N` on this branch, holds only
+`native-update_<version>_universal.dmg` (Apple Silicon and Intel),
+`…_x64-setup.exe`, `…_x86_64.AppImage` and `SHA256SUMS`. It is a GitHub
+**pre-release** and never "latest", and the Electron app's updater skips it. Don't
+change the ends of those names: both apps find their file by them. Notes come from
+`rust/CHANGELOG.md`. The version is that of the Electron release Native matches (now
+**1.22.0-bcb.1**), so the two show the same number and "Native" in the name tells
+them apart. To cut one: set `[workspace.package] version` in `rust/Cargo.toml`, add
+its `## X.Y.Z-bcb.N` section to `rust/CHANGELOG.md` and push; the **Rust release**
+workflow (`rust-release.yml`) sees a version with no release yet, then tests,
+builds, tags and publishes.
 Once the Rust edition is done testing, its releases move to `main`.
 
 ## What works
 
+- **Switching editions.** The Electron app installs Native, opens it with your
+  settings and open documents, and can uninstall it, all in **Settings → General →
+  CardMirror Native**. Here the same section has **Go back to CardMirror…**, which
+  reopens your documents there. **Import settings…** also takes the Electron app's
+  settings file. API keys, sign-ins and pairing don't come across.
+- **Hover select** (F1) and **hat mode** (Shift+F1) format a card without dragging,
+  with a precision key and an optional tally. Keys and options are in **Settings →
+  Accessibility**.
+- **Downfile**: a canon file and your copy side by side, with buttons to add,
+  replace, keep or move each difference. **Compare documents** uses the same window.
+- **Round Mode** (Search Everything): blocks AI, keeps a log on this computer, and
+  exports the same report as the Electron app.
+- **Theme colors** (**Settings → Appearance**), with the title bar to match on a Mac.
+  Windows keeps the system title bar.
+- **Follow a partner** in a co-editing session: click their colored dot.
 - **Looks like the Electron app.** The chrome uses the Electron app's colors
   (light and dark), its system UI font, white bordered buttons and the blue
   accent. The ribbon is the Electron app's: one strip of two-row icon panels
@@ -179,7 +194,8 @@ Once the Rust edition is done testing, its releases move to `main`.
   share it. Cards from a file are read again when inserted.
 - **The flow**, docked under the document: aff and neg columns, flow tabs in
   the outline's place, arrows, find, undo, links back to cards, presets and
-  **Settings → Flow**. It is the Electron app's flow and the same .xlsx.
+  **Settings → Flow**, with Public Forum's speeches or your own columns, and sharing
+  by code. It is the Electron app's flow and the same .xlsx.
 - **Shared timer** and the **Send and Receive pills**, and one inbox mirrored on
   two of your own computers.
 - **Second views** of one document, in another pane or window.
@@ -277,7 +293,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   workspace to offer.
 
 - **Updates** (**Settings → Updates**): a silent check at launch and about
-  every 15 minutes while the app has focus puts an **Update 1.19.0-bcb.1 available**
+  every 15 minutes while the app has focus puts an **Update 1.22.0-bcb.1 available**
   chip in the status bar (never a dialog); click it for the release notes and
   **Download and open installer**. Automatic checks can be turned off or paused
   for a week (tournament mode); **Check for updates** always works. It reads
@@ -607,19 +623,11 @@ Once the Rust edition is done testing, its releases move to `main`.
   document. Copies saved with **Save a copy** don't share the original's
   history.
 - **File → Compare documents…** (the Electron app's Home-screen **Compare
-  documents**): choose two .cmir or .docx files (or both at once). The
-  comparison takes over the window: the first file on the left, the second
-  on the right, line by line; lines only in the first are red, only in the
-  second green, and an edited line sits beside its new version with the
-  changed words struck through / underlined. The top bar counts the changed
-  lines. Each side has an outline colored by what changed in each section
-  (greyed when the heading has no line to jump to); clicking jumps there,
-  folding and the level buttons act on both outlines, and the heading at
-  the reading line is lit on both sides as you scroll. **Merge into new
-  file…** keeps every line from both, lists the lines edited differently
-  with **Keep first / Keep second / Keep both**, and saves a new .docx or
-  .cmir (comments and linked copies come along). **Esc** goes back, then
-  closes. Text only; neither file is opened or changed.
+  documents**): choose two .cmir or .docx files (or both at once). They open in
+  Downfile's window: the first file read-only on the left, a copy of the second on
+  the right, each with an outline. Buttons add, use, move or keep both sides of each
+  difference in the copy, with **Undo**, and **Save as…** keeps it. Neither file
+  changes.
 - **File → Clean .docx files…** (the Electron app's Home-screen **Clean**,
   "stylepox" cleaning): pick one .docx or a folder (every .docx under it,
   skipping Word lock files). The formatting is converted to the Verbatim
@@ -799,15 +807,13 @@ Once the Rust edition is done testing, its releases move to `main`.
   a tag, cite or several lines go in as a card shell. The row then shows a
   styled preview and **Edit formatting**.
 
-## Not ported yet
+## Notes on some features
 
-**Group 5, still to come:** code signing.
+Every feature of the Electron app is here except **Morph Mode** (a prototype for one
+discontinued touchpad). On **Linux**, a file can't be dragged out of the window into
+another app. Installers aren't code-signed.
 
-**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. The Electron app removed its own card cutter on 2026-12-12, so there is nothing more to port.
-
-**In round:** nothing.
-
-**Linux:** a file can't be dragged out of the window into another app.
+**Cutting cards:** the cutter calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback). The Electron app removed its own card cutter on 2026-12-12, so there is nothing more to port.
 
 **Files and search:** Logos search is ported (`g`, `e g`, and `e words` after your own cards; it calls the online service, and the sandbox this was built in can't reach it, so it has only been checked against sample responses, never live). A shared session's change
 history in Recover Previous Version (the "On close" label is read, but the Electron app never writes such a snapshot, so there is nothing to port) is left out.
@@ -823,11 +829,6 @@ history in Recover Previous Version (the "On close" label is read, but the Elect
 **Linked copies can come from a Word file.** **Insert linked copy from file…** takes a `.docx` as well as a `.cmir`. A raw Word heading has no stable id, so it asks first ("Add a live-update anchor to this file?") and then writes one small `pmd-heading` bookmark around that heading, copying every other part of the file as it was and checking it reads back before it replaces your file (Retry if Word has it open). Files CardMirror saved already carry the bookmarks. Checked with unit tests only: the file picker doesn't open in the headless Linux test setup, so the prompt itself was not clicked through.
 
 **Quick cards from a file** are in: **File → Add Quick Card from File…** (or the palette) picks a `.cmir` or `.docx`, then a header in it, then a name and tags. The card points at that header, and inserting it inserts whatever is under the header at that moment (the header with its section). It keeps its last copy and the file's time and size, uses the copy while the file is unchanged (a read made within two seconds of the file's own edit isn't trusted), and otherwise re-reads the file and saves the fresh copy. If the file or header is gone it inserts the last copy and says why. The header is found by its id, then by its text and kind, then by its text. A Word header gets a `pmd-heading` bookmark first, with the same prompt as a linked copy; decline and the card finds the header by its text. Shared with the Electron app's library. Unit-tested (refresh, text fallback, racy window, missing file); the picker and prompt weren't clicked through because the file dialog doesn't open headless.
-
-**Still not done:** the shared-session change history in Recover Previous Version (the Electron app never writes that snapshot, so there is nothing to port).
-
-**Morph Mode is not planned** (it is a prototype for one piece of Sensel Morph
-hardware that can't be tested here).
 
 **Read mode's flow** now fuses a card's body paragraphs into one, as the Electron app does (turn on **Read mode: preserve paragraph integrity** to keep each on its own line); a table in a card flows its highlighted cell text inline (shown in yellow, whatever its original colour), and text after a reading marker turns red even on a highlight. The paged Reading view has its own layout and is unchanged.
 
@@ -847,7 +848,6 @@ hardware that can't be tested here).
 **Dictation cleanup** (Settings → Voice → **Clean up dictation with AI**, on by default, only acts when AI features and a key are set): each dictated fragment goes through a short model call with the text before the cursor and the names near it, so fillers and self-corrections are fixed before it lands; fragments land in order, and after 2.5 s or any error the raw words land as heard. The reply is only taken if it is non-empty and not far longer than what you said. Tested: reply acceptance, the message and the name finder; not run live.
 **Image AI:** right-click a picture for **Edit alt text…**, **Generate alt text from image (AI)** and **Generate table from image (AI)**. Alt text is written to the picture and added as a bracketed `[ALT TEXT: …]` line under it (in your Condense-with-warning brackets; a picture that already has alt text asks keep or regenerate first). The table comes back as a real table under the picture, with merged cells; a malformed reply gets one text-only repair pass, and one cut off by the token limit says it was too big. The picture is held while the model works, so the result lands at it even if the document shifts. Tested: the prompts, context, table JSON and its merged grid, and finding a picture and setting its alt text; not run live.
 **Clod** (Settings → AI → **Enable Clod mode**, off by default): while the model is working, the line under the pill and in AI threads becomes the persona's ("Clod is making toast…", a new line every 4 seconds from the time-of-day lists, with holiday lists on their days) instead of "Thinking…", the AI signs its replies with the persona's name, and a step in flight reads "Clod is formatting the cite…". **Customize Clod…** (shown once Clod mode is on; the Electron app hides it behind a shift-right-click) sets the name, pronouns, the hours of each period, and your own list per period. The activity lists are copied from the Electron app's. Tested: period and holiday choice, pronoun swapping on whole words, the line; the dialog was never rendered.
-**AI not ported:** nothing from the editor's own AI list; the card cutter's AI tools are below.
 
 
 See [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md) for details.

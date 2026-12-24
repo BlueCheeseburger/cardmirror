@@ -8,19 +8,47 @@ are in [its own detailed changelog](https://github.com/BlueCheeseburger/cardmirr
 In entries from 0.2.2 and earlier, "the desktop" or "the desktop app" means the
 Electron app.
 
-## Unreleased
+## 1.22.0-bcb.1 — 2026-12-24
+
+### Switching to and from the Electron app
+
+The Electron app writes `<app data>/CardMirror/switch-from-electron.json` (`{version, at, app, settings, files}`), quits, and starts Native. `app/switching.rs` reads it at launch, or when a window gains focus if Native was already open, and deletes it. Files are skipped when the note is over ten minutes old, so a note left by a crash doesn't open yesterday's documents; the settings still count. The Electron app's path is kept in `switched-from.json` for the way back.
+
+Going back uses the ordinary quit, so every window asks about unsaved changes and **Cancel** anywhere calls the switch off (windows that had already closed stay closed, as with any quit). The other app is started by a small shell (PowerShell on Windows) that waits for this process to be gone, because both apps write the shared libraries and only one may be open. If it can't start the other app, it starts Native again.
+
+`app/electron_settings.rs` maps the Electron app's export. A test holds all 333 of its default settings and fails if one is neither mapped nor in `NOT_COPIED` with a reason, so a sync that adds a setting can't be missed quietly.
+
+Rejected: sharing one settings file. The two store different things, and a bug in either would break both.
+
+Checked with the packaged Electron app and a Native bundle in a scratch home folder: there and back with two documents (one with an apostrophe in its name), Cancel at the save question on both sides, saving on the way, uninstalling with Native open (refused) and closed. Not checked by hand: Windows and Linux. Their commands are unit-tested only.
+
+### Releases hold only update files
+
+Each release has `native-update_<version>_…` for the Mac, Windows and Linux, and `SHA256SUMS`, and its notes start by sending people to the Electron app. The name endings stay as they were because 0.4.0 finds its update by them. The .deb and pacman packages were dropped: the switch can't install them without a password, and a package manager's copy can't update itself. A Linux copy installed from one of them is told about the release but has to be replaced by hand.
+
+The Windows file type is now called "CardMirror Native Document". The installer registers types by name, and "CardMirror Document" was also the Electron app's, so uninstalling either removed both.
+
+### Catching up to 1.22.0-bcb.1
+
+Ported from the TypeScript source, rule for rule: Downfile and its Compare window, Round Mode (reports match the Electron app's for the same log), theme colors, hover select, hat mode, the precision key and the tally, flow columns, joining a flow by code, following a partner, the newer cite model, home tips, the drag keys, and the four options Native still lacked (heading-colored card numbers, no emphasis borders in read mode, the text column's position, custom condense markers).
+
+Not ported: Morph Mode, a prototype for one discontinued touchpad. The Electron app removed its own card cutter on 2026-12-12, so there was nothing to bring over; Native's older one is still under **Settings → Card cutter**.
+
+Not verified: the new cite model's real download, following a partner over the live relay, hover select and hat mode on Windows and Linux.
+
+### Two tests that failed only on Windows
+
+One compared paths without a drive letter, the other a report whose line endings Git had changed on checkout. `rust/.gitattributes` now keeps line endings the same everywhere, and CI runs every test crate even after one fails.
 
 ### Version numbers follow the Electron app
 
 A Native release now has the version of the Electron release it matches, tagged
-`native-v1.19.0-bcb.1`. With its own numbers nobody could tell which features
+`native-v1.22.0-bcb.1`. With its own numbers nobody could tell which features
 0.4.0 had. A second Native release that matches the same Electron release adds a
 number (`-bcb.1.1`), the shape the fork uses for bug-fix releases. Rejected:
-`1.19.0-bcb.1-native.2`, which says "native" twice in the tag. Installed copies
+`1.22.0-bcb.1-native.2`, which says "native" twice in the tag. Installed copies
 of 0.4.0 compare by semver without filtering pre-release parts, so they are
-offered the new numbers (tested in order, `bcb.2` before `bcb.10`). pacman
-forbids hyphens in `pkgver`, so the workflow writes `1.19.0_bcb.1` there. **Not
-verified:** a workflow run with the new numbers.
+offered the new numbers (tested in order, `bcb.2` before `bcb.10`).
 
 ### Everyday editing compared with the Electron app
 

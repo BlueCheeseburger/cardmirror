@@ -393,9 +393,10 @@ impl Updater {
         let ((), open) = dlg::bulk(ctx, "update", &title, 460.0, |ui| match &phase {
             Phase::Available(u) => {
                 dlg::blurb(ui, &format!("You have {}.", crate::app::APP_VERSION));
-                if !u.notes.trim().is_empty() {
+                let notes = crate::whatsnew::without_guide(&u.notes);
+                if !notes.trim().is_empty() {
                     let t = chrome::tokens_ui(ui);
-                    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| crate::whatsnew::show_notes(ui, &u.notes, 12.8, 240.0));
+                    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| crate::whatsnew::show_notes(ui, notes.trim(), 12.8, 240.0));
                 }
                 let can = u.installer.is_some() && u.checksum.is_some();
                 dlg::text(ui, match (&u.installer, &u.checksum) {

@@ -3,7 +3,8 @@
 Releases of the native Rust edition, cut from the `cardmirror-rust` branch as
 GitHub **pre-releases** tagged `native-vX.Y.Z-bcb.N` (Linux, macOS and, from 0.3.0,
 Windows). The `## X.Y.Z-bcb.N` section matching the tag becomes the release
-notes. The reasoning behind each change is in
+notes. The files on a release are only for updates: people get Native from the
+Electron app, under **Settings → General → CardMirror Native**. The reasoning behind each change is in
 [DETAILED_CHANGELOG.md](./DETAILED_CHANGELOG.md).
 
 Only CardMirror Native's changes belong here. The Electron app (this fork's
@@ -12,9 +13,9 @@ Only CardMirror Native's changes belong here. The Electron app (this fork's
 In 0.2.2 and earlier, "the desktop app" means the Electron app.
 
 Native's version is that of the Electron release it matches, so both show the
-same number and "Native" tells them apart: tag `native-v1.19.0-bcb.1`, title
-"CardMirror Native v1.19.0-bcb.1". Another Native release that still matches the
-same Electron release adds a number (`1.19.0-bcb.1.1`, then `.2`). 0.4.0 and
+same number and "Native" tells them apart: tag `native-v1.22.0-bcb.1`, title
+"CardMirror Native v1.22.0-bcb.1". Another Native release that still matches the
+same Electron release adds a number (`1.22.0-bcb.1.1`, then `.2`). 0.4.0 and
 earlier used Native's own numbers; 0.4.0 also matched 1.19.0-bcb.1.
 
 To cut one: set `version` under `[workspace.package]` in `rust/Cargo.toml`,
@@ -23,9 +24,30 @@ The `Rust release` workflow sees a version with no release yet, builds the
 Linux, Windows and Mac installers, tags the commit and publishes the pre-release. No tag push
 needed.
 
-## Unreleased
+## 1.22.0-bcb.1 — 2026-12-24
+
+CardMirror Native now matches the Electron app's 1.22.0-bcb.1.
 
 ### Added
+- **Switch between CardMirror and CardMirror Native with a button.** In the Electron app, **Settings → General → CardMirror Native** installs Native and opens it with your settings, open documents, quick cards, flashcards and plugins. API keys and pairing for shared documents are set up again. In Native, the same place has **Go back to CardMirror…**, which reopens your documents there. Both ask about unsaved changes first.
+- **Import settings… takes a file from the Electron app.** Settings Native also has are copied over, including your keyboard shortcuts and custom styles. API keys and sign-ins are left out.
+- **Hover select: format without dragging.** Turn it on with **Toggle Hover Select** (F1). Point at a word and press a format key to start, move to the last word, and press the format you want. The mouse wheel moves the end one word at a time. The keys and options are in **Settings → Accessibility**.
+- **Hat mode: cut a card from the keyboard.** **Toggle Hat Mode** (Shift+F1) puts a letter on each word of a stretch of the card. Type one or two letters to pick words, then **K**, **L** or **;** to underline, emphasize or highlight them.
+- **A precision key** makes the end of a selection exact to the letter while you hold it. Choose one for ordinary dragging under **Settings → Accessibility → Precision key for mouse drags**.
+- **Downfile (experimental).** Keep your own copy of a canon file up to date: the canon and your copy open side by side, with buttons to add, replace, keep or move each difference. **Compare documents** uses the same window.
+- **Round Mode** for debates where outside help isn't allowed. **Toggle Round Mode** in Search Everything blocks AI features and keeps a log on your computer of partners' edits and of cards you send and receive. **Export Round Mode Log** saves a report, and **Round Mode History** lists past rounds.
+- **Theme colors.** **Settings → Appearance → Theme colors** tints the app with up to three colors of your own, with Depth, Intensity and Grain sliders. The title bar follows them on a Mac.
+- **Flows for Public Forum and other events.** **Settings → Flow → Other debate formats → Speech columns** gives new flows Public Forum's speeches or columns you name yourself. **Aff first** on the flow's bar switches the order.
+- **Follow a partner while co-editing.** Click a partner's colored dot and your view keeps their cursor on screen. Scrolling, **Esc** or another click stops it.
+- **Open .xlsx flows from Finder or Explorer.** CardMirror Native is listed under **Open With** for them. Excel stays the default.
+- **Tips on the home screen**, with arrows to step through them. Choose who they're for, or turn them off, in **Settings → General → Tips on the home screen**.
+- **An ✕ on each Recent row** takes that file off the list.
+- **Choose the keys held to drag from the page** in **Settings → General → Editor behavior**.
+- **Refresh and unlink a linked copy from Search Everything.**
+- **Card numbers can match the heading's color.** Turn on **Match heading** beside the number color in Settings.
+- **Hide emphasis boxes in read mode**, with **Hide all emphasis borders in read mode**.
+- **Put a limited text column at the left, center or right** with **Column position**, under **Maximum text width**.
+- **Your own words around omitted text** when condensing with a warning.
 - **Companion apps can send text into CardMirror Native.** Apps like ebb and Fast Debate Paste can add text and headings to your document, update a line they took from it, and jump back to it, as with the Electron app. The first time an app sends, you choose **Always Allow**, **Allow Once** or **Deny**. Your answers are listed under **Settings → Plugins → External apps**.
 - **Tables show and keep their formatting.** Bold, highlighting, links, pictures, colors, alignment and column widths now show inside table cells, and you can use the ribbon and shortcuts on text in a cell. **Enter** starts a new line in the cell, **Tab** goes to the next cell, and the up and down arrows move between rows and out of the table.
 - **Select several table cells at once.** Drag from one cell to another, Shift+click, or press **Shift** and an arrow at a cell's edge. Formatting, copy, cut, Delete, **Merge Cell Right** and the row and column commands then act on all of them.
@@ -57,10 +79,16 @@ needed.
 - **Find files that moved.** Opening a missing file from the home screen offers **Locate…** and **Remove from Recents**. Closing a document with unsaved changes whose file is gone offers **Bind new filepath…**.
 - **Drag a file out to another app** on a Mac or Windows. Drag the file badge, or the document's title, into Slack, Mail or a folder to share the saved file.
 - **What's new after an update.** The release notes show once, the first time a new version opens. **What's new** under **Settings → General → About this install** shows them again.
-
 - **Pick an icon for your custom ribbon buttons.** Under **Settings → Appearance → Custom ribbon buttons**, click the button at the start of a row and choose from the Electron app's 54 icons. Buttons you already had start with a star. They used to show as words.
 
 ### Changed
+- **Releases no longer have files to download by hand.** Get CardMirror Native from the Electron app. If you already have it, it keeps updating itself. On Linux it is now only an AppImage: if you installed the .deb or pacman package, remove it and switch from the Electron app.
+- **Settings match the Electron app's row for row.** No row is marked as not available any more.
+- **The local cite model is more accurate.** A newer one downloads in the background while the one you have keeps working.
+- **Search puts an exact phrase first.**
+- **Join a Shared Flow… is in Search Everything** instead of the **New flow** pop-up.
+- **The lines between flow cells show on any color.**
+- **Highlight underlined text only** now also highlights underlined quotation marks, dashes and commas.
 - **Print… opens your computer's print dialog.** On a Mac it opens over the document, without going through the browser. On Windows and Linux it uses Edge, Chrome or another Chromium browser in a small window, and your default browser if there is none. The page also matches the screen better: the same font, spacing and heading styles, and each pocket starts a new page.
 - **Every window looks like the Electron app's.** Manage Quick Cards, the Inbox, flashcards, Cut Card, Table, Clean, Recover Previous Version, sharing, plugins, updates and the rest were plain boxes. They now have the same layout, colors and buttons, in light and dark.
 - **Quick cards are searched in Search Everything.** The separate Quick Cards window is gone. Type **q** and a space to see only quick cards.
@@ -69,10 +97,13 @@ needed.
 - **Select Speech Document lists the documents of every window**, with the current one on top.
 - **On a Mac, ⌘ and Option with the arrow keys work as in other apps.** ⌘ goes to the ends of the line or document and Option moves by word or paragraph. ⌘+Backspace deletes to the start of the line. Page Up and Page Down go to the previous and next heading.
 - **Tab types a tab.** It indents only when a whole paragraph is selected, and Shift+Tab takes that back.
-- **Updates install themselves.** After **Download update**, click **Update … ready — restart to install** in the status bar, or just quit: the new version takes the old one's place. This covers Mac, Windows and the Linux AppImage. Other Linux installs, and a Mac app run from its disk image, still open the installer. The first update that works this way is the one after this release.
-- **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.19.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
+- **Updates install themselves.** After **Download update**, click **Update … ready — restart to install** in the status bar, or just quit: the new version takes the old one's place. This covers Mac, Windows and the Linux AppImage. Other Linux installs, and a Mac app run from its disk image, still open the installer. The first update that works this way is the one after this release: from 0.4.0, open the installer once more.
+- **CardMirror Native now has the same version number as the Electron app it matches.** This release is **1.22.0-bcb.1**, and "Native" in its name tells the two apart. Earlier releases had their own numbers, up to 0.4.0. Updates work as before.
 
 ### Fixed
+- **Importing settings applies your fonts right away.** They used to wait for a restart.
+- **A flow row no longer grows when you click into a cell.**
+- **Uninstalling on Windows no longer touches the Electron app's file type.** Both apps registered the same name for .cmir files, so removing one could break the other.
 - **Buttons light up when you point at them.** Most buttons in dialogs and panels, the search button, the zoom percentage and buttons that were switched on didn't change at all. Now they do, as in the Electron app.
 - **Read times are underlined when you point at them**, to show that a click switches to your lay-speaking times.
 - **Wrapped and centered lines with a picture in them draw correctly.** The picture could cover the text or sit on the wrong line.
@@ -85,7 +116,7 @@ needed.
 - **Line breaks inside a paragraph (Shift+Enter) show in the Electron app.** A .cmir saved in CardMirror Native ran those lines together when opened there. Save the file again to fix it.
 - **Having several large documents open uses far less memory.** Each document you had looked at used to keep its whole text drawn in memory, about 1 GB for a very long file, until you closed it. Now only the part near where you are reading is kept drawn. With 7 copies of one 5.8 MB file open, memory drops from 7.9 GB to 0.7 GB.
 - **Quick cards, flashcards, plugins and downloaded models are now really shared with the Electron app.** CardMirror Native was looking in the wrong folder, so it showed none of them. Anything you had already saved in CardMirror Native is merged in. While the Electron app is open, cards you add or review here are kept safe and join the shared library once it closes.
-- **Importing the wrong settings file no longer resets your settings.** A settings file from the Electron app, or any file with no CardMirror Native settings in it, used to put nearly everything back to the defaults and say it was imported. Now it says what is wrong and changes nothing.
+- **Importing the wrong settings file no longer resets your settings.** A file with no CardMirror settings in it used to put nearly everything back to the defaults and say it was imported. Now it says what is wrong and changes nothing.
 - **Emoji with skin tones, flags, families and keycaps show as one emoji.** They used to show as their separate parts. The arrow keys, clicking and Backspace now treat each one as a single character, and emoji on a Mac no longer sit too high on the line.
 - **"AI is editing here" shows between CardMirror Native and the Electron app.** While co-editing, each one only saw it from partners using the same edition.
 - **Undo while co-editing no longer gives up when a partner's card is in the way.** If undoing your own change would also have removed a card your partner made, that card is put back and the rest of your undo goes through. Redo can no longer bring back a step that was skipped.

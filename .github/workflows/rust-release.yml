@@ -255,8 +255,11 @@ jobs:
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::rust/CHANGELOG.md has no '## $VERSION' section"; exit 1
           fi
+          # Native leaves out what is between the markers when it shows its notes.
           {
+            echo "<!-- download-guide:start -->"
             echo "**Nothing to download here.** CardMirror uses these files to install and update Native. To use Native, install [CardMirror](https://github.com/$GITHUB_REPOSITORY/releases/latest), then open **Settings → General → CardMirror Native**."
+            echo "<!-- download-guide:end -->"
             cat notes.md
           } > body.md
       - name: Checksums

@@ -21,7 +21,7 @@ without Electron underneath. For what CardMirror is and what it does, see the
 | **CardMirror Native** (you are here) | This fork rewritten in Rust, without Electron | [`cardmirror-rust`](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust) here | `native-vX.Y.Z-bcb.N` |
 
 Native copies this fork, so it has the fork's features, not just upstream's.
-It has the version number of the fork release it matches, now **1.19.0-bcb.1**,
+It has the version number of the fork release it matches, now **1.22.0-bcb.1**,
 with "Native" in the release name. Each edition has its own changelog.
 
 ## Why native
@@ -44,16 +44,18 @@ while you type and under 1 ms while you scroll a large file.
 
 ## Install
 
-Download it from the
-[CardMirror Native releases](https://github.com/BlueCheeseburger/cardmirror/releases?q=native&expanded=true):
+You install Native from CardMirror itself, not from the Releases page:
 
-- **Mac (Apple Silicon):** the `.dmg`. Drag **CardMirror Native** to
-  Applications, then right-click it → **Open** the first time.
-- **Linux:** the `.AppImage`, the `.deb`, or the pacman package.
+1. Install [CardMirror](https://github.com/BlueCheeseburger/cardmirror#install).
+2. Open **Settings → General → CardMirror Native** and choose **Switch to CardMirror
+   Native…**.
 
-It installs as **CardMirror Native**, next to the Electron app rather than
-replacing it, and checks for its own updates (Settings → General → About this
-install).
+Your settings and open documents come with you. Both apps stay installed. To go
+back, choose **Go back to CardMirror…** in the same place in Native, and to remove
+Native, choose **Uninstall CardMirror Native…** in CardMirror. Native updates
+itself; the files on its releases are only for that.
+
+Native is a preview: it's newer than CardMirror and less tested.
 
 ## Run it from source
 
@@ -74,13 +76,13 @@ libraries (`libxkbcommon-x11`, `libGL`).
 
 - **Same files:** it reads and writes the same `.docx` and `.cmir` files as
   the Electron app and Verbatim, so you can switch between them freely.
-- **Separate settings:** it keeps its own settings. Settings → General → Back
-  up settings exports and imports them.
-- **Not everything is ported yet:** settings the native edition doesn't have
-  are shown dimmed in Settings, marked **Not in CardMirror Native yet**.
+- **Shared:** quick cards, flashcards, plugins and downloaded models are the same in
+  both apps.
+- **Separate settings:** each app keeps its own. Switching copies yours over the first
+  time, and offers to again later.
 - **Voice control** runs on your computer; the recognition model is a one-time
   download from Settings → Accessibility.
-- **Known bugs and missing settings** are in [rust/KNOWN_BUGS.md](./rust/KNOWN_BUGS.md).
+- **Known bugs** are in [rust/KNOWN_BUGS.md](./rust/KNOWN_BUGS.md).
 - What changed in each release is in [rust/CHANGELOG.md](./rust/CHANGELOG.md);
-  how the code is laid out, and everything that works so far, is in
+  how the code is laid out, and what works, is in
   [rust/README.md](./rust/README.md).

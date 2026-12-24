@@ -50,7 +50,7 @@ fn pick(releases: &[Release], version: &str) -> Option<(String, String)> {
 }
 
 /// The "which file do I download?" part is for people who don't have the app.
-fn without_guide(md: &str) -> String {
+pub fn without_guide(md: &str) -> String {
     let mark = |s: &str, what: &str| {
         let at = s.find(&format!("download-guide:{what}"))?;
         Some((s[..at].rfind("<!--")?, at + s[at..].find("-->")? + 3))

@@ -1,7 +1,7 @@
 # Handoff: native Rust rewrite of CardMirror
 
 For the next Claude Code session picking this up. Read this, then
-`rust/README.md` (what works / not ported / speed) and the `## Unreleased`
+`rust/README.md` (what works / notes / speed) and the newest
 sections of `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md` (rationale, what was
 verified, what wasn't).
 
@@ -14,7 +14,7 @@ TypeScript/Electron app stays in the repo as the behavioral reference:
 port its rules faithfully (read the TS source for each feature), don't
 invent new behavior. Keep `rust/README.md`, `rust/CHANGELOG.md` and
 `rust/DETAILED_CHANGELOG.md` updated with each feature (CLAUDE.md doc rules).
-Commit per feature and push to `cardmirror-rust`. No PRs. Releases: macOS (universal), Windows and Linux pre-releases, cut by bumping the workspace version and pushing (see `rust/CHANGELOG.md` and `rust-release.yml`).
+Commit per feature and push to `cardmirror-rust`. No PRs. Releases: update-only pre-releases (the Electron app installs Native), cut by bumping the workspace version and pushing (see `rust/CHANGELOG.md` and `rust-release.yml`).
 
 ## Layout
 
@@ -55,6 +55,8 @@ rust/crates/app    egui/eframe desktop app
   editor/find.rs   Find's state in a document; app/findbar.rs its bar
   editor/pictures.rs picture handles, toolbar, drag; editor/sections.rs card drags
   app/sectiondrag.rs dragging headings and cards; app/docdrag.rs documents
+  app/switching.rs switching from and to the Electron app; app/electron_settings.rs
+                   its settings (a new Electron setting must be added there)
   app/rename.rs    renaming a file; app/notices.rs the status bar's notices
   dlg.rs           the larger dialogs' shared look and parts
   app/quickcards.rs Manage Quick Cards; app/inbox.rs the Inbox
@@ -111,7 +113,7 @@ color tools, cleanup commands (Doc menu → Cleanup), Repair Paragraph
 Integrity, automatic gap bridging, spellcheck. Each was checked against the
 TS with a fixture example in `crates/core/examples/` (`cite_tools.rs`,
 `cleanup_tools.rs`) and a temporary tsx script (delete it afterwards).
-Leftovers in this area are under README's "Not ported yet" (Select Similar
+Leftovers in this area are under README's notes (Select Similar
 needs multi-range selection; paintbrush; acronym variants; Emphasis +
 Background; "Highlight underlined text only"; HTML copies to other apps;
 spellcheck suggestions are spellbook's, not nspell's).
@@ -406,7 +408,7 @@ panes.
   app doesn't do: it uses the relay token from Settings → Collaboration.
 - macOS CI jobs on this branch keep getting no runner; the macOS tests
   last ran (green) on `f3f437c`.
-- Each feature's docs go in `rust/README.md` (What works / Not ported yet),
+- Each feature's docs go in `rust/README.md` (What works),
   the one Rust bullet under `## Unreleased` in `CHANGELOG.md`, and a bullet
   in the `### Native Rust rewrite` section of `DETAILED_CHANGELOG.md`
   (rationale, how it was checked, what wasn't); keep the test counts in its

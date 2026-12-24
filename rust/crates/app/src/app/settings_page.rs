@@ -1,7 +1,6 @@
 //! The Settings dialog's contents, in the desktop app's order: the same tabs,
-//! sections and rows, with the desktop's titles and descriptions. Rows for
-//! desktop settings this edition doesn't have yet are shown dimmed with a
-//! note, so the two dialogs line up row for row.
+//! sections and rows, with the desktop's titles and descriptions, so the two
+//! dialogs line up row for row.
 
 use eframe::egui::{self, RichText};
 
