@@ -353,6 +353,11 @@ import { customAutocorrectPlugin } from './custom-autocorrect-plugin.js';
 import { footnotePopoverPlugin } from './footnote-popover.js';
 import { wordSelectionKeymap } from './word-selection-keymap.js';
 import { morphModePlugin, toggleMorphMode } from './morph-mode.js';
+import { hoverSelectPlugin } from './hover-select-plugin.js';
+import { highlightRgbFor } from './color-palette.js';
+import { configureHoverSelect, setHoverSelectArmed, toggleHoverSelect } from './hover-select-ui.js';
+import { hatModePlugin } from './hat-mode-plugin.js';
+import { configureHatMode, toggleHatMode } from './hat-mode-ui.js';
 import { highlightFrequencyPlugin } from './highlight-frequency-plugin.js';
 import { editorDragSurface } from './drag-editor-surface.js';
 import { dragController, rewriteHeadingIds } from './drag-controller.js';
@@ -2777,6 +2782,12 @@ const ribbonContext: RibbonContext = {
   },
   toggleMorphMode: () => {
     toggleMorphMode();
+  },
+  toggleHoverSelect: () => {
+    toggleHoverSelect();
+  },
+  toggleHatMode: () => {
+    toggleHatMode();
   },
   recoverPreviousVersion: () => {
     // Mode-aware opener: three-pane mounts the recovered copy into a
@@ -6681,6 +6692,29 @@ function makeNewDocBody(): PMNode {
   return isMobileLayout() ? makeMobileStarterDoc() : makeStarterDoc();
 }
 
+
+configureHoverSelect({
+  buildCommand: (id) => getRibbonCommand(id, ribbonContext),
+  highlightCss: () => {
+    const name = settings.get('lastHighlightColor');
+    if (name === null) return null;
+    return '#' + (highlightRgbFor(name) ?? 'ffff00');
+  },
+  openSettings: () => ribbonContext.openSettings(),
+});
+if (settings.get('hoverSelectArmOnOpen')) setHoverSelectArmed(true);
+configureHatMode({
+  buildCommand: (id) => getRibbonCommand(id, ribbonContext),
+  getView: () => getActiveView(),
+  notify: (text) => showToast(text),
+  highlightCss: () => {
+    const name = settings.get('lastHighlightColor');
+    if (name === null) return null;
+    return '#' + (highlightRgbFor(name) ?? 'ffff00');
+  },
+  openSettings: () => ribbonContext.openSettings(),
+});
+
 /**
  * Build the editor's plugin list. Extracted so that `mountView` and
  * the live keybinding-override subscriber both produce the same set —
@@ -6814,6 +6848,12 @@ export function buildEditorPlugins(
         else setZoom(liveZoomPct + deltaPct);
       },
     }),
+    // Hover select's span state. Its keys are read by a window-level
+    // listener (the pointer decides the pane, not the focus), so this
+    // plugin's place among the keymaps does not matter.
+    hoverSelectPlugin(),
+    // Hat mode's card, window and span. Its keys are read the same way.
+    hatModePlugin(),
     keymap(buildMacroKeymap(settings.get('keyboardMacros'))),
     keymap(
       buildRibbonKeymap(settings.get('ribbonKeyOverrides'), ribbonContext, recordCommandRun),

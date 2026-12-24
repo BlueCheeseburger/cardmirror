@@ -4440,6 +4440,238 @@ history.
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
 
+## 1.22.0 — 2026-12-23
+
+### Selecting and formatting without a pointer press
+
+Three features share one aim: a span can be underlined, emphasized or
+highlighted without ever holding a pointer button down while moving.
+All three end in an ordinary ProseMirror selection and an existing
+ribbon command (`applyUnderline`, `applyEmphasis`, `applyHighlight`), so
+toggling, the highlight-only-underlined filter, trailing-space trimming
+and automatic gap bridging apply unchanged, and no formatting logic is
+new.
+
+**Hover select** (`hover-select-ui.ts`, `hover-select-plugin.ts`,
+`hover-select-core.ts`) is an armed mode with four keys: precision,
+underline, emphasis, highlight. The first press of a format key anchors
+a span on the word under the pointer and commits to no format; the
+second applies that format. The span is the real selection, and plugin
+state holds what the selection cannot say: whether each end is a word
+or an exact point, the selection to restore on Esc, and the span last
+formatted (a second format key within the stacking window applies to
+it again). Every position is mapped through every transaction, since a
+hover span can stay open while a co-editor types above it, which a
+mouse drag never does. The keys are a mode-scoped overlay stored in
+settings, not ribbon commands, so the F-row preset does not collide
+with Cite, Underline, Emphasis and Highlight in the keybinding
+conflict check. They are read by a capture-phase window listener: the
+pane under the pointer takes the span, not the pane with focus. The
+default preset is the home row (A S D F), which costs no reach but
+turns typing off for as long as the mode is armed; the F row is the
+preset for keeping typing on.
+
+**The wheel** moves a pending span's far end one word per notch
+(`wheelStep`, over the unit scans in `text-units.ts`). It never rests on
+a space and does not leave the card. `WheelReader` decides whether a
+stream is a wheel's: line-mode deltas, whole multiples of 120 in the
+legacy `wheelDeltaY` field (which a notched wheel reports on every
+desktop platform, including a Mac mouse whose pixel deltas are small
+and accelerated), or pixel deltas of 50 or more with no sideways
+component. One event that fails marks the whole gesture as a
+trackpad's. The wheel listener has to be non-passive, so it is
+registered only while a span is pending.
+
+**Hat mode** (`hat-mode-ui.ts`, `hat-mode-plugin.ts`,
+`hat-mode-core.ts`) labels a window of one card's words with one letter
+each. Hats are a pure function of the card's text, the window's start
+and the alphabet (the hat letters less any bound to a command as a bare
+key), so they hold still while the window does. They are drawn on the
+overlay layer, not as decorations, so moving the window touches no
+document DOM; the only decoration is a class on the card that opens its
+line spacing. The format keys are the mode's own and the user's ribbon
+bindings.
+Marking inside a word is a pure function from the word, the marks so
+far and a key; letters that are not adjacent become a multi-range
+selection through the mechanism Ctrl/Cmd-click uses.
+
+**The precision key** (`precision-key.ts`) is one module-level flag read
+at the moment an end is placed. In `word-selection-plugin.ts` it is
+treated like the "Dragging selects whole words" setting being off, for
+as long as it is held. Hover select sets it from the first of its four
+keys while the mode is armed. An ordinary drag has a key of its own
+(`dragPrecisionKey`, unset by default), listened for only for the
+length of the drag: hover select's key is A by default, and a letter
+held during an unrelated drag must not change what the drag selects.
+
+**Drawing and frame cost.** Everything that follows the pointer is a
+box on a per-view overlay layer (`mode-overlay.ts`), a child of the
+element that holds the editor's content, so it scrolls with the text
+and shares its zoom. Boxes are placed with a transform and animated
+with the Web Animations API on `transform` and `opacity` only, which
+the compositor runs without the main thread. A pointer event stores
+two numbers; the work runs once per animation frame, only on a frame
+where something changed. Three things keep that frame cheap on a long
+file:
+
+- The word under the pointer is found by walking along the line from
+  the word it was last over, reading one neighbouring word's box per
+  word crossed. `posAtCoords` hit-tests the whole document (about
+  1.3 ms on a 500-card file, measured); a single box read is about a
+  tenth of that. A jump to another line bisects inside the paragraph
+  the pointer event already identified, and the hit test is the last
+  resort.
+- While the pointer glides, the far end on screen runs ahead of the
+  real selection. The span is the mode's own drawing, so nothing
+  visible waits; the selection is brought level when the pointer rests
+  for 70 ms or anything is about to read it (a key, the wheel, a
+  click).
+- A span that grows along a line gets a new edge on one bar from the
+  far word's box alone, with no measurement of the span.
+
+Measured in headless Chrome on a 500-card document: a glide along a
+line costs about 0.1 ms of scripting per frame at the median and 0.4
+to 0.7 ms at the 95th percentile, against 0.9 ms per frame for an
+ordinary mouse drag over the same path.
+
+**Chunk steps** (`hover-select-core.ts`). A held chunk key (a setting,
+Space by default, read only while a span is pending) makes the far end
+move by phrase, for the wheel (`wheelStep` with unit `chunk`) and for
+the pointer (`chunkHeadFor`). A chunk boundary is a test on characters
+and marks, not a parse: the end of a paragraph, clause or sentence
+punctuation with a space beside it in the gap between two words, or a
+change in the underline / emphasis / highlight bits between the last
+character of one word and the first of the next (`flatFormat` in
+`text-units.ts`, cached per node). With no boundary within
+`CHUNK_MAX_WORDS` a step stops in front of a joining word, else at the
+limit, so every step moves and none is unbounded whatever the text.
+
+**Moving a formatted span's end** (the wheel during the stacking
+window). The plugin keeps the span's anchor and far end through the
+commit. A notch steps the far end, then puts the marks of the touched
+textblocks back as they were before the first format (`mark-diff.ts`:
+a format command changes marks only, so the documents before and after
+hold the same text at the same positions and can be compared run by
+run) and runs the same commands on the moved span. Toggles, the
+underlined-only highlight filter and gap bridging therefore decide
+again on the new span. The whole thing is rehearsed on a copy of the
+state first (`EditorState.apply`), and refused if a format would now go
+the other way. Nothing uses the undo history, which may not be
+prosemirror-history's when co-editing.
+
+**Pointer steadiness.** The walk along a line decides between two
+neighbours at the middle of their gap; a hold moves that point into
+the next word, by a share of the line height capped at a third of that
+word, and is spent on the first word reached (not on punctuation
+passed on the way). The "Steadier word outline" setting applies it to
+every word; "Ends hold at likely places" adds it while a pending far
+end rests on a chunk boundary. The line a pending far end is on
+extends 0.4 of its height above and below for the purpose of that
+walk, against 3 px when nothing is pending.
+
+**Dwell.** With the setting on, a pending far end that has left the
+anchor starts a timer and a ring (two compositor animations) whenever
+it changes or the pointer moves more than 5 px; the timer commits with
+the slot that started the span.
+
+**What a format touched** (`format-report.ts`). Both modes read the
+ink and the announcement from a mark diff of the document before and
+after the command, so a highlight narrowed by "Highlight underlined
+text only" inks and counts only the painted words, and a toggle that
+removed a format says so. A command that returns false leaves a hover
+span pending and puts the reason on the bar (`ModeKeyDisplay.flash`).
+
+**Hat mode's keyboard.** Hats are 20 letters (the left hand's fifteen
+less Q, and the right index finger's six). Q is Esc without the reach;
+K, L and ; are format keys, Space
+runs `clearToNormal`, I and O (above K and L) move the window back
+and forward (a paragraph at a time with Shift, repeating while held,
+at most one move per 90 ms), with comma and full stop as a spare pair,
+P is the
+window-to-last-format jump, and apostrophe and slash are the
+view-to-window and window-to-view jumps. While letters of a word are being marked every letter key marks,
+so a second Enter ends the marking (`lettersDone` in the plugin state)
+before K or L can format. `moveWindow('prev')` now lands on the window
+whose own `next` is the one being left, so a step back undoes a step
+forward under sentence trimming. Past either end of a card the mode
+re-enters on the neighbouring card or analytic, and a selection that
+lands in another card (a click) moves it there. The plugin state keeps
+`lastFormat`, mapped, across those moves.
+
+**Undo in hat mode.** The history restores the document and the
+selection, but a selection is not a picked span, so after an undo the
+words looked picked and answered to no key. Each format now carries the
+plugin state it was applied from and the document of that moment
+(`HatUndoPoint`, a chain capped at 20). A prosemirror-history undo whose
+result equals one of those documents returns that state whole: phase,
+picked words or marked letters, window start. Equality of the document
+is what makes the stored positions safe to reuse. Undo through the
+co-editing undo manager is not covered.
+
+**The held window.** After every window move the pane's scroller
+glides so that the window's first line is 35% of the way down. The
+glide is the mode's own (an exponential approach on
+`requestAnimationFrame`, retargeted in flight), because the browser's
+smooth scrolling restarts on every call and lags a wheel. With the
+wheel set to move the labels, a non-passive wheel listener exists for
+as long as the mode does.
+
+**Room for the hats.** The card's lines open by a fixed amount, not a
+multiple: every element in the card takes `line-height: calc(1.2em +
+var(--pmd-hat-room))`, where the room is a hat's height in the editor's
+own pixels (set by the controller from the zoom). It has to be
+`!important` and declared per element: `font-size-class-plugin.ts`
+gives a shrunken paragraph an inline absolute line height and its runs
+a floor of their own, which a plain rule on the paragraph loses to, so
+the lines of a cut card stayed closed and each row of hats lay on the
+line above. The hats of one line are placed at the top of its tallest
+word, so a small word's hat does not sit on a large neighbour.
+
+**Formats on the key caps.** A cap's key letter is its own element
+(`.pmd-keycap-glyph`) and takes the format its key applies
+(`KeyCapModel.format`): underline, a box for emphasis, the current
+highlight color. It is set whatever the cap's action says, because in
+hover select all three format keys read "Start" until a span is open.
+Q drops an open hover span as Esc does, only in the pending phase,
+where typing is already off.
+
+**The key display and the pill trays.** The bar is fixed at the bottom
+of its pane, and in a narrow window it is wide enough to reach the pill
+trays in the pane's bottom corners. On every reposition it is tested
+against each visible pill and lifted to just above any it would cover.
+The trays are made lazily, moved by inline style and their pills hidden
+by attribute, so the bar follows them with a mutation observer on the
+trays alone, for as long as it is shown.
+
+**Room under the key display.** The display covers the bottom of its
+pane, so the last lines of a document could not be scrolled out from
+under it: the problem the pill trays had, larger. On every reposition
+the display measures how much of the pane it covers (after stepping
+over any pills), marks the editor element it is docked over and sets
+`--pmd-keydisplay-runway` there in the editor's own pixels, which a
+style rule turns into bottom padding. `pill-scroll-clearance.ts` reads
+the same value, so text typed at the end of the document (hover select
+on the F row leaves typing on) scrolls clear of the display as it does
+of the pills.
+
+**Text entry on macOS** (`typing-surface.ts`). macOS raises its
+accented-letter menu when a letter key is held over an editable field,
+and decides that before the page sees the key. While a mode has typing
+off with letter keys (hat mode; hover select on the home row) the
+editor's element is marked not editable, with a tabindex so it keeps
+focus. ProseMirror is not told and ignores `contenteditable` mutations
+on its own element. The caret is not drawn and arrow keys do not move
+it for that time. Not verified on hardware from the test rig, which
+cannot raise the menu.
+
+**The tally** (`mode-stats.ts`) counts in memory, only while its
+setting is on, and detects a quick undo from prosemirror-history's
+transaction meta.
+
+The four modes that change what plain keys or the pointer mean (hover
+select, hat mode, Morph mode, the paintbrush) register with
+`armed-modes.ts`; arming one disarms the rest.
+
 ## 1.21.1 — 2026-12-16
 
 ### Toasts stay clear of the title strip
