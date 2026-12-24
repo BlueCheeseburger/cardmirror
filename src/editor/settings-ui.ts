@@ -88,6 +88,7 @@ import {
   promptForText,
 } from './text-prompt.js';
 import { appVersion, getInstallInfo } from './install-info.js';
+import { buildNativeSection } from './native-switch-ui.js';
 import { launchBenchmarkOverlay } from './benchmark-ui.js';
 import { resetTimer } from './timer-state.js';
 import { applyTimerProfile } from './timer-profile.js';
@@ -742,6 +743,10 @@ class SettingsModal {
       // action (run the in-app perf suite) sits alongside it.
       if (id === 'general') {
         panel.appendChild(buildBenchmarkSection(() => this.close()));
+        const nativeHost = getElectronHost();
+        if (nativeHost && !isLiteBuild()) {
+          panel.appendChild(buildNativeSection(nativeHost, () => this.close()));
+        }
         panel.appendChild(buildInstallInfoSection());
         const crashDumps = buildCrashDumpsSection();
         if (crashDumps) panel.appendChild(crashDumps);

@@ -7465,6 +7465,67 @@ html.pmd-nav-flat .pmd-nav-type-analytic:hover .pmd-nav-label {
   cursor: progress;
 }
 
+/* Settings → General → CardMirror Native, its dialog and download panel
+   (native-switch-ui.ts). */
+.pmd-native-section { margin-bottom: 1.25rem; }
+.pmd-native-pill {
+  font-size: 0.68rem;
+  letter-spacing: 0;
+  text-transform: none;
+  border: 1px solid var(--pmd-c-border);
+  border-radius: 99px;
+  padding: 0.05rem 0.45rem;
+  margin-left: 0.3rem;
+}
+.pmd-native-text {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin: 0 0 0.6rem;
+  max-width: 62ch;
+}
+.pmd-native-muted { color: var(--pmd-c-text-muted); }
+.pmd-native-dialog { max-width: 27rem; }
+.pmd-native-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.pmd-native-list li { margin: 0.15rem 0; }
+.pmd-native-copy { margin: 0.75rem 0 0; }
+.pmd-native-panel {
+  position: fixed;
+  right: 1rem;
+  bottom: 2.5rem;
+  /* Over the editor and the managers, under dialogs. */
+  z-index: 1350;
+  width: 21rem;
+  box-sizing: border-box;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  background: var(--pmd-c-bg);
+  color: var(--pmd-c-text);
+  border: 1px solid var(--pmd-c-border-soft);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px var(--pmd-c-shadow-deep);
+}
+.pmd-native-panel .pmd-native-text { margin: 0; }
+.pmd-native-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--pmd-c-surface);
+}
+.pmd-native-bar {
+  width: 0;
+  height: 100%;
+  background: var(--pmd-c-accent);
+}
+
 /* Plugins tab body — install field, installed-plugin rows, dev loader.
    The widgets themselves reuse the settings classes (.pmd-settings-text,
    .pmd-install-info-btn, .pmd-settings-toggle, .pmd-settings-section-title),

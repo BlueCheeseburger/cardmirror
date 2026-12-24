@@ -174,6 +174,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('host:trigger-auto-update-check', opts),
   getUpdateChipState: () => ipcRenderer.invoke('host:update-chip-state'),
   updateChipAction: () => ipcRenderer.invoke('host:update-chip-action'),
+  /** CardMirror Native (native-switch.ts): what is installed, switching to
+   *  it, stopping its download, and removing it. */
+  nativeState: () => ipcRenderer.invoke('host:native-state'),
+  nativeSwitch: (settings: Record<string, unknown> | null) => ipcRenderer.invoke('host:native-switch', settings),
+  nativeSwitchCancel: () => ipcRenderer.invoke('host:native-switch-cancel') as Promise<void>,
+  nativeUninstall: () => ipcRenderer.invoke('host:native-uninstall'),
+  onNativeProgress(handler: (payload: unknown) => void): () => void {
+    const listener = (_evt: unknown, payload: unknown): void => handler(payload);
+    ipcRenderer.on('native:progress', listener);
+    return () => ipcRenderer.removeListener('native:progress', listener);
+  },
   onUpdateChip(handler: (payload: UpdateChipStateIpc | null) => void): () => void {
     const listener = (_evt: unknown, payload: UpdateChipStateIpc | null): void => handler(payload);
     ipcRenderer.on('update:chip', listener);

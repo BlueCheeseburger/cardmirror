@@ -1093,6 +1093,19 @@ export function searchSettingsSource(query: string): PaletteResult[] {
     });
   }
 
+  // "CardMirror Native" / "switch to native" jump to its section.
+  const nativeKeys = ['native', 'cardmirror native', 'switch to cardmirror native', 'switch to native', 'uninstall cardmirror native', 'uninstall native', 'rust'];
+  if (q.length > 2 && getElectronHost() && !isLiteBuild() && nativeKeys.some((k) => k.startsWith(q))) {
+    results.unshift({
+      source: 'settings',
+      name: 'CardMirror Native',
+      meta: 'Settings',
+      matchedName: true,
+      snippet: null,
+      settingsTarget: { category: 'general', anchor: 'cardmirror-native' },
+    });
+  }
+
   // "Update" — shows the running version (as "version" does) and jumps to
   // the Check for updates button. Where there is no such button (web,
   // Lite) it lands on the About section instead.

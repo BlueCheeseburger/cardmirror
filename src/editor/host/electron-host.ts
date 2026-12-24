@@ -230,6 +230,23 @@ export interface BulkCompressProgress extends BulkCompressSummary {
 /** The shape we expect the preload script to expose. Defined here
  *  (and not imported from the desktop workspace) so the editor
  *  doesn't take a build-time dependency on Electron-specific code. */
+/** CardMirror Native on this computer (main's native-switch.ts). */
+export type NativeStateIpc =
+  | { supported: false }
+  | { supported: true; installed: boolean; needsUpdate: boolean; version: string | null; downloadMb: number };
+export type NativeProgressIpc = { done: number; total: number } | { installing: true };
+export interface NativeSwitchResultIpc {
+  /** 'closing': installed, and the app is asking about unsaved work. */
+  status: 'closing' | 'cancelled' | 'error';
+  message?: string;
+}
+export interface NativeUninstallResultIpc {
+  /** 'waiting': cards changed in Native are still to be saved, which only
+   *  Native can do. */
+  status: 'done' | 'waiting' | 'error';
+  message?: string;
+}
+
 interface ElectronAPI {
   clipboardReadText(): Promise<string>;
   /** Main-process read of the html + plain clipboard flavors.
@@ -674,6 +691,13 @@ interface ElectronAPI {
    *  See main.ts "Update chip" for the model. */
   getUpdateChipState(): Promise<UpdateChipState | null>;
   updateChipAction(): Promise<void>;
+  /** Settings → General → CardMirror Native (native-switch-ui.ts). Optional:
+   *  an older packaged shell has none of it. */
+  nativeState?(): Promise<NativeStateIpc>;
+  nativeSwitch?(settings: Record<string, unknown> | null): Promise<NativeSwitchResultIpc>;
+  nativeSwitchCancel?(): Promise<void>;
+  nativeUninstall?(): Promise<NativeUninstallResultIpc>;
+  onNativeProgress?(handler: (payload: NativeProgressIpc) => void): () => void;
   onUpdateChip(handler: (payload: UpdateChipState | null) => void): () => void;
   /** A manual check from the Help menu: un-hide a dismissed update chip. */
   onUpdateChipReveal?(handler: () => void): () => void;
@@ -1930,6 +1954,27 @@ export class ElectronHost implements Host {
 
   async updateChipAction(): Promise<void> {
     await api().updateChipAction();
+  }
+
+  // CardMirror Native: optional-chained like the chip API below.
+  async nativeState(): Promise<NativeStateIpc> {
+    return (await api().nativeState?.()) ?? { supported: false };
+  }
+
+  async nativeSwitch(settings: Record<string, unknown> | null): Promise<NativeSwitchResultIpc> {
+    return (await api().nativeSwitch?.(settings)) ?? { status: 'cancelled' };
+  }
+
+  async nativeSwitchCancel(): Promise<void> {
+    await api().nativeSwitchCancel?.();
+  }
+
+  async nativeUninstall(): Promise<NativeUninstallResultIpc> {
+    return (await api().nativeUninstall?.()) ?? { status: 'error' };
+  }
+
+  onNativeProgress(handler: (payload: NativeProgressIpc) => void): () => void {
+    return api().onNativeProgress?.(handler) ?? (() => {});
   }
 
   onUpdateChip(handler: (payload: UpdateChipState | null) => void): () => void {
