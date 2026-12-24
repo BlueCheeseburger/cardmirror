@@ -4,6 +4,7 @@
 //! and the blue accent. The document's own look (fonts, sizes, page color)
 //! is untouched: this is only the frame around it.
 
+use cardmirror_core::app_theme::Theme;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke, TextStyle};
 
 /// The color tokens, by their `--pmd-c-*` names (all of them, used or not).
@@ -36,6 +37,16 @@ pub struct Tokens {
     pub speech_bg: Color32,
     pub speech_border: Color32,
     pub speech_text: Color32,
+    /// Tiles and boxes on the page (`--pmd-c-surface-soft`).
+    pub surface_soft: Color32,
+    /// Text on a filled accent button.
+    pub on_accent: Color32,
+    /// Where something being dragged will land: the line, the tint of the
+    /// target and the outline of what is dragged (clear = the built-in
+    /// see-through ones, in `drop_colors`).
+    pub drop: Color32,
+    pub drop_soft: Color32,
+    pub drop_mid: Color32,
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -66,6 +77,11 @@ pub const LIGHT: Tokens = Tokens {
     speech_bg: hex(0xfff3cd),
     speech_border: hex(0xffe69c),
     speech_text: hex(0x5a3e00),
+    surface_soft: hex(0xfafafa),
+    on_accent: Color32::WHITE,
+    drop: hex(0x2867d8),
+    drop_soft: Color32::TRANSPARENT,
+    drop_mid: Color32::TRANSPARENT,
 };
 
 pub const DARK: Tokens = Tokens {
@@ -92,15 +108,20 @@ pub const DARK: Tokens = Tokens {
     speech_bg: hex(0x3a3220),
     speech_border: hex(0x6a5a30),
     speech_text: hex(0xffdd88),
+    surface_soft: hex(0x1f1f1f),
+    on_accent: Color32::WHITE,
+    drop: hex(0x6b8fee),
+    drop_soft: Color32::TRANSPARENT,
+    drop_mid: Color32::TRANSPARENT,
 };
 
 /// The tokens for the theme the context is showing.
 pub fn tokens(ctx: &egui::Context) -> Tokens {
-    overridden(if ctx.style().visuals.dark_mode { DARK } else { LIGHT })
+    current(ctx.style().visuals.dark_mode)
 }
 
 pub fn tokens_ui(ui: &egui::Ui) -> Tokens {
-    overridden(if ui.visuals().dark_mode { DARK } else { LIGHT })
+    current(ui.visuals().dark_mode)
 }
 
 /// The interface colors Settings → Accessibility → Color overrides offers
@@ -134,9 +155,22 @@ pub const OVERRIDABLE: &[(&str, &str, &str)] = &[
     ("pmd-c-card-number", "Card number", "#1f4e9c"),
 ];
 
-fn overrides() -> &'static std::sync::RwLock<std::collections::BTreeMap<String, String>> {
-    static O: std::sync::OnceLock<std::sync::RwLock<std::collections::BTreeMap<String, String>>> = std::sync::OnceLock::new();
-    O.get_or_init(Default::default)
+/// The colors in use: the built-in ones, the theme's over them, and the
+/// person's own overrides over both.
+struct Palette {
+    light: Tokens,
+    dark: Tokens,
+    /// The toolbars' color fade, for light and for dark.
+    wash: [Vec<Color32>; 2],
+    grain: f32,
+    theme: Theme,
+    overrides: std::collections::BTreeMap<String, String>,
+}
+
+static PALETTE: std::sync::RwLock<Palette> = std::sync::RwLock::new(Palette { light: LIGHT, dark: DARK, wash: [Vec::new(), Vec::new()], grain: 0.0, theme: Theme { colors: Vec::new(), intensity: 0.5, grain: 0.0 }, overrides: std::collections::BTreeMap::new() });
+
+pub fn current(dark: bool) -> Tokens {
+    PALETTE.read().map_or(if dark { DARK } else { LIGHT }, |p| if dark { p.dark } else { p.light })
 }
 
 /// The system asks for less motion (macOS: Accessibility → Display →
@@ -161,55 +195,189 @@ pub fn os_reduce_motion() -> bool {
     }
 }
 
-/// Use these overrides from now on (the app calls it when Settings change).
-pub fn set_overrides(map: &std::collections::BTreeMap<String, String>) {
-    if let Ok(mut o) = overrides().write() {
-        if *o != *map {
-            *o = map.clone();
+/// Use this theme and these overrides from now on (the app calls it with
+/// its settings). True when that changed anything.
+pub fn set_colors(ctx: &egui::Context, theme: &Theme, map: &std::collections::BTreeMap<String, String>) -> bool {
+    if PALETTE.read().is_ok_and(|p| p.theme == *theme && p.overrides == *map) {
+        return false;
+    }
+    let Ok(mut p) = PALETTE.write() else { return false };
+    p.theme = theme.clone();
+    p.overrides = map.clone();
+    p.grain = if theme.colors.is_empty() { 0.0 } else { theme.grain as f32 };
+    for dark in [false, true] {
+        let mut t = if dark { DARK } else { LIGHT };
+        let made = cardmirror_core::app_theme::generate(theme, dark).unwrap_or_default();
+        for (k, [r, g, b]) in &made.tokens {
+            if let Some(slot) = slot(&mut t, k) {
+                *slot = Color32::from_rgb(*r, *g, *b);
+            }
+        }
+        if made.tokens.contains_key("accent") {
+            t.accent_soft = mix(t.accent, t.bg, if dark { 0.18 } else { 0.12 });
+        }
+        for (k, v) in map {
+            if let (Some(c), Some(slot)) = (crate::display::hex(v), k.strip_prefix("pmd-c-").and_then(|k| slot(&mut t, k))) {
+                *slot = c;
+            }
+        }
+        p.wash[usize::from(dark)] = made.wash.iter().map(|[r, g, b]| Color32::from_rgb(*r, *g, *b)).collect();
+        if dark { p.dark = t } else { p.light = t }
+    }
+    let (light, dark) = (p.light, p.dark);
+    drop(p);
+    ctx.set_visuals_of(egui::Theme::Light, visuals(&light, false));
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(&dark, true));
+    true
+}
+
+fn slot<'a>(t: &'a mut Tokens, name: &str) -> Option<&'a mut Color32> {
+    Some(match name {
+        "bg" => &mut t.bg,
+        "bg-soft" => &mut t.bg_soft,
+        "surface" => &mut t.surface,
+        "surface-soft" => &mut t.surface_soft,
+        "surface-alt" => &mut t.surface_alt,
+        "border" => &mut t.border,
+        "border-soft" => &mut t.border_soft,
+        "divider" => &mut t.divider,
+        "divider-faint" => &mut t.divider_faint,
+        "text" => &mut t.text,
+        "text-secondary" => &mut t.text_secondary,
+        "text-muted" => &mut t.text_muted,
+        "text-faint" => &mut t.text_faint,
+        "text-on-accent" => &mut t.on_accent,
+        "hover" => &mut t.hover,
+        "hover-strong" => &mut t.hover_strong,
+        "accent" => &mut t.accent,
+        "accent-hover" => &mut t.accent_hover,
+        "accent-soft" => &mut t.accent_soft,
+        "drop" => &mut t.drop,
+        "drop-soft" => &mut t.drop_soft,
+        "drop-mid" => &mut t.drop_mid,
+        "warning" => &mut t.warning,
+        "danger" => &mut t.danger,
+        "speech-bg" => &mut t.speech_bg,
+        "speech-border" => &mut t.speech_border,
+        "speech-text" => &mut t.speech_text,
+        _ => return None,
+    })
+}
+
+/// Theme colors are on.
+pub fn themed() -> bool {
+    PALETTE.read().is_ok_and(|p| !p.theme.colors.is_empty())
+}
+
+/// The title bar in the interface's colors (`title-bar.ts`).
+pub fn title_bar(dark: bool, follows: bool) -> crate::os::TitleBar {
+    let t = current(dark);
+    let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+    let (wash, grain) = PALETTE.read().map(|p| (p.wash[usize::from(dark)].iter().map(|c| rgb(*c)).collect(), (p.grain * 100.0).round() as u32)).unwrap_or_default();
+    crate::os::TitleBar { surface: rgb(t.surface), text: rgb(t.text), dark, follows, wash, grain }
+}
+
+/// How strongly film grain changes what is under it, at full strength.
+const GRAIN: f32 = 0.34;
+
+/// Grey noise around the middle, as the desktop's: one value a pixel.
+pub fn noise() -> impl Iterator<Item = f32> {
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    std::iter::from_fn(move || {
+        let mut sum = 0.0;
+        for _ in 0..4 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            sum += (x >> 40) as f32 / (1 << 24) as f32;
+        }
+        Some((0.5 + (sum / 4.0 - 0.5) * 1.45).clamp(0.0, 1.0))
+    })
+}
+
+/// What a grain value paints: black or white, see-through, which over a
+/// color gives the same as the desktop's hard-light blend.
+pub fn grain_pixel(n: f32, amount: f32) -> [u8; 4] {
+    let a = (GRAIN * amount * (2.0 * n - 1.0).abs() * 255.0).round() as u8;
+    let v = if n < 0.5 { 0 } else { 255 };
+    [v, v, v, a]
+}
+
+/// The theme's color fade over a toolbar (`rect`), lined up with the window,
+/// and its grain where asked. Nothing without a theme.
+pub fn paint_wash(ui: &egui::Ui, rect: egui::Rect, grain: bool) {
+    let Ok(p) = PALETTE.read() else { return };
+    let across = ui.ctx().screen_rect().x_range();
+    let painter = ui.painter().with_clip_rect(rect);
+    let stops = &p.wash[usize::from(ui.visuals().dark_mode)];
+    if stops.len() > 1 {
+        let mut m = egui::Mesh::default();
+        for (i, c) in stops.iter().enumerate() {
+            let x = across.min + across.span() * i as f32 / (stops.len() - 1) as f32;
+            m.colored_vertex(egui::pos2(x, rect.min.y), *c);
+            m.colored_vertex(egui::pos2(x, rect.max.y), *c);
+            let n = 2 * i as u32;
+            if i > 0 {
+                m.add_triangle(n - 2, n - 1, n);
+                m.add_triangle(n - 1, n, n + 1);
+            }
+        }
+        painter.add(m);
+    }
+    if grain && p.grain > 0.0 {
+        let step = (p.grain * 100.0).round() as u32;
+        paint_grain(&painter, rect, step, [(rect.min.x, Color32::WHITE), (rect.center().x, Color32::WHITE), (rect.max.x, Color32::WHITE)]);
+    }
+}
+
+/// Grain on the home screen: in the margins beside the content column only,
+/// fading out towards it.
+pub fn paint_home_grain(ui: &egui::Ui) {
+    let grain = PALETTE.read().map_or(0.0, |p| p.grain);
+    let (r, step) = (ui.clip_rect(), (grain * 100.0).round() as u32);
+    if step == 0 {
+        return;
+    }
+    let c = r.center().x;
+    for side in [-1.0, 1.0] {
+        let x = |d: f32| c + side * d;
+        let edge = if side < 0.0 { r.min.x } else { r.max.x };
+        paint_grain(ui.painter(), r, step, [(edge, Color32::WHITE), (x(488.0), Color32::WHITE), (x(376.0), Color32::TRANSPARENT)]);
+    }
+}
+
+/// Grain across `rect`, as strong at each of three x positions as its tint.
+fn paint_grain(painter: &egui::Painter, rect: egui::Rect, step: u32, at: [(f32, Color32); 3]) {
+    const N: usize = 256;
+    let ctx = painter.ctx();
+    let id = egui::Id::new("theme-grain");
+    let kept = ctx.data(|d| d.get_temp::<(u32, egui::TextureHandle)>(id)).filter(|k| k.0 == step);
+    let (_, tex) = kept.unwrap_or_else(|| {
+        let px = noise().take(N * N).flat_map(|n| grain_pixel(n, step as f32 / 100.0)).collect::<Vec<_>>();
+        let options = egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST };
+        let made = (step, ctx.load_texture("theme-grain", egui::ColorImage::from_rgba_unmultiplied([N, N], &px), options));
+        ctx.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    });
+    let k = painter.pixels_per_point() / N as f32;
+    let mut m = egui::Mesh::with_texture(tex.id());
+    for (i, (x, color)) in at.into_iter().enumerate() {
+        for y in [rect.min.y, rect.max.y] {
+            let pos = egui::pos2(x, y);
+            m.vertices.push(egui::epaint::Vertex { pos, uv: (pos.to_vec2() * k).to_pos2(), color });
+        }
+        let n = 2 * i as u32;
+        if i > 0 {
+            m.add_triangle(n - 2, n - 1, n);
+            m.add_triangle(n - 1, n, n + 1);
         }
     }
+    painter.add(m);
 }
 
 /// An overridden color by its desktop name, if one is set.
 pub fn override_color(name: &str) -> Option<Color32> {
-    overrides().read().ok()?.get(name).and_then(|h| crate::display::hex(h))
-}
-
-fn overridden(mut t: Tokens) -> Tokens {
-    let Ok(o) = overrides().read() else { return t };
-    if o.is_empty() {
-        return t;
-    }
-    for (k, v) in o.iter() {
-        let Some(c) = crate::display::hex(v) else { continue };
-        let slot = match k.as_str() {
-            "pmd-c-bg" => &mut t.bg,
-            "pmd-c-bg-soft" => &mut t.bg_soft,
-            "pmd-c-surface" => &mut t.surface,
-            "pmd-c-surface-alt" => &mut t.surface_alt,
-            "pmd-c-border" => &mut t.border,
-            "pmd-c-border-soft" => &mut t.border_soft,
-            "pmd-c-divider" => &mut t.divider,
-            "pmd-c-divider-faint" => &mut t.divider_faint,
-            "pmd-c-text" => &mut t.text,
-            "pmd-c-text-secondary" => &mut t.text_secondary,
-            "pmd-c-text-muted" => &mut t.text_muted,
-            "pmd-c-text-faint" => &mut t.text_faint,
-            "pmd-c-hover" => &mut t.hover,
-            "pmd-c-hover-strong" => &mut t.hover_strong,
-            "pmd-c-accent" => &mut t.accent,
-            "pmd-c-accent-hover" => &mut t.accent_hover,
-            "pmd-c-accent-soft" => &mut t.accent_soft,
-            "pmd-c-warning" => &mut t.warning,
-            "pmd-c-danger" => &mut t.danger,
-            "pmd-c-speech-bg" => &mut t.speech_bg,
-            "pmd-c-speech-border" => &mut t.speech_border,
-            "pmd-c-speech-text" => &mut t.speech_text,
-            _ => continue,
-        };
-        *slot = c;
-    }
-    t
+    PALETTE.read().ok()?.overrides.get(name).and_then(|h| crate::display::hex(h))
 }
 
 /// The UI font's bold face (egui's `strong()` only changes the color).
@@ -354,8 +522,8 @@ fn visuals(t: &Tokens, dark: bool) -> egui::Visuals {
 /// Put the chrome on: both themes' visuals, the text sizes and spacing,
 /// then the theme asked for.
 pub fn apply(ctx: &egui::Context, dark: bool) {
-    ctx.set_visuals_of(egui::Theme::Light, visuals(&LIGHT, false));
-    ctx.set_visuals_of(egui::Theme::Dark, visuals(&DARK, true));
+    ctx.set_visuals_of(egui::Theme::Light, visuals(&current(false), false));
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(&current(true), true));
     ctx.all_styles_mut(|s| {
         // Pop-ups and questions appear at once, as the desktop's do.
         s.animation_time = 0.0;
@@ -406,8 +574,7 @@ pub fn tile(ui: &mut egui::Ui, id: impl std::hash::Hash, size: egui::Vec2, title
         // `.pmd-home-action`: 10 px corners, a soft fill and border, 20 x 17.6 px
         // padding, a 16 px semibold title over a 13 px muted line.
         let hot = enabled && resp.hovered();
-        let dark = ui.visuals().dark_mode;
-        let fill = if hot { t.hover } else if dark { hex(0x1f1f1f) } else { hex(0xfafafa) };
+        let fill = if hot { t.hover } else { t.surface_soft };
         let stroke = if hot { t.border } else { t.border_soft };
         let p = ui.painter();
         p.rect(rect, 10.0, fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
@@ -513,7 +680,7 @@ pub fn doc_tab(ui: &mut egui::Ui, id: egui::Id, label: &str, active: bool, width
     let close = ui.interact(close_rect, id.with("close"), egui::Sense::click()).on_hover_text("Close");
     if ui.is_rect_visible(rect) {
         let (fill, fg) = if active {
-            (t.accent, Color32::WHITE)
+            (t.accent, t.on_accent)
         } else if resp.hovered() {
             (t.hover_strong, t.text)
         } else {
@@ -972,7 +1139,7 @@ pub fn chip_look(ui: &egui::Ui, focused: bool, speech: bool) -> ChipLook {
     if speech {
         ChipLook { fill: t.speech_bg, line: t.speech_border, name: t.speech_text, glyph: t.text_muted, hover: t.text, pressed: t.speech_border }
     } else if focused {
-        ChipLook { fill: t.accent, line: t.border_soft, name: Color32::WHITE, glyph: Color32::WHITE, hover: Color32::BLACK, pressed: Color32::from_white_alpha(46) }
+        ChipLook { fill: t.accent, line: t.border_soft, name: t.on_accent, glyph: t.on_accent, hover: Color32::BLACK, pressed: Color32::from_white_alpha(46) }
     } else {
         ChipLook { fill: t.surface, line: t.border_soft, name: t.text, glyph: t.text_muted, hover: t.text, pressed: t.hover_strong }
     }
@@ -1471,7 +1638,7 @@ pub fn route_buttons(ui: &mut egui::Ui, ok: &str, cancel: &str) -> Option<bool> 
     let mut out = None;
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 25.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
-        if fill_btn(ui, true, egui::Button::new(RichText::new(ok).size(13.6).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4), t.accent).clicked() {
+        if fill_btn(ui, true, egui::Button::new(RichText::new(ok).size(13.6).color(t.on_accent)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4), t.accent).clicked() {
             out = Some(true);
         }
         if fill_btn(ui, true, egui::Button::new(RichText::new(cancel).size(13.6).color(t.text_muted)).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4), Color32::TRANSPARENT).clicked() {

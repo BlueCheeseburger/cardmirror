@@ -58,6 +58,7 @@ pub const EXTRA_COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("markActiveAsSpeech", "Mark Active Doc as Speech Doc", "Speech", &[]),
     ("openShortcutsReference", "Keyboard Shortcuts", "Help", &[]),
     ("startUiTour", "Take the UI Tour", "Help", &[]),
+    ("checkForUpdates", "Check for CardMirror Updates", "Help", &[]),
     ("addNoteToSelection", "Add Note to Selection", "Notes", &[]),
     ("addCutterContext", "Use Selection as Cutter Context", "Card Cutter", &[]),
     ("openCutterGuidance", "Edit File Cutting Guidance", "Card Cutter", &[]),
@@ -119,7 +120,49 @@ pub struct Combo {
 const MAC: bool = cfg!(target_os = "macos");
 
 /// Key names in ProseMirror strings ↔ egui keys.
-fn key_from_name(name: &str) -> Option<Key> {
+/// A `KeyboardEvent.code` (`KeyD`, `Digit4`, `F8`, `Space`) as a key.
+pub fn key_from_code(code: &str) -> Option<Key> {
+    let named = match code {
+        "Backquote" => "`",
+        "Equal" => "=",
+        "Minus" => "-",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "Backslash" | "IntlBackslash" => "\\",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        c => c.strip_prefix("Key").or_else(|| c.strip_prefix("Digit")).filter(|k| k.len() == 1).unwrap_or(c),
+    };
+    key_from_name(&named.to_lowercase()).or_else(|| key_from_name(named))
+}
+
+/// The other way round: a key as its code.
+pub fn code_of(key: Key) -> String {
+    let n = key_name(key);
+    let c = match n.as_str() {
+        "`" => "Backquote",
+        "=" => "Equal",
+        "-" => "Minus",
+        "," => "Comma",
+        "." => "Period",
+        "/" => "Slash",
+        "\\" => "Backslash",
+        ";" => "Semicolon",
+        "'" => "Quote",
+        "[" => "BracketLeft",
+        "]" => "BracketRight",
+        k @ ("Up" | "Down" | "Left" | "Right") => return format!("Arrow{k}"),
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => return format!("Digit{k}"),
+        k if k.len() == 1 => return format!("Key{}", k.to_uppercase()),
+        k => k,
+    };
+    c.to_string()
+}
+
+pub fn key_from_name(name: &str) -> Option<Key> {
     Some(match name {
         "`" => Key::Backtick,
         "=" | "+" => Key::Equals,
@@ -467,6 +510,13 @@ pub fn is_formatted(m: &Macro) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_and_their_codes_agree() {
+        for c in ["KeyD", "Digit4", "Space", "Semicolon", "F8", "Backquote", "ArrowUp", "Slash"] {
+            assert_eq!(code_of(key_from_code(c).unwrap_or_else(|| panic!("{c}"))), c);
+        }
+    }
 
     #[test]
     fn parses_and_prints_desktop_key_strings() {

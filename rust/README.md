@@ -187,7 +187,7 @@ Once the Rust edition is done testing, its releases move to `main`.
   (**Settings → Comments & AI → Local cite model**), run on this computer with
   llama.cpp. Both apps share the download.
 - Card cutter: turn it on in **Settings → Card cutter**, choose the engine
-  file (`cardcutter.global.js`, the same file the Electron app uses; by
+  file (`cardcutter.global.js`, the file the Electron app used; by
   default it's looked for in the Electron app's `plugins` folder) and an
   Anthropic API key. **Cut Card** on the ribbon cuts the card at the cursor
   (an already-underlined card only gets highlighted), with an optional
@@ -803,7 +803,7 @@ Once the Rust edition is done testing, its releases move to `main`.
 
 **Group 5, still to come:** code signing.
 
-**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. Not ported: its refine, omissions and bulk tools and the play-up / play-down flags. They drive the cutting engine's other entry points (`refineHighlight`, `proposeOmissions`, `highlightDown`, `addHighlight`), and the engine bundle isn't in this repository, so there is nothing here to run them against; I'd be writing them blind.
+**Cutting cards:** the cutter now calls the model through **Settings → AI** (Anthropic, OpenRouter or Gemini, your key and model there; the older card-cutter key still works as a fallback), like the Electron app. The Electron app removed its own card cutter on 2026-12-12, so there is nothing more to port.
 
 **In round:** nothing.
 

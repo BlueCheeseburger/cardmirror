@@ -164,6 +164,89 @@ fn noun(k: Kind) -> &'static str {
 }
 
 impl App {
+    /// The chord's extra key belongs to the drag, not to typing, while the
+    /// chord's other keys are down; and Settings' "Press a key".
+    pub(super) fn pickup_key(&mut self, ctx: &egui::Context) {
+        if self.pickup_capture {
+            let got = ctx.input_mut(|i| {
+                let k = i.events.iter().find_map(|e| if let egui::Event::Key { key, pressed: true, .. } = e { Some(*key) } else { None });
+                if k.is_some() {
+                    i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+                }
+                k
+            });
+            if let Some(k) = got {
+                self.pickup_capture = false;
+                if k != egui::Key::Escape {
+                    let c = &mut self.settings.prefs.pickup_chord;
+                    *c = cardmirror_core::pickup::normalize(&format!("{}+key:{}", cardmirror_core::pickup::tokens(c).join("+"), crate::keymap::code_of(k)));
+                }
+            }
+            return;
+        }
+        let chord = self.settings.prefs.pickup_chord.clone();
+        let Some(k) = cardmirror_core::pickup::key(&chord).and_then(crate::keymap::key_from_code) else { return };
+        if self.settings.prefs.drag_rearrange && sections::pickup_modifiers(ctx, &chord) {
+            ctx.input_mut(|i| {
+                let had = i.events.len();
+                i.events.retain(|e| !matches!(e, egui::Event::Key { key, .. } if *key == k));
+                if i.events.len() < had {
+                    i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+                }
+            });
+        }
+    }
+
+    /// Settings \u{2192} Keys held to drag from the page.
+    pub(super) fn pickup_editor(ui: &mut egui::Ui, chord: &mut String, capture: &mut bool) {
+        use cardmirror_core::pickup;
+        let mac = cfg!(target_os = "macos");
+        ui.horizontal(|ui| {
+            for p in pickup::PRESETS {
+                if ui.selectable_label(chord == p, pickup::label(p, mac)).clicked() {
+                    *chord = p.to_string();
+                }
+            }
+            if ui.selectable_label(pickup::is_custom(chord), "Custom").clicked() && !pickup::is_custom(chord) {
+                *chord = pickup::explicit(chord, mac);
+            }
+        });
+        if !pickup::is_custom(chord) {
+            return;
+        }
+        let toks: &[&str] = if mac { &["meta", "shift", "alt", "ctrl"] } else { &["ctrl", "shift", "alt"] };
+        let key = pickup::key(chord).map(str::to_string);
+        let mut held = pickup::tokens(chord);
+        let with = |held: &[&str], key: Option<&str>| pickup::normalize(&held.iter().map(|t| t.to_string()).chain(key.map(|k| format!("key:{k}"))).collect::<Vec<_>>().join("+"));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            for t in toks {
+                let mut on = held.contains(t);
+                if ui.checkbox(&mut on, pickup::token_label(t, mac)).changed() {
+                    held.retain(|h| h != t);
+                    if on {
+                        held.push(t);
+                    }
+                    // A chord needs a modifier; the last one stays ticked.
+                    if !held.is_empty() {
+                        *chord = with(&held, key.as_deref());
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Plus this key:");
+            let name = if *capture { "Press a key\u{2026} (Esc cancels)".to_string() } else { key.as_deref().map_or("None".to_string(), |k| pickup::key_label(k).to_string()) };
+            if ui.button(name).clicked() {
+                *capture = true;
+            }
+            if key.is_some() && ui.button("Remove").clicked() {
+                *capture = false;
+                *chord = with(&held, None);
+            }
+        });
+    }
+
     /// Start dragging the sections headed by `starts` of tab `ti`.
     pub(super) fn begin_section_drag(&mut self, ti: usize, starts: &[usize], absorb: bool, from_page: bool) {
         let (uid, ed) = (self.tabs[ti].uid, &self.tabs[ti].editor);

@@ -735,8 +735,8 @@ impl Colors {
     fn new(t: &Tokens, dark: bool) -> Colors {
         let pill = |c: Color32| [mix(c, t.text, 0.7), c.gamma_multiply(0.4), c.gamma_multiply(0.12)];
         Colors {
-            soft: if dark { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) },
-            drop: if dark { Color32::from_rgb(0x6b, 0x8f, 0xee) } else { Color32::from_rgb(0x28, 0x67, 0xd8) },
+            soft: t.surface_soft,
+            drop: t.drop,
             placeholder: if dark { Color32::from_rgb(0x75, 0x75, 0x75) } else { Color32::from_rgb(0x75, 0x75, 0x75) },
             aff: pill(Color32::from_rgb(0x3b, 0x82, 0xf6)),
             neg: pill(Color32::from_rgb(0xef, 0x5b, 0x4b)),

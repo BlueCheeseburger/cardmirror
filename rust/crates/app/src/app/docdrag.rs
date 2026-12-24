@@ -292,7 +292,7 @@ impl App {
             let rad = if lit { 23.3 } else { 20.8 };
             q.add(egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: shadow }.as_shape(Rect::from_center_size(c, egui::Vec2::splat(rad * 2.0)), rad));
             q.circle(c, rad, if lit { t.accent } else { t.surface }, Stroke::new(1.0_f32, if lit { t.accent } else { t.border_soft }));
-            q.text(c, Align2::CENTER_CENTER, (s + 1).to_string(), FontId::new(20.0, chrome::bold_family()), if lit { Color32::WHITE } else { t.text });
+            q.text(c, Align2::CENTER_CENTER, (s + 1).to_string(), FontId::new(20.0, chrome::bold_family()), if lit { t.on_accent } else { t.text });
             let verb = if name.is_none() { "Move here" } else if self.settings.prefs.swap_on_drop { "Swap places" } else { "Add to stack" };
             q.text(c + vec2(0.0, 36.0), Align2::CENTER_CENTER, verb, FontId::new(12.8, chrome::bold_family()), fg);
             if let Some(n) = name {
@@ -328,7 +328,7 @@ impl App {
                 }
                 let n = Rect::from_min_size(pos2(r.min.x + 8.2, r.center().y - 13.6), vec2(27.2, 27.2));
                 q.rect_filled(n, 8.0, if lit { t.accent } else { dim(mix(t.text, t.surface, 0.08)) });
-                let ink = if lit { Color32::WHITE } else { dim(t.text) };
+                let ink = if lit { t.on_accent } else { dim(t.text) };
                 if tile.glyph == "\u{29c9}" {
                     // Two overlapping windows.
                     let s = Stroke::new(1.3_f32, ink);
@@ -371,7 +371,7 @@ impl App {
             Some(Spot::Slot(s)) => format!("{} {}", if self.settings.prefs.swap_on_drop { "Swap with" } else { "Add to stack with" }, name_of(Spot::Slot(s))),
             None => d.name.clone(),
         };
-        let g = text(&say, 12.48, if hot.is_some() { Color32::WHITE } else { t.text }, 280.0);
+        let g = text(&say, 12.48, if hot.is_some() { t.on_accent } else { t.text }, 280.0);
         let size = vec2(g.size().x + 22.8, 25.0);
         let mut at = p + vec2(14.0, 12.0);
         if at.x + size.x > screen.max.x - 8.0 {

@@ -174,10 +174,19 @@ pub struct Prefs {
     pub steady_caret: bool,
     pub screen_reader: bool,
     pub cursor_color_names: bool,
+    /// `appTheme`: the frame's own colors.
+    pub app_theme: cardmirror_core::app_theme::Theme,
+    pub system_title_bar: bool,
     /// `customColorOverrides`: interface token name to "#rrggbb".
     pub color_overrides: std::collections::BTreeMap<String, String>,
     /// `uiFont`: empty = the system's.
     pub ui_font: Option<String>,
+    /// `editorPickupChord`: the keys held to drag from the page.
+    pub pickup_chord: String,
+    /// `homeTips` (an audience), `homeTipsDismissed`, `hasSeenTipsOffer`.
+    pub home_tips: String,
+    pub home_tips_known: Vec<String>,
+    pub seen_tips_offer: bool,
 }
 
 impl Default for Prefs {
@@ -234,7 +243,13 @@ impl Default for Prefs {
             screen_reader: false,
             cursor_color_names: false,
             color_overrides: Default::default(),
+            app_theme: Default::default(),
+            system_title_bar: false,
             ui_font: None,
+            pickup_chord: cardmirror_core::pickup::DEFAULT.into(),
+            home_tips: "cardmirror".into(),
+            home_tips_known: Vec::new(),
+            seen_tips_offer: false,
         }
     }
 }
@@ -530,6 +545,13 @@ pub struct App {
     /// This window shows the Home screen; whether Back / Esc returns to a
     /// document; the tabs it was opened over (it goes when they change).
     home_open: bool,
+    /// The line under the app's name, the tip showing (by id), and "Ask me
+    /// next time" said to the tips question.
+    home_greeting: Option<&'static str>,
+    home_tip: Option<String>,
+    tips_offer_later: bool,
+    /// Settings → Keys held to drag from the page is waiting for a key.
+    pickup_capture: bool,
     home_can_return: bool,
     home_tabs: Vec<u64>,
     /// Installing plugins from GitHub (`plugin_install.rs`).
@@ -1033,6 +1055,10 @@ impl App {
             home_sessions: Vec::new(),
             home_sessions_at: -10.0,
             home_open: false,
+            home_greeting: None,
+            home_tip: None,
+            tips_offer_later: crate::testdrive::on(),
+            pickup_capture: false,
             home_can_return: false,
             home_tabs: Vec::new(),
             pending_bounds: Vec::new(),
@@ -3746,6 +3772,7 @@ impl App {
             self.capture_key(ctx);
             return;
         }
+        self.pickup_key(ctx);
         // Switch Window's own keys: Ctrl+Shift+Tab steps back, releasing Ctrl
         // commits the pane's doc switcher (the desktop handles both outside
         // the key table).
@@ -4425,6 +4452,11 @@ impl App {
             }
             "openShortcutsReference" => self.shortcuts_open = true,
             "startUiTour" => self.tour = Some(0),
+            "checkForUpdates" => {
+                self.updater.check(true, ctx);
+                self.updater.tell = true;
+                say = Some("Checking for updates\u{2026}".into());
+            }
             "showPerformanceStats" => self.perf_open = true,
             "newSpeechDocument" => self.speech_prompt = Some(String::new()),
             "selectSpeechDoc" => self.speech_pick = true,
@@ -6578,7 +6610,7 @@ impl App {
         // along its bottom; the depth buttons left, search and close right.
         {
             let band = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 42.6));
-            let fill = if slot.is_some() { tk.surface } else if ui.visuals().dark_mode { Color32::from_rgb(0x1f, 0x1f, 0x1f) } else { Color32::from_rgb(0xfa, 0xfa, 0xfa) };
+            let fill = if slot.is_some() { tk.surface } else { tk.surface_soft };
             ui.painter().rect_filled(band, 0.0, fill);
             ui.painter().hline(band.x_range(), band.max.y - 0.5, egui::Stroke::new(1.0_f32, tk.divider));
             // The depth buttons: show headings down to this level.
@@ -6586,7 +6618,7 @@ impl App {
                 let on = max == lvl;
                 let rect = egui::Rect::from_min_size(full.min + egui::vec2(16.0 + 28.6 * (lvl - 1) as f32, 8.0), egui::vec2(25.6, 25.6));
                 let r = ui.interact(rect, egui::Id::new(("nav-depth", self.win_id, slot, lvl)), egui::Sense::click());
-                let (fill, stroke, fg) = if on { let c = if r.hovered() { tk.accent_hover } else { tk.accent }; (c, c, Color32::WHITE) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
+                let (fill, stroke, fg) = if on { let c = if r.hovered() { tk.accent_hover } else { tk.accent }; (c, c, tk.on_accent) } else if r.hovered() { (tk.hover, tk.border, tk.text) } else { (tk.bg, tk.border, tk.text_secondary) };
                 ui.painter().rect(rect, 3.0, fill, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lvl.to_string(), egui::FontId::new(12.0, egui::FontFamily::Name(fonts::UI_MEDIUM.into())), fg);
                 if r.on_hover_text(format!("Show headings down to {name}")).clicked() {
@@ -7605,7 +7637,9 @@ impl App {
     /// options, interface color overrides, screen reader support.
     fn apply_prefs(&mut self, ctx: &egui::Context) {
         let pr = &self.settings.prefs;
-        crate::chrome::set_overrides(&pr.color_overrides);
+        crate::chrome::set_colors(ctx, &pr.app_theme, &pr.color_overrides);
+        let look = (!pr.system_title_bar).then(|| crate::chrome::title_bar(self.settings.display.dark, self.settings.display.theme == "system"));
+        crate::os::title_bar(look.as_ref());
         crate::chrome::set_classic_icons(pr.icon_set == "classic");
         crate::chrome::set_color_vision(self.settings.display.color_vision);
         let reduce = match pr.reduce_motion.as_str() {
@@ -7613,6 +7647,7 @@ impl App {
             "off" => false,
             _ => crate::chrome::os_reduce_motion(),
         };
+        crate::editor::sections::set_pickup_chord(ctx, &pr.pickup_chord);
         let opts = crate::editor::EditorOpts {
             steady_caret: pr.steady_caret,
             drag_whole_words: pr.drag_whole_words,
@@ -8059,6 +8094,16 @@ impl eframe::App for App {
                     _ => self.updater.restart_now(),
                 },
                 // Windows that need something from outside before they open.
+                // Any preference by its name here, its value as JSON.
+                ("set", Some(("pref", v))) => {
+                    if let (Some((k, v)), Ok(mut all)) = (v.split_once(' '), serde_json::to_value(&self.settings.prefs)) {
+                        all[k] = serde_json::from_str(v).unwrap_or_else(|_| v.into());
+                        match serde_json::from_value(all) {
+                            Ok(p) => self.settings.prefs = p,
+                            Err(e) => println!("pref {k}: {e}"),
+                        }
+                    }
+                }
                 ("set", Some(("show", v))) => match v {
                     "cut" => self.cut_panel = Some((String::new(), String::new())),
                     "join" => self.collab_join = Some(String::new()),
@@ -8074,6 +8119,7 @@ impl eframe::App for App {
                         let went = self.tabs[self.active].path.as_deref().is_some_and(|p| crate::os::start_drag(ctx, p));
                         println!("dragging out: {went}");
                     }
+                    "tips" => self.tips_offer_later = false,
                     "lost" => self.lost_recent = Some("/nowhere/2AC Case.docx".into()),
                     "toast" => self.action_toast(self.win_id, "Moved \u{201c}Impact\u{201d} here from 1AC Warming, 2NC Politics.".into(), "Go back", notices::Act::Window(0, "1AC Warming".into())),
                     "notices" => {
@@ -8324,6 +8370,7 @@ impl App {
             // 64 px in all, with the rule along the bottom inside them.
             let r = ui.max_rect();
             let base = ui.clip_rect();
+            crate::chrome::paint_wash(ui, r + egui::Margin { left: 8, right: 8, top: 7, bottom: 8 }, true);
             ui.painter().hline(base.x_range(), r.max.y.min(base.max.y) + 7.5, egui::Stroke::new(1.0_f32, tk.border_soft));
             // Right-click the ribbon's background to name this window.
             let scope = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
@@ -8445,7 +8492,10 @@ impl App {
         self.tabs[self.active].editor.show_comments = !self.settings.hide_comments;
         // With panes the status bar runs the full width.
         if !home && self.settings.workspace {
-            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| self.status_bar(ui));
+            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| {
+                crate::chrome::paint_wash(ui, ui.max_rect() + egui::Margin::symmetric(12, 0), false);
+                self.status_bar(ui)
+            });
         }
         let nav = self.settings.show_outline && (!self.settings.workspace || self.active_slots().iter().any(|s| !self.slot_nav_hidden[*s]));
         if !home && nav {
@@ -8462,7 +8512,10 @@ impl App {
         // under the ribbon, as on the desktop (the outline runs full height).
         // The flow and the comments are above the status bar.
         if !home && !self.settings.workspace {
-            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| self.status_bar(ui));
+            egui::TopBottomPanel::bottom("status").exact_height(28.8).frame(crate::chrome::strip_frame(ctx, 12, 0)).show(ctx, |ui| {
+                crate::chrome::paint_wash(ui, ui.max_rect() + egui::Margin::symmetric(12, 0), false);
+                self.status_bar(ui)
+            });
         }
         // Expanded, the flow covers the documents and their title bar.
         let covered = !home && self.flow_panel(ctx);
@@ -8502,6 +8555,9 @@ impl App {
             self.dialog_windows(ctx);
             self.name_prompt_ui(ctx);
             self.lost_recent_ui(ctx);
+            if let Some(m) = self.updater.told() {
+                self.say(m, ctx);
+            }
             self.updater.dialog(ctx);
             if std::mem::take(&mut self.updater.show_notes) {
                 self.whats_new.show(ctx);
@@ -8965,7 +9021,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
             | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"

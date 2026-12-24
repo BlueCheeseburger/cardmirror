@@ -316,7 +316,7 @@ pub fn timer_panel(ui: &mut egui::Ui, at: egui::Pos2, rs: &mut ReadingSettings, 
 
     let four = rs.show_fourth_preset;
     let play = |ui: &egui::Ui, r: Rect, rs: &mut ReadingSettings| {
-        let (fill, col) = if t.running { (tk.accent, Color32::WHITE) } else { (tk.bg, tk.text) };
+        let (fill, col) = if t.running { (tk.accent, tk.on_accent) } else { (tk.bg, tk.text) };
         let resp = face(ui, r, "Start or pause", tk.border, fill);
         if t.running && !resp.hovered() || !t.running {
             let c = r.center();

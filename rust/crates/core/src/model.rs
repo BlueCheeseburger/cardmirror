@@ -490,7 +490,8 @@ impl Para {
     }
 
     /// Merge adjacent runs with equal marks, drop empty runs, and keep the
-    /// structural/body underline invariant.
+    /// structural/body underline invariant. Cite and Emphasis are body styles:
+    /// a heading or tag that picked one up (a paste or an import) loses it.
     pub fn normalize(&mut self) {
         let structural = self.kind.is_structural();
         let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
@@ -501,6 +502,8 @@ impl Para {
             if structural && r.marks.evidence == Some(Evidence::Underline) {
                 r.marks.evidence = None;
                 r.marks.underline_direct = true;
+            } else if structural && matches!(r.marks.evidence, Some(Evidence::Cite | Evidence::Emphasis)) {
+                r.marks.evidence = None;
             } else if !structural && r.marks.underline_direct && r.marks.evidence.is_none() {
                 r.marks.underline_direct = false;
                 r.marks.evidence = Some(Evidence::Underline);

@@ -34,9 +34,10 @@ pub fn matches_all_tokens(p: &str, s: &str, tokens: &[String]) -> bool {
     tokens.iter().all(|t| p.contains(t.as_str()) || (!s.is_empty() && s.contains(t.as_str())))
 }
 
-/// `matchTier`: 0 exact, 1 prefix, 2 all tokens in the primary field with
-/// the first at a word start, 3 all in the primary, 4 some only in the
-/// secondary; None when a token is missing.
+/// `matchTier`: 0 exact, 1 prefix, 2 the whole phrase at a word start, 3 the
+/// phrase anywhere, 4 all tokens in the primary field with the first at a word
+/// start, 5 all in the primary, 6 some only in the secondary; None when a
+/// token is missing. A one-word query has no phrase tiers.
 pub fn match_tier(p: &str, s: &str, tokens: &[String], q: &str, t0: &str) -> Option<u8> {
     if !matches_all_tokens(p, s, tokens) {
         return None;
@@ -47,10 +48,13 @@ pub fn match_tier(p: &str, s: &str, tokens: &[String], q: &str, t0: &str) -> Opt
     if p.starts_with(q) {
         return Some(1);
     }
-    if tokens.iter().all(|t| p.contains(t.as_str())) {
-        return Some(if starts_at_word_boundary(p, t0) { 2 } else { 3 });
+    if tokens.len() > 1 && p.contains(q) {
+        return Some(if starts_at_word_boundary(p, q) { 2 } else { 3 });
     }
-    Some(4)
+    if tokens.iter().all(|t| p.contains(t.as_str())) {
+        return Some(if starts_at_word_boundary(p, t0) { 4 } else { 5 });
+    }
+    Some(6)
 }
 
 /// Rank `items` by match tier, then `tiebreak` (an empty query keeps all).
@@ -635,9 +639,15 @@ mod tests {
         let toks = tokenize_query("Warming");
         assert_eq!(match_tier("warming", "", &toks, "warming", "warming"), Some(0));
         assert_eq!(match_tier("warming da", "", &toks, "warming", "warming"), Some(1));
-        assert_eq!(match_tier("neg warming", "", &toks, "warming", "warming"), Some(2));
-        assert_eq!(match_tier("antiwarming", "", &toks, "warming", "warming"), Some(3));
-        assert_eq!(match_tier("da", "neg/warming", &toks, "warming", "warming"), Some(4));
+        assert_eq!(match_tier("neg warming", "", &toks, "warming", "warming"), Some(4));
+        assert_eq!(match_tier("antiwarming", "", &toks, "warming", "warming"), Some(5));
+        assert_eq!(match_tier("da", "neg/warming", &toks, "warming", "warming"), Some(6));
+        // The words together and in order beat the words apart.
+        let two = tokenize_query("Nuclear  War");
+        let tier = |p: &str| match_tier(p, "", &two, "nuclear war", "nuclear");
+        assert_eq!(tier("escalation to nuclear war"), Some(2));
+        assert_eq!(tier("antinuclear war"), Some(3));
+        assert_eq!(tier("war with russia goes nuclear"), Some(4));
         assert_eq!(match_tier("da", "", &toks, "warming", "warming"), None);
     }
 

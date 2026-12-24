@@ -69,6 +69,8 @@ enum Act {
     ManageFlashcards,
     Settings,
     OpenRecent(String),
+    /// Off its list; the file is untouched (true: the exports list).
+    ForgetRecent(String, bool),
     OpenRecentWorkspace(Vec<RecentWorkspaceDoc>),
     ForgetRecentWorkspace(String),
     ClearRecents,
@@ -201,6 +203,7 @@ impl App {
     pub(super) fn show_home(&mut self, can_return: bool) {
         self.home_open = true;
         self.home_can_return = can_return;
+        self.home_greeting = Some(cardmirror_core::tips::greeting(self.home_greeting, now() as usize));
         self.home_tabs = self.tabs.iter().map(|t| t.uid).collect();
     }
 
@@ -363,12 +366,18 @@ impl App {
         let mut new_layout = layout_ticks.clone();
         let mut acts: Vec<Act> = Vec::new();
         let can_return = self.home_can_return;
+        let greeting = *self.home_greeting.get_or_insert_with(|| cardmirror_core::tips::greeting(None, t_now as usize));
+        let tips = cardmirror_core::tips::tips_for(&self.settings.prefs.home_tips, &self.settings.prefs.home_tips_known);
+        // The tip on screen by its id; a random one first.
+        let mut tip = self.home_tip.as_ref().and_then(|id| tips.iter().position(|t| t.id == id)).unwrap_or(if tips.is_empty() { 0 } else { (t_now / 7) as usize % tips.len() });
+        let mut known = None;
         let desktop_runners = 8usize;
         let _ = desktop_runners;
         let tk = crate::chrome::tokens(ctx);
         // The Home screen follows the window's theme (the document page is always white).
         let page = tk.bg;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(page).inner_margin(egui::Margin::symmetric(16, 0))).show(ctx, |ui| {
+            crate::chrome::paint_home_grain(ui);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     // The desktop's column: three 216 px tiles with 12 px gaps.
@@ -394,7 +403,7 @@ impl App {
                             ui.add_space(-2.0);
                             ui.label(RichText::new(format!("Native v{}", crate::app::APP_VERSION)).size(12.5).color(tk.text_secondary));
                         });
-                        ui.label(RichText::new("Open a document to start, or pick up where you left off.").size(15.0).color(tk.text_secondary));
+                        ui.label(RichText::new(greeting).size(15.0).color(tk.text_secondary));
                         ui.add_space(28.0);
 
                         let gap = 12.0;
@@ -413,6 +422,13 @@ impl App {
                                 acts.push(Act::Compare);
                             }
                         });
+
+                        if !tips.is_empty() {
+                            ui.add_space(20.0);
+                            crate::chrome::section_label(ui, "Tips");
+                            ui.add_space(6.0);
+                            tips_box(ui, &tips, &mut tip, &mut known);
+                        }
 
                         // Last workspace, and the layout saved on purpose.
                         if last.is_some() || layout.is_some() {
@@ -448,8 +464,12 @@ impl App {
                                 Row::File(r) => {
                                     let fmt = r.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
                                     let name = cardmirror_core::learn::strip_known_ext(&r.filename);
-                                    if recent_row(ui, &fmt, &name, &r.path, None).on_hover_text(&r.path).clicked() {
+                                    let mut forget = false;
+                                    if recent_row(ui, &fmt, &name, &r.path, Some(&mut forget)).on_hover_text(&r.path).clicked() {
                                         acts.push(Act::OpenRecent(r.path.clone()));
+                                    }
+                                    if forget {
+                                        acts.push(Act::ForgetRecent(r.path.clone(), false));
                                     }
                                 }
                                 Row::Space(w) => {
@@ -526,9 +546,13 @@ impl App {
                             section_head(ui, "Recent exports", Some("Clear"), || acts.push(Act::ClearExports));
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for r in &exports {
+                                let mut forget = false;
                                 let fmt = r.format.clone().unwrap_or_else(|| "?".into()).to_uppercase();
-                                if recent_row(ui, &fmt, &cardmirror_core::learn::strip_known_ext(&r.filename), &r.path, None).on_hover_text(&r.path).clicked() {
+                                if recent_row(ui, &fmt, &cardmirror_core::learn::strip_known_ext(&r.filename), &r.path, Some(&mut forget)).on_hover_text(&r.path).clicked() {
                                     acts.push(Act::OpenRecent(r.path.clone()));
+                                }
+                                if forget {
+                                    acts.push(Act::ForgetRecent(r.path.clone(), true));
                                 }
                             }
                             ui.spacing_mut().item_spacing.y = spacing;
@@ -615,8 +639,9 @@ impl App {
         self.home_last_ticks.1 = new_last;
         self.home_layout_ticks.1 = new_layout;
 
-        // Esc goes back to the document; 1-8 run the tiles (bare keys, and only
-        // when nothing else has the keyboard).
+        // Esc goes back to the document; 1-8 run the tiles and the arrows step
+        // through the tips (bare keys, and only when nothing else has the
+        // keyboard).
         let typing = ctx.memory(|m| m.focused().is_some());
         let modal = self.show_settings
             || self.qc_manage
@@ -632,6 +657,15 @@ impl App {
             || self.password_prompt.is_some()
             || self.save_as.is_some();
         if !typing && !modal {
+            let n = tips.len();
+            if n > 1 && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+                tip = (tip + 1) % n;
+            } else if n > 1 && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+                tip = (tip + n - 1) % n;
+            }
+            if ctx.input(|i| i.focused) {
+                self.tips_offer(ctx);
+            }
             if can_return && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 acts.push(Act::Back);
             }
@@ -657,8 +691,32 @@ impl App {
                 }
             }
         }
+        // A checked-off tip goes; the one after it slides into its place.
+        self.home_tip = if let Some(id) = known {
+            self.settings.prefs.home_tips_known.push(id);
+            tips.get(tip + 1).or(tips.first()).map(|t| t.id.to_string())
+        } else {
+            tips.get(tip).map(|t| t.id.to_string())
+        };
         for a in acts {
             self.home_act(a, ctx);
+        }
+    }
+
+    /// Asked once: which tips, if any, this person wants (`home-tips-offer.ts`).
+    fn tips_offer(&mut self, ctx: &egui::Context) {
+        if self.settings.prefs.seen_tips_offer || self.tips_offer_later || self.tour.is_some() {
+            return;
+        }
+        let cards: Vec<(&str, &str)> = cardmirror_core::tips::AUDIENCES.iter().map(|a| (if a.0 == "off" { "No tips" } else { a.1 }, a.2)).collect();
+        let detail = "CardMirror can show you tips on the home screen. You can change this any time in Settings \u{2192} General.";
+        match crate::chrome::ask(ctx, "home-tips", "Want tips on the home screen?", detail, &cards, "Ask me next time") {
+            Some(Some(i)) => {
+                self.settings.prefs.home_tips = cardmirror_core::tips::AUDIENCES[i].0.to_string();
+                self.settings.prefs.seen_tips_offer = true;
+            }
+            Some(None) => self.tips_offer_later = true,
+            None => {}
         }
     }
 
@@ -751,6 +809,13 @@ impl App {
                 let wins = WorkspaceWindow { name: None, panes: false, docs: docs.iter().map(|d| WorkspaceDoc { path: d.path.clone(), filename: d.filename.clone(), format: d.format.clone(), slot: None }).collect() };
                 self.restore_window(&wins, ctx);
             }
+            Act::ForgetRecent(p, exports) => {
+                if exports {
+                    self.home_data.recent_exports.retain(|r| r.path != p);
+                } else {
+                    self.home_data.remove_recent(&p);
+                }
+            }
             Act::ForgetRecentWorkspace(id) => self.home_data.remove_recent_workspace(&id),
             Act::ClearRecents => self.home_data.clear_recents(),
             Act::ClearExports => self.home_data.recent_exports.clear(),
@@ -787,6 +852,66 @@ impl App {
             }
         }
     }
+}
+
+/// The tip showing, with previous, next and "I know this one"
+/// (`.pmd-home-tips`). `known` gets the id of a tip checked off.
+fn tips_box(ui: &mut egui::Ui, tips: &[&cardmirror_core::tips::Tip], at: &mut usize, known: &mut Option<String>) {
+    let t = crate::chrome::tokens_ui(ui);
+    let n = tips.len();
+    let tip = tips[(*at).min(n - 1)];
+    let fill = t.surface_soft;
+    egui::Frame::new().fill(fill).stroke(egui::Stroke::new(1.0_f32, t.border_soft)).corner_radius(10).inner_margin(egui::Margin { left: 18, right: 14, top: 11, bottom: 11 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            const CONTROLS: f32 = 196.0;
+            let w = ui.available_width() - CONTROLS - 16.0;
+            let r = ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                ui.set_min_width(w);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
+                ui.label(crate::chrome::bold(tip.title).size(14.4).color(t.text));
+                ui.label(RichText::new(" ").size(14.4));
+                for (s, key) in cardmirror_core::tips::pieces(tip.text, cfg!(target_os = "macos")) {
+                    if key {
+let g = ui.painter().layout_no_wrap(s, egui::FontId::proportional(13.1), t.text);
+                        let (r, _) = ui.allocate_exact_size(g.size() + egui::vec2(10.0, 2.0), egui::Sense::hover());
+                        ui.painter().rect(r, 4.0, t.bg, egui::Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
+                        ui.painter().galley(r.min + egui::vec2(5.0, 1.0), g, t.text);
+                    } else {
+                        // Word by word, so a keycap can sit inside a line.
+                        for word in s.split_inclusive(' ') {
+                            ui.label(RichText::new(word).size(14.4).color(t.text));
+                        }
+                    }
+                }
+            });
+            let _ = r;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let btn = |ui: &mut egui::Ui, icon: &str, tip: &str, on: bool| {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(30.4, 30.4), if on { egui::Sense::click() } else { egui::Sense::hover() });
+                    if on && resp.hovered() {
+                        ui.painter().rect(r, 6.0, t.hover, egui::Stroke::new(1.0_f32, t.border_soft), egui::StrokeKind::Inside);
+                    }
+                    crate::chrome::paint_icon(ui, r.center(), 16.0, icon, if on { t.text } else { t.text.gamma_multiply(0.35) });
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tip));
+                    resp.on_hover_text(tip).clicked()
+                };
+                if btn(ui, "check", "I know this one \u{2014} don't show it again", true) {
+                    *known = Some(tip.id.to_string());
+                }
+                ui.add_space(6.0);
+                if btn(ui, "chevron-right", "Next tip", n > 1) {
+                    *at = (*at + 1) % n;
+                }
+                ui.allocate_ui_with_layout(egui::vec2(88.0, 30.4), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                    ui.label(RichText::new(format!("Tip {} of {n}", *at + 1)).size(12.8).color(t.text_muted));
+                });
+                if btn(ui, "chevron-left", "Previous tip", n > 1) {
+                    *at = (*at + n - 1) % n;
+                }
+            });
+        });
+    });
 }
 
 /// A section's uppercase label, with an optional text action on the right.
@@ -863,7 +988,7 @@ fn recent_row_h(ui: &mut egui::Ui, badge_text: &str, name: &str, detail: &str, f
     }
     if let Some(f) = forget {
         let xr = egui::Rect::from_center_size(egui::pos2(rect.max.x + 19.0, cy), egui::vec2(28.0, 28.0));
-        let xresp = ui.interact(xr, resp.id.with("forget"), egui::Sense::click()).on_hover_text("Remove this workspace suggestion");
+        let xresp = ui.interact(xr, resp.id.with("forget"), egui::Sense::click()).on_hover_text("Remove from this list (no file is touched)");
         if xresp.hovered() {
             ui.painter().rect_filled(xr, 6.0, t.hover);
         }

@@ -385,10 +385,12 @@ impl Display {
     /// looks the way it prints and highlights read as they do in Word.
     pub fn palette(&self) -> Palette {
         let dark = self.doc_dark();
+        // Following the app, the page takes its theme colors too.
+        let own = (self.doc_theme == "follow").then(|| crate::chrome::current(dark));
         let rgba = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
         Palette {
-            text: if dark { Color32::from_rgb(0xE6, 0xE6, 0xE6) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
-            page: if dark { Color32::from_rgb(0x1A, 0x1A, 0x1A) } else { Color32::WHITE },
+            text: if let Some(t) = own { t.text } else if dark { Color32::from_rgb(0xE6, 0xE6, 0xE6) } else { Color32::from_rgb(0x22, 0x22, 0x22) },
+            page: if let Some(t) = own { t.bg } else if dark { Color32::from_rgb(0x1A, 0x1A, 0x1A) } else { Color32::WHITE },
             muted: Color32::from_rgb(0x88, 0x88, 0x88),
             link: Color32::from_rgb(0x05, 0x63, 0xC1),
             selection: Color32::from_rgba_unmultiplied(0x33, 0x88, 0xFF, 0x55),

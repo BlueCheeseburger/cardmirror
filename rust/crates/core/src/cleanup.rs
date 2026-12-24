@@ -270,7 +270,10 @@ fn chars_in(p: &Para, a: usize, b: usize) -> Vec<(usize, char, &Marks)> {
 }
 
 /// `forEachGap`: word-to-word gaps in the body paragraphs of `[from, to)`.
-fn gaps(doc: &Doc, from: Pos, to: Pos, class: GapClass) -> Vec<Gap> {
+/// `any_edge`: any character that is neither a space nor a gap character is a
+/// word edge ("50%", "word \u{2014}"), for a filtered paint.
+fn gaps(doc: &Doc, from: Pos, to: Pos, class: GapClass, any_edge: bool) -> Vec<Gap> {
+    let is_bookend = |c: char| if any_edge { !c.is_whitespace() && !class.is_gap(c) } else { is_bookend(c) };
     let mut out = Vec::new();
     for k in from.para..=to.para.min(doc.paras.len() - 1) {
         let p = &doc.paras[k];
@@ -328,7 +331,7 @@ impl Doc {
     pub fn fix_formatting_gaps(&mut self, from: Pos, to: Pos, class: GapClass, pt: &dyn Fn(&Marks) -> f32) -> bool {
         let (from, to) = sel_or_doc(self, from, to);
         let before = self.paras.clone();
-        for g in gaps(self, from, to, class) {
+        for g in gaps(self, from, to, class, false) {
             let (fm, lm) = (&g.first, &g.last);
             let named = if has_u(fm) && has_u(lm) {
                 Some(Evidence::Underline)
@@ -361,6 +364,16 @@ impl Doc {
     /// alone may rewrite that family; `pt` enables the size rule (the size
     /// commands only).
     pub fn bridge_gaps(&mut self, ranges: &[(Pos, Pos)], named: bool, class: GapClass, pt: Option<&dyn Fn(&Marks) -> f32>) {
+        self.bridge_edges(ranges, named, class, pt, false);
+    }
+
+    /// The same around the pieces a filtered paint touched, each its own
+    /// range, so the space between two painted words fills.
+    pub fn bridge_painted(&mut self, pieces: &[(Pos, Pos)], class: GapClass) {
+        self.bridge_edges(pieces, false, class, None, true);
+    }
+
+    fn bridge_edges(&mut self, ranges: &[(Pos, Pos)], named: bool, class: GapClass, pt: Option<&dyn Fn(&Marks) -> f32>, any_edge: bool) {
         for &(rf, rt) in ranges {
             let (rf, rt) = (self.clamp(rf.min(rt)), self.clamp(rf.max(rt)));
             // Only gap content selected: a deliberate choice, honored.
@@ -368,7 +381,7 @@ impl Doc {
                 continue;
             }
             let (sf, st) = self.expand_to_bookends(rf, rt, class);
-            for g in gaps(self, sf, st, class) {
+            for g in gaps(self, sf, st, class, any_edge) {
                 let gp = |o: usize| Pos::new(g.para, o);
                 let internal = g.from >= 1 && gp(g.from - 1) >= rf && gp(g.to) < rt;
                 if internal {

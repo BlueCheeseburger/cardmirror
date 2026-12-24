@@ -44,6 +44,8 @@ pub struct Updater {
     pub dialog_open: bool,
     /// What the last manual check said, for Settings.
     manual_said: Option<String>,
+    /// Say what the check that is running finds (`told`).
+    pub tell: bool,
     /// The update a failed download came from (to offer it again).
     last_update: Option<Box<Update>>,
     /// "Restart to install" was clicked: open the app again after.
@@ -54,7 +56,7 @@ pub struct Updater {
 
 impl Default for Updater {
     fn default() -> Self {
-        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, last_update: None, restart: false, show_notes: false }
+        Updater { shared: Arc::new(Mutex::new(Shared { phase: Phase::Idle, pop_dialog: false })), last_check_ms: None, dialog_open: false, manual_said: None, tell: false, last_update: None, restart: false, show_notes: false }
     }
 }
 
@@ -179,6 +181,22 @@ fn updates_dir() -> Option<PathBuf> {
 }
 
 impl Updater {
+    /// The Check for CardMirror Updates command: what the check found, once.
+    pub fn told(&mut self) -> Option<String> {
+        if !self.tell || self.phase() == Phase::Checking {
+            return None;
+        }
+        self.tell = false;
+        Some(match self.phase() {
+            Phase::Available(u) => format!("CardMirror Native {} is available.", u.version),
+            Phase::Downloading(_) => "An update is downloading.".into(),
+            Phase::Staged(_, v) => format!("CardMirror Native {v} is ready. It installs when you quit."),
+            Phase::Ready(_) => "An update is downloaded.".into(),
+            Phase::Error(e) => format!("Update check failed: {e}"),
+            _ => self.manual_said.clone().unwrap_or_else(|| "You\u{2019}re on the latest version.".into()),
+        })
+    }
+
     pub fn phase(&self) -> Phase {
         self.shared.lock().unwrap().phase.clone()
     }

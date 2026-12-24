@@ -198,7 +198,7 @@ pub fn btn_if(ui: &mut Ui, text: &str, enabled: bool) -> Response {
 pub fn primary(ui: &mut Ui, text: &str, enabled: bool, full: bool) -> Response {
     let t = tokens_ui(ui);
     let w = if full { ui.available_width() } else { 0.0 };
-    let b = egui::Button::new(RichText::new(text).size(14.4).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4).min_size(egui::vec2(w, if full { 32.0 } else { 0.0 }));
+    let b = egui::Button::new(RichText::new(text).size(14.4).color(t.on_accent)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4).min_size(egui::vec2(w, if full { 32.0 } else { 0.0 }));
     if full {
         // Centered: in a column a wide button's words sit at its left.
         return ui.allocate_ui_with_layout(egui::vec2(w, 32.0), Layout::top_down(Align::Center), |ui| chrome::fill_btn(ui, enabled, b, t.accent)).inner;
@@ -332,7 +332,7 @@ pub fn segments(ui: &mut Ui, on: usize, names: &[&str]) -> Option<usize> {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (i, name) in names.iter().enumerate() {
-            let c = if i == on { Color32::WHITE } else { t.text };
+            let c = if i == on { t.on_accent } else { t.text };
             let b = egui::Button::new(RichText::new(*name).size(13.1).color(c)).stroke(Stroke::new(1.0_f32, if i == on { t.accent } else { t.border })).corner_radius(4);
             if chrome::fill_btn(ui, true, b, if i == on { t.accent } else { t.bg }).clicked() {
                 hit = Some(i);
@@ -346,8 +346,8 @@ pub fn segments(ui: &mut Ui, on: usize, names: &[&str]) -> Option<usize> {
 pub fn head_btn(ui: &mut Ui, text: &str, enabled: bool, accent: bool) -> Response {
     let t = tokens_ui(ui);
     let (fill, line, c) = match (accent, enabled) {
-        (true, true) => (t.accent, t.accent, Color32::WHITE),
-        (true, false) => (mix(t.accent, t.bg, 0.45), Color32::TRANSPARENT, mix(Color32::WHITE, t.bg, 0.7)),
+        (true, true) => (t.accent, t.accent, t.on_accent),
+        (true, false) => (mix(t.accent, t.bg, 0.45), Color32::TRANSPARENT, mix(t.on_accent, t.bg, 0.7)),
         _ => (t.bg, t.border_soft, t.text),
     };
     ui.scope(|ui| {
@@ -385,7 +385,7 @@ pub fn big_btn(ui: &mut Ui, text: &str, key: &str, w: f32, accent: bool) -> Resp
     let t = tokens_ui(ui);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), Sense::click());
     let hot = resp.hovered();
-    let (fill, line, c) = if accent { (if hot { t.accent_hover } else { t.accent }, Color32::TRANSPARENT, Color32::WHITE) } else { (if hot { t.hover } else { t.surface }, t.border_soft, t.text) };
+    let (fill, line, c) = if accent { (if hot { t.accent_hover } else { t.accent }, Color32::TRANSPARENT, t.on_accent) } else { (if hot { t.hover } else { t.surface }, t.border_soft, t.text) };
     ui.painter().rect(r, 6.0, fill, Stroke::new(1.0_f32, line), StrokeKind::Inside);
     let g = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.4), c);
     let k = (!key.is_empty()).then(|| ui.painter().layout_no_wrap(key.to_string(), FontId::proportional(11.5), mix(c, fill, 0.7)));

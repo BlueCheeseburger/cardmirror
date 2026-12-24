@@ -114,7 +114,7 @@ impl FlowDock {
         let (fill, text, muted) = if speech {
             (tk.speech_bg, tk.speech_text, tk.text_muted)
         } else if blue {
-            (tk.accent, Color32::WHITE, Color32::WHITE)
+            (tk.accent, tk.on_accent, tk.on_accent)
         } else {
             (tk.surface, tk.text, tk.text_muted)
         };
@@ -1294,7 +1294,7 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(text).size(15.2).color(tk.text)).wrap_mode(egui::TextWrapMode::Extend));
                     ui.add_space(8.0);
                     cancel = crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Cancel").size(13.6).color(tk.text_muted)).stroke(Stroke::new(1.0_f32, tk.border_soft)).corner_radius(6), Color32::TRANSPARENT).clicked();
-                    save = crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Save preset").size(13.6).color(Color32::WHITE)).stroke(Stroke::new(1.0_f32, tk.accent)).corner_radius(6), tk.accent).clicked();
+                    save = crate::chrome::fill_btn(ui, true, egui::Button::new(RichText::new("Save preset").size(13.6).color(tk.on_accent)).stroke(Stroke::new(1.0_f32, tk.accent)).corner_radius(6), tk.accent).clicked();
                 });
             });
         });

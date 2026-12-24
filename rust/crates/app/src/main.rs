@@ -52,6 +52,7 @@ mod settings_rows;
 mod sessions;
 mod shared;
 mod testdrive;
+mod theme_picker;
 mod update;
 mod whatsnew;
 mod voice;

@@ -329,9 +329,11 @@ impl Doc {
     /// "Highlight underlined text only" (`restrictToUnderlinedText`): the
     /// pieces of the range that are underlined or emphasized. Per word, the
     /// emphasized part when the selected part of the word has any emphasis,
-    /// else the underlined part; punctuation with no space between two kept
-    /// characters is kept when underlined itself ("well-known"). Tags, cite
-    /// lines, analytics and the headings are painted whole.
+    /// else the underlined part. Punctuation and symbols are judged on their
+    /// own: kept when underlined, whatever the words beside them did; an
+    /// apostrophe is part of a word only between two letters. Spaces are never
+    /// kept (the gap bridge fills them). Tags, cite lines, analytics and the
+    /// headings are painted whole.
     pub fn underlined_pieces(&self, a: Pos, b: Pos) -> Vec<(Pos, Pos)> {
         let mut out: Vec<(Pos, Pos)> = Vec::new();
         let mut push = |p: usize, f: usize, t: usize| match out.last_mut() {
@@ -360,14 +362,20 @@ impl Doc {
             }
             let size = ch.len();
             let mut kept = vec![false; size];
+            let tick = |c: char| c == '\'' || c == '\u{2019}';
+            let letter = |k: usize| k < size && is_paint_word_char(ch[k]) && !tick(ch[k]);
+            let wordish = |k: usize| letter(k) || (tick(ch[k]) && k > 0 && letter(k - 1) && letter(k + 1));
             let mut i = 0;
             while i < size {
-                if !is_paint_word_char(ch[i]) {
+                if !wordish(i) {
+                    if und[i] && !ch[i].is_whitespace() {
+                        kept[i] = true;
+                    }
                     i += 1;
                     continue;
                 }
                 let mut j = i;
-                while j < size && is_paint_word_char(ch[j]) {
+                while j < size && wordish(j) {
                     j += 1;
                 }
                 let in_range = j > lo && i < hi;
@@ -377,28 +385,6 @@ impl Doc {
                     if if use_emp { emp[k] } else { und[k] } {
                         kept[k] = true;
                     }
-                }
-                i = j;
-            }
-            i = 0;
-            while i < size {
-                if is_paint_word_char(ch[i]) {
-                    i += 1;
-                    continue;
-                }
-                let mut j = i;
-                let (mut space, mut all_u) = (false, true);
-                while j < size && !is_paint_word_char(ch[j]) {
-                    if ch[j].is_whitespace() {
-                        space = true;
-                    }
-                    if !und[j] {
-                        all_u = false;
-                    }
-                    j += 1;
-                }
-                if !space && all_u && i > 0 && j < size && kept[i - 1] && kept[j] {
-                    kept[i..j].iter_mut().for_each(|k| *k = true);
                 }
                 i = j;
             }
@@ -658,6 +644,14 @@ mod tests {
         u.apply_paint(Pos::new(1, 0), Pos::new(1, 25), false, Some("cyan"), true);
         let hl: Vec<String> = u.paras[1].runs.iter().filter(|r| r.marks.highlight.is_some()).map(|r| r.text.clone()).collect();
         assert_eq!(hl, ["well-known", "fact"]);
+        // Quotes and symbols that are underlined are painted with the word;
+        // a tick beside a word is a quote mark, one inside it is the word's.
+        let ul = Marks { evidence: Some(Evidence::Underline), ..Default::default() };
+        let mut q = body("x");
+        q.paras[1].runs = vec![Run::plain("x "), Run::new("\u{2018}don\u{2019}t\u{2019},", ul.clone()), Run::plain(" \u{2018}y\u{2019} "), Run::new("\u{2014}", ul)];
+        q.apply_paint(Pos::new(1, 0), Pos::new(1, 16), false, Some("cyan"), true);
+        let hl: Vec<String> = q.paras[1].runs.iter().filter(|r| r.marks.highlight.is_some()).map(|r| r.text.clone()).collect();
+        assert_eq!(hl, ["\u{2018}don\u{2019}t\u{2019},", "\u{2014}"]);
         // Nothing underlined in reach: the key strips instead.
         let mut s = body("plain text");
         s.paras[1].runs[0].marks.highlight = Some("cyan".into());

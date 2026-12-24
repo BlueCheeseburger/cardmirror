@@ -2,9 +2,32 @@
 
 Every known bug, missing feature and unfinished job for **CardMirror Native**
 (the Rust edition), as of 2026-12-22. Native matches the Electron
-app at **1.19.0-bcb.1**; what came after that is left out on purpose. Delete an entry when it is
-done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
+app at **1.19.0-bcb.1** and is being brought up to **1.22.0-bcb.1** (section 0).
+Delete an entry when it is done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
+
+## 0. Catching up to 1.22.0-bcb.1
+
+Native isn't released until this list is empty. Then: the switch from the
+Electron app, settings import, go back and uninstall.
+
+**From 1.20:** Downfile · Round Mode (as the fork has it: Search Everything and
+a status bar pill, no ribbon button) · a machine id in co-editing · home screen
+tips and greetings · an ✕ on each Recent row · Check for CardMirror Updates
+command · keys held to drag from the page · "Highlight underlined text only"
+takes punctuation · an exact phrase ranks first in search · Word's Cite and
+Emphasis styling dropped from a whole tag · Reading view cleaned up on close ·
+the newer cite model, updated in the background.
+
+**From 1.21:** theme colors · the title bar in theme colors · Public Forum and
+custom flow columns, Aff first · follow a partner · .xlsx opens as a flow ·
+Compare documents in a Downfile-style window · "Flow a round" in the Welcome
+document · Join a Shared Flow in Search Everything · flow lines that show on any
+color · Paragraph Integrity beside Insert image · a flow row that doesn't grow.
+
+**From 1.22:** hover select · hat mode · the precision key · the tally.
+
+**Also:** dragging a file out on Linux.
 
 ## 1. Pushed, not released or fully checked
 
@@ -65,19 +88,18 @@ dragged out into another app.
 ## 3. Missing, from before 1.20
 
 - **Code signing.**
-- **Card cutter:** refine, omissions, bulk cuts, play-up and play-down flags,
-  protected spans, genre hints. These need the cutting engine file, which isn't
-  in the repository.
+
+The card cutter isn't a gap: the Electron app removed its own on 2026-12-12.
 
 Left out on purpose: Morph Mode, and shared-session history in Recover Previous
 Version (the Electron app never writes it).
 
 ## 4. Built, but never tried for real
 
-- **Dragging a file out** into Slack, Mail or Finder, and on Windows at all.
+- **Dragging a file out** on Windows.
 - **Printing** on Windows and Linux (it opens an installed Chromium browser), and on
   paper from a Mac.
-- **Pasting a real screenshot, a real trackpad pinch,** and **What's new** after a real update.
+- **What's new** after a real update.
 - **The updater replacing the app** on Windows, with a Linux AppImage, and on a
   Mac with the app in Applications (tried with a scratch app and a fake release).
 - **Logging out of a Mac** with unsaved changes (menu and Dock quits are tried).

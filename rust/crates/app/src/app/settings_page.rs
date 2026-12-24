@@ -171,6 +171,22 @@ impl App {
                     ui.selectable_value(&mut s.outline_max_level, v, l);
                 }
             });
+            row::below(ui, "homeTips", |ui| {
+                let p = &mut s.prefs;
+                ui.horizontal_wrapped(|ui| {
+                    for (v, l, d) in cardmirror_core::tips::AUDIENCES {
+                        if ui.selectable_label(p.home_tips == *v, *l).on_hover_text(*d).clicked() {
+                            p.home_tips = v.to_string();
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                let n = p.home_tips_known.len();
+                let label = if n == 0 { "Bring back checked-off tips".to_string() } else { format!("Bring back checked-off tips ({n})") };
+                if ui.add_enabled(n > 0, egui::Button::new(label)).on_hover_text("Show the tips you checked off as known again.").on_disabled_hover_text("No tips have been checked off.").clicked() {
+                    p.home_tips_known.clear();
+                }
+            });
             row::chk(ui, "dragInteractions", &mut s.prefs.drag_rearrange);
             row::chk(ui, "navFollowCursor", &mut s.prefs.nav_follow_cursor);
             // Native-only: the Home screen's Last workspace.
@@ -193,6 +209,8 @@ impl App {
             row::chk(ui, "readModeShowBackground", &mut r.show_background);
             row::chk(ui, "repeatWithModY", &mut s.prefs.repeat_with_redo);
             row::chk(ui, "dragSelectsWholeWords", &mut s.prefs.drag_whole_words);
+            let cap = &mut self.pickup_capture;
+            row::below(ui, "editorPickupChord", |ui| Self::pickup_editor(ui, &mut s.prefs.pickup_chord, cap));
         }
         if show("Word counts") {
             head(ui, "Word counts");
@@ -425,7 +443,11 @@ impl App {
                 ui.selectable_value(&mut d.theme, "dark".to_string(), "Dark");
                 ui.selectable_value(&mut d.theme, "system".to_string(), "System");
             });
+            row::below(ui, "appTheme", |ui| crate::theme_picker::show(ui, &mut self.settings.prefs.app_theme));
             row::segments(ui, "docTheme", &mut d.doc_theme, &[("light".to_string(), "Light"), ("dark".to_string(), "Dark"), ("follow".to_string(), "Follow app theme")]);
+            if !cfg!(target_os = "linux") {
+                row::chk(ui, "systemTitleBar", &mut self.settings.prefs.system_title_bar);
+            }
             row::segments(ui, "iconSet", &mut self.settings.prefs.icon_set, &[("modern".to_string(), "Modern"), ("classic".to_string(), "Classic")]);
             row::chk(ui, "showExtraFormattingButtons", &mut self.settings.prefs.extra_formatting);
             row::select(ui, "ribbonTooltipMode", &mut self.settings.prefs.tooltip_mode, &[("both".to_string(), "Label and shortcut"), ("tooltip".to_string(), "Label only"), ("shortcut".to_string(), "Shortcut only"), ("none".to_string(), "No tooltips")]);

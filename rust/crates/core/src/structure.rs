@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn a_style_key_again_only_resets_and_a_new_style_takes_the_formatting() {
-        let m = Marks { bold: true, size: Some(30), link: Some("u".into()), evidence: Some(Evidence::Emphasis), highlight: Some("yellow".into()), ..Marks::default() };
+        let m = Marks { bold: true, size: Some(30), link: Some("u".into()), highlight: Some("yellow".into()), ..Marks::default() };
         let mut d = Doc::new(vec![Para::new(Tag, vec![Run::new("One", m.clone())])]);
         d.restyle(p(0, 0), p(0, 0), Tag);
         assert_eq!(d.paras[0].kind, Tag, "F7 on a tag leaves it a tag");
@@ -542,14 +542,14 @@ mod tests {
 
     #[test]
     fn clear_keeps_what_isnt_formatting_and_named_styles_at_a_caret() {
-        let m = Marks { bold: true, superscript: true, comments: vec!["4".into()], shading: Some("C0C0C0".into()), highlight: Some("yellow".into()), evidence: Some(Evidence::Cite), ..Marks::default() };
+        let m = Marks { bold: true, superscript: true, comments: vec!["4".into()], shading: Some("C0C0C0".into()), highlight: Some("yellow".into()), ..Marks::default() };
         let d = Doc::new(vec![Para::new(Undertag, vec![Run::new("Smith 24", m.clone())])]);
         let mut c = d.clone();
         c.clear_to_normal(p(0, 2), p(0, 2), false);
         assert_eq!((c.paras[0].kind, &c.paras[0].runs[0].marks), (Normal, &Marks { bold: false, ..m.clone() }));
         let mut w = d.clone();
         w.clear_to_normal(p(0, 0), p(0, 8), true);
-        assert_eq!((w.paras[0].kind, &w.paras[0].runs[0].marks), (Normal, &Marks { bold: false, evidence: None, highlight: None, ..m.clone() }));
+        assert_eq!((w.paras[0].kind, &w.paras[0].runs[0].marks), (Normal, &Marks { bold: false, highlight: None, ..m.clone() }));
         let mut part = d.clone();
         part.clear_to_normal(p(0, 0), p(0, 5), false);
         assert_eq!((part.paras[0].kind, part.paras[0].runs.len()), (Undertag, 2), "part of a line keeps its style");

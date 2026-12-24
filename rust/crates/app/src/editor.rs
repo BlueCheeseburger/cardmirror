@@ -2195,6 +2195,16 @@ impl Editor {
         }
     }
 
+    /// The same after a highlight or background: around each piece painted
+    /// when only the underlined text was.
+    fn bridge_paint(&mut self, a: Pos, b: Pos, pieces: Vec<(Pos, Pos)>) {
+        if pieces.is_empty() {
+            self.bridge(a, b, false);
+        } else if self.gap_bridge {
+            self.doc.bridge_painted(&pieces, self.gap_class);
+        }
+    }
+
     /// The same after a font size command: the space between two words takes
     /// their size too.
     fn bridge_sizes(&mut self, a: Pos, b: Pos, display: &Display) {
@@ -2219,12 +2229,13 @@ impl Editor {
         }
         let (a, b) = self.fmt_range();
         let mut d = self.doc.clone();
+        let pieces = if self.underlined_only { d.underlined_pieces(a, b) } else { Vec::new() };
         if !d.apply_paint(a, b, shading, color, self.underlined_only) {
             return false;
         }
         self.checkpoint(EditKind::Other);
         self.doc = d;
-        self.bridge(a, b, false);
+        self.bridge_paint(a, b, pieces);
         true
     }
 
@@ -2513,6 +2524,7 @@ impl Editor {
     /// `setShadingColor`; None strips).
     pub fn paint(&mut self, shading: bool, color: Option<&str>) -> bool {
         let underlined_only = self.underlined_only;
+        let mut painted = Vec::new();
         self.color_edit(|d, a, b| {
             if a == b {
                 return false;
@@ -2524,12 +2536,15 @@ impl Editor {
             if pieces.is_empty() {
                 return false;
             }
-            for (f, t) in pieces {
+            for &(f, t) in &pieces {
                 d.apply_marks(f, t, |m| if shading { m.shading = c.clone() } else { m.highlight = c.clone() });
+            }
+            if c.is_some() && underlined_only {
+                painted = pieces;
             }
             true
         }) && {
-            self.bridge(self.sel.from(), self.sel.to(), false);
+            self.bridge_paint(self.sel.from(), self.sel.to(), painted);
             true
         }
     }
@@ -3190,6 +3205,8 @@ impl Editor {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             wrap.to_bits().hash(&mut h);
             format!("{display:?}").hash(&mut h);
+            let pal = display.palette();
+            (pal.text, pal.page).hash(&mut h);
             self.read_mode.hash(&mut h);
             self.reader_view.hash(&mut h);
             self.font_epoch.hash(&mut h);

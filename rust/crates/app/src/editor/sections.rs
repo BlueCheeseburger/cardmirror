@@ -1,15 +1,19 @@
 //! Whole sections picked up and dropped (`drag-controller.ts`,
 //! `drag-editor-surface.ts`): what a drag takes, where it may land in the
-//! page, and Cmd/Ctrl+Option/Alt+Shift, which picks a card up from the page.
+//! page, and the keys that pick a card up from the page.
 //! The drag itself is the app's (`app/sectiondrag.rs`).
 
 use super::*;
+use cardmirror_core::pickup;
 use eframe::egui::Color32;
 use std::ops::Range;
 
 /// The blue of drop lines, its faint fill and its outline (`--pmd-c-drop*`).
 pub fn drop_colors(dark: bool) -> (Color32, Color32, Color32) {
-    if dark {
+    let t = crate::chrome::current(dark);
+    if t.drop_soft != Color32::TRANSPARENT {
+        (t.drop, t.drop_soft, t.drop_mid)
+    } else if dark {
         let c = |a| Color32::from_rgba_unmultiplied(107, 143, 238, a);
         (Color32::from_rgb(0x6b, 0x8f, 0xee), c(31), c(115))
     } else {
@@ -18,9 +22,36 @@ pub fn drop_colors(dark: bool) -> (Color32, Color32, Color32) {
     }
 }
 
+fn chord_id() -> egui::Id {
+    egui::Id::new("pickup-chord")
+}
+
+/// Settings \u{2192} Keys held to drag from the page, for this frame.
+pub fn set_pickup_chord(ctx: &egui::Context, chord: &str) {
+    let same = ctx.data(|d| d.get_temp::<String>(chord_id())).is_some_and(|c| c == chord);
+    if !same {
+        ctx.data_mut(|d| d.insert_temp(chord_id(), chord.to_string()));
+    }
+}
+
+/// The chord's modifiers are down (the Windows key can't be told apart here,
+/// so a chord with it never matches).
+pub fn pickup_modifiers(ctx: &egui::Context, chord: &str) -> bool {
+    let (focused, m) = ctx.input(|i| (i.focused, i.modifiers));
+    let meta = cfg!(target_os = "macos") && (m.mac_cmd || m.command);
+    focused && pickup::modifiers_held(chord, m.ctrl, meta, m.shift, m.alt)
+}
+
 /// The keys that pick a card up from the page are all down.
 pub fn pickup_held(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.focused && i.modifiers.shift && i.modifiers.alt && (i.modifiers.command || i.modifiers.ctrl))
+    let chord = ctx.data(|d| d.get_temp::<String>(chord_id())).unwrap_or_else(|| pickup::DEFAULT.into());
+    if !pickup_modifiers(ctx, &chord) {
+        return false;
+    }
+    match pickup::key(&chord) {
+        None => true,
+        Some(k) => crate::keymap::key_from_code(k).is_some_and(|k| ctx.input(|i| i.keys_down.contains(&k))),
+    }
 }
 
 impl Editor {
@@ -112,7 +143,7 @@ impl Editor {
         true
     }
 
-    /// Cmd/Ctrl+Option/Alt+Shift over the page: outline what a press would
+    /// The pickup keys held over the page: outline what a press would
     /// pick up, and hand it to the app on a press. True while the pointer is
     /// that drag's and not the text's.
     pub(super) fn pickup(&mut self, ui: &Ui, resp: &egui::Response, origin: Pos2, display: &Display) -> bool {

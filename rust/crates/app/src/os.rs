@@ -364,3 +364,145 @@ mod tests {
         assert_eq!(super::file_url(std::path::Path::new("C:\\a b.html")), "file:///C:/a%20b.html");
     }
 }
+
+/// How the window's title bar should look.
+#[derive(Clone, PartialEq, Hash)]
+pub struct TitleBar {
+    pub surface: [u8; 3],
+    pub text: [u8; 3],
+    pub dark: bool,
+    /// The app follows the system's light or dark, so the window does.
+    pub follows: bool,
+    /// The theme's color fade, left to right (with two or three colors).
+    pub wash: Vec<[u8; 3]>,
+    /// Film grain, 0 to 100.
+    pub grain: u32,
+}
+
+/// Give this app's windows a title bar in the interface's own colors, or
+/// (None) the system's. The bar stays the system's in every other way: its
+/// buttons, its height, dragging, full screen and window snapping.
+#[cfg(target_os = "macos")]
+pub fn title_bar(look: Option<&TitleBar>) {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSApplication, NSColor, NSImage};
+    use objc2_foundation::{NSData, NSSize, NSString};
+    use std::hash::{Hash, Hasher};
+    thread_local!(static SET: std::cell::RefCell<std::collections::HashMap<isize, u64>> = Default::default());
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    for win in NSApplication::sharedApplication(mtm).windows() {
+        if win.class().name().to_bytes() != b"WinitWindow" {
+            continue;
+        }
+        let width = win.frame().size.width.round();
+        let title = win.title().to_string();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        look.hash(&mut h);
+        // Only a fade or grain depends on the width and the title.
+        if look.is_some_and(|l| l.grain > 0 || l.wash.len() > 1) {
+            (width as i64, &title).hash(&mut h);
+        }
+        let h = h.finish();
+        if SET.with_borrow_mut(|s| s.insert(win.windowNumber(), h)) == Some(h) {
+            continue;
+        }
+        let Some(l) = look else {
+            win.setTitlebarAppearsTransparent(false);
+            win.setAppearance(None);
+            win.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
+            continue;
+        };
+        win.setTitlebarAppearsTransparent(true);
+        let name = NSString::from_str(if l.dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" });
+        win.setAppearance(if l.follows { None } else { NSAppearance::appearanceNamed(&name) }.as_deref());
+        let plain = || {
+            let [r, g, b] = l.surface.map(|v| f64::from(v) / 255.0);
+            NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
+        };
+        let color = if l.grain == 0 && l.wash.len() < 2 {
+            plain()
+        } else {
+            // The fade and the grain, as a picture laid from the window's
+            // bottom left corner: as wide as the window, and tiling up.
+            let scale = win.backingScaleFactor().max(1.0);
+            let text = (title.chars().count() as f64 * 7.0 + 96.0).min(width);
+            chrome_strip(l, (width * scale) as u32, (64.0 * scale) as u32, (text * scale) as f32)
+                .and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)))
+                .map_or_else(plain, |img| {
+                    img.setSize(NSSize::new(width, 64.0));
+                    NSColor::colorWithPatternImage(&img)
+                })
+        };
+        win.setBackgroundColor(Some(&color));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn chrome_strip(l: &TitleBar, w: u32, h: u32, text: f32) -> Option<Vec<u8>> {
+    let stops: Vec<[f32; 3]> = if l.wash.len() > 1 { &l.wash } else { std::slice::from_ref(&l.surface) }.iter().map(|c| c.map(f32::from)).collect();
+    let mut noise = crate::chrome::noise();
+    let img = image::RgbImage::from_fn(w.max(1), h, |x, _| {
+        let t = x as f32 / w as f32 * (stops.len() - 1) as f32;
+        let i = (t as usize).min(stops.len().saturating_sub(2));
+        let next = stops.get(i + 1).unwrap_or(&stops[i]);
+        // No grain behind the title, fading in to each side of it.
+        let off = ((x as f32 - w as f32 / 2.0).abs() - text / 2.0) / 40.0 + 1.0;
+        let [v, _, _, a] = crate::chrome::grain_pixel(noise.next().unwrap_or(0.5), l.grain as f32 / 100.0 * off.clamp(0.0, 1.0));
+        let a = f32::from(a) / 255.0;
+        image::Rgb([0, 1, 2].map(|k| {
+            let c = stops[i][k] + (next[k] - stops[i][k]) * (t - i as f32);
+            (c * (1.0 - a) + f32::from(v) * a).round() as u8
+        }))
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// Windows 11 colors the caption and its text; Windows 10 leaves it alone.
+#[cfg(windows)]
+pub fn title_bar(look: Option<&TitleBar>) {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumThreadWindows(thread: u32, f: extern "system" fn(*mut c_void, isize) -> i32, data: isize) -> i32;
+        fn IsWindowVisible(w: *mut c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(w: *mut c_void, what: u32, value: *const u32, size: u32) -> i32;
+    }
+    extern "system" fn each(w: *mut c_void, data: isize) -> i32 {
+        // SAFETY: `data` is the Vec this function's caller lends for the call.
+        let all = unsafe { &mut *(data as *mut Vec<isize>) };
+        // SAFETY: `w` is a live window, handed over by the system.
+        if unsafe { IsWindowVisible(w) } != 0 {
+            all.push(w as isize);
+        }
+        1
+    }
+    thread_local!(static SET: std::cell::RefCell<std::collections::HashMap<isize, [u32; 3]>> = Default::default());
+    const DEFAULT: u32 = 0xFFFF_FFFF;
+    let color = |[r, g, b]: [u8; 3]| u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16;
+    let want = look.map_or([DEFAULT, DEFAULT, 0], |l| [color(l.surface), color(l.text), u32::from(l.dark)]);
+    let mut all: Vec<isize> = Vec::new();
+    // SAFETY: the callback only runs during the call, while `all` is alive.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), each, std::ptr::from_mut(&mut all) as isize) };
+    for w in all {
+        if SET.with_borrow_mut(|s| s.insert(w, want)) == Some(want) {
+            continue;
+        }
+        // DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE.
+        for (what, value) in [(35, want[0]), (36, want[1]), (20, want[2])] {
+            // SAFETY: a live window and a four-byte value; an unknown attribute only fails.
+            unsafe { DwmSetWindowAttribute(w as *mut c_void, what, &value, 4) };
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn title_bar(_look: Option<&TitleBar>) {}
