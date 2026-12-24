@@ -36,9 +36,9 @@ export function buildNativeSection(host: ElectronHost, closeSettings: () => void
   wrap.appendChild(body);
 
   const render = async (): Promise<void> => {
-    const state = await host.nativeState().catch((): NativeStateIpc => ({ supported: false }));
-    wrap.hidden = !state.supported;
-    if (!state.supported) return;
+    const state = await host.nativeState().catch(() => null);
+    wrap.hidden = !state?.supported;
+    if (!state?.supported) return;
     body.replaceChildren(
       el(
         'p',
