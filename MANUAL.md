@@ -16,8 +16,8 @@ This is the manual for the
 fork of CardMirror. Features this fork adds on top of the upstream project
 are marked **(fork)** in [New in CardMirror](#new-in-cardmirror) and where
 they're described; everything else comes from upstream. CardMirror Native, the
-Rust edition, looks and works the same but doesn't have every feature yet (see
-[the three editions](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust#three-editions)).
+Rust edition, looks and works the same; see
+[CardMirror Native](#cardmirror-native) to try it.
 
 > Throughout this manual, **Mod** means the platform's main modifier key:
 > **Ctrl** on Windows and Linux, **⌘ Cmd** on macOS. Every keyboard
@@ -4136,6 +4136,34 @@ available"):
 An app update takes the chip first. Plugin updates show once there's
 no app update waiting.
 
+### CardMirror Native
+
+**(Desktop only.)** **(Fork)** CardMirror Native is this app rebuilt in Rust. It looks and works
+the same, starts faster and uses less memory. It's a preview: newer, and less tested.
+The two apps install side by side, so trying it doesn't replace anything.
+
+**To switch,** open Settings → General → CardMirror Native and choose **Switch to
+CardMirror Native…**. CardMirror downloads it, checks the download, asks about any
+unsaved changes, closes, and opens Native.
+
+- **Comes with you:** your settings, open documents, quick cards, flashcards and
+  plugins.
+- **Set up again:** API keys, and pairing for shared documents.
+
+The next time, the button says **Open CardMirror Native…** and nothing is downloaded.
+Native keeps its own settings from then on. Tick **Copy my settings to Native again,
+over its own** to bring yours across once more.
+
+**To go back,** choose **Go back to CardMirror…** in the same place in Native. Your open
+documents reopen here. Settings you changed in Native stay there.
+
+**To remove Native,** close it, then choose **Uninstall CardMirror Native…** here. Your
+documents, quick cards, flashcards and plugins aren't touched, and Native's own
+settings are kept in case you come back.
+
+The section doesn't show on computers Native has no version for: Windows and Linux on
+ARM.
+
 <a id="the-notice-chip"></a>
 ### The notice chip
 
@@ -4319,6 +4347,13 @@ headers shown inside each tab.
   Start/Pause becomes a full-height button beside the display (a fourth
   duration field appears above). Expanded layout only — compact drops
   all presets. Off by default.
+
+**CardMirror Native** **(Fork)**
+
+- **Switch to CardMirror Native…** — installs the Rust edition and opens it with
+  your settings and documents. Once it's installed, the section has **Open CardMirror
+  Native…** and **Uninstall CardMirror Native…** instead
+  (see [CardMirror Native](#cardmirror-native)).
 
 ### Files
 

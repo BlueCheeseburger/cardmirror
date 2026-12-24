@@ -8,10 +8,10 @@
 # CardMirror
 
 > [!TIP]
-> **New: CardMirror Native, a Rust edition.** The same CardMirror, rebuilt as
-> a native app without Electron: it opens a big `.docx` about **3× faster**
-> and uses about **a quarter of the memory**. See the performance boosts at and download it from
-> **[`cardmirror-rust` branch](https://github.com/BlueCheeseburger/cardmirror/tree/cardmirror-rust)**.
+> **CardMirror Native (preview).** A version of CardMirror rebuilt in Rust to start
+> faster and use less memory. It's newer and less tested. To try it, install
+> CardMirror, then open **Settings → General → CardMirror Native**. You can switch
+> back at any time.
 
 > **This is a fork** ([`BlueCheeseburger/cardmirror`](https://github.com/BlueCheeseburger/cardmirror))
 > of [`ant981228/cardmirror`](https://github.com/ant981228/cardmirror). Every
@@ -107,7 +107,8 @@ offline and does not depend on it.
 
 Desktop builds live on the [Releases page](https://github.com/BlueCheeseburger/cardmirror/releases).
 Pick the file for your operating system, run the installer, and
-launch CardMirror like any other app.
+launch CardMirror like any other app. (Releases named **CardMirror Native**
+hold only the files its updates use; there is nothing to download there.)
 
 ### macOS
 

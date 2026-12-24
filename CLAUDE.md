@@ -9,7 +9,7 @@ are the user's standing rules; follow them without being asked again.
 |---|---|---|---|---|
 | 1 | **Upstream CardMirror** | `ant981228/cardmirror` | `vX.Y.Z` | `CHANGELOG.md` and `DETAILED_CHANGELOG.md`, under `## Upstream Releases` (synced text, don't rewrite it) |
 | 2 | **CardMirror (this fork)**, "the Electron app" next to Native | `main` | `vX.Y.Z-bcb.N` | the same two files, under `## Fork Releases` |
-| 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
+| 3 | **CardMirror Native** | `cardmirror-rust` | `native-vX.Y.Z-bcb.N` | `rust/CHANGELOG.md` and `rust/DETAILED_CHANGELOG.md`, on that branch |
 
 - **Never push anything to upstream** (`ant981228/cardmirror`): no branches, commits, tags, PRs, issues or comments. Only read from it, to sync. Everything goes to `BlueCheeseburger/cardmirror`; pass `-R BlueCheeseburger/cardmirror` to `gh`, which can default to the parent repo in a fork.
 - **One change, one tier.** Never log a Native change in the top-level changelogs, `FORK_FEATURES.md` or `MANUAL.md`, or a fork change in `rust/`. The same feature landing in both editions gets an entry in each.
@@ -67,6 +67,8 @@ resolved. Omit it entirely when nothing is open.
 **Release notes** are the finished `CHANGELOG.md` entry, copied by `release.yml` (matching `## X.Y.Z-bcb.N` exactly), with a generated "which file do I download?" block prepended between `download-guide` markers; never write that block by hand. Bullet style: one bullet per change, a **bold lead sentence** naming what the user sees, then one to three plain sentences; name exact UI words in bold; Fixed bullets say what was wrong, then what happens now; no file paths, function names or PR numbers. Sort under `### Added`, `### Changed`, `### Fixed`. After release, read the body with the release API and check it. Cloud sessions can't edit a published release (HTTP 403): give the user replacement text instead. `v1.15.0-bcb.7`'s notes keep their old download-block wording on purpose; don't offer to fix them.
 
 **Standing release decisions:** every release ships Linux installers; no CardMirror Lite builds; releases are never marked pre-release.
+
+**Rust edition releases (the exception):** the native Rust edition on `cardmirror-rust` ships GitHub **pre-releases** tagged `native-vX.Y.Z-bcb.N` and titled "CardMirror Native vX.Y.Z-bcb.N", never marked latest. **The version is always that of the Electron release Native matches (now 1.22.0-bcb.1), with "Native" in the name;** a further Native release matching the same one adds a number (`-bcb.1.1`). Never give Native its own version numbers. **They hold only update files** (`native-update_<version>_…` for macOS universal, Windows and Linux, plus `SHA256SUMS`), and their notes open with "Nothing to download here": people install the Electron app and switch from **Settings → General → CardMirror Native**. Never tell people to download Native from the Releases page, and never change the ends of those file names (`_universal.dmg`, `_x64-setup.exe`, `_x86_64.AppImage`): both apps find their file by them. Cut one by setting `[workspace.package] version` in `rust/Cargo.toml` and pushing (`rust-release.yml` makes the tag; steps in `rust/CHANGELOG.md`). They don't follow the Electron release steps above. When both are released, Native goes first, so the switch in the Electron app has something to install. Once the Rust edition is done testing, its releases move to `main`.
 
 ## Upstream syncs
 

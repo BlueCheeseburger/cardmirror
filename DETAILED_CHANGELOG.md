@@ -21,6 +21,26 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.22.0-bcb.1 — 2026-12-24
+
+### From upstream: 1.22.0
+
+Merged upstream tag `v1.22.0`. Upstream's own entry is under **Upstream Releases**. Hover select, hat mode, the precision key and the tally came in as they are. Not verified by hand: the new modes on Windows, and inside this fork's docked flow.
+
+### Switching to CardMirror Native, and back
+
+Trying Native meant finding a pre-release on another branch and installing it by hand. Now `apps/desktop/src/native-switch.ts` does it: it finds an installed copy, or downloads the newest `native-v…` release at or above `MIN_NATIVE_VERSION`, checks the file against the release's `SHA256SUMS` (and on a Mac the bundle's id and signature), and installs it for this user. `src/editor/native-switch-ui.ts` is the section in Settings → General and its dialogs.
+
+- **One app at a time.** Both write the quick card and flashcard files whole, so Native starts only once this process is gone. The quit is the ordinary one: every window asks about unsaved changes, and **Cancel** calls the switch off.
+- **What goes across:** `<app data>/CardMirror/switch-from-electron.json` holds the settings export plus the enabled plugins, the open files and this app's path. Native reads and deletes it. API keys aren't in the export.
+- **A second switch keeps Native's own settings** unless the box is ticked, so changes made there aren't lost by accident.
+- **Uninstall removes the program only**, and refuses while Native is open or while it holds cards it hasn't merged into the shared library yet. On a Mac the app goes to the Trash.
+- **Whatever fails, a CardMirror opens:** if Native can't start, this app starts again.
+
+Rejected: replacing this app in place (no way back if Native breaks), and linking to the Releases page (its files are now for updates only).
+
+Verified on a Mac with a packaged build in a scratch home folder: there and back with two documents open, Cancel at the save question on both sides, saving on the way, and uninstalling with Native open (refused) and closed. Unit tests cover the release choice, checksums, and the Windows and Linux commands. Not verified by hand: Windows and Linux.
+
 ## 1.21.1-bcb.1 — 2026-12-19
 
 ### From upstream: 1.20.1 to 1.21.1

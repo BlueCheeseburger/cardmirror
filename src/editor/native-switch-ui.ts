@@ -80,7 +80,8 @@ async function askToSwitch(host: ElectronHost, state: Available, closeSettings: 
     li.append(el('strong', '', lead), ` ${rest}`);
     list.appendChild(li);
   };
-  item('Comes with you:', 'your settings, open documents, quick cards, flashcards and plugins.');
+  // Opening a copy that has settings of its own leaves them be, unless ticked.
+  item('Comes with you:', `${download ? 'your settings, ' : ''}open documents, quick cards, flashcards and plugins.`);
   item('Set up again:', 'API keys, and pairing for shared documents.');
   item('This app stays installed.', 'Go back from Native’s settings.');
   const label = el('label', 'pmd-install-info-launch-toggle pmd-native-copy');

@@ -19,6 +19,22 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.22.0-bcb.1 — 2026-12-24
+
+### From upstream
+
+This release takes in upstream CardMirror 1.22.0. The details are in [1.22.0](#1220--2026-12-23) under **Upstream Releases**.
+
+- **Hover select: format without dragging.** Turn it on with **Toggle Hover Select** (F1). Point at a word and press a format key to start, move to the last word, and press the format you want. The mouse wheel moves the end one word at a time. The keys and options are in **Settings → Accessibility**.
+- **Hat mode: cut a card from the keyboard.** **Toggle Hat Mode** (Shift+F1) puts a letter on each word of a stretch of the card. Type letters to pick words, then **K**, **L** or **;** to underline, emphasize or highlight them.
+- **A precision key** makes the end of a selection exact to the letter while you hold it. Choose one for ordinary dragging in **Settings → Accessibility → Precision key for mouse drags**.
+- **A tally** can count how many keys each way of working takes you, for the session only.
+
+### Added
+
+- **Switch to CardMirror Native with a button.** CardMirror Native is this app rebuilt in Rust to start faster and use less memory. **Settings → General → CardMirror Native** installs it and opens it with your settings, open documents, quick cards, flashcards and plugins. API keys and pairing for shared documents are set up again. It's a preview: newer, and less tested. This app stays installed, and **Go back to CardMirror…** in Native's settings brings you and your documents back.
+- **Uninstall CardMirror Native from here too**, with **Uninstall CardMirror Native…** in the same place. Your documents, quick cards, flashcards and plugins aren't touched.
+
 ## 1.21.1-bcb.1 — 2026-12-19
 
 ### From upstream
