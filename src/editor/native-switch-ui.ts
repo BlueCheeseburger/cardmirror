@@ -6,6 +6,7 @@
  */
 
 import type { ElectronHost, NativeProgressIpc, NativeStateIpc } from './host/electron-host.js';
+import { enabledPluginIds } from './plugins-store.js';
 import { settings } from './settings.js';
 import { alertDialog, promptForRouteChoice } from './text-prompt.js';
 import { showToast } from './toast.js';
@@ -141,7 +142,7 @@ async function runSwitch(host: ElectronHost, copySettings: boolean): Promise<voi
   });
   let result: Awaited<ReturnType<ElectronHost['nativeSwitch']>>;
   try {
-    result = await host.nativeSwitch(copySettings ? settings.exportObject() : null);
+    result = await host.nativeSwitch(copySettings ? { ...settings.exportObject(), enabledPlugins: enabledPluginIds() } : null);
   } catch {
     result = { status: 'error' };
   } finally {

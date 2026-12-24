@@ -38,6 +38,12 @@ export function isPluginEnabled(id: string): boolean {
   return read().enabled[id] === true;
 }
 
+/** The plugins switched on (CardMirror Native reads the same folder). */
+export function enabledPluginIds(): string[] {
+  const { enabled } = read();
+  return Object.keys(enabled).filter((id) => enabled[id] === true);
+}
+
 export function setPluginEnabled(id: string, on: boolean): void {
   const blob = read();
   blob.enabled[id] = on;
