@@ -8,6 +8,14 @@ are in [its own detailed changelog](https://github.com/BlueCheeseburger/cardmirr
 In entries from 0.2.2 and earlier, "the desktop" or "the desktop app" means the
 Electron app.
 
+## Unreleased
+
+### Mac jobs run on Intel runners first
+
+On 2026-12-24 the Mac jobs often found no Apple Silicon runner and were cancelled after 15 minutes in the queue. As on `main`, `rust.yml` and `rust-release.yml` now ask for a different kind of Mac on each attempt: `macos-26-intel`, `macos-15-intel`, then `macos-15`. Nothing re-runs them by itself (main's `retry-no-runner.yml` only follows CI and Release), so a job with no runner still needs `gh run rerun --failed`, which moves it to the next kind.
+
+The release job used to need an arm64 runner and cross-compile the Intel half. It now cross-compiles whichever half the runner's own CPU isn't. It also picks the newest Xcode 26 on every runner, because macOS draws an app's windows by the SDK it was linked with: 1.22.0-bcb.1 was built with 15.5, local builds with 26, so the next release matches local builds. The job fails if either half was built with an older SDK. Tests now run on Intel, not Apple Silicon, unless the third attempt is reached.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 ### Switching to and from the Electron app

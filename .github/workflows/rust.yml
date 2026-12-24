@@ -16,9 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        os: [macos, windows-latest]
+    # Apple Silicon runners can run out for hours, so each attempt asks for
+    # another kind of Mac: Intel macOS 26, Intel macOS 15, then Apple Silicon.
+    # Nothing re-runs a job by itself here: use `gh run rerun --failed`.
+    runs-on: ${{ matrix.os != 'macos' && matrix.os || github.run_attempt == 1 && 'macos-26-intel' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
+    # Intel runners are slower.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: rust
@@ -48,15 +52,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos
             formats: app,dmg
           - os: windows-latest
             formats: nsis
           # 22.04, not latest: see rust-release.yml (glibc).
           - os: ubuntu-22.04
             formats: deb,appimage,pacman
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # See `test` for the kinds of Mac.
+    runs-on: ${{ matrix.os != 'macos' && matrix.os || github.run_attempt == 1 && 'macos-26-intel' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: rust/crates/app

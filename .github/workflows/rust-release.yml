@@ -125,10 +125,11 @@ jobs:
   mac:
     name: macOS installer
     needs: check
-    if: needs.check.outputs.release == 'true'
-    # macos-15 runners are arm64; the Intel half is cross-compiled there.
-    runs-on: macos-15
-    timeout-minutes: 60
+    if: true # one-off test of the runner change; the next commit takes it out
+    # Each attempt asks for another kind of Mac (see rust.yml). Whichever CPU
+    # it has, the other half of the universal app is cross-compiled there.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26-intel' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 90
     env:
       VERSION: ${{ needs.check.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -136,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-apple-darwin
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -145,13 +146,24 @@ jobs:
           tool: cargo-packager@0.11.8
       - shell: bash
         working-directory: rust
-        run: rm -rf target/sherpa-onnx-prebuilt target/x86_64-apple-darwin/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
+        run: rm -rf target/sherpa-onnx-prebuilt target/*-apple-darwin/sherpa-onnx-prebuilt && cargo clean -p sherpa-onnx-sys
+      # macOS draws windows by the SDK an app was linked with, so build with a
+      # macOS 26 one on every kind of runner (macos-15's default is 15.5).
+      - name: Pick the macOS 26 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          case "$(uname -m)" in arm64) other=x86_64 ;; *) other=aarch64 ;; esac
+          echo "OTHER_TARGET=$other-apple-darwin" >> "$GITHUB_ENV"
+          echo "$(uname -m), $xcode, other half $other"
       - name: Build the app bundle
         working-directory: rust/crates/app
         run: cargo packager --release -f app
-      - name: Build the Intel half
+      - name: Build the half for the other CPU
         working-directory: rust
-        run: cargo build --release --locked -p cardmirror --target x86_64-apple-darwin
+        run: cargo build --release --locked -p cardmirror --target "$OTHER_TARGET"
       # No Developer ID: sign the bundle ad hoc so Apple Silicon will run it
       # (an unsigned arm64 bundle reads as "damaged"), then make the .dmg
       # ourselves so it holds the signed bundle and an Applications link.
@@ -159,12 +171,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [ "$(uname -m)" = arm64 ] || { echo "::error::not an arm64 runner"; exit 1; }
           app=$(ls -d rust/target/installers/*.app | head -1)
           exe="$app/Contents/MacOS/cardmirror-native"
-          lipo -create "$exe" rust/target/x86_64-apple-darwin/release/cardmirror-native -output universal
+          lipo -create "$exe" "rust/target/$OTHER_TARGET/release/cardmirror-native" -output universal
           mv universal "$exe" && chmod 755 "$exe"
           lipo "$exe" -verify_arch arm64 x86_64
+          for a in arm64 x86_64; do
+            sdk=$(otool -arch $a -l "$exe" | awk '/LC_BUILD_VERSION/ { on = 1 } on && $1 == "sdk" { print $2; on = 0 }')
+            echo "$a: SDK $sdk"
+            [ "${sdk%%.*}" -ge 26 ] || { echo "::error::$a was built with SDK $sdk"; exit 1; }
+          done
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           lipo -archs "$app/Contents/MacOS/"*
