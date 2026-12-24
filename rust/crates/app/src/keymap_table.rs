@@ -111,6 +111,8 @@ pub const COMMANDS: &[(&str, &str, &str, &[&str])] = &[
     ("lockHighlighting", "Lock Highlighting", "Highlight tools", &[]),
     ("unhighlightCard", "Unhighlight Card", "Highlight tools", &[]),
     ("rehighlightCard", "Rehighlight Card", "Highlight tools", &[]),
+    ("toggleHoverSelect", "Toggle Hover Select", "Highlight tools", &["F1"]),
+    ("toggleHatMode", "Toggle Hat Mode", "Highlight tools", &["Shift-F1"]),
     ("togglePaintbrushHighlight", "Toggle Highlight Paint Mode", "Highlight tools", &[]),
     ("togglePaintbrushShading", "Toggle Background-Color Paint Mode", "Highlight tools", &[]),
     ("resetDefaultColors", "Reset to Default Colors", "Color pickers & menus", &[]),

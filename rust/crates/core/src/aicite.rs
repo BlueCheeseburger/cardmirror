@@ -20,7 +20,7 @@ pub fn resolve_cite_prompt(template: &str, (y, m, d): (i32, u32, u32)) -> String
     template.replace("{DATE}", &format!("{m}-{d}-{y}"))
 }
 
-fn is_invisible(c: char) -> bool {
+pub fn is_invisible(c: char) -> bool {
     matches!(c, '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}' | '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{FFFC}')
 }
 

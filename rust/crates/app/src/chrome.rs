@@ -1362,13 +1362,19 @@ pub fn setting_block<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, cont
 }
 
 fn setting_block_in<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-    let t = tokens_ui(ui);
     let w = ui.available_width();
     ui.add_space(12.0);
     setting_text(ui, w, title, desc);
     ui.add_space(6.0);
-    let out = ui
-        .scope(|ui| {
+    let out = segmented(ui, control);
+    setting_rule(ui);
+    Some(out)
+}
+
+/// The joined buttons of a segmented control.
+pub fn segmented<R>(ui: &mut egui::Ui, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let t = tokens_ui(ui);
+        ui.scope(|ui| {
             let v = ui.visuals_mut();
             v.selection.bg_fill = t.accent;
             v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
@@ -1390,9 +1396,7 @@ fn setting_block_in<R>(ui: &mut egui::Ui, title: &str, desc: Option<&str>, contr
                 })
                 .inner
         })
-        .inner;
-    setting_rule(ui);
-    Some(out)
+        .inner
 }
 
 /// The desktop's checkbox: 16 px, 3 px corners; checked = accent fill with a

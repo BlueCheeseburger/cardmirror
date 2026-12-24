@@ -41,6 +41,9 @@ mod sectiondrag;
 mod quit;
 mod windows;
 mod roundui;
+mod modes;
+mod modebar;
+mod hatmode;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -172,6 +175,9 @@ pub struct Prefs {
     /// `reduceMotion` ("auto", "on", "off"), `readerReduceMotion`.
     pub reduce_motion: String,
     pub reader_reduce_motion: bool,
+    /// Selecting without dragging: `hoverSelect…`, `hatMode…`,
+    /// `dragPrecisionKey`, `precisionKeyLatches`, `dragFreeTally`.
+    pub modes: modes::ModePrefs,
     /// `disableCursorBlink`, `accessibilityTreeEnabled`, `showCursorColorNames`.
     pub steady_caret: bool,
     pub screen_reader: bool,
@@ -241,6 +247,7 @@ impl Default for Prefs {
             poll_secs: 30,
             reduce_motion: "auto".into(),
             reader_reduce_motion: false,
+            modes: Default::default(),
             steady_caret: false,
             screen_reader: false,
             cursor_color_names: false,
@@ -805,6 +812,8 @@ pub struct App {
     forget_ask: Option<String>,
     /// Settings → Keyboard: the next key press binds to this.
     key_capture: Option<KeyTarget>,
+    /// Hover select and hat mode.
+    modes: modes::Modes,
     key_filter: String,
     /// A note under the keyboard list ("Took Ctrl+X from …").
     key_note: Option<String>,
@@ -1223,6 +1232,7 @@ impl App {
             watch_offer: None,
             forget_ask: None,
             key_capture: None,
+            modes: Default::default(),
             key_filter: String::new(),
             key_note: None,
             macro_editor: None,
@@ -3846,6 +3856,7 @@ impl App {
             self.capture_key(ctx);
             return;
         }
+        self.modes_input(ctx);
         self.pickup_key(ctx);
         // Switch Window's own keys: Ctrl+Shift+Tab steps back, releasing Ctrl
         // commits the pane's doc switcher (the desktop handles both outside
@@ -4151,6 +4162,8 @@ impl App {
             }
             "applyHighlight" => return self.highlight_or_arm(false, ctx),
             "applyShading" => return self.highlight_or_arm(true, ctx),
+            "toggleHoverSelect" => return self.toggle_hover(ctx),
+            "toggleHatMode" => return self.toggle_hat(ctx),
             "togglePaintbrushHighlight" => return self.toggle_paintbrush(false, ctx),
             "togglePaintbrushShading" => return self.toggle_paintbrush(true, ctx),
             _ => {}
@@ -7595,6 +7608,7 @@ impl App {
             }
             self.round_pill(ui);
             self.updater.chip(ui);
+            self.cite_model_chip(ui);
             self.plugin_installer.chip(ui);
             self.notice_chip(ui);
             self.time_status(now);
@@ -8771,6 +8785,7 @@ impl App {
         self.collab_windows(ctx);
         self.macro_editor_window(ctx);
         self.paint_strokes(ctx);
+        self.modes_frame(ctx);
         self.clean.ui(ctx, &mut self.settings.clean_protected_styles);
         self.compare.picker(ctx);
         self.downfile_dialog(ctx);
@@ -9295,6 +9310,9 @@ enum KeyTarget {
     /// A custom style's command id.
     Style(String),
     Macro(usize),
+    /// A key for selecting without dragging: hover select's four, the chunk
+    /// key, the precision key for mouse drags.
+    Mode(usize),
 }
 
 impl App {
@@ -9312,6 +9330,20 @@ impl App {
             return;
         }
         let combo = crate::keymap::combo_of(key, m);
+        if let KeyTarget::Mode(k) = target {
+            // Any key will do: these only count while a mode or a drag is on.
+            let spec = if matches!(key, Key::Backspace | Key::Delete) { String::new() } else { crate::keymap::spec(&combo) };
+            let p = &mut self.settings.prefs.modes;
+            match k {
+                4 => p.chunk_key = spec,
+                5 => p.drag_key = spec,
+                _ => {
+                    p.custom.iter_mut().filter(|c| **c == spec).for_each(String::clear);
+                    p.custom[k] = spec;
+                }
+            }
+            return;
+        }
         if !crate::keymap::bindable(&combo) {
             self.key_note = Some("Letters, numbers and symbols need Ctrl, ⌘ or Alt (on their own they'd stop you typing them).".into());
             self.key_capture = Some(target);
@@ -9333,6 +9365,7 @@ impl App {
                     notes.push(format!("Took {shown} from {}.", self.command_label(&t)));
                 }
             }
+            KeyTarget::Mode(_) => {}
             KeyTarget::Macro(i) => {
                 // A macro key wins over a command; take it from any command (and other macro).
                 let mut o = self.settings.key_overrides.clone();
@@ -10482,6 +10515,7 @@ impl App {
             self.paintbrush = None;
             self.status = None;
         } else {
+            self.disarm();
             self.paintbrush = Some(shading);
             let strip = if cfg!(target_os = "macos") { "Control" } else { "Alt" };
             let what = if shading { "Background brush" } else { "Highlighter" };

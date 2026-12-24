@@ -16,6 +16,7 @@ use eframe::egui::{
 
 pub mod find;
 pub mod markers;
+pub mod pick;
 pub mod pictures;
 pub mod sections;
 mod tables;
@@ -507,6 +508,21 @@ pub struct Editor {
     /// Columns per Reading view page.
     reader_cols: usize,
     pub dirty: bool,
+    /// A span is open in hover select, or picked in hat mode: it is drawn by
+    /// the mode, not as a selection.
+    pub picking: bool,
+    /// Hover select has a span open: a click does nothing, a drag selects.
+    pub pick_open: bool,
+    /// A drag began with a span open.
+    pub pick_dragged: bool,
+    /// The precision key is down: this drag takes letters, not words.
+    pub drag_exact: bool,
+    /// The paragraphs hat mode is labelling, in order.
+    pub hat_paras: Vec<usize>,
+    /// Room under the text for the key bar.
+    pub runway: f32,
+    /// A place to keep where it is on screen, and where that is.
+    still: Option<(Pos, f32)>,
     pub id: Id,
     /// Paragraph index at the top of the viewport (for the outline).
     pub top_para: usize,
@@ -810,6 +826,13 @@ impl Editor {
             drag_from: None,
             zone_menu: None,
             changes: 0,
+            picking: false,
+            pick_open: false,
+            pick_dragged: false,
+            drag_exact: false,
+            hat_paras: Vec::new(),
+            runway: 0.0,
+            still: None,
             textures: std::collections::HashMap::new(),
         }
     }
@@ -3406,7 +3429,8 @@ impl Editor {
             // The desktop's 12 px editor padding, then CSS-style collapsed margins.
             let gap = if i == 0 { 12.0 * display.zoom + display.space_above(p.kind) } else { para_gap(display, &self.doc.paras[i - 1], p, places[i - 1], places[i]) }
                 + if zs { 4.0 * display.zoom } else { 0.0 }
-                + self.marker_room.get(i).copied().unwrap_or(0.0);
+                + self.marker_room.get(i).copied().unwrap_or(0.0)
+                + self.hat_gap(i);
             let fresh = matches!(&self.layouts[i], Some(l) if l.rev == rev && l.key == key && l.number == number && l.zone_start == zs && l.unread == unread[i] && l.ind == self.num_indent[i] && l.place == places[i] && l.gap == gap && l.notes == notes);
             if !fresh {
                 let w = (wrap - indent_px(p, display) - self.num_indent[i]).max(80.0);
@@ -3492,7 +3516,9 @@ impl Editor {
         };
         let hid = self.read_mode.then(|| cardmirror_core::readmode::hidden_runs(&self.doc.paras, i, &display.read));
         let faded = if display.marker_pill { runs_in(p, unread(i)) } else { Vec::new() };
-        (display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, number, place), hid)
+        let mut job = display.layout_job_numbered(shown, w, self.read_mode, hid.as_deref(), &faded, number, place);
+        self.open_lines(i, display, &mut job);
+        (job, hid)
     }
 
     /// Paragraph `i`'s laid-out text: kept while it is near the view, laid out
@@ -3704,6 +3730,11 @@ impl Editor {
     }
 
     /// `p`, or the end of the emoji it is inside.
+    /// The mouse is selecting text here.
+    pub fn drag_selecting(&self, ctx: &egui::Context) -> bool {
+        self.drag_from.is_some() && self.text_drag.is_none() && self.disc_drag.is_none() && ctx.input(|i| i.pointer.primary_down()) && ctx.is_being_dragged(self.id)
+    }
+
     fn off_emoji(&self, p: Pos) -> Pos {
         self.joined_emoji(p.para).into_iter().find(|&(a, b)| a < p.offset && p.offset < b).map_or(p, |(_, b)| Pos::new(p.para, b))
     }
@@ -3737,7 +3768,7 @@ impl Editor {
         self.wrap = wrap;
         self.ensure_layouts(ui, display, wrap);
         self.refresh_find();
-        let total_h = *self.tops.last().unwrap_or(&0.0) + self.marker_room.last().copied().unwrap_or(0.0) + 200.0;
+        let total_h = *self.tops.last().unwrap_or(&0.0) + self.marker_room.last().copied().unwrap_or(0.0) + self.runway.max(200.0);
 
         let mut scroll = egui::ScrollArea::vertical().id_salt(self.id.with("scroll")).auto_shrink([false, false]).drag_to_scroll(false);
         if let Some(p) = self.scroll_to_para.take() {
@@ -3754,6 +3785,9 @@ impl Editor {
         let nudge = std::mem::take(&mut self.nudge);
         if nudge != 0.0 {
             scroll = scroll.vertical_scroll_offset((self.last_scroll_top + nudge).clamp(0.0, (total_h - ui.available_height()).max(0.0)));
+        }
+        if let Some(o) = self.still_offset(display) {
+            scroll = scroll.vertical_scroll_offset(o.max(0.0));
         }
         if self.auto_scroll.is_some() {
             if let Some(o) = self.auto_scroll_offset(ui, display, total_h) {
@@ -3824,8 +3858,16 @@ impl Editor {
                     }
                 }
             }
+            // With a span open in hover select, a click is only a bumped
+            // button; a drag selects as usual.
+            let bumped = self.pick_open && !resp.drag_started();
+            if self.pick_open && resp.drag_started() {
+                self.pick_open = false;
+                self.pick_dragged = true;
+                self.sel = Selection::caret(self.sel.from());
+            }
             let mut return_disc = false;
-            if let Some(pointer) = resp.interact_pointer_pos().filter(|_| !in_table) {
+            if let Some(pointer) = resp.interact_pointer_pos().filter(|_| !in_table && !bumped) {
                 let local = (pointer - origin).to_pos2();
                 let p = self.pos_from_point(local, display);
                 let shift = ui.input(|i| i.modifiers.shift);
@@ -3926,7 +3968,9 @@ impl Editor {
                     self.sel.head = p;
                     // Word-style: once the drag leaves its first word it takes
                     // whole words, moving away; coming back is exact.
-                    if let Some((a0, far)) = self.drag_from.filter(|_| self.opts.drag_whole_words) {
+                    if let Some((a0, _)) = self.drag_from.filter(|_| self.drag_exact) {
+                        self.sel.anchor = a0;
+                    } else if let Some((a0, far)) = self.drag_from.filter(|_| self.opts.drag_whole_words) {
                         let dist = self.char_dist(a0, p);
                         let (wa, wb) = self.doc.word_range(a0).unwrap_or_else(|| self.doc.word_at(a0));
                         let outside = (p.para, p.offset) < (wa.para, wa.offset) || (p.para, p.offset) > (wb.para, wb.offset);
@@ -3960,7 +4004,7 @@ impl Editor {
                 }
             }
             // A click that lands inside a pill's hidden text goes after it.
-            if resp.clicked() && self.sel.is_empty() {
+            if resp.clicked() && self.sel.is_empty() && !bumped {
                 let h = self.sel.head;
                 if let Some((_, b)) = self.mark_at(h).filter(|&(a, b)| a < h.offset && h.offset < b) {
                     self.sel = Selection::caret(Pos::new(h.para, b));
@@ -4508,7 +4552,7 @@ impl Editor {
                 }
                 let p = &self.doc.paras[i];
                 // Selection.
-                if picked.is_none() && !self.sel.is_empty() && i >= sf.para && i <= st.para {
+                if picked.is_none() && !self.picking && !self.sel.is_empty() && i >= sf.para && i <= st.para {
                     let a = if i == sf.para { sf.offset } else { 0 };
                     let b = if i == st.para { st.offset } else { p.len() };
                     let mut rects = range_rects(&g, a + pre, b + pre);
@@ -4571,7 +4615,7 @@ impl Editor {
             self.paint_pickup(ui, origin, display);
             self.picture_tools(ui, display);
             // Cursor.
-            if has_focus && !self.read_mode && self.cells_selected().is_none() {
+            if has_focus && !self.read_mode && !self.picking && self.cells_selected().is_none() {
                 let blink = self.opts.steady_caret || (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 || ui.input(|i| i.pointer.any_down());
                 let r = self.cursor_rect(self.sel.head, display).translate(origin.to_vec2());
                 if blink && picked.is_none() {

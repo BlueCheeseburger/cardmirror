@@ -6,14 +6,14 @@ use crate::edit::{Pos, Selection};
 use crate::model::Doc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
+pub(crate) enum Class {
     Word,
     Space,
     Tab,
     Punct,
 }
 
-fn class(c: char) -> Class {
+pub(crate) fn class(c: char) -> Class {
     match c {
         '\t' => Class::Tab,
         '\'' | '\u{2019}' => Class::Word,

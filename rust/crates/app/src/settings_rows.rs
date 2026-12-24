@@ -115,6 +115,24 @@ pub fn color_slots(ui: &mut egui::Ui, slots: &mut Vec<String>, fallback: &str) {
     });
 }
 
+/// A segmented control with more controls for the choice under it.
+pub fn segments_and<T: PartialEq + Clone>(ui: &mut egui::Ui, key: &str, v: &mut T, opts: &[(T, &str)], more: impl FnOnce(&mut egui::Ui, &T)) {
+    if probed_choice(ui, key, v, opts).is_some() {
+        return;
+    }
+    below(ui, key, |ui| {
+        ui.vertical(|ui| {
+            chrome::segmented(ui, |ui| {
+                for (val, label) in opts {
+                    ui.selectable_value(v, val.clone(), *label);
+                }
+            });
+            ui.add_space(4.0);
+            more(ui, v);
+        });
+    });
+}
+
 /// A row with a segmented control under its text.
 pub fn block<R>(ui: &mut egui::Ui, key: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     if probed(ui, key) {

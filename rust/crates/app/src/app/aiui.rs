@@ -260,6 +260,30 @@ impl App {
         self.ai.tasks.push(Task { call, tab, lease, label, work, streamed: 0 });
     }
 
+    /// The pill for an update to the downloaded cite model, beside the app's.
+    pub(super) fn cite_model_chip(&mut self, ui: &mut egui::Ui) {
+        let now = self.ai.cite_download.as_ref().map(|j| j.lock().unwrap().clone());
+        if let Some(p) = now.as_ref().filter(|p| p.done.is_none()) {
+            if let Some(n) = p.percent() {
+                ui.separator();
+                ui.label(format!("Downloading cite model update\u{2026} {n}%")).on_hover_text("The cite model keeps working while its update downloads");
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            return;
+        }
+        if let Some(Err(e)) = now.filter(|p| p.update.is_some()).and_then(|p| p.done) {
+            self.ai.cite_download = None;
+            self.say(format!("The cite model update could not be downloaded: {e} The one you have keeps working."), ui.ctx());
+        }
+        if crate::citemodel::update_offered() {
+            ui.separator();
+            let tip = format!("Download the cite model update (about {} MB). The cite model keeps working meanwhile.", crate::citemodel::pending_mb());
+            if ui.button(egui::RichText::new("Cite model update available").strong()).on_hover_text(tip).clicked() {
+                self.ai.cite_download = Some(crate::citemodel::download(ui.ctx()));
+            }
+        }
+    }
+
     /// Whether a cite tool may run: on the local model no key is needed.
     fn cite_gate(&mut self, ctx: &egui::Context) -> bool {
         if !self.settings.ai.local_cites {

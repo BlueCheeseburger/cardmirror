@@ -390,6 +390,7 @@ impl App {
                                 acts.push(Act::Back);
                             }
                             self.updater.chip(ui);
+                            self.cite_model_chip(ui);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if crate::chrome::text_button(ui, "Settings").on_hover_text("Open settings").clicked() {
                                     acts.push(Act::Settings);

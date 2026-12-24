@@ -48,6 +48,7 @@ pub mod learn;
 pub mod localcite;
 pub mod model;
 pub mod motion;
+pub mod pick;
 pub mod native;
 pub mod authorsearch;
 pub mod readmode;

@@ -1,0 +1,387 @@
+{
+ "clean": [
+  {
+   "raw": "Ines Men­doza​\nWhy Democrats won&#8217;t move September 7&ndash;11\nBio­\nsecu­rity   Review﻿\n\n  01/23/2025  ",
+   "out": "Ines Mendoza\nWhy Democrats won't move September 7–11\nBiosecurity Review\n01/23/2025"
+  },
+  {
+   "raw": "",
+   "out": ""
+  },
+  {
+   "raw": "a &#x2019;b&amp;c &#99999999; &hellip;\r\n x\ty",
+   "out": "a 'b&c &#99999999; ...\nx y"
+  },
+  {
+   "raw": "Allison ’24 [Graham; February 6; Professor of Government at Harvard University; Brookings, “The most consequential relationship in the world?” https://www.brookings.edu/articles/most-consequential-relationship/]",
+   "out": "Allison '24 [Graham; February 6; Professor of Government at Harvard University; Brookings, \"The most consequential relationship in the world?\" https://www.brookings.edu/articles/most-consequential-relationship/]"
+  }
+ ],
+ "finish": [
+  {
+   "raw": "Allison ’24 [Graham; February 6; Professor of Government at Harvard University; Brookings, “The most consequential relationship in the world?” https://www.brookings.edu/articles/most-consequential-relationship/]",
+   "cite": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Allison 24"
+   ],
+   "out": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Allison 24"
+   ]
+  },
+  {
+   "raw": "Adrien Rose & Christian Wilson, November 25, 2026, \"Climate Transition Plans,\" Oxford, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Adrien Rose & Christian Wilson 26, \"Climate Transition Plans,\" Oxford, November 25, 2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Rose & ",
+    "Wilson 26"
+   ],
+   "out": "Adrien Rose & Christian Wilson 11/25, \"Climate Transition Plans,\" Oxford, 11/25/2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Rose & ",
+    "Wilson 11/25"
+   ]
+  },
+  {
+   "raw": "Emily Hardy et al. 2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Emily Hardy et al. 24, fellow at Carnegie, \"Minerals,\" Carnegie, 06/26/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Hardy et al. 24"
+   ],
+   "out": "Emily Hardy et al. 24, fellow at Carnegie, \"Minerals,\" Carnegie, 06/26/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Hardy et al. 24"
+   ]
+  },
+  {
+   "raw": "Kieran Kaczmarek, \"Biosecurity,\" Financial Times, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Kieran Kaczmarek No Date, \"Biosecurity,\" Financial Times, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Kaczmarek No Date"
+   ],
+   "out": "Kieran Kaczmarek No Date, \"Biosecurity,\" Financial Times, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Kaczmarek No Date"
+   ]
+  },
+  {
+   "raw": "Dr. August H. Nimtz 25, Professor, \"Lessons of Los Angeles,\" 06/16/2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Dr. August H. Nimtz 25, Professor, \"Lessons of Los Angeles,\" 06/16/2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Nimtz 25"
+   ],
+   "out": "August H. Nimtz 25, Professor, \"Lessons of Los Angeles,\" 06/16/2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Nimtz 25"
+   ]
+  },
+  {
+   "raw": "Prof. Dr. Al Gore & Sen. Joe Biden et al 2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Prof. Dr. Al Gore & Sen. Joe Biden et al 25, 3rd party, 4 Sept. 2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Gore et al. 25"
+   ],
+   "error": "The local cite model could not format this cite."
+  },
+  {
+   "raw": "Estefano Gomez\nKalshi traders see 24% chance of shutdown on December 12\nNovember 26, 2026\nhttps://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Estefano Gomez 26, \"Kalshi traders see 24% chance of shutdown on December 12,\" November 26, 2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Gomez 26"
+   ],
+   "out": "Estefano Gomez 11/26, \"Kalshi traders see 24% chance of shutdown on December 12,\" 11/26/2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Gomez 11/26"
+   ]
+  },
+  {
+   "raw": "Emily Buchler 25, \"Are we ready?\" JHU, Spring 2025, accessed 09-11-2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Emily Buchler 25, \"Are we ready?\" JHU, Spring 2025, accessed 09-11-2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Buchler 25"
+   ],
+   "out": "Emily Buchler 25, \"Are we ready?\" JHU, Spring 2025, accessed 09/11/2025, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Buchler 25"
+   ]
+  },
+  {
+   "raw": "Wajiha Arshad\nUKRAINE CONFLICT'S IMPACT ON NATO FOREIGN POLICY\nPublished 2023-06-20\nhttps://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Wajiha Arshad 23, \"UKRAINE CONFLICT'S IMPACT ON NATO FOREIGN POLICY,\" Journal, Published 2023-06-20, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Arshad 23"
+   ],
+   "out": "Wajiha Arshad 23, \"Ukraine Conflict's Impact on NATO Foreign Policy,\" Journal, 06/20/2023, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Arshad 23"
+   ]
+  },
+  {
+   "raw": "Jo Lee 2023 US-CHINA: THE GROWING DANGER OF ANTI-SATELLITE WEAPONS FOR EVERYONE https://example.org/a/b",
+   "cite": "Jo Lee 23, \"US-CHINA: THE GROWING DANGER OF ANTI-SATELLITE WEAPONS FOR EVERYONE,\" https://example.org/a/b",
+   "tokens": [
+    "Lee 23"
+   ],
+   "out": "Jo Lee 23, \"US-CHINA: THE GROWING DANGER OF ANTI-SATELLITE WEAPONS FOR EVERYONE,\" https://example.org/a/b",
+   "marks": [
+    "Lee 23"
+   ]
+  },
+  {
+   "raw": "Allison ’24 [Graham; February 6; Professor of Government at Harvard University; Brookings, “The most consequential relationship in the world?” https://www.brookings.edu/articles/most-consequential-relationship/] JM",
+   "cite": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequentail-relationship/, JM",
+   "tokens": [
+    "Allison 24"
+   ],
+   "out": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Allison 24"
+   ]
+  },
+  {
+   "raw": "Graham Allison 24, Harvard, \"The most consequential relationship in the world?\" Brookings, 02/06/2024",
+   "cite": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Allison 24"
+   ],
+   "out": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024",
+   "marks": [
+    "Allison 24"
+   ]
+  },
+  {
+   "raw": "Allison ’24 [Graham; February 6; Professor of Government at Harvard University; Brookings, “The most consequential relationship in the world?” https://www.brookings.edu/articles/most-consequential-relationship/]",
+   "cite": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024",
+   "tokens": [
+    "Allison 24"
+   ],
+   "out": "Graham Allison 24, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Allison 24"
+   ]
+  },
+  {
+   "raw": "Kanishka Singh\nGeoengineering Governance Risks\n05/10/2024\nhttps://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Kanisika Singh 24, \"Geengineering Governance Risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Singh 24"
+   ],
+   "out": "Kanishka Singh 24, \"Geoengineering Governance Risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Singh 24"
+   ]
+  },
+  {
+   "raw": "Kanishka Singhania\nGeoengineering Governance Risks\n05/10/2024\nhttps://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Kanishka Singhana 24, \"GEENGINEERING governence risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/ [abc_1]",
+   "tokens": [
+    "Singhana 24"
+   ],
+   "out": "Kanishka Singhania 24, \"GEOENGINEERING governance risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Singhania 24"
+   ]
+  },
+  {
+   "raw": "G.S. Hans, Cornell Law, \"Free Speech,\" 11/01/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "S. Hans 24, Cornell Law, \"Free Speech,\" 11/01/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Hans 24"
+   ],
+   "out": "G.S. Hans 24, Cornell Law, \"Free Speech,\" 11/01/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Hans 24"
+   ]
+  },
+  {
+   "raw": "Caitlyn Clark 23, \"The Strike is One of Workers’ Most Powerful Weapons,\" Jacobin, 07/27/2023, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Caitlyn Clark 23, \"The Strike is One of Workers' Most Powerful Weapons,\" Jacobin, 07/27/2023, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Clark 23"
+   ],
+   "out": "Caitlyn Clark 23, \"The Strike is One of Workers' Most Powerful Weapons,\" Jacobin, 07/27/2023, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Clark 23"
+   ]
+  },
+  {
+   "raw": "Ashley Roque 25, reporter, \"Weapon sales,\" 04/10/2025, accessed 12/03/2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Ashley Roque 25, reporter, \"Weapon sales,\" 04/10/2025, accessed 12/03/2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Roque 25"
+   ],
+   "out": "Ashley Roque 25, reporter, \"Weapon sales,\" 04/10/2025, accessed 12/03/2026, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "marks": [
+    "Roque 25"
+   ]
+  },
+  {
+   "raw": "Seth Baum 24, GCRI, \"Geoengineering Risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "cite": "Ethan Baum 24, GCRI, \"Geoengineering Risks,\" 05/10/2024, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Baum 24"
+   ],
+   "error": "The local cite model could not format this cite: it named an author token (\"ethan\") that is not in the selected text."
+  },
+  {
+   "raw": "Krugman 22, Nobel laureate. (Paul, 03-01-2022, \"War,\" NYT, https://www.brookings.edu/articles/most-consequential-relationship/)",
+   "cite": "Joseph Krugman 22, Nobel laureate, \"War,\" NYT, 03/01/2022, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Krugman 22"
+   ],
+   "error": "The local cite model could not format this cite: it named an author token (\"joseph\") that is not in the selected text."
+  },
+  {
+   "raw": "Allison ’24 [Graham; February 6; Professor of Government at Harvard University; Brookings, “The most consequential relationship in the world?” https://www.brookings.edu/articles/most-consequential-relationship/]",
+   "cite": "Graham Allison 19, Professor of Government at Harvard University, \"The most consequential relationship in the world?\" Brookings, 02/06/2019, https://www.brookings.edu/articles/most-consequential-relationship/",
+   "tokens": [
+    "Allison 19"
+   ],
+   "error": "The local cite model could not format this cite: it gave a year (2019) that is not in the selected text."
+  },
+  {
+   "raw": "Graham Allison, Harvard, \"Title Here,\" Brookings, 2024",
+   "cite": "I cannot format this citation because it is unclear.",
+   "tokens": [
+    "Allison 24"
+   ],
+   "error": "The local cite model could not format this cite."
+  },
+  {
+   "raw": "Graham Allison, Harvard, \"Title Here,\" Brookings, 2024, https://example.org/a/b",
+   "cite": "Graham Allison 19, Harvard, \"Title Here,\" Brookings, https://example.org/a/b",
+   "tokens": [
+    "Allison 19"
+   ],
+   "error": "The local cite model could not format this cite: it gave a year (2019) that is not in the selected text."
+  },
+  {
+   "raw": "Allison '24 [Graham; Harvard; \"Title Here,\" Brookings, https://example.org/a/b]",
+   "cite": "Graham Allison 24, Harvard, \"Title Here,\" Brookings, https://example.org/a/b",
+   "tokens": [
+    "Allison 24"
+   ],
+   "out": "Graham Allison 24, Harvard, \"Title Here,\" Brookings, https://example.org/a/b",
+   "marks": [
+    "Allison 24"
+   ]
+  },
+  {
+   "raw": "Numerof, R.; (2025, May 2). Consultant; Rural Deserts; Forbes; https://www.forbes.com/sites/ritanumerof/2025/05/02/rural-deserts/",
+   "cite": "Ritanumerof 25, Consultant, \"Rural Deserts,\" Forbes, 05/02/2025, https://www.forbes.com/sites/ritanumerof/2025/05/02/rural-deserts/",
+   "tokens": [
+    "Numerof 25"
+   ],
+   "error": "The local cite model could not format this cite: it named an author token (\"ritanumerof\") that is not in the selected text."
+  },
+  {
+   "raw": "Graham Allison and Jane Roe, Harvard, \"Title Here,\" Brookings, 2024",
+   "cite": "Graham Allison & Jane Roe 24, Harvard, \"Title Here,\" Brookings, 2024",
+   "tokens": [
+    "Allison & ",
+    "Row 24"
+   ],
+   "out": "Graham Allison & Jane Roe 24, Harvard, \"Title Here,\" Brookings, 2024",
+   "marks": [
+    "Allison & "
+   ]
+  },
+  {
+   "raw": "Graham Allison and Jane Roe, Harvard, \"Title Here,\" Brookings, 2024",
+   "cite": "Graham Allison & Jane Roe 24, Harvard, \"Title Here,\" Brookings, 2024",
+   "tokens": [
+    "Alison & ",
+    "Row 24"
+   ],
+   "error": "The local cite model could not format this cite."
+  },
+  {
+   "raw": "Jane Roe, \"Title Here,\" Energy Policy Vol. 12 No. 3 March 2019, https://example.org/a/b",
+   "cite": "Jane Roe 19, \"Title Here,\" Energy Policy, Vol. 12 No. 3 March 2019, https://example.org/a/b",
+   "tokens": [
+    "Roe 19"
+   ],
+   "out": "Jane Roe 19, \"Title Here,\" Energy Policy, Vol. 12 No. 3 March 2019, https://example.org/a/b",
+   "marks": [
+    "Roe 19"
+   ]
+  },
+  {
+   "raw": "Jane Roe, \"Title Here,\" Le Monde, 12 March 2019, https://example.org/a/b",
+   "cite": "Jane Roe 19, \"Title Here,\" Le Monde, 12 March 2019, https://example.org/a/b",
+   "tokens": [
+    "Roe 19"
+   ],
+   "out": "Jane Roe 19, \"Title Here,\" Le Monde, 03/12/2019, https://example.org/a/b",
+   "marks": [
+    "Roe 19"
+   ]
+  },
+  {
+   "raw": "Jane Roe, \"Title Here,\" Reuters, 10-29-2024, 2026 outlook, https://example.org/a/b",
+   "cite": "Jane Roe 24, \"Title Here,\" Reuters, 10/29/2024, accessed 12/13/2026, https://example.org/a/b",
+   "tokens": [
+    "Roe 24"
+   ],
+   "out": "Jane Roe 24, \"Title Here,\" Reuters, 10/29/2024, https://example.org/a/b",
+   "marks": [
+    "Roe 24"
+   ]
+  },
+  {
+   "raw": "Jane Roe, \"Title Here,\" Reuters, 10-29-2024, https://example.org/a/b, Accessed 12-13-2026",
+   "cite": "Jane Roe 24, \"Title Here,\" Reuters, 10/29/2024, accessed 12/13/2026, https://example.org/a/b",
+   "tokens": [
+    "Roe 24"
+   ],
+   "out": "Jane Roe 24, \"Title Here,\" Reuters, 10/29/2024, accessed 12/13/2026, https://example.org/a/b",
+   "marks": [
+    "Roe 24"
+   ]
+  },
+  {
+   "raw": "Thomas Lane, \"Compacts are a 'Goldilocks zone',\" Bulletin, 1-4-2024, https://example.org/a/b",
+   "cite": "Thomas Lane 24, \"Compacts are a 'Goldilocks zone'',\" Bulletin, 01/04/2024, https://example.org/a/b",
+   "tokens": [
+    "Lane 24"
+   ],
+   "out": "Thomas Lane 24, \"Compacts are a 'Goldilocks zone',\" Bulletin, 01/04/2024, https://example.org/a/b",
+   "marks": [
+    "Lane 24"
+   ]
+  },
+  {
+   "raw": "José Muñoz 2005, \"Cruising (Utopia),\" 3/1/2005, https://x.org/a_(b)). doi: 10.1038/s41586-024-07236-z",
+   "cite": "José Muñoz 05, \"Cruising (Utopia),\" 3/1/2005, https://x.org/a_(b)). doi: 10.1038/s41586-024-07236-z",
+   "tokens": [
+    "Muñoz 05"
+   ],
+   "out": "José Muñoz 5, \"Cruising (Utopia),\" 03/01/2005, https://x.org/a_(b)). doi: 10.1038/s41586-024-07236-z",
+   "marks": [
+    "Muñoz 5"
+   ]
+  },
+  {
+   "raw": "John Keynes 1936, economist, 2/4/1936, https://example.org/a/b)",
+   "cite": "John Keynes 36, economist, 2/4/1936, https://example.org/a/b)",
+   "tokens": [
+    "Keynes 36"
+   ],
+   "out": "John Keynes 36, economist, 02/04/1936, https://example.org/a/b)",
+   "marks": [
+    "Keynes 36"
+   ]
+  },
+  {
+   "raw": "Ann Poe 1999, 13/45/1999 and 1-2-3-1999, 5/6/99, https://example.org/a/b",
+   "cite": "Ann Poe 99, 13/45/1999 and 1-2-3-1999, 5/6/99, https://example.org/a/b",
+   "tokens": [
+    "Poe 99"
+   ],
+   "out": "Ann Poe 99, 13/45/1999 and 1-2-3-1999, 5/6/99, https://example.org/a/b",
+   "marks": [
+    "Poe 99"
+   ]
+  }
+ ]
+}

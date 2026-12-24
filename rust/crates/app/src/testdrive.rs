@@ -14,6 +14,8 @@
 //! html page.html       HTML for the next paste to find
 //! picture a.png        a picture for the next paste to find
 //! drop a.png           a file dropped where the pointer is
+//! keydown A            a key pressed and not let go (keyup lets go)
+//! wheel -1             the wheel, in notches (up is minus); wheel 30 px in points
 //! hold alt+shift       keys held from here on (hold alone lets go)
 //! zoom 1.2             a pinch
 //! copy                 copy, or cut; kept inside the app
@@ -218,12 +220,17 @@ impl TestDrive {
             "zoom" => raw.events.push(Event::Zoom(nums[0])),
             "copy" => raw.events.push(Event::Copy),
             "cut" => raw.events.push(Event::Cut),
-            "key" => {
+            "wheel" => raw.events.push(Event::MouseWheel {
+                unit: if rest.ends_with("px") { egui::MouseWheelUnit::Point } else { egui::MouseWheelUnit::Line },
+                delta: egui::vec2(0.0, -nums[0]),
+                modifiers: held,
+            }),
+            "key" | "keydown" | "keyup" => {
                 let m = mods(rest);
                 let key = rest.rsplit('+').next().and_then(Key::from_name);
                 let Some(key) = key else { return eprintln!("no such key: {rest}") };
                 raw.modifiers = m;
-                for pressed in [true, false] {
+                for pressed in [true, false].into_iter().filter(|p| verb != if *p { "keyup" } else { "keydown" }) {
                     raw.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: m });
                 }
             }

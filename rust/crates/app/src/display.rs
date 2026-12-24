@@ -407,6 +407,11 @@ impl Display {
         pt * 4.0 / 3.0 * self.zoom
     }
 
+    /// The color of the highlighter in hand.
+    pub fn highlight_swatch(&self) -> Option<Color32> {
+        highlight_hex(&self.highlight).and_then(hex)
+    }
+
     pub fn kind_pt(&self, kind: Kind) -> f32 {
         match kind {
             Kind::Pocket => self.pocket_pt,

@@ -55,6 +55,7 @@ pub(super) const SECTION_TABS: &[(&str, &str)] = &[
     ("External apps", "Plugins"),
     ("Verbatim Flow", "Plugins"),
     ("Accessibility", "Accessibility"),
+    ("Selecting without dragging", "Accessibility"),
     ("Text alignment", "Accessibility"),
     ("Text width", "Accessibility"),
     ("Voice control (experimental)", "Accessibility"),
@@ -925,10 +926,22 @@ impl App {
                                 let what = if p.verifying { "Checking the download\u{2026}".to_string() } else if p.total_mb == 0 { "Starting\u{2026}".into() } else { format!("Downloading the {}: {} of {} MB", p.part, p.got_mb, p.total_mb) };
                                 ui.label(what);
                                 ui.add(egui::ProgressBar::new(p.got_mb as f32 / p.total_mb.max(1) as f32).desired_width(180.0));
+                                if p.update.is_some() {
+                                    ui.label("The model you have keeps working meanwhile.");
+                                }
                                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
                             }
-                            _ if crate::citemodel::ready() => {
-                                ui.label("Downloaded.");
+                            p if crate::citemodel::ready() => {
+                                if crate::citemodel::update_offered() {
+                                    if ui.button(format!("Download update (about {} MB)", crate::citemodel::pending_mb())).on_hover_text("A newer local cite model is available. The one you have keeps working until you download it.").clicked() {
+                                        *job = Some(crate::citemodel::download(ui.ctx()));
+                                    }
+                                    if let Some(Err(e)) = p.and_then(|p| p.done) {
+                                        ui.label(e);
+                                    }
+                                } else {
+                                    ui.label("Downloaded.");
+                                }
                                 if ui.button("Delete").on_hover_text("Give the disk space back").clicked() {
                                     crate::citemodel::delete();
                                     *job = None;
@@ -1059,6 +1072,10 @@ impl App {
             chrome::setting_resume(ui, "Accessibility");
             self.accessibility_rows(ui, refont);
         }
+        if show("Selecting without dragging") {
+            head(ui, "Selecting without dragging");
+            self.mode_rows(ui);
+        }
         if show("Voice control (experimental)") {
             head(ui, "Voice control (experimental)");
             if let Some(m) = crate::voice::settings_ui(ui, &mut self.settings.voice, &mut self.voice, ctx) {
@@ -1161,6 +1178,87 @@ impl App {
                 *refont = true;
             }
         });
+    }
+}
+
+impl App {
+    /// A button that takes the next key pressed.
+    fn mode_key(&mut self, ui: &mut egui::Ui, k: usize, empty: &str) {
+        let p = &self.settings.prefs.modes;
+        let now = match k {
+            4 => &p.chunk_key,
+            5 => &p.drag_key,
+            _ => &p.custom[k],
+        };
+        let listening = self.key_capture == Some(super::KeyTarget::Mode(k));
+        let label = if listening { "Press a key\u{2026}".to_string() } else if now.is_empty() { empty.to_string() } else { crate::keymap::display(now) };
+        if ui.button(label).on_hover_text("Click, then press a key. Backspace clears it, Esc keeps it.").clicked() {
+            self.key_capture = (!listening).then_some(super::KeyTarget::Mode(k));
+        }
+    }
+
+    /// Settings \u{2192} Accessibility \u{2192} Selecting without dragging.
+    fn mode_rows(&mut self, ui: &mut egui::Ui) {
+        use super::modes::{slots, HOME_ROW};
+        let s = |v: &str| v.to_string();
+        const NAMES: [&str; 4] = ["Precision", "Underline", "Emphasis", "Highlight"];
+        let mut preset = self.settings.prefs.modes.preset.clone();
+        row::segments_and(ui, "hoverSelectPreset", &mut preset, &[(s("homerow"), "Home row"), (s("frow"), "F row"), (s("custom"), "Custom")], |ui, preset| {
+            ui.horizontal_wrapped(|ui| match preset.as_str() {
+                "custom" => {
+                    for (k, n) in NAMES.iter().enumerate() {
+                        ui.label(*n);
+                        self.mode_key(ui, k, "Not set");
+                        ui.add_space(8.0);
+                    }
+                }
+                "frow" => {
+                    ui.label("First key");
+                    let opts: Vec<(u8, String)> = (2..=9).map(|n| (n, format!("F{n}"))).collect();
+                    let opts: Vec<(u8, &str)> = opts.iter().map(|o| (o.0, o.1.as_str())).collect();
+                    row::combo(ui, "hover-frow", &mut self.settings.prefs.modes.frow_start, &opts);
+                }
+                _ => {
+                    ui.label("First key");
+                    let opts: Vec<(String, &str)> = HOME_ROW[..7].iter().map(|k| (k.0.to_lowercase(), k.0)).collect();
+                    row::combo(ui, "hover-home", &mut self.settings.prefs.modes.home_start, &opts);
+                }
+            });
+            let t = chrome::tokens_ui(ui);
+            ui.horizontal_wrapped(|ui| {
+                let hs = slots(&self.settings.prefs.modes);
+                for (h, n) in hs.iter().zip(NAMES) {
+                    egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0_f32, t.border)).corner_radius(4).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| ui.label(egui::RichText::new(&h.label).strong().size(12.0)));
+                    ui.label(egui::RichText::new(n).color(t.text_secondary).size(12.5));
+                    ui.add_space(6.0);
+                }
+                if hs.iter().any(|h| h.printing) {
+                    ui.label(egui::RichText::new("Typing is off while hover select is on.").color(t.text_muted).size(12.5));
+                }
+            });
+        });
+        self.settings.prefs.modes.preset = preset;
+        let p = &mut self.settings.prefs.modes;
+        row::chk(ui, "hoverSelectArmOnOpen", &mut p.arm_on_open);
+        row::chk(ui, "hoverSelectKeyDisplay", &mut p.key_display);
+        row::segments(ui, "hoverSelectWheel", &mut p.wheel, &[(s("auto"), "Auto"), (s("on"), "On"), (s("off"), "Off")]);
+        row::num(ui, "hoverSelectWheelStep", egui::DragValue::new(&mut p.wheel_step).range(40.0..=200.0).speed(1.0).fixed_decimals(0).suffix(" px"));
+        row::num(ui, "hoverSelectStackSeconds", egui::DragValue::new(&mut p.stack_seconds).range(0.0..=3.0).speed(0.02).fixed_decimals(1).suffix(" s"));
+        row::row(ui, "hoverSelectChunkKey", |ui| self.mode_key(ui, 4, "None"));
+        let p = &mut self.settings.prefs.modes;
+        row::chk(ui, "hoverSelectNudge", &mut p.nudge);
+        row::chk(ui, "hoverSelectStickyEnds", &mut p.sticky_ends);
+        row::segments(ui, "hoverSelectGrip", &mut p.grip, &[(s("off"), "Off"), (s("light"), "Light"), (s("firm"), "Firm")]);
+        row::chk(ui, "hoverSelectDwell", &mut p.dwell);
+        row::num(ui, "hoverSelectDwellSeconds", egui::DragValue::new(&mut p.dwell_seconds).range(0.3..=2.0).speed(0.01).fixed_decimals(1).suffix(" s"));
+        row::row(ui, "dragPrecisionKey", |ui| self.mode_key(ui, 5, "None"));
+        let p = &mut self.settings.prefs.modes;
+        row::chk(ui, "precisionKeyLatches", &mut p.latches);
+        row::segments(ui, "hatModeOrder", &mut p.hat_order, &[(s("homerow"), "Home row first"), (s("alphabetical"), "Alphabetical")]);
+        row::chk(ui, "hatModeAutoAdvance", &mut p.hat_advance);
+        row::chk(ui, "hatModeSentenceTrim", &mut p.hat_trim);
+        row::segments(ui, "hatModeWheel", &mut p.hat_wheel, &[(s("window"), "Moves the labels"), (s("scroll"), "Scrolls the page")]);
+        row::chk(ui, "dragFreeTally", &mut p.tally);
     }
 }
 
