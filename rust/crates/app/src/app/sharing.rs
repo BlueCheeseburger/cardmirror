@@ -194,6 +194,11 @@ impl App {
         if changed {
             pairing::save_inbox(&self.sharing.inbox);
         }
+        // A round's log notes what arrived during it, each item once.
+        for i in &arrived {
+            let label = i.subject.as_deref().unwrap_or(&i.label);
+            crate::round::log(cardmirror_core::round_mode::entry(serde_json::json!({ "k": "card-in", "name": i.sender_name, "code": i.sender_code, "label": label, "type": i.item_type })), Some(&format!("in:{}", i.id)));
+        }
         // Everyone who has sent a card or an invite stays blockable once the
         // message is gone: record them as items arrive (and those already here at start).
         let seen: Vec<InboxItem> = if self.sharing.ledger_seeded { arrived.clone() } else { self.sharing.inbox.clone() };
@@ -414,11 +419,26 @@ impl App {
     /// Send in the background and say how it went in the caller's words.
     pub(super) fn dispatch_as(&mut self, targets: Vec<(String, String)>, inner: serde_json::Value, say: impl Fn(pairing::SendResult) -> String + Send + 'static, ctx: &egui::Context) {
         let relay = self.relay(None);
+        let item = &inner["item"];
+        let label = inner["subject"].as_str().filter(|s| !s.is_empty()).unwrap_or(item["label"].as_str().unwrap_or(""));
+        let mut sent_to: Vec<serde_json::Value> = Vec::new();
+        for (name, code) in targets.iter().filter(|t| !t.1.is_empty()) {
+            if !sent_to.iter().any(|x| x["code"] == code.as_str()) {
+                sent_to.push(serde_json::json!({ "code": code, "name": name }));
+            }
+        }
+        let mut note = cardmirror_core::round_mode::entry(serde_json::json!({ "k": "card-out", "label": label, "type": item["type"], "to": sent_to }));
+        let is_item = item.is_object();
         let codes: Vec<String> = targets.into_iter().map(|t| t.1).collect();
         let (tx, rx) = channel();
         let c = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(say(pairing::send(&relay, &codes, &inner)));
+            let r = pairing::send(&relay, &codes, &inner);
+            if is_item && r.ok > 0 {
+                note.insert("delivered".into(), r.ok.into());
+                crate::round::log(note, None);
+            }
+            let _ = tx.send(say(r));
             c.request_repaint();
         });
         self.sharing.sends.push(rx);

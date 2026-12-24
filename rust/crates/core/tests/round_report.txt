@@ -1,0 +1,102 @@
+CardMirror Round Mode report
+============================
+Exported:       2026-09-22 18:00:00 UTC+00:00
+Round Mode on:  2026-09-21 14:13:20 UTC+00:00  (1 d 3 h 46 min before this export)
+This device:    CardMirror 1.22.0, CardMirror Native, macOS
+
+While Round Mode is on, this copy of CardMirror blocks these AI features:
+Ask AI, Repair Text, AI translation, generating alt text or a table from an
+image, and drafting flashcards. It also records the outside contributions
+listed below. The log stays on this
+device; this file exists because its owner chose to export it.
+
+What this report cannot show: anything done outside this copy of CardMirror,
+and whether names and machine ids are truthful. Each person supplies their
+own. A machine id is matched to a personal code only when that person is in
+this device's contacts.
+
+People who edited sessions open on this device
+----------------------------------------------
+- "Annie" — your contact "Ann", personal code cmk1.ann (machine id RID1)
+    1 entry in: 1AC.cmir
+- "No name given" — declared no machine id (session id 78)
+    1 entry in: 1AC.cmir
+- "Cy" — machine id RID9 (not in this device's contacts)
+    1 entry in: 1AC.cmir
+
+Files that received those edits
+-------------------------------
+- 1AC.cmir
+    2 entries by: Annie (Ann), session id 78, Cy
+- Untitled session
+    1 entry by: unknown
+
+Cards sent and received
+-----------------------
+Received: 2. Sent: 2.
+Names and personal codes on cards are supplied by the sender.
+
+Launches
+--------
+CardMirror was started 1 more time during the round: 07:43:20.
+Time between launches when the app was closed is not recorded.
+
+Timeline
+--------
+[2026-09-21]
+  14:13:20  #1  Round Mode turned on. CardMirror 1.22.0, CardMirror Native, macOS.
+  16:10:00  #2  Session open: "1AC", saved as 1AC.cmir (host).
+  18:06:40  #3  Session open: "Untitled session", not saved to a file (participant).
+  20:03:20  #4  In "1AC", session id 77 is "Annie" — your contact "Ann", personal code cmk1.ann (machine id RID1).
+  22:00:00  #5  In "1AC", session id 78 is "No name given" — declared no machine id (session id 78).
+                CHANGED: it was previously declared as "Bo", machine id none.
+  23:56:40  #6  In "1AC", session id 79 is "Cy" — machine id RID9 (not in this device's contacts).
+[2026-09-22]
+  01:53:20  #7  Annie (Ann) added 1 character, removed 12 characters in "1AC", under “Growth good”.
+                Added:   x
+                Removed: gone text
+  03:50:00  #8  session id 78 and Cy changed formatting (added bold, removed underline) in "1AC".
+                On:      some words
+  05:46:40  #9  someone not identified added 5 characters in "Untitled session".
+                Added:   hello
+  07:43:20  #10  CardMirror started (1.22.0, CardMirror Native).
+  09:40:00  #11  Received card "Card A" from "Ann" — your contact "Ann", personal code cmk1.ann.
+  11:36:40  #12  Received an item "Card B" from "No name given" — gave no personal code.
+  13:33:20  #13  Sent block "Card C" to "Ann" — your contact "Ann", personal code cmk1.ann; "Dee" — personal code cmk1.other (not in this device's contacts).
+  15:30:00  #14  Sent tag "Card D" to nobody.
+  17:26:40  #15  Session closed on this device: "1AC".
+  19:23:20  #16  mystery
+
+Verification
+------------
+Log check: FAILED. Record 3 cannot be read.
+Records: 16 present, 16 written. Latest chain value: beef
+
+To check by hand: start from the SHA-256 (hex) of the seed line below. For
+each record in order, take the SHA-256 of the previous value, a newline, and
+the record exactly as printed. The last value must equal the latest chain
+value above. A passing check shows the records were not cut or edited after
+they were written; it cannot rule out a modified copy of the app.
+Seed: cardmirror-round:abc:1790000000000
+Records:
+{"n":1,"t":1790000000000,"k":"start","version":"1.22.0","edition":"CardMirror Native","platform":"macOS"}
+{"n":2,"t":1790007000000,"k":"session-open","session":"abcd1234","title":"1AC","file":"1AC.cmir","role":"host"}
+{"n":3,"t":1790014000000,"k":"session-open","session":"zz","title":"","file":"","role":""}
+{"n":4,"t":1790021000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"77","rid":"RID1","name":"Annie"}
+{"n":5,"t":1790028000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"78","rid":"","name":"","was":{"rid":"","name":"Bo"}}
+{"n":6,"t":1790035000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"79","rid":"RID9","name":"Cy"}
+{"n":7,"t":1790042000000,"k":"edit","session":"abcd1234","title":"1AC","file":"1AC.cmir","by":[{"peer":"77","name":"Annie","rid":"RID1"}],"where":"Growth good","ins":1,"del":12,"insText":"x","delText":"gone text"}
+{"n":8,"t":1790049000000,"k":"edit","session":"abcd1234","title":"1AC","file":"1AC.cmir","by":[{"peer":"78","name":"","rid":""},{"peer":"79","name":"Cy","rid":"RID9"}],"where":"","ins":0,"del":0,"insText":"","delText":"","fmt":["added bold","removed underline"],"fmtText":"some words"}
+{"n":9,"t":1790056000000,"k":"edit","session":"zz","title":"","file":"","by":[],"where":"","ins":5,"del":0,"insText":"hello","delText":""}
+{"n":10,"t":1790063000000,"k":"launch","version":"1.22.0","edition":"CardMirror Native","platform":"macOS"}
+{"n":11,"t":1790070000000,"k":"card-in","name":"Ann","code":"cmk1.ann","label":"Card A","type":"card"}
+{"n":12,"t":1790077000000,"k":"card-in","name":"","code":"","label":"Card B","type":""}
+{"n":13,"t":1790084000000,"k":"card-out","label":"Card C","type":"block","to":[{"code":"cmk1.ann","name":""},{"code":"cmk1.other","name":"Dee"}],"delivered":2}
+{"n":14,"t":1790091000000,"k":"card-out","label":"Card D","type":"tag","to":[]}
+{"n":15,"t":1790098000000,"k":"session-close","session":"abcd1234","title":"1AC"}
+{"n":16,"t":1790105000000,"k":"mystery"}
+
+Past rounds on this device
+--------------------------
+- 2026-06-09 10:13:20 UTC+00:00  to  2026-06-09 10:13:50 UTC+00:00  (less than a minute)
+- 2026-05-28 20:26:40 UTC+00:00  to  2026-05-28 22:31:40 UTC+00:00  (2 h 5 min)

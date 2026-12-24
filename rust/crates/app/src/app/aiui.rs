@@ -193,6 +193,15 @@ impl App {
 
     /// `aiGateToast`: say why AI can't run, or let it.
     pub fn ai_gate(&mut self, ctx: &egui::Context) -> bool {
+        if crate::round::active() {
+            self.say(cardmirror_core::round_mode::AI_MESSAGE, ctx);
+            return false;
+        }
+        self.ai_gate_open(ctx)
+    }
+
+    /// The same for what Round Mode leaves on (cites, repairing formatting).
+    pub fn ai_gate_open(&mut self, ctx: &egui::Context) -> bool {
         match self.ai_config().blocked() {
             Some(m) => {
                 self.say(m, ctx);
@@ -254,10 +263,10 @@ impl App {
     /// Whether a cite tool may run: on the local model no key is needed.
     fn cite_gate(&mut self, ctx: &egui::Context) -> bool {
         if !self.settings.ai.local_cites {
-            return self.ai_gate(ctx);
+            return self.ai_gate_open(ctx);
         }
         if !self.settings.ai.enabled {
-            return self.ai_gate(ctx);
+            return self.ai_gate_open(ctx);
         }
         if !crate::citemodel::ready() {
             self.say("The local cite model isn\u{2019}t downloaded yet. Get it under Settings \u{2192} Comments & AI \u{2192} Local cite model.", ctx);
@@ -342,7 +351,7 @@ impl App {
 
     /// `repairFormatting`.
     pub fn ai_repair_formatting(&mut self, ctx: &egui::Context) {
-        if !self.ai_gate(ctx) {
+        if !self.ai_gate_open(ctx) {
             return;
         }
         let (from, to) = self.selection_range();

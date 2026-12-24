@@ -1,0 +1,16 @@
+{"n":1,"t":1790000000000,"k":"start","version":"1.22.0","edition":"CardMirror Native","platform":"macOS"}
+{"n":2,"t":1790007000000,"k":"session-open","session":"abcd1234","title":"1AC","file":"1AC.cmir","role":"host"}
+{"n":3,"t":1790014000000,"k":"session-open","session":"zz","title":"","file":"","role":""}
+{"n":4,"t":1790021000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"77","rid":"RID1","name":"Annie"}
+{"n":5,"t":1790028000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"78","rid":"","name":"","was":{"rid":"","name":"Bo"}}
+{"n":6,"t":1790035000000,"k":"declare","session":"abcd1234","title":"1AC","peer":"79","rid":"RID9","name":"Cy"}
+{"n":7,"t":1790042000000,"k":"edit","session":"abcd1234","title":"1AC","file":"1AC.cmir","by":[{"peer":"77","name":"Annie","rid":"RID1"}],"where":"Growth good","ins":1,"del":12,"insText":"x","delText":"gone text"}
+{"n":8,"t":1790049000000,"k":"edit","session":"abcd1234","title":"1AC","file":"1AC.cmir","by":[{"peer":"78","name":"","rid":""},{"peer":"79","name":"Cy","rid":"RID9"}],"where":"","ins":0,"del":0,"insText":"","delText":"","fmt":["added bold","removed underline"],"fmtText":"some words"}
+{"n":9,"t":1790056000000,"k":"edit","session":"zz","title":"","file":"","by":[],"where":"","ins":5,"del":0,"insText":"hello","delText":""}
+{"n":10,"t":1790063000000,"k":"launch","version":"1.22.0","edition":"CardMirror Native","platform":"macOS"}
+{"n":11,"t":1790070000000,"k":"card-in","name":"Ann","code":"cmk1.ann","label":"Card A","type":"card"}
+{"n":12,"t":1790077000000,"k":"card-in","name":"","code":"","label":"Card B","type":""}
+{"n":13,"t":1790084000000,"k":"card-out","label":"Card C","type":"block","to":[{"code":"cmk1.ann","name":""},{"code":"cmk1.other","name":"Dee"}],"delivered":2}
+{"n":14,"t":1790091000000,"k":"card-out","label":"Card D","type":"tag","to":[]}
+{"n":15,"t":1790098000000,"k":"session-close","session":"abcd1234","title":"1AC"}
+{"n":16,"t":1790105000000,"k":"mystery"}

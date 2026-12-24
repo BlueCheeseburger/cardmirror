@@ -39,6 +39,7 @@ mod notices;
 mod sectiondrag;
 mod quit;
 mod windows;
+mod roundui;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -669,6 +670,7 @@ pub struct App {
     disk_prompt: Option<u64>,
     palette: crate::palette::Palette,
     sharing: sharing::Sharing,
+    round: roundui::RoundUi,
     file_index: crate::file_index::FileIndex,
     /// Open Settings scrolled to this section.
     settings_jump: Option<&'static str>,
@@ -977,6 +979,7 @@ const SETTINGS_KEY: &str = "cardmirror-settings";
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>, plugins_cmd: Option<String>) -> Self {
+        crate::round::load();
         let saved_settings = load_settings(cc.storage);
         let mut whats_new = crate::whatsnew::WhatsNew::default();
         whats_new.seen = cc.storage.and_then(|s| s.get_string(crate::whatsnew::SEEN_KEY));
@@ -1126,6 +1129,7 @@ impl App {
             disk_prompt: None,
             palette: Default::default(),
             sharing: Default::default(),
+            round: Default::default(),
             file_index: Default::default(),
             settings_jump: None,
             timer_share: Default::default(),
@@ -2280,6 +2284,9 @@ impl App {
     }
 
     fn start_cut(&mut self, intent: String, read_secs: Option<u32>, ctx: &egui::Context) {
+        if crate::round::active() {
+            return self.say(cardmirror_core::round_mode::AI_MESSAGE, ctx);
+        }
         let cfg = self.ai_config();
         if cfg.active_key().is_empty() {
             self.say("Set an API key in Settings to use the card cutter.", ctx);
@@ -3032,6 +3039,8 @@ impl App {
     fn collab_sync(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let mut notices = Vec::new();
+        let (mut declared, mut edited): (Vec<(u64, String, Vec<(String, String)>)>, Vec<(u64, Vec<(String, String)>, _, String)>) = Default::default();
+        let who = cardmirror_core::round_mode::encode_declaration(&self.sharing.keys.own_routing_id(), &self.settings.pairing_name);
         let hue = cardmirror_core::usercolor::hue_for_code(&self.sharing.keys.own_code());
         let front = ctx.input(|i| i.focused);
         let active = self.active;
@@ -3044,6 +3053,9 @@ impl App {
                     crate::sessions::note_doc_id(&h.room, id);
                     h.doc_id_noted = true;
                 }
+            }
+            if !h.spectator && !std::mem::replace(&mut h.declared, true) {
+                let _ = h.tx.send(crate::collab::ToWorker::Declare(who.clone()));
             }
             let mut ended = None;
             let mut full: Option<Option<String>> = None;
@@ -3081,9 +3093,23 @@ impl App {
                     crate::collab::FromWorker::Full(p) => {
                         full = Some(p.map(|p| crate::collab::join_link(&h.view_code(), Some(&p))));
                     }
-                    crate::collab::FromWorker::Remote(n, pm) => {
+                    crate::collab::FromWorker::Who(all) => declared.push((t.uid, h.me.0.clone(), all)),
+                    crate::collab::FromWorker::Remote(n, pm, by) => {
+                        for p in by {
+                            if !h.edited_by.contains(&p) {
+                                h.edited_by.push(p);
+                            }
+                        }
                         if n == t.editor.changes {
-                            t.editor.apply_remote(cardmirror_core::collab::doc_from_pm_json(&pm));
+                            let doc = cardmirror_core::collab::doc_from_pm_json(&pm);
+                            let by = std::mem::take(&mut h.edited_by);
+                            if crate::round::active() && !by.is_empty() {
+                                let c = cardmirror_core::round_mode::describe_change(&t.editor.doc, &doc);
+                                let place = cardmirror_core::round_mode::heading_above(&doc, c.para);
+                                let by = by.into_iter().map(|p| (h.peers.iter().find(|q| q.peer == p).map_or(String::new(), |q| q.name.clone()), p)).map(|(n, p)| (p, n)).collect();
+                                edited.push((t.uid, by, c, place));
+                            }
+                            t.editor.apply_remote(doc);
                         } else {
                             // We typed since; the next send merges and comes back.
                             h.sent = u64::MAX;
@@ -3139,6 +3165,12 @@ impl App {
                 h.sent_sel = Some(sel);
                 let _ = h.tx.send(crate::collab::ToWorker::Cursor(sel.0, sel.1));
             }
+        }
+        for (uid, own, all) in declared {
+            self.round_declared(uid, &own, &all);
+        }
+        for (uid, by, change, place) in edited {
+            self.round_edited(uid, &by, change, place);
         }
         for n in notices {
             self.notice(notices::Level::Warning, "Shared session", &n, &format!("collab:{n}"), None);
@@ -4452,6 +4484,9 @@ impl App {
             }
             "openShortcutsReference" => self.shortcuts_open = true,
             "startUiTour" => self.tour = Some(0),
+            "toggleRoundMode" => self.toggle_round_mode(),
+            "roundModeHistory" => self.round.ask = Some(roundui::Ask::History),
+            "exportRoundModeLog" => self.export_round_log(ctx),
             "checkForUpdates" => {
                 self.updater.check(true, ctx);
                 self.updater.tell = true;
@@ -7471,6 +7506,7 @@ impl App {
                     self.open_palette(&ctx);
                 }
             }
+            self.round_pill(ui);
             self.updater.chip(ui);
             self.plugin_installer.chip(ui);
             self.notice_chip(ui);
@@ -8220,6 +8256,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.home_on_exit();
+        self.round_on_exit();
         self.external.close();
         // A child process outlives the app unless it is stopped.
         crate::citemodel::unload();
@@ -8349,6 +8386,7 @@ impl App {
             self.say(m, ctx);
         }
         self.bench_tick(ctx);
+        self.round_frame(ctx);
         self.collab_sync(ctx);
         let title = windows::window_title(self.win_name.as_deref(), &self.tabs[self.active].label());
         // Only on a change: every viewport command asks for another frame, so
@@ -8558,6 +8596,7 @@ impl App {
             if let Some(m) = self.updater.told() {
                 self.say(m, ctx);
             }
+            self.round_dialog(ctx);
             self.updater.dialog(ctx);
             if std::mem::take(&mut self.updater.show_notes) {
                 self.whats_new.show(ctx);
@@ -9021,7 +9060,7 @@ fn editor_scoped(id: &str) -> bool {
         "newDocument" | "openFile" | "save" | "saveAs" | "saveSendDoc" | "saveReadDoc" | "saveMarkedCards" | "saveStarredDoc" | "printDocument"
             | "reloadFromDisk" | "recoverPreviousVersion" | "closeDocOrWindow" | "openSettings" | "openQuickCardSearch" | "openFind"
             | "openFindReplace" | "zoomIn" | "zoomOut" | "zoomReset" | "toggleReadMode" | "toggleReaderView" | "timerToggleVisible"
-            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
+            | "wordCountSelection" | "alphabetizeSelectedHeadings" | "toggleAutosave" | "toggleParagraphIntegrity" | "cycleTheme" | "checkForUpdates" | "toggleRoundMode" | "roundModeHistory" | "exportRoundModeLog" | "openJournalsFolder" | "openContainingFolder" | "setNavDepth1" | "setNavDepth2" | "setNavDepth3" | "setNavDepth4"
             | "focusSlot1" | "focusSlot2" | "focusSlot3" | "sendDocToSlot1" | "sendDocToSlot2" | "sendDocToSlot3" | "toggleSlotExpand" | "hideSlot" | "revealAllSlots"
             | "toggleNavPane" | "toggleCommentsVisible" | "cycleDocNext" | "cycleDocPrev" | "switchWindow" | "minimizeWindow" | "openInbox" | "collabStartSession" | "collabJoinSession"
             | "collabCopyShareCode" | "collabCopyInviteLink" | "collabCopyViewCode" | "collabCopyViewLink" | "collabEndSession"

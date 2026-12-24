@@ -694,7 +694,10 @@ impl Palette {
             let all = COMMANDS
                 .iter()
                 .map(|c| (Row::Command(c.0), c.1.to_string(), synonyms(c.1, c.3)))
-                .chain(crate::keymap::commands().filter(|c| !known.contains(c.0) && !c.0.starts_with("custom-style.")).map(|c| (Row::Command(Cmd::Run(c.0)), c.1.to_string(), synonyms(c.1, c.2))))
+                .chain(crate::keymap::commands().filter(|c| !known.contains(c.0) && (c.0 != "exportRoundModeLog" || crate::round::active()) && !c.0.starts_with("custom-style.")).map(|c| (Row::Command(Cmd::Run(c.0)), c.1.to_string(), {
+                    let more = crate::aliases::of(c.0).join(" ");
+                    synonyms(c.1, &format!("{} {more}", c.2))
+                })))
                 .chain(src.custom_styles.iter().map(|s| (Row::Style(s.id.clone()), format!("Style: {}", s.name), "custom style format".to_string())))
                 .chain(src.plugin_commands.iter().map(|c| (Row::Plugin(c.id.clone()), c.label.clone(), c.keywords.join(" "))));
             ranked(all, &tokens).into_iter().map(Item::from).collect()

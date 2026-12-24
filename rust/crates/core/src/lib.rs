@@ -53,6 +53,7 @@ pub mod readmode;
 pub mod readtime;
 pub mod speechname;
 pub mod tablegrid;
+pub mod round_mode;
 pub mod search;
 pub mod send;
 pub mod shrink;

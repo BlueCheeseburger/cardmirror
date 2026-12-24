@@ -382,6 +382,8 @@ pub enum ToWorker {
     Leave { end_room: bool, keep: bool },
     /// Undo / redo in the room's own history; `n` is the editor's change counter it was asked at.
     Undo { redo: bool, n: u64 },
+    /// Say who we are, inside the encrypted session (`declareSelf`).
+    Declare(String),
     /// From the stream thread.
     Stream(StreamEvent),
 }
@@ -452,8 +454,10 @@ pub struct Peer {
 
 /// Worker → UI.
 pub enum FromWorker {
-    /// The merged document, which includes local change `n`.
-    Remote(u64, Value),
+    /// The merged document, which includes local change `n`, and whose edits came in.
+    Remote(u64, Value, Vec<String>),
+    /// What each participant says of themselves: (session id, declaration).
+    Who(Vec<(String, String)>),
     /// The room's comment threads (after a merge, or a partner's change).
     Threads(Vec<Thread>),
     /// Everyone else in the room, with their cursors where known.
@@ -508,6 +512,10 @@ pub struct Handle {
     pub threads_base: Vec<Thread>,
     /// The document's id was written beside the saved session (once).
     pub doc_id_noted: bool,
+    /// Our declaration went out (once per join).
+    pub declared: bool,
+    /// Whose edits came in since the document last took them.
+    pub edited_by: Vec<String>,
 }
 
 impl Handle {
@@ -653,7 +661,7 @@ fn spawn(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, seq: u64, n: u
     let stream_tx = tx.clone();
     let wroom = room.clone();
     std::thread::spawn(move || worker(relay, wroom, key, doc, seq, n, spectator, host, rec, posted, wrx, stream_tx, wtx, ctx));
-    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, lease_ads: Vec::new(), lease_sent: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false }
+    Handle { tx, rx, share_code: share, join_link: link, host, sent: n, status: "connected".into(), peers: Vec::new(), me: (me, hue), sent_sel: None, presence_cfg: None, lease_ads: Vec::new(), lease_sent: None, spectator, room, key, view_pass: None, view_asked: false, watchers: 0, threads_base: Vec::new(), doc_id_noted: false, declared: false, edited_by: Vec::new() }
 }
 
 // collab-cursors.ts timings.
@@ -934,6 +942,18 @@ impl Presence {
     }
 }
 
+/// The participants' declarations in the session's `meta` map.
+fn declarations(doc: &LoroDoc) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    doc.get_map("meta").for_each(|k, x| {
+        if let (Some(peer), Some(s)) = (k.strip_prefix(cardmirror_core::round_mode::WHO_PREFIX), x.into_value().ok().and_then(|x| x.into_string().ok())) {
+            v.push((peer.to_string(), s.to_string()));
+        }
+    });
+    v.sort();
+    v
+}
+
 fn random_sid() -> String {
     use aes_gcm::aead::rand_core::RngCore;
     let mut b = [0u8; 12];
@@ -996,6 +1016,10 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
     let mut lease_ads: Vec<(LeaseAd, Instant)> = Vec::new();
     let mut threads_sent = cardmirror_core::collab::read_threads(&doc);
     let mut last_peers = Instant::now();
+    let mut who_sent = declarations(&doc);
+    if !who_sent.is_empty() {
+        let _ = tx.send(FromWorker::Who(who_sent.clone()));
+    }
     // Imports remote bytes; true when the document changed.
     // Operations an import parked because their causes haven't arrived
     // yet (peer -> the counter it waits for). A snapshot taken while any
@@ -1025,7 +1049,7 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
         match rx.recv_timeout(Duration::from_millis(100)) {
             // A spectator's copy never goes out (the relay refuses its
             // writes too; this is the first lock).
-            Ok(ToWorker::Local(..) | ToWorker::Cursor(..) | ToWorker::Threads { .. }) if spectator => {}
+            Ok(ToWorker::Local(..) | ToWorker::Cursor(..) | ToWorker::Threads { .. } | ToWorker::Declare(..)) if spectator => {}
             Ok(ToWorker::Threads { base, now }) => {
                 if cardmirror_core::collab::write_thread_changes(&doc, &base, &now) {
                     doc.commit();
@@ -1041,6 +1065,19 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
                 let room_threads = cardmirror_core::collab::read_threads(&doc);
                 threads_sent = room_threads.clone();
                 send(FromWorker::Threads(room_threads));
+            }
+            Ok(ToWorker::Declare(value)) => {
+                let k = format!("{}{}", cardmirror_core::round_mode::WHO_PREFIX, doc.peer_id());
+                if doc.get_map("meta").insert(&k, value).is_ok() {
+                    doc.commit();
+                    let vv = doc.oplog_vv();
+                    if vv != sent_vv {
+                        if let Ok(b) = doc.export(ExportMode::updates(&sent_vv)) {
+                            pending.push((seal(&key, &b), vv.clone()));
+                        }
+                        sent_vv = vv;
+                    }
+                }
             }
             Ok(ToWorker::FetchViewPass) => {
                 let p = relay.fetch_view_pass(&room);
@@ -1278,9 +1315,15 @@ fn worker(relay: Relay, room: String, key: [u8; 32], doc: LoroDoc, mut seq: u64,
         }
         if remote_changed && doc.oplog_vv() != sent_vv {
             // Remote ops arrived: hand the merged document back.
-            sent_vv = doc.oplog_vv();
+            let before = std::mem::replace(&mut sent_vv, doc.oplog_vv());
+            let by = sent_vv.iter().filter(|(p, n)| **p != doc.peer_id() && before.get(p).is_none_or(|b| b < n)).map(|(p, _)| p.to_string()).collect();
+            let who = declarations(&doc);
+            if who != who_sent {
+                who_sent = who.clone();
+                send(FromWorker::Who(who));
+            }
             if let Some(pm) = read_doc(&doc) {
-                send(FromWorker::Remote(local_n, pm));
+                send(FromWorker::Remote(local_n, pm, by));
             }
             let room_threads = cardmirror_core::collab::read_threads(&doc);
             if room_threads != threads_sent {
@@ -1383,7 +1426,7 @@ mod e2e {
     fn wait_remote(h: &Handle, secs: u64) -> Option<Value> {
         let end = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < end {
-            if let Ok(FromWorker::Remote(_, pm)) = h.rx.recv_timeout(Duration::from_millis(200)) {
+            if let Ok(FromWorker::Remote(_, pm, _)) = h.rx.recv_timeout(Duration::from_millis(200)) {
                 return Some(pm);
             }
         }
@@ -1436,7 +1479,7 @@ mod e2e {
         b.insert_text(Pos::new(1, 0), "host says ", &Marks::default());
         host_h.tx.send(ToWorker::Local(1, pm_doc_json(&b))).unwrap();
         let got = next(&sp, &|m| matches!(m, FromWorker::Remote(..))).expect("spectator got the edit");
-        let FromWorker::Remote(_, pm) = got else { unreachable!() };
+        let FromWorker::Remote(_, pm, _) = got else { unreachable!() };
         assert_eq!(doc_from_pm_json(&pm).paras[1].text(), "host says shared body");
         // ...but nothing it does goes out.
         let mut c = doc_from_pm_json(&pm);
@@ -1482,6 +1525,41 @@ mod e2e {
         host_h.tx.send(ToWorker::Threads { base: got, now: vec![] }).unwrap();
         threads_from(&guest_h, &|t| t.is_empty()).expect("guest saw the thread deleted");
         guest_h.tx.send(ToWorker::Leave { end_room: false, keep: false }).unwrap();
+        host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn a_guest_says_who_they_are_and_their_edits_carry_it() {
+        use cardmirror_core::round_mode::{decode_declaration, describe_change, encode_declaration};
+        let (Ok(url), Ok(token)) = (std::env::var("CM_RELAY_URL"), std::env::var("CM_RELAY_TOKEN")) else { return };
+        let ctx = eframe::egui::Context::default();
+        let a = Doc::new(vec![Para::text_para(Kind::Tag, "Shared tag"), Para::text_para(Kind::Normal, "shared body")]);
+        let host_h = host(Relay::new(&url, &token), pm_doc_json(&a), &[], 0, "", ctx.clone()).unwrap();
+        let code = decode(&host_h.share_code).unwrap();
+        let (guest_h, pm, _) = join(Relay::new(&url, &token), &code, &token, "", ctx).unwrap();
+        guest_h.tx.send(ToWorker::Declare(encode_declaration("rid1", "Guest"))).unwrap();
+        let mut ed = doc_from_pm_json(&pm);
+        ed.insert_text(Pos::new(1, 0), "their ", &Marks::default());
+        guest_h.tx.send(ToWorker::Local(1, pm_doc_json(&ed))).unwrap();
+        let (mut who, mut by, mut doc) = (Vec::new(), Vec::new(), None);
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end && (who.is_empty() || doc.is_none()) {
+            match host_h.rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(FromWorker::Who(w)) => who = w,
+                Ok(FromWorker::Remote(_, pm, b)) => {
+                    by.extend(b);
+                    let d = doc_from_pm_json(&pm);
+                    if d.paras[1].text().starts_with("their") {
+                        doc = Some(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((who[0].0.as_str(), decode_declaration(&who[0].1)), (guest_h.me.0.as_str(), ("rid1".to_string(), "Guest".to_string())));
+        assert!(!by.is_empty() && by.iter().all(|p| *p == guest_h.me.0), "{by:?}");
+        assert_eq!(describe_change(&a, &doc.unwrap()).ins_text.trim(), "their");
         host_h.tx.send(ToWorker::Leave { end_room: true, keep: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -1641,7 +1719,7 @@ mod ts_peer {
         std::fs::write(std::env::var("CM_SHARE_OUT").unwrap(), &h.share_code).unwrap();
         let end = Instant::now() + Duration::from_secs(90);
         while Instant::now() < end {
-            if let Ok(FromWorker::Remote(_, pm)) = h.rx.recv_timeout(Duration::from_millis(300)) {
+            if let Ok(FromWorker::Remote(_, pm, _)) = h.rx.recv_timeout(Duration::from_millis(300)) {
                 let d = doc_from_pm_json(&pm);
                 println!("RUST GOT: {:?}", d.plain_text());
                 assert!(d.plain_text().contains("TS PEER"));

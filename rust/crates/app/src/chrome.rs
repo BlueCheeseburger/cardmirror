@@ -1717,6 +1717,43 @@ pub fn confirm(ctx: &egui::Context, id: &str, title: &str, message: &str, ok: &s
     .unwrap_or(Some(false))
 }
 
+/// A question in prose with its answers in a row from the left
+/// (`promptForChoice`): `Some(Some(i))` once picked, `Some(None)` when
+/// cancelled. `warn` is the consequence not to miss; Enter picks `primary`.
+#[allow(clippy::too_many_arguments)]
+pub fn choice(ctx: &egui::Context, id: &str, title: &str, detail: &str, warn: Option<&str>, buttons: &[&str], primary: usize, cancel: &str) -> Option<Option<usize>> {
+    let t = tokens(ctx);
+    route_dialog(ctx, ("choice", id), 480.0, |ui| {
+        route_header(ui, title);
+        ui.add(egui::Label::new(RichText::new(detail).size(14.4).color(t.text).line_height(Some(20.9))).wrap());
+        if let Some(w) = warn {
+            let (line, fill) = if ui.visuals().dark_mode { (Color32::from_rgb(0xef, 0x44, 0x44), Color32::from_rgb(0x3a, 0x1a, 0x1a)) } else { (Color32::from_rgb(0xb0, 0x00, 0x20), Color32::from_rgb(0xff, 0xee, 0xee)) };
+            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0_f32, line)).corner_radius(4).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new(w).size(14.4).family(bold_family()).color(line).line_height(Some(20.2))).wrap());
+            });
+        }
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            ui.spacing_mut().button_padding = egui::vec2(14.4, 5.0);
+            for (i, b) in buttons.iter().enumerate() {
+                if fill_btn(ui, true, egui::Button::new(RichText::new(*b).size(13.6).color(t.on_accent)).stroke(Stroke::new(1.0_f32, t.accent)).corner_radius(4), t.accent).clicked() {
+                    pick = Some(Some(i));
+                }
+            }
+            if fill_btn(ui, true, egui::Button::new(RichText::new(cancel).size(13.6).color(t.text_muted)).stroke(Stroke::new(1.0_f32, t.border_soft)).corner_radius(4), Color32::TRANSPARENT).clicked() {
+                pick = Some(None);
+            }
+        });
+        if primary < buttons.len() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            pick = Some(Some(primary));
+        }
+        pick
+    })
+    .unwrap_or(Some(None))
+}
+
 /// A question answered by picking a card (`promptForRouteChoice`), each with a
 /// title and what it does, or by its number: `Some(Some(i))` once picked,
 /// `Some(None)` when cancelled. `detail` is a muted line under the question.

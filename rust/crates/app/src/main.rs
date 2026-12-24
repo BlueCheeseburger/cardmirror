@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod aliases;
 mod app;
 mod beep;
 mod bench;
@@ -45,6 +46,7 @@ mod cutter;
 mod citemodel;
 mod quick_cards;
 mod reading;
+mod round;
 mod save_as;
 mod settings_meta;
 mod selfupdate;
