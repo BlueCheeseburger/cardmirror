@@ -31,7 +31,7 @@ Merged upstream tag `v1.22.0`. Upstream's own entry is under **Upstream Releases
 
 Trying Native meant finding a pre-release on another branch and installing it by hand. Now `apps/desktop/src/native-switch.ts` does it: it finds an installed copy, or downloads the newest `native-v…` release at or above `MIN_NATIVE_VERSION`, checks the file against the release's `SHA256SUMS` (and on a Mac the bundle's id and signature), and installs it for this user. `src/editor/native-switch-ui.ts` is the section in Settings → General and its dialogs.
 
-- **One app at a time.** Both write the quick card and flashcard files whole, so Native starts only once this process is gone. The quit is the ordinary one: every window asks about unsaved changes, and **Cancel** calls the switch off.
+- **One app at a time.** Both write the quick card and flashcard files whole, so Native starts only once this process is gone. The quit is the ordinary one: every window asks about unsaved changes, and **Cancel** calls the switch off. Windows that had already closed stay closed, as with any quit.
 - **What goes across:** `<app data>/CardMirror/switch-from-electron.json` holds the settings export plus the enabled plugins, the open files and this app's path. Native reads and deletes it. API keys aren't in the export.
 - **A second switch keeps Native's own settings** unless the box is ticked, so changes made there aren't lost by accident.
 - **Uninstall removes the program only**, and refuses while Native is open or while it holds cards it hasn't merged into the shared library yet. On a Mac the app goes to the Trash.
