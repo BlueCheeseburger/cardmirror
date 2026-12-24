@@ -16,6 +16,8 @@ On 2026-12-24 the Mac jobs often found no Apple Silicon runner and were cancelle
 
 The release job used to need an arm64 runner and cross-compile the Intel half. It now cross-compiles whichever half the runner's own CPU isn't. It also picks the newest Xcode 26 on every runner, because macOS draws an app's windows by the SDK it was linked with: 1.22.0-bcb.1 was built with 15.5, local builds with 26, so the next release matches local builds. The job fails if either half was built with an older SDK. Tests now run on Intel, not Apple Silicon, unless the third attempt is reached.
 
+Checked: the tests, the installers and the real release job (run once with publishing off) passed on `macos-26-intel`; the release job took 35 minutes. Both halves of its app open a document on an Apple Silicon Mac, the Intel one under Rosetta. Not verified: `macos-15-intel`, or `macos-15` with Xcode 26.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 ### Switching to and from the Electron app
