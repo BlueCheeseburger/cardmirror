@@ -5337,17 +5337,20 @@ ipcMain.on('host:native-carry', (event, settings: unknown, carry: unknown) => {
 /** Native's note goes to the first window that asks, once a session. */
 let returnNoteGiven = false;
 ipcMain.on('host:native-return-note', (event) => {
-  event.returnValue = null;
-  if (returnNoteGiven) return;
-  returnNoteGiven = true;
+  let note: nativeSwitch.ReturnNote | null = null;
   try {
-    event.returnValue = nativeSwitch.readReturnNote(nativeSwitch.nativeDataDir(app.getPath('userData')));
+    if (!returnNoteGiven) note = nativeSwitch.readReturnNote(nativeSwitch.nativeDataDir(app.getPath('userData')));
   } catch (err) {
     console.warn('Could not read the note from CardMirror Native:', err);
   }
+  returnNoteGiven = true;
+  // Setting this sends the answer: once only.
+  event.returnValue = note;
 });
 ipcMain.on('host:native-return-done', (event, base: unknown) => {
   try {
+    // What the window just stored goes to disk before the record of it.
+    event.sender.session.flushStorageData();
     nativeSwitch.finishReturn(nativeSwitch.nativeDataDir(app.getPath('userData')), base);
   } catch (err) {
     console.warn('Could not put away the note from CardMirror Native:', err);

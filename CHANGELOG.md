@@ -19,6 +19,32 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.22.2-bcb.1 — 2026-12-25
+
+### From upstream
+
+This release takes in upstream CardMirror 1.22.1 and 1.22.2. The details are in [1.22.2](#1222--2026-12-24) and [1.22.1](#1221--2026-12-24) under **Upstream Releases**.
+
+- **Hover select: hold a key and let go to apply.** Hold a format key on the first word, move to the last, and let go. Off by default, in **Settings → Accessibility → Selecting without dragging**.
+- **Hover select: a magnifier for the precision key** makes a letter's edge easier to aim at. Off by default, in the same place.
+- **Hover select: format first letters only.** Hold **Shift** as you press a format key, as for the U and S of United States.
+- **Hover select: a ring shows how long a second format still goes on the same words.**
+- **The gear on the key bar opens hover select and hat mode's own settings**, and resting the pointer to apply now takes half a second by default.
+- **Menus and dialogs fade in.** **Settings → Accessibility → Menus and dialogs appear instantly** turns that off. Replace All is much faster in large files.
+- **Fixed:** the boxes in hover select and hat mode sat off their words when zoomed, trailed behind a fast pointer, and could run away on text of mixed sizes.
+
+### Added
+
+- **More comes with you to CardMirror Native, and back.** Switching now also takes your recent files and workspaces, pins, dictionary, save folders, flow presets, saved layout, and which files have autosave off or use lay reading speed. Your windows and panes reopen as they were. What you add or remove in one app shows up in the other the next time you switch.
+
+### Changed
+
+- **Opening Native after it needs an update no longer copies your settings over Native's own.** Tick **Copy my settings to Native again, over its own** if you want that.
+
+### Fixed
+
+- **Your flow comes along when you switch to CardMirror Native.** A flow you hadn't saved stayed behind, and a saved one opened without its latest changes. Now the open flow moves with everything in it, both ways. If both apps have a flow with unsaved changes, one opens and the other is kept, and a message says where.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 ### From upstream

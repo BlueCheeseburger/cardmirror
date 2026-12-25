@@ -4148,16 +4148,24 @@ The two apps install side by side, so trying it doesn't replace anything.
 CardMirror Native…**. CardMirror downloads it, checks the download, asks about any
 unsaved changes, closes, and opens Native.
 
-- **Comes with you:** your settings, open documents, quick cards, flashcards and
-  plugins.
+- **Comes with you:** your settings, open documents in the windows and panes they were
+  in, your flow (with changes you haven't saved), recent files and workspaces, pins,
+  dictionary, save folders, flow presets, saved layout, which files have autosave off or
+  use lay reading speed, quick cards, flashcards and plugins.
 - **Set up again:** API keys, and pairing for shared documents.
+- **Stays here:** version history, cards waiting in your inbox, starred sections, and data
+  plugins have saved.
 
 The next time, the button says **Open CardMirror Native…** and nothing is downloaded.
 Native keeps its own settings from then on. Tick **Copy my settings to Native again,
 over its own** to bring yours across once more.
 
 **To go back,** choose **Go back to CardMirror…** in the same place in Native. Your open
-documents reopen here. Settings you changed in Native stay there.
+documents and your flow come back with you, along with anything you added to or removed
+from the lists above. Settings you changed in Native stay there.
+
+If you have a flow with unsaved changes in both apps, the one you bring with you opens.
+The other is kept under **New flow**, with "(kept)" after its name.
 
 **To remove Native,** close it, then choose **Uninstall CardMirror Native…** here. Your
 documents, quick cards, flashcards and plugins aren't touched, and Native's own

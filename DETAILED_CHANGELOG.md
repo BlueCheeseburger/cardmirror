@@ -21,6 +21,31 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.22.2-bcb.1 — 2026-12-25
+
+### From upstream: 1.22.1 and 1.22.2
+
+Merged upstream tag `v1.22.2`. Upstream's own entries are under **Upstream Releases**. Not verified by hand: the hover select and hat mode changes, on any system. CardMirror Native hasn't taken this sync.
+
+### Everything else moves with a switch to CardMirror Native
+
+A switch took settings and the names of open files. The flow lives in localStorage, so an unsaved one stayed behind and a saved one was opened from its older file. Recents, pins, the dictionary and the rest didn't move at all.
+
+`src/editor/native-carry.ts` now collects those lists, the flow and the open windows into one object (the "carry"), in this app's own localStorage shapes. It goes in the same note, `switch-from-electron.json`. Native answers with `switch-from-native.json`, which `src/editor/native-return.ts` merges in. That module is imported first in `index.ts`, because the spelling dictionary is read as its module loads.
+
+- **Sent as each window closes,** not only when the switch is asked for, so work done in the save questions counts. The last window's answer is used, and **Cancel** drops it.
+- **Merging, not replacing.** Either app can be opened on its own between switches. `last-switch.json` holds both apps' lists as they were after the last switch, so a removal can be told from something the other app never had. A change beats a removal; if both changed an entry, the newer time wins.
+- **Two unsaved flows:** the one arriving opens and this app's goes with the flow presets as "… (kept)". With eight presets already, this app's stays open and the other stays in Native.
+- **The record is written after the lists are stored.** The other way round, a crash in between would read as "everything was removed".
+- **Windows reopen only within ten minutes** of the note. The lists and the flow count whenever it is read.
+- `MIN_NATIVE_VERSION` is `1.22.0-bcb.1.1`, so an older Native is updated on the way. The update used to tick "copy my settings" too, which would have replaced Native's own; now only a first install does.
+
+Doesn't move: version history, the received-cards inbox, plugins' own data, API keys, pairing, scroll positions, and starred sections (Native has no list of them; this app keeps its own). Settings changed in Native stay there, including Panes on or off, so windows open in whichever layout that app is set to.
+
+Rejected: letting both apps read one shared file. This app's lists are in localStorage, and moving them out would touch every store for a preview's sake.
+
+Verified on a Mac with packaged builds in a scratch home folder, there and back: two windows, three panes (slots kept), an unsaved flow with no file, a saved flow with unsaved edits, a cell still being typed in, a word added after the question was open, autosave off, and Cancel at the save question. Unit tests cover the merging. Not verified by hand: Windows and Linux, a co-flowed flow, and the two-unsaved-flows message on screen.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 ### From upstream: 1.22.0
