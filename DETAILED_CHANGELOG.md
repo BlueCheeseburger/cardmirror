@@ -4464,6 +4464,331 @@ history.
 synced into this fork. For the user-facing short summary of each upstream
 release, see [CHANGELOG.md § Upstream Releases](./CHANGELOG.md#upstream-releases).*
 
+## 1.22.2 — 2026-12-24
+
+### Added
+
+- **Hover select: hold to apply (`hoverSelectHoldToApply`, off by
+  default).** The press that starts a span is remembered while its key
+  stays down, and the key's release applies that key's format through
+  the same commit as a second press. Whether a release applies is
+  `releaseApplies()`: yes once the far end has left the first word,
+  or after 350ms on it, so a tap still leaves the span open for the
+  two-press way. A different format key pressed during the hold
+  applies at once and ends the hold; Esc, a dropped span, and the
+  window losing focus (whose key-up never arrives) end it without
+  applying. Auto-repeat of the held key was already ignored. The wheel,
+  the phrase key, the precision key and Shift for first letters work
+  during a hold as they do on an open span, and with resting on, the
+  rest or the release applies, whichever comes first. The bar's hint
+  reads "let go of the key" while a key is held.
+- **Hover select: precision magnifier and slower aim
+  (`precisionMagnifier`: `off`, `view`, `slow`; off by default).** While
+  the precision key is on, `PrecisionLoupe` (precision-loupe.ts) draws
+  the line being aimed at in a fixed-position strip above the pointer.
+  Each letter is a box placed from that letter's own box in the
+  document, enlarged three times about the aim point (`loupeX`), with
+  its font, colour and highlight read from the element it sits in, so
+  an edge in the strip is exactly an edge in the text. Underlines and
+  emphasis boxes are drawn from the boxes of the spans that draw them
+  in the text, so a line runs unbroken through the spaces of its run
+  and a box goes round the whole of its own. The
+  line is measured once when the aim reaches it; a frame after that
+  moves the strip and its caret and reads one position. With `slow`,
+  the x used to find a letter edge is `slowAimX`: one pixel for every
+  three the pointer moves from where the key went down. The same
+  arithmetic makes the strip stand still while the pointer travels
+  along it. Up and down is not slowed. Near the strip's edge the origin
+  is moved to the pointer, which re-centres the strip without moving
+  the aim. When the key comes up with a span open, the far end stays
+  where slower aim left it until the pointer moves again. The start of
+  a span made with the precision key now takes the nearer edge of the
+  letter under the aim (it took the left one), as the far end did. A
+  span open in the text is drawn on the strip as a bar under the
+  enlarged letters, from the same positions.
+- **Hover select: a ring for the second-format window.** The window in
+  which a format key adds to the words just formatted had no sign of
+  its own beyond the bar's hint, so a press meant to start a new span
+  on the word the pointer was resting on could land as a second format
+  on the old one. `beginStackTimer()` now draws a 12px ring on the
+  mode layer at the end the span was finished at (its start, for a
+  span made backwards), in the place the resting ring uses, so a rest
+  that applies hands over to it. It arrives full with a short pop and
+  its fill scales to nothing, linearly, over the window. A window that
+  starts again (a second format, a wheel notch that moves the end)
+  refills the same ring without the pop and moves it to the new end.
+  When the window runs out the ring is simply removed; when it is cut
+  short (`endStackTimer()` with a ring still up: the pointer moved,
+  Esc, another key, a click, an edit) the outline swells and fades in
+  160ms. All of it is `transform` and `opacity` through the Web
+  Animations API, so none of it costs a layout or waits on the main
+  thread. Under Reduce motion the ring is still and leaves without a
+  burst. With the window set to 0 there is no ring. A window that runs
+  out ends with a smaller pop of the empty outline (140ms).
+
+### Changed
+
+- **Hover select: the lens glides across a line change.** Between two
+  lines there is a strip where the pointer is over neither: between
+  paragraphs, and above or below small text on a line made tall by
+  larger text beside it. For the frames the pointer spent there the
+  lens was hidden, and on the next line it started again from nothing:
+  placed without a glide and faded in from zero over 90ms. In a screen
+  recording at 60 frames a second the lens was two to four frames
+  behind the pointer on every line change, and tracked within a frame
+  along a line. Now a lens shown again within 150ms of being hidden
+  glides on from where it was and keeps its opacity, and the fade-out
+  waits 60ms before it starts, so a brief pass over the strip does not
+  dim it. A lens arriving after a longer absence still appears in
+  place, over 60ms instead of 90. Which word a key press picks is
+  unchanged.
+- **Hover select: the lens does not chase.** Every change of word
+  started an 85ms glide from wherever the lens then was, including
+  the middle of the glide before. A pointer on the move changes word
+  every frame or two, so the lens spent a whole sweep in transit: in
+  a second recording, and in a headless sweep of a line or more per
+  frame, it sat exactly on a word in 5 frames of 90 and was otherwise
+  drawn between words, two frames or so behind the pointer. A glide
+  now lasts 0.6 of the time since the lens last changed word
+  (`LENS_PACE`), up to the full 85ms, so it has arrived before the
+  next word is due and is never sent on from part-way; under 14ms it
+  is not run at all and the lens is placed. A lens already on its word
+  is also left alone, where each frame used to start its glide again.
+  The same sweep has the lens on a word in 90 frames of 90; at a word
+  every 50ms it glides and is in transit for at most two frames
+  running; word by word with rests it glides in full as before.
+- **`hoverSelectDwellSeconds` defaults to 0.5** (was 0.7). A stored
+  value is untouched; only installs that never changed it move.
+
+### Fixed
+
+- **The key bar's gear opens the modes' own section of Settings.** It
+  called the ribbon's plain open. Section headings in Settings now
+  carry a `data-anchor` (`sectionAnchor(name)`), and hover select and
+  hat mode open `{ category: 'accessibility', anchor }` for Selecting
+  without dragging; a heading target is scrolled to the top of the
+  panel, where other anchors are centred.
+- **A span's bars on lines of mixed formatting.** `lineRects` turns a
+  range's client rectangles into one per line, and `SpanPainter` keeps
+  one bar per line keyed by its top. The merge compared each box only
+  with the one before it, by vertical middles. A line that alternates
+  small text, larger underlined text and boxed emphasis reports boxes
+  of different heights; a small box between two large ones broke the
+  run, so one line came back as several rectangles, some with the same
+  top. Bars with the same key replaced one another, which left
+  stretches of the span undrawn, and rectangles that overlapped were
+  drawn over each other, which showed as darker patches. Each box now
+  joins whichever line it shares at least half of the shorter height
+  with (any line, since a wrapped inline element reports all its lines
+  before its text), and a line runs from its leftmost box to its
+  rightmost. On a test span over six lines the old merge left 241 of
+  438 selected letters without a bar; all are covered now, one bar a
+  line. The selection itself was always right. `lineRects` also serves
+  the flash after a format and hat mode's span.
+- **Hover select: the letter search no longer answers with a far-off
+  letter.** `posAtPointIn` finds the letter under the pointer by
+  bisecting a paragraph's letters in reading order. On a line of mixed
+  sizes a small letter's box does not reach the top or bottom of a
+  large letter beside it, so a point inside the large letter but above
+  or below the small one is read as being on another line and the
+  search goes the wrong way. It then ended on some letter along the
+  line, or on the line before, and returned it as "the nearest", since
+  the only check was that the letter was near the point's height. An
+  open span followed it: back to the start of the paragraph, or past
+  the end of the line. The last letter probed now counts only when the
+  point is right beside it; otherwise the function returns null and the
+  browser's hit test answers, as it already did for other cases the
+  search cannot order. It showed more after the reflow change in this
+  release, which makes the mode look afresh at the pointer after the
+  key bar resizes on the first press; 30 of 87 taps inside large words
+  ran away in a headless test before, none of 96 after.
+- **Mode boxes drifted off their words in a zoomed editor.** The
+  drawing layer for hover select and hat mode sits inside the zoomed
+  editor, so client coordinates are divided by the zoom to place a box.
+  `OverlayLayer.frame()` worked the zoom out as the layer's client
+  width over its `offsetWidth`, and `offsetWidth` is a whole number:
+  at 130% a 980px pane is 753.85 local pixels, read as 754, giving
+  1.29973. The error is multiplied by a box's distance from the top of
+  the document, so it was nothing near the top and tens of pixels deep
+  in a long file (measured: 71px at 150% and 137,000px down; none at
+  100%, or at a zoom the pane's width happens to divide by). It was
+  vertical in practice, since a box is never more than a pane's width
+  from the layer's left edge, and it changed with pane width. Every
+  box on the layer shared it: the lens, the span, the dwell ring, the
+  acronym letter boxes, the flash after a format, hat mode's hats and
+  marks. The targets were unaffected, as they never go through the
+  layer. The factor now comes from `layerScale()`: the measured ratio,
+  taken from the used width with its fraction, and replaced by the
+  zoom the browser reports (`currentCSSZoom`) whenever the two agree
+  to within 0.4%. Where they disagree the measurement stands, which
+  keeps a scaled ancestor, or an engine whose client rectangles are
+  not multiplied by zoom, working as before.
+- **Hover select re-reads the pointed word when text reflows.** What
+  hover select remembers about the word under the pointer was dropped
+  on a scroll, a window resize or an edit. Text can move for other
+  reasons (a zoom with the document at its top, where no scroll
+  follows; a card above taking its real height; an image arriving),
+  and the lens and an open span then stayed where the words had been
+  until the pointer left the line. The layer's `ResizeObserver` now
+  tells hover select (`onContentReflow`), which treats it as it does a
+  window resize. The observer watches the text's own box as well as
+  its holder: in three-pane mode the holder keeps the pane's height
+  however long the text is.
+
+## 1.22.1 — 2026-12-24
+
+### Hover select: an acronym key
+
+A fifth hover-select key (`hoverSelectAcronymKey`, Shift by default,
+set with the same one-key editor as the chunk key, which for this
+setting also takes Shift pressed and released alone). Held when a
+format key ends a span, adds a second format to words just formatted,
+or is pressed over an ordinary selection, the format goes on the
+acronym letters instead of the whole of it. The letters come from the walk the acronym commands already use
+(`acronymLetterRanges` in `ribbon-commands.ts`, the body of the old
+`acronymTargetRanges`), so the custom acronym table applies, and
+underline and emphasis run the existing `underlineAcronym` and
+`emphasizeAcronym` commands unchanged.
+
+Highlight is the one difference from the ribbon commands. Alt-F11
+marks first letters whatever "Highlight underlined text only" says;
+hover select's plain highlight obeys that setting, so its acronym
+highlight does too: `highlightAcronym` takes an `underlinedOnly`
+option that passes the letters through `paintRanges`. Alt-F11 itself
+is unchanged.
+
+The acronym commands only add. A plain hover-select format toggles,
+and a toggle here would strip underline from the first letters of an
+already-underlined span. So an acronym format that
+changes nothing is treated as a refusal: the span stays open and the
+bar says the letters already have the format.
+
+With Shift as the key, a slot key pressed with Shift down has to
+remain that slot key. The F-row and home-row presets match the bare key
+only, so the match is tried again on the event with Shift taken off
+(`withoutShift`); a custom slot that is itself a Shift chord has
+matched first. Shift is never consumed, and it is tracked from before a
+span starts, so it can be held for the whole of one. Held to type a
+capital it shows nothing on the bar.
+
+Key state lives with the precision and chunk keys in
+`precision-key.ts` and shares the latch setting. Its latch outlasts
+theirs: it is dropped when the span's words are done with (the stacking
+window closes or the span is dropped), not when the first format lands,
+so a latched key still covers a second format. A key other than
+Shift is listened for while a span is open, and during the stacking
+window when typing is locked anyway or the key does not type; under the
+F-row preset a letter key is left to type there.
+
+While the key is on and a span is open, each target letter gets a
+second, darker box on the overlay layer (`syncLetters` in
+`hover-select-ui.ts`), keyed by position so a far end moving along the
+span measures only the letters it adds. The preview uses the format of
+the key that started the span, since highlight's letters can differ.
+
+The wheel nudge replays an acronym format as it replays a plain one:
+the stack records each applied format with its acronym flag
+(`Applied`), and the replay runs the same command on the moved span.
+The spoken report counts letters, not words (`reportAcronymFormat`).
+
+### Entrances for menus and dialogs
+
+Surfaces that appear on demand fade in: 80 ms of opacity for context
+menus, the Doc and Card menus, colour pickers, the footnote popover,
+the notices panel, the pill popups and toasts; 110 ms for dialogs,
+whose backdrop fades while the dialog also comes up from 98.5% size.
+It is all in one block of `style.css` ("Entrances") and involves no
+code: a CSS animation starts by itself when its element is added or
+stops being `display: none`, which is how each of these appears.
+
+Menus and toasts get opacity only. Each is measured the moment it is
+added, to be placed and kept on screen, and a transform would change
+what that measurement reads. Nothing animates on the way out, and
+nothing waits on an entrance: focus lands on the first frame.
+
+Two switches turn it off. The global reduce-motion rule covers it like
+any other animation. A new setting, `instantEntrances` ("Menus and
+dialogs appear instantly"), sets `data-entrances="off"` on the root,
+which the entrance rules exclude, so only these stand down.
+
+**Settings preload.** The entrance exposed a stutter on the first open
+of Settings. Building that dialog takes about 35 ms on every open. On
+later opens it runs inside the command's own task, before any frame.
+On the first open the code arrived by dynamic import a few frames
+later, so the build landed inside a frame and the fade lost that time
+off its clock. The Settings chunk is now imported three seconds after
+start-up, on an idle frame (not on the phone layout, which has its own
+settings screen), and a first open is built like every other. The
+co-editing dialogs are left to load on demand: loading them runs
+set-up and pulls in the co-editing engine.
+
+### Small performance fixes
+
+A pass over the cheapest items still open from the July 2026
+performance audit. None changes behavior, except that one corrects a
+count that could drift (the highlight-frequency range, below).
+
+**Replace All and other many-step transactions.** Three helpers found
+the range a transaction changed by taking a mapping slice per step
+(`changedRange` in `decoration-range.ts` and `transaction-utils.ts`,
+`affectedRange` in `highlight-frequency-plugin.ts`), which costs the
+square of the number of steps, and Replace All is one transaction with
+a step per match. Each now carries a running pair of positions through
+the maps once: mapping preserves order, so the least of the mapped
+ends is the mapped least end. A mapping with mirrored maps (a rebased
+remote transaction) keeps the slice form, since a position can be
+recovered across a mirror pair. `tests/editor/changed-range.test.ts`
+checks the single pass against the slice definition on random
+many-step transactions.
+
+`affectedRange` is now the shared `replacedRange`. Its old-document
+ends were wrong for transactions of more than one step:
+`Mapping.slice(0, i).invert()` inverts the whole mapping, not the
+slice, so the ends were taken back through steps that came after them.
+The single pass carries them back through each map's own inverse. The
+highlight-frequency counts are therefore now subtracted over the
+stretch that was actually replaced.
+
+Find/replace's incremental rescan mapped every match through every
+step. It now sorts matches by where they sit against the replaced
+stretch: before it (unmoved), after it (moved by the change in
+document size), or inside it, where a match is dropped whenever the
+rescanned zone covers the stretch. Only a match across an edge is
+mapped. Measured on 500 cards with 3,500 matches: Replace All 313 ms
+before, 57 ms after; at the 10,000-match cap on 2,000 cards, 1.3 s
+before, 0.3 s after.
+
+**Walks for linked copies.** The divergence badge decorations, the
+in-document divergence recheck that runs 500 ms after each edit, the
+navigation pane's diverged-zone lookup and the Check Live Zone Sources
+count each walked every node of the document, text included, looking
+for `transclusion_ref` nodes. They now descend only into node types
+that can hold one (`typesHolding` in the new `node-holders.ts`, the
+schema-derived set the live-view walks already used, generalized), so
+they visit top-level blocks only.
+
+**Smaller ones.**
+
+- The cross-boundary delete probe counted textblocks by visiting every
+  text node, twice; it stops at each textblock.
+- The comments column flattened the whole document before looking for
+  anything anchored in it; it flattens on the first anchored item.
+- `setHoverTarget` compared drop targets by identity, and
+  `dispatchHit` builds a new one per pointer move, so every move
+  notified every drag listener twice. Targets are compared by view,
+  position and absorber.
+- The navigation pane rebuilt its list on every find-query change; it
+  now takes the path that skips the rebuild when the same rows carry
+  hits. (This one did not show up in measurement: typing in the find
+  box is dominated by the editor redrawing its highlighted matches.)
+- Three-pane mode queued an animation frame on every scroll of the
+  focused pane to call `relayoutCards`, which has been empty since the
+  comments column became a flow list. The listener and the method are
+  gone.
+- `electron-updater` was imported at module scope in the main process.
+  It is now required on first use, which is `startAutoUpdate()`, called
+  straight after the first window is created.
+
 ## 1.22.0 — 2026-12-23
 
 ### Selecting and formatting without a pointer press

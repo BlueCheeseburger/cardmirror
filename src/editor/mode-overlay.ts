@@ -63,20 +63,71 @@ export function geometryChanged(): void {
 
 let watching = false;
 let sizeWatcher: ResizeObserver | null = null;
+const reflowListeners = new Set<() => void>();
+
+/**
+ * Run `fn` when the box that holds an editor's content changes size:
+ * its text has reflowed with no scroll and perhaps no edit (a zoom, a
+ * pane made narrower, an image arriving above). Boxes already drawn
+ * are then over the wrong text until they are measured again. Editors
+ * are watched from the first box drawn in them. Returns the undo.
+ */
+export function onContentReflow(fn: () => void): () => void {
+  reflowListeners.add(fn);
+  return () => {
+    reflowListeners.delete(fn);
+  };
+}
+
+function contentResized(): void {
+  geometryChanged();
+  for (const fn of [...reflowListeners]) fn();
+}
 
 /** A layer's remembered position is in window coordinates, so any
  *  scroll or resize anywhere makes it stale. One passive listener for
  *  the whole window covers every layer. */
-function watchGeometry(host: HTMLElement): void {
+function watchGeometry(host: HTMLElement, content: HTMLElement): void {
   if (!watching && typeof window !== 'undefined') {
     watching = true;
     window.addEventListener('scroll', geometryChanged, { capture: true, passive: true });
     window.addEventListener('resize', geometryChanged, { passive: true });
   }
   if (typeof ResizeObserver !== 'undefined') {
-    sizeWatcher ??= new ResizeObserver(geometryChanged);
+    sizeWatcher ??= new ResizeObserver(contentResized);
+    // Both boxes: a pane's holder keeps the pane's height however long
+    // its text is, and the text's own box keeps its size when only the
+    // holder is zoomed.
     sizeWatcher.observe(host);
+    if (content !== host) sizeWatcher.observe(content);
   }
+}
+
+/** How far the measured factor may sit from the reported one and still
+ *  be the same zoom: wider than the rounding of a narrow pane's width,
+ *  far narrower than a step of zoom. */
+const SCALE_AGREES = 0.004;
+
+/**
+ * How many client pixels one of a layer's own pixels covers, from the
+ * layer's width in both.
+ *
+ * The measured ratio is right in every browser but only as fine as the
+ * local width it is given, and the error it carries is multiplied by a
+ * box's distance from the top of the document: a factor out by one part
+ * in two thousand puts a box 70px off its word 140,000px down. So where
+ * the browser reports the zoom itself (`reported`) and the measurement
+ * agrees with it, the reported value is used: it is exact. Where they
+ * disagree the measurement stands, since it also sees what the reported
+ * zoom does not (a scaled ancestor, an engine whose client rectangles
+ * are not multiplied by zoom).
+ */
+export function layerScale(clientWidth: number, localWidth: number, reported: number | undefined): number {
+  const measured = localWidth > 0 && clientWidth > 0 ? clientWidth / localWidth : 0;
+  const known = typeof reported === 'number' && Number.isFinite(reported) && reported > 0 ? reported : 0;
+  if (!measured) return known || 1;
+  if (known && Math.abs(measured - known) <= known * SCALE_AGREES) return known;
+  return measured;
 }
 
 export class OverlayLayer {
@@ -89,7 +140,7 @@ export class OverlayLayer {
     this.el.className = 'pmd-mode-layer';
     this.el.setAttribute('aria-hidden', 'true');
     this.host.appendChild(this.el);
-    watchGeometry(this.host);
+    watchGeometry(this.host, view.dom);
   }
 
   /** False once the pane's DOM was rebuilt around the view. */
@@ -100,6 +151,7 @@ export class OverlayLayer {
   destroy(): void {
     this.el.remove();
     sizeWatcher?.unobserve(this.host);
+    sizeWatcher?.unobserve(this.view.dom);
   }
 
   private cached: { left: number; top: number; scale: number } | null = null;
@@ -112,9 +164,11 @@ export class OverlayLayer {
   frame(): { left: number; top: number; scale: number } {
     if (this.cached && this.cachedAt === geometryEpoch) return this.cached;
     const r = this.el.getBoundingClientRect();
-    const w = this.el.offsetWidth;
-    // A zoomed editor reports client sizes multiplied by its zoom.
-    const scale = w > 0 && r.width > 0 ? r.width / w : 1;
+    // The used width keeps its fraction; `offsetWidth` is rounded to a
+    // whole pixel.
+    const used = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(this.el).width) : NaN;
+    const local = used > 0 ? used : this.el.offsetWidth;
+    const scale = layerScale(r.width, local, (this.el as { currentCSSZoom?: number }).currentCSSZoom);
     this.cached = { left: r.left, top: r.top, scale };
     this.cachedAt = geometryEpoch;
     return this.cached;
@@ -256,9 +310,14 @@ export function fadeOutAndRemove(el: HTMLElement, ms = 140): void {
   a.oncancel = () => el.remove();
 }
 
-/** The client rectangles of a document range, one per line of text.
- *  The browser reports a rectangle per inline box; boxes on one line
- *  are merged, so a span crossing bold and plain text is one bar. */
+/** The client rectangles of a document range, one per line of text,
+ *  top to bottom. The browser reports a rectangle per inline box, in
+ *  the order of the content: a line of small text, larger underlined
+ *  text and boxed emphasis comes back as many boxes of different
+ *  heights, and a span that wraps reports all of its lines before the
+ *  text inside it. So each box is put with the line it overlaps, any of
+ *  them and not only the one before it, and a line is everything from
+ *  its leftmost box to its rightmost. */
 export function lineRects(view: EditorView, from: number, to: number): DOMRect[] {
   if (to <= from) return [];
   let range: Range;
@@ -271,29 +330,38 @@ export function lineRects(view: EditorView, from: number, to: number): DOMRect[]
   } catch {
     return [];
   }
-  const out: DOMRect[] = [];
+  const lines: { left: number; top: number; right: number; bottom: number }[] = [];
   for (const r of range.getClientRects()) {
     if (r.width < 0.5 || r.height < 1) continue;
-    const last = out[out.length - 1];
-    // Same line: the vertical middles sit within half a line of each
-    // other. Inline boxes on one line differ in height (bold, a larger
-    // run) but overlap heavily.
-    if (last) {
-      const midA = (last.top + last.bottom) / 2;
-      const midB = (r.top + r.bottom) / 2;
-      const tol = Math.min(last.height, r.height) / 2;
-      if (Math.abs(midA - midB) < tol) {
-        const left = Math.min(last.left, r.left);
-        const top = Math.min(last.top, r.top);
-        const right = Math.max(last.right, r.right);
-        const bottom = Math.max(last.bottom, r.bottom);
-        out[out.length - 1] = new DOMRect(left, top, right - left, bottom - top);
-        continue;
+    // The line this box is on: the one it shares at least half of the
+    // shorter of the two heights with. Lines of text overlap each other
+    // by a few pixels at most. The line last added to is nearly always
+    // the one, so the search starts there.
+    let line: (typeof lines)[number] | null = null;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i]!;
+      const shared = Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top);
+      if (shared > Math.min(l.bottom - l.top, r.height) * 0.5) {
+        line = l;
+        // Kept last, so the next box finds it first.
+        if (i !== lines.length - 1) {
+          lines.splice(i, 1);
+          lines.push(l);
+        }
+        break;
       }
     }
-    out.push(new DOMRect(r.left, r.top, r.width, r.height));
+    if (!line) {
+      lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+      continue;
+    }
+    line.left = Math.min(line.left, r.left);
+    line.top = Math.min(line.top, r.top);
+    line.right = Math.max(line.right, r.right);
+    line.bottom = Math.max(line.bottom, r.bottom);
   }
-  return out;
+  lines.sort((a, b) => a.top - b.top || a.left - b.left);
+  return lines.map((l) => new DOMRect(l.left, l.top, l.right - l.left, l.bottom - l.top));
 }
 
 let probe: Range | null = null;
@@ -333,10 +401,11 @@ export function charRectAfter(view: EditorView, pos: number): DOMRect | null {
  * probes for a long paragraph.
  *
  * Returns null when the search meets something it cannot order (an
- * inline image, a line of mixed text sizes that puts the point above
- * one character and inside its neighbour). The caller then falls back
- * to a hit test, so a wrong guess is never returned as an answer:
- * the result is checked against the point before it is trusted.
+ * inline image), or ends without a letter that contains the point or
+ * sits right beside it: a line of mixed text sizes can put the point
+ * above one letter and inside its neighbour, which sends the search
+ * the wrong way. The caller then falls back to a hit test, so a wrong
+ * guess is never returned as an answer.
  */
 export function posAtPointIn(view: EditorView, from: number, to: number, x: number, y: number): number | null {
   let lo = from;
@@ -356,12 +425,19 @@ export function posAtPointIn(view: EditorView, from: number, to: number, x: numb
     else if (x >= r.right) lo = mid + 1;
     else return mid;
   }
-  // No character contains the point: it is in a gap between lines or
-  // past the end of one. The last probe is the nearest character; it
-  // is an answer only if it is on the point's line.
+  // No character was found to contain the point. In a gap between two
+  // letters the last probe is the letter beside it, and that is the
+  // answer. Anywhere else the last probe says nothing: on a line of
+  // mixed sizes the search is sent the wrong way by a small letter whose
+  // box the point is above or below (inside a large letter next to it),
+  // and ends on some letter far along the line, or on the line before.
+  // So the last probe counts only when the point is right beside it;
+  // otherwise the caller's hit test decides.
   if (!last) return null;
   const slack = last.height * 0.6;
   if (y < last.top - slack || y > last.bottom + slack) return null;
+  const near = Math.max(4, last.width);
+  if (x < last.left - near || x > last.right + near) return null;
   return x >= last.right ? Math.min(to, lastPos + 1) : lastPos;
 }
 

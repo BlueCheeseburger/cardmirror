@@ -853,7 +853,9 @@ them your own under **Settings → Editing → Acronym marking**: type the
 phrase, click the letters to mark — pick the w, m, and d of "weapons of
 mass destruction" and all three commands mark exactly those letters,
 reading "WMD" instead of the default "womd". Applies whenever the
-selection is exactly that phrase (case-insensitive).
+selection is exactly that phrase (case-insensitive). In
+[hover select](#selecting-and-formatting-without-dragging), holding
+Shift when you press a format key does the same to a span.
 
 For cleanup, the Card/Doc menus include **Standardize Highlighting** (and
 background) to convert every color in scope to your active one (with the
@@ -4867,6 +4869,9 @@ use the Control key show as **⌃** and Command shortcuts as **⌘**.
 
 - **Reduce motion** — turn off UI animations: follow the system, always
   on, or always off.
+- **Menus and dialogs appear instantly** — menus, popups, dialogs and
+  toasts normally fade in over a few frames. Turn this on to have them
+  appear at once, without changing any other animation. Off by default.
 - **Steady text cursor (no blinking)** — stop the text cursor blinking and
   show a steady caret instead. Off by default.
 - **Remove bold from cites** — render cite-marked text at normal weight
@@ -4966,24 +4971,34 @@ See [Selecting and formatting without dragging](#selecting-and-formatting-withou
 - **Wheel distance per word** — for a wheel that scrolls smoothly
   instead of in notches. 40 to 200, default 100.
 - **Seconds to add a second format** — how long after a format a second
-  format key still applies to the same words. 0 to 3, default 1.5; 0
+  format key still applies to the same words, which is how long the
+  ring at the end of the words takes to drain. 0 to 3, default 1.5; 0
   turns it off.
 - **Chunk key** — the key that, held while a span is open, moves its
   end a phrase at a time. Space by default.
+- **Acronym key** — the key that, held when you press a format key,
+  puts the format on the first letter of each word. Shift by default.
 - **Wheel adjusts a span just formatted** — a notch straight after a
   format moves the end of those words. On by default.
 - **Ends hold at likely places** — an end resting before punctuation
   or at the edge of formatting holds on a little. On by default.
 - **Steadier word outline** — Off, Light or Firm: how far into the
   next word the pointer goes before the outline moves. Off by default.
+- **Hold a format key, let go to apply** — hold the key from the first
+  word and let go on the last; a tap still works the two-press way.
+  Off by default.
 - **Resting the pointer applies the format** — a rest at the end of a
   span stands in for the second key press. Off by default. **Seconds
-  of rest before it applies**: 0.3 to 2, default 0.7.
+  of rest before it applies**: 0.3 to 2, default 0.5.
 - **Precision key for mouse drags** — a key or chord of your choice
   that, held during an ordinary click-and-drag, makes it exact to the
   letter. None by default.
 - **Precision key stays on after one press** — makes the precision key
   a toggle for one span instead of a key to hold. Off by default.
+- **Precision key magnifier** — Off, Magnified view, or Magnified
+  view, slower aim: the line being aimed at, enlarged above the
+  pointer, and optionally an end that moves a third as far as the
+  pointer. Off by default.
 - **Hat mode: order of the letters** — home row first (the easiest keys
   go to the first words), or alphabetical. Either way the hats are the
   20 letters the left hand and the right index finger reach, less Q.
@@ -5109,7 +5124,12 @@ is coarse. The second press decides which format is applied, so you can change y
 mind halfway and there is no separate "start" key. To put two formats
 on the same words (underline and highlight is the usual pair), press
 the second format key right after the first without moving the
-pointer; the bar ticks off each one.
+pointer; the bar ticks off each one. A small ring at the end of the
+words shows how long that lasts: it appears full when a format is
+applied and drains as the time runs out. While any of it is left, a
+format key goes on the same words; once it is gone, a format key
+starts a new span. Moving the pointer or pressing Esc ends it early,
+and the ring bursts.
 
 **Esc** drops a span you have started and puts the cursor back where
 it was, and so does **Q**, which is there so the hand does not have to
@@ -5146,6 +5166,16 @@ you see is always what a press would format. If holding a key is a
 problem, **Precision key stays on after one press** makes it a toggle
 that turns itself off after each span.
 
+Aiming at a letter edge is fine work. **Precision key magnifier** can
+help in two ways. *Magnified view* draws the line you are aiming at
+three times its size, just above the pointer, with a caret at the edge
+a press would take. *Magnified view, slower aim* also moves the end a
+third as far as the pointer moves, so each letter is three times as
+wide to your hand, and the enlarged line stays still while the pointer
+travels along it: watch the enlarged line, not the pointer, which
+drifts away from the caret in the text while the key is down. Up and
+down the page is not slowed. It is off by default.
+
 This key belongs to hover select and does nothing when the mode is
 off, so with the home row an A held during an ordinary click-and-drag
 is just an A. Ordinary drags can have a precision key of their own:
@@ -5179,6 +5209,25 @@ stops in front of a joining word (*and*, *that*, *because*) or after
 ten words. The bar's wheel chip says which unit a notch is: a word, a
 phrase, or with the precision key a letter.
 
+**First letters only.** Hold the **acronym key** (Shift, unless you
+change it) when you press a format key, and the format goes on the
+first letter of each word instead of the whole span: the **U** and
+**S** of United States. Shift can be down for the whole span or only
+for the press that ends it. While it is down, those letters are shaded
+darker inside the span, so you can see what will be marked. It marks
+the same letters as the
+[acronym commands](#colors-highlight-background-and-font-color)
+(Alt-F10, Alt-F11), so a phrase you have taught under **Custom acronym
+letters** gets the letters you picked for it. It only adds a format and
+never takes one off; undo takes it back. With **Highlight underlined
+text only** on, highlight skips first letters that are not underlined
+or emphasized. The key also works on a second format: underline a
+phrase, then hold Shift and press the emphasis key, and its first
+letters are emphasized. It works on an ordinary selection too: with
+hover select on, Shift and a format key marks the first letters of
+whatever is selected. If you set a letter key in place of Shift, it
+works only while a span is open.
+
 **Fixing a span after the fact.** Straight after a format is applied,
 and before you move the pointer, a wheel notch moves the end of the
 words you just formatted: one notch forward when the span stopped a
@@ -5188,6 +5237,15 @@ second format you added. This lasts as long as the bar offers a second
 format (1.5 seconds unless you change it), and for that moment the
 wheel does not scroll the page. **Wheel adjusts a span just
 formatted** turns it off.
+
+**Holding instead of pressing twice.** With **Hold a format key, let
+go to apply** on, press and hold the key for the format you want on
+the first word, glide (or roll) to the last word, and let go: that
+format is applied. A quick tap still starts a span the usual way, to
+be finished with a second press. For one word, hold the key for about
+a third of a second before letting go. Pressing a different format key
+while the first is down applies that one instead. It is off by
+default: holding a key is a load on the hand that two presses avoid.
 
 **Resting instead of pressing.** With **Resting the pointer applies
 the format** on, you do not need the second key press. Start a span
@@ -5349,6 +5407,7 @@ default, or F8 to F11, or your own):
 | Precision key, held (first of the four) | Ends are exact to the letter, not the word |
 | Mouse wheel, with a span open | Moves the end one word per notch |
 | Space, held, with a span open | The wheel and the pointer move the end a phrase at a time |
+| Shift, held, when a format key is pressed | The format goes on the first letter of each word |
 | Mouse wheel, straight after a format | Moves the end of the words just formatted |
 | Q or Esc | Drops the open span |
 | F1 | Turns hover select off |
@@ -5392,10 +5451,14 @@ Settings → Accessibility → **Selecting without dragging**:
   is open does not lose it. Leave **Mouse wheel moves the end of a
   span** on *Auto*, so two-finger scrolling still scrolls.
 - **Holding a key down is a problem.** Turn on **Precision key stays on
-  after one press**. The precision key and the chunk key then switch on
-  with one press and switch themselves off after each span.
+  after one press**. The precision key, the chunk key and the acronym
+  key then switch on with one press and switch themselves off after
+  each span.
 - **Pressing keys is the problem.** Turn on **Resting the pointer
   applies the format**. Each span is then one key press and a pause.
+- **Holding a key is fine, pressing and dragging is not.** Turn on
+  **Hold a format key, let go to apply**. Each span is then one key
+  held while the pointer glides.
 - **A hand that shakes, or a pointer that drifts** as the other hand
   reaches for a key. Set **Steadier word outline** to *Light* or *Firm*,
   and leave **Ends hold at likely places** on.

@@ -211,6 +211,7 @@ import {
   CHROME_SCALE_MAX_PCT,
   migrateAutoUpdateOptOut, migrateDistinguishShadingDefault, migrateExtraFormattingDefault,
   migrateWorkspaceDefaults, effectiveDocTypeFormat } from './settings.js';
+import { sectionAnchor } from './settings-categories.js';
 import { customTitleBarAvailable, initTitleBar, titleBarOverlayColors } from './title-bar.js';
 import {
   APP_THEME_DOC_TOKEN_NAMES,
@@ -419,6 +420,7 @@ import {
   buildRibbonKeymap,
   commandLabelFor,
   getRibbonCommand,
+  highlightAcronym,
   formatKeyForDisplay,
   primaryKeyFor,
   ribbonKeyStringFor,
@@ -3129,6 +3131,17 @@ function loadSettingsUi(): Promise<typeof import('./settings-ui.js')> {
 settingsBtn.addEventListener('click', () => {
   void loadSettingsUi().then((m) => m.openSettings());
 });
+// The Settings code is fetched ahead of its first use, once start-up
+// has settled and the app is idle. Not for the load time, which is
+// small. A dialog whose code arrives after the frame its command ran
+// in is built inside a later frame, and by then anything animating on
+// it has lost the build time off its clock, so its entrance stutters
+// that first time. Loaded ahead, a first open is built in the
+// command's own task, like every later one. The phone layout has its
+// own settings screen.
+if (!isMobileLayout()) {
+  setTimeout(() => scheduleIdle(() => void loadSettingsUi(), Infinity), 3000);
+}
 /**
  * Tiny adapter to invoke a `RibbonCommandId` against the active view
  * with the live context. Used by every menu item and ribbon button so
@@ -4357,6 +4370,15 @@ function applyReduceMotion(pref: 'auto' | 'on' | 'off'): void {
   }
 }
 
+/** Apply the `instantEntrances` setting onto the document root as
+ *  `data-entrances="off"`, which the entrance rules in `style.css`
+ *  stand down for. Narrower than `data-motion`: nothing else that
+ *  animates is touched. */
+function applyInstantEntrances(on: boolean): void {
+  if (on) document.documentElement.setAttribute('data-entrances', 'off');
+  else document.documentElement.removeAttribute('data-entrances');
+}
+
 /** Color-vision preset: `data-cvd="friendly"` gates the Okabe-Ito
  *  token blocks in style.css. Orthogonal to `data-theme` (composes
  *  with dark); hand-set Color overrides land as inline styles on
@@ -4708,6 +4730,7 @@ settings.subscribe((s) => {
   applyTheme(s.theme, s.docTheme);
   applyIconSet(s.iconSet);
   applyReduceMotion(s.reduceMotion);
+  applyInstantEntrances(s.instantEntrances);
   applyColorVision(s.colorVisionFriendly);
   applyAnnotationShapes(s.annotationShapes);
   applyDistinguishShading(s.distinguishShading);
@@ -5142,6 +5165,7 @@ syncSystemTitleBar(settings.get('systemTitleBar'));
 applyTheme(settings.get('theme'), settings.get('docTheme'));
 applyIconSet(settings.get('iconSet'));
 applyReduceMotion(settings.get('reduceMotion'));
+applyInstantEntrances(settings.get('instantEntrances'));
 applyColorVision(settings.get('colorVisionFriendly'));
 applyAnnotationShapes(settings.get('annotationShapes'));
 applyDistinguishShading(settings.get('distinguishShading'));
@@ -6695,12 +6719,16 @@ function makeNewDocBody(): PMNode {
 
 configureHoverSelect({
   buildCommand: (id) => getRibbonCommand(id, ribbonContext),
+  buildAcronymCommand: (format) =>
+    format === 'highlight'
+      ? highlightAcronym(ribbonContext.highlightColor, { underlinedOnly: true })
+      : getRibbonCommand(format === 'underline' ? 'underlineAcronym' : 'emphasizeAcronym', ribbonContext),
   highlightCss: () => {
     const name = settings.get('lastHighlightColor');
     if (name === null) return null;
     return '#' + (highlightRgbFor(name) ?? 'ffff00');
   },
-  openSettings: () => ribbonContext.openSettings(),
+  openSettings: openDragFreeSettings,
 });
 if (settings.get('hoverSelectArmOnOpen')) setHoverSelectArmed(true);
 configureHatMode({
@@ -6712,8 +6740,16 @@ configureHatMode({
     if (name === null) return null;
     return '#' + (highlightRgbFor(name) ?? 'ffff00');
   },
-  openSettings: () => ribbonContext.openSettings(),
+  openSettings: openDragFreeSettings,
 });
+
+/** Settings, opened where the settings of hover select and hat mode
+ *  are: the gear on their key bar is asking about them. */
+function openDragFreeSettings(): void {
+  void loadSettingsUi().then((m) =>
+    m.openSettings({ category: 'accessibility', anchor: sectionAnchor('Selecting without dragging') }),
+  );
+}
 
 /**
  * Build the editor's plugin list. Extracted so that `mountView` and
