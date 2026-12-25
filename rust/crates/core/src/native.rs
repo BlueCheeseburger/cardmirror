@@ -65,6 +65,9 @@ pub struct NativeReport {
     /// Every element reading left out, with the start of its text: what
     /// saving this file back would lose (the Repair offer lists them).
     pub dropped: Vec<Dropped>,
+    /// Kinds of text formatting this version doesn't know (each once): a
+    /// newer CardMirror's, which saving this file back would also lose.
+    pub unknown_marks: Vec<Dropped>,
     /// Headings that had no id or a duplicate one and got a fresh id.
     pub ids_repaired: usize,
     /// Linked copies / live views read so far (moved into the Doc).
@@ -223,6 +226,18 @@ fn note_dropped(report: &mut NativeReport, n: &InNode) {
     report.dropped.push(Dropped { ty: n.ty.to_string(), text_preview: t.chars().take(80).collect() });
 }
 
+/// Record a kind of text formatting this version doesn't know, once each,
+/// with a preview of the first text that has it.
+fn note_unknown_mark(report: &mut NativeReport, ty: &str, n: &InNode) {
+    if report.unknown_marks.iter().any(|d| d.ty == ty) {
+        return;
+    }
+    let mut t = String::new();
+    text_of(n, &mut t);
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    report.unknown_marks.push(Dropped { ty: ty.to_string(), text_preview: t.chars().take(80).collect() });
+}
+
 fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
     let kind = match n.ty.as_ref() {
         "pocket" => Some(Kind::Pocket),
@@ -272,7 +287,7 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
         }
         "table" => {
             let raw = serde_json::to_string(n).ok();
-            if let Some(g) = read_table(n) {
+            if let Some(g) = read_table(n, report) {
                 out.push(Para::table(None, raw, g));
             }
         }
@@ -282,7 +297,7 @@ fn read_block(n: &InNode, out: &mut Vec<Para>, report: &mut NativeReport) {
 
 /// A `table` node as a grid. What it can't hold stays in the node's own JSON,
 /// which is what saves until the table is edited.
-fn read_table(n: &InNode) -> Option<Grid> {
+fn read_table(n: &InNode, report: &mut NativeReport) -> Option<Grid> {
     let num = |a: Option<&Value>, k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_u64).unwrap_or(1).clamp(1, 1000) as u16;
     let text = |a: Option<&Value>, k: &str| a.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::to_string);
     let mut widths: Vec<Vec<u32>> = Vec::new();
@@ -296,6 +311,11 @@ fn read_table(n: &InNode) -> Option<Grid> {
                     let a = cell.attrs.as_ref();
                     let mut lost = NativeReport::default();
                     let paras = cell.content.iter().map(|p| read_para(p, Kind::Normal, &mut lost)).collect();
+                    for d in lost.unknown_marks {
+                        if !report.unknown_marks.iter().any(|x| x.ty == d.ty) {
+                            report.unknown_marks.push(d);
+                        }
+                    }
                     let (cs, rs) = (num(a, "colspan"), num(a, "rowspan"));
                     widths.push(a.and_then(|a| a.get("colwidth")).and_then(Value::as_array).map(|w| w.iter().map(|w| w.as_f64().unwrap_or(0.0).max(0.0) as u32).collect()).unwrap_or_default());
                     (Cell { header: cell.ty == "table_header", tc_pr: text(a, "rawTcPr"), json: serde_json::to_string(&cell.content).ok(), ..Cell::of(paras) }, cs, rs)
@@ -319,9 +339,16 @@ fn read_table(n: &InNode) -> Option<Grid> {
     Some(g)
 }
 
+impl NativeReport {
+    /// Reading left nothing out that saving over the file would lose.
+    pub fn whole(&self) -> bool {
+        self.dropped.is_empty() && self.unknown_marks.is_empty()
+    }
+}
+
 #[cfg(test)]
 pub fn table_from_json(json: &str) -> Option<Grid> {
-    read_table(&serde_json::from_str::<InNode>(json).ok()?)
+    read_table(&serde_json::from_str::<InNode>(json).ok()?, &mut NativeReport::default())
 }
 
 fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
@@ -329,22 +356,22 @@ fn read_para(n: &InNode, kind: Kind, report: &mut NativeReport) -> Para {
     for c in &n.content {
         match c.ty.as_ref() {
             // A line break inside a paragraph is `\n` in the file, U+2028 here.
-            "text" => runs.push(Run::new(c.text.as_deref().unwrap_or("").replace('\n', "\u{2028}"), read_marks(&c.marks))),
+            "text" => runs.push(Run::new(c.text.as_deref().unwrap_or("").replace('\n', "\u{2028}"), read_marks(c, report))),
             "footnote" => {
                 let a = c.attrs.as_ref();
                 let endnote = a.and_then(|a| a.get("kind")).and_then(Value::as_str) == Some("endnote");
                 let content = a.and_then(|a| a.get("content")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-                runs.push(Run::note(Note { endnote, content }, read_marks(&c.marks)));
+                runs.push(Run::note(Note { endnote, content }, read_marks(c, report)));
             }
             "image" => match read_image(c.attrs.as_ref()) {
-                Some(img) => runs.push(Run::image(img, read_marks(&c.marks))),
+                Some(img) => runs.push(Run::image(img, read_marks(c, report))),
                 None => note_dropped(report, c),
             },
             // The (dormant) atom form of a reading marker reads as the red
             // `Marked h:mm` run it stands for, as the TS exporter writes it.
             "reading_marker" => {
                 let time = c.attrs.as_ref().and_then(|a| a.get("time")).and_then(Value::as_str).unwrap_or("");
-                let mut marks = read_marks(&c.marks);
+                let mut marks = read_marks(c, report);
                 marks.color = Some(crate::edit::READING_MARKER_COLOR.into());
                 runs.push(Run::new(format!("Marked {time}"), marks));
             }
@@ -388,9 +415,9 @@ fn read_image(a: Option<&Value>) -> Option<Image> {
     })
 }
 
-fn read_marks(v: &[InMark]) -> Marks {
+fn read_marks(n: &InNode, report: &mut NativeReport) -> Marks {
     let mut m = Marks::default();
-    for mk in v {
+    for mk in &n.marks {
         let a = mk.attrs.as_ref();
         let color = || a.and_then(|a| a.color.as_deref()).map(str::to_string);
         match mk.ty.as_ref() {
@@ -421,7 +448,8 @@ fn read_marks(v: &[InMark]) -> Marks {
                     }
                 }
             }
-            _ => {}
+            // Formatting from a newer CardMirror: saving would lose it.
+            ty => note_unknown_mark(report, ty, n),
         }
     }
     m

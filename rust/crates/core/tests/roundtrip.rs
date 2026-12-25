@@ -260,6 +260,33 @@ fn cmir_reader_lists_what_it_leaves_out_and_reads_reading_markers() {
 }
 
 #[test]
+fn cmir_reader_reports_formatting_it_does_not_know_and_only_that() {
+    let bytes = cmir_json(
+        r#"{"type":"doc","content":[
+          {"type":"paragraph","content":[
+            {"type":"text","text":"first  words","marks":[{"type":"bold"},{"type":"small_caps","attrs":{"x":1}}]},
+            {"type":"text","text":"again","marks":[{"type":"small_caps"}]}]},
+          {"type":"table","content":[{"type":"table_row","content":[{"type":"table_cell","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"in a cell","marks":[{"type":"glow"}]}]}]}]}]}
+        ]}"#,
+    );
+    let f = parse_native(&bytes).unwrap();
+    let unknown: Vec<(&str, &str)> = f.report.unknown_marks.iter().map(|d| (d.ty.as_str(), d.text_preview.as_str())).collect();
+    assert_eq!(unknown, [("small_caps", "first words"), ("glow", "in a cell")]);
+    assert!(f.report.dropped.is_empty() && !f.report.whole());
+    assert!(f.doc.paras[0].runs[0].marks.bold, "what it does know is read");
+
+    // Every mark the Electron app writes (`src/schema/marks.ts`) is known.
+    let all = [
+        "font_size", "cite_mark", "underline_mark", "underline_direct", "emphasis_mark", "undertag_mark", "analytic_mark", "pilcrow_marker", "bold", "bold_off",
+        "italic", "strikethrough", "superscript", "subscript", "link", "shading", "highlight", "font_color", "font_family", "comment_range",
+    ];
+    let marks = all.map(|m| format!(r#"{{"type":"{m}"}}"#)).join(",");
+    let bytes = cmir_json(&format!(r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"x","marks":[{marks}]}}]}}]}}"#));
+    assert!(parse_native(&bytes).unwrap().report.whole());
+}
+
+#[test]
 fn cmir_reader_stamps_missing_and_duplicate_heading_ids_once() {
     let bytes = cmir_json(
         r#"{"type":"doc","content":[

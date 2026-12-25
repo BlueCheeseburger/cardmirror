@@ -8,7 +8,27 @@ are in [its own detailed changelog](https://github.com/BlueCheeseburger/cardmirr
 In entries from 0.2.2 and earlier, "the desktop" or "the desktop app" means the
 Electron app.
 
-## Unreleased
+## 1.22.0-bcb.1.1 — 2026-12-25
+
+The Electron app has since moved to upstream 1.22.2. Native hasn't taken that sync, so its version still names 1.22.0-bcb.1.
+
+### Everything else moves with a switch
+
+The Electron app's note now has a `carry`: its recents, pins, dictionary, save folders, per-file choices, flow, presets and open windows, in its own JSON shapes. `app/carry.rs` converts and merges it, and sends the same thing back in `switch-from-native.json`. The other half is `src/editor/native-carry.ts` on `main`; the two follow the same rules and have to change together.
+
+- **Merging needs a record.** `last-switch.json` holds both apps' lists after the last switch, so something removed can be told from something the other app never had. Numbers compare by value, because an arrow at `1` comes back from Rust as `1.0`.
+- **The record is written last,** after `app.ron`, `home.json` and the flow are saved. Written first, a crash before eframe's 30-second save would have looked like the user removing every pin and word, and the way back would have removed them in the Electron app too.
+- **Two unsaved flows:** the one arriving opens, and this app's becomes a flow preset, "… (kept)". With eight presets already, this app's stays.
+- **An Electron app too old to read the note** (no `returns` in its own) still gets file names as arguments, as does one that is already open.
+- **New: `autosave_paths` and `lay_paths` in the settings.** Native had no memory per file for either. Only "off" is sent, since on is the Electron app's default; copying its settings now sets `autosave_default` for the same reason.
+- Panes on or off is a setting and isn't changed by a switch unless settings are copied. With Panes on there and off here, each document gets a window of its own; as tabs of one window, all but one would be out of sight.
+- What the welcome and go-back questions promise depends on what the other app's version can send and read.
+
+Checked with packaged builds of both apps in a scratch home folder, there and back: two windows, three panes, panes on in one app and off in the other, an unsaved flow with no file, a saved one with unsaved edits, a cell still being typed in, autosave off, and Cancel at the save question. The merging is unit-tested on both sides. Not checked by hand: Windows and Linux, a co-flowed flow, and this app's own two-unsaved-flows notice (the Electron app's was seen).
+
+### Formatting Native doesn't know
+
+The .cmir reader dropped a mark it had no name for, and the next save wrote the file without it. The reader now reports each unknown kind once with some of its text, and opening goes through the same panel as a damaged file. The copy has no path, so it can't be saved over the original. A test also checks that all 20 of the Electron app's marks are known. Rejected: keeping unknown marks and writing them back, because editing around formatting the app can't show could still damage it.
 
 ### Mac jobs run on Intel runners first
 

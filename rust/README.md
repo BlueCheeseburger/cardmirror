@@ -70,10 +70,12 @@ Once the Rust edition is done testing, its releases move to `main`.
 ## What works
 
 - **Switching editions.** The Electron app installs Native, opens it with your
-  settings and open documents, and can uninstall it, all in **Settings → General →
+  settings, open documents, flow, recents, pins and dictionary, and can uninstall it, all in **Settings → General →
   CardMirror Native**. Here the same section has **Go back to CardMirror…**, which
-  reopens your documents there. **Import settings…** also takes the Electron app's
+  takes them back there. **Import settings…** also takes the Electron app's
   settings file. API keys, sign-ins and pairing don't come across.
+- **A file with formatting Native doesn't know** (saved by a newer CardMirror) says so
+  and opens as a copy, so the original keeps it.
 - **Hover select** (F1) and **hat mode** (Shift+F1) format a card without dragging,
   with a precision key and an optional tally. Keys and options are in **Settings →
   Accessibility**.

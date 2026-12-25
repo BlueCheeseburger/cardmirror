@@ -24,6 +24,19 @@ The `Rust release` workflow sees a version with no release yet, builds the
 Linux, Windows and Mac installers, tags the commit and publishes the pre-release. No tag push
 needed.
 
+## 1.22.0-bcb.1.1 — 2026-12-25
+
+This release still matches the Electron app's 1.22.0-bcb.1. It makes switching between the two apps carry much more.
+
+### Added
+- **More comes with you from CardMirror, and goes back.** Switching now also takes your recent files and workspaces, pins, dictionary, save folders, flow presets, saved layout, and which files have autosave off or use lay reading speed. Windows and panes reopen as they were, or each document in its own window if Panes is off here. What you add or remove in one app shows up in the other the next time you switch. Going back this way needs CardMirror 1.22.2-bcb.1 or later.
+- **A warning when a file has formatting CardMirror Native doesn't know.** A file saved by a newer CardMirror could lose that formatting without a word. Now you're told what it is and can open a copy without it. The original isn't changed.
+- **Autosave and lay or flow reading speed are remembered for each file.** Both went back to the default each time you opened it.
+
+### Fixed
+- **Your flow comes along when you switch.** A flow you hadn't saved stayed behind, and a saved one opened without its latest changes. Now the open flow moves with everything in it, both ways. If both apps have a flow with unsaved changes, one opens and the other is kept, and a message says where.
+- **Files save themselves after you switch, as they did in CardMirror.** Autosave started out off in Native even when your settings were copied.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 CardMirror Native now matches the Electron app's 1.22.0-bcb.1.

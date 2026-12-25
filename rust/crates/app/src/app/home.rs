@@ -97,7 +97,7 @@ impl App {
         self.save_home();
     }
 
-    fn save_home(&mut self) {
+    pub(super) fn save_home(&mut self) {
         let json = self.home_data.to_json();
         if json == self.home_json {
             return;
@@ -157,6 +157,15 @@ impl App {
         self.home_data.mark_window_closed(&key_of(id), t);
         self.home_data.record_closed_docs(&docs, t);
         self.home_data.record_recent_workspace(&docs, t);
+    }
+
+    /// Every window open right now, whether or not the last workspace is kept.
+    pub(super) fn open_windows(&self) -> Option<Snapshot> {
+        let panes = self.settings.workspace;
+        let window = |name: &Option<String>, docs| WorkspaceWindow { name: name.clone(), panes, docs };
+        let mut all = vec![window(&self.win_name, window_docs(&self.tabs, &self.slot_of, panes))];
+        all.extend(self.others.iter().map(|w| window(&w.name, window_docs(&w.tabs, &w.slot_of, panes))));
+        hm::build_snapshot(all, now(), false)
     }
 
     /// The app is quitting: stamp it, list every window's documents as recent,
@@ -241,7 +250,7 @@ impl App {
         }
     }
 
-    fn restore_snapshot(&mut self, snap: &Snapshot, ctx: &egui::Context) -> usize {
+    pub(super) fn restore_snapshot(&mut self, snap: &Snapshot, ctx: &egui::Context) -> usize {
         snap.windows.iter().map(|w| self.restore_window(w, ctx)).sum()
     }
 
@@ -251,6 +260,12 @@ impl App {
     /// skipped; ones whose file is gone are counted and said.
     pub(super) fn restore_window(&mut self, win: &WorkspaceWindow, ctx: &egui::Context) -> usize {
         self.home_open = false;
+        // Panes, with Panes off now: a window for each document, or all but
+        // one would be out of sight (`restoreDocsAsWindows`).
+        if win.panes && !self.settings.workspace && win.docs.len() > 1 {
+            let own = |d: &WorkspaceDoc| WorkspaceWindow { name: win.name.clone(), panes: false, docs: vec![d.clone()] };
+            return win.docs.iter().map(own).map(|w| self.restore_window(&w, ctx)).sum();
+        }
         let mut missing = 0;
         let wanted: Vec<&WorkspaceDoc> = win
             .docs
@@ -264,7 +279,8 @@ impl App {
                 ok
             })
             .collect();
-        let blank = self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].editor.dirty && self.tabs[0].editor.doc.plain_text().is_empty();
+        // (Starting up, there is no tab yet.)
+        let blank = self.tabs.is_empty() || self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].editor.dirty && self.tabs[0].editor.doc.plain_text().is_empty();
         let panes = win.panes && self.settings.workspace;
         let opened;
         if wanted.is_empty() {

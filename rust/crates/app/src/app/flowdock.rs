@@ -324,7 +324,18 @@ impl FlowDock {
     /// The flow, presets and recents as they were at the last quit.
     pub(super) fn load() -> Self {
         let mut d = FlowDock::default();
-        let Some(v) = store_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return d };
+        if let Some(v) = store_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+            d.read_json(&v);
+        }
+        d
+    }
+
+    /// The flow, presets and recents from `json`'s shape.
+    fn read_json(&mut self, v: &Value) {
+        let d = self;
+        (d.flow, d.coflow) = (None, None);
+        d.presets.clear();
+        d.recents.clear();
         let text = |v: &Value, k: &str| v[k].as_str().map(str::to_string);
         let on = |v: &Value, k: &str| v[k] == true;
         let f = &v["flow"];
@@ -340,25 +351,63 @@ impl FlowDock {
         d.presets.truncate(MAX_PRESETS);
         for r in v["recents"].as_array().into_iter().flatten() {
             if let (Some(path), Some(name)) = (text(r, "path"), text(r, "name")) {
-                d.recents.push(RecentFlow { path: path.into(), name, at: r["at"].as_u64().unwrap_or(0) });
+                d.recents.push(RecentFlow { path: path.into(), name, at: r["at"].as_f64().unwrap_or(0.0) as u64 });
             }
         }
-        d
     }
 
-    pub(super) fn store(&mut self) {
-        self.store_at = None;
-        let Some(p) = store_path() else { return };
+    /// Put `json`'s shape in place of what is here. The open flow, with its
+    /// undo history and views, stays when it is the same one.
+    pub(super) fn take_json(&mut self, v: &Value) {
+        if self.json() == *v {
+            return;
+        }
+        let mut next = FlowDock::default();
+        next.read_json(v);
+        (self.presets, self.recents) = (next.presets, next.recents);
+        self.store_at = Some(0.0);
+        let core = |f: &Option<Open>| f.as_ref().map(|f| (f.doc.to_json(), f.path.clone(), f.dirty));
+        if core(&self.flow) == core(&next.flow) {
+            return;
+        }
+        // (A preset being made has its own draft and stays.)
+        self.leave_sharing();
+        (self.flow, self.coflow) = (next.flow, next.coflow);
+        self.speech &= self.flow.is_some();
+        self.autosave_at = self.flow.as_ref().filter(|f| f.dirty && f.autosave && f.path.is_some()).map(|_| 0.0);
+        let making = self.preset.as_ref().map(|(p, _)| p.win);
+        for (w, v) in &mut self.views {
+            if Some(*w) != making {
+                *v = View { height: v.height, show_tabs: v.show_tabs, zoom: v.zoom, ..View::default() };
+            }
+        }
+    }
+
+    /// Cells being typed in count as typed.
+    pub(super) fn finish_edits(&mut self) {
+        for w in self.views.keys().copied().collect::<Vec<_>>() {
+            self.commit(w);
+        }
+    }
+
+    /// The flow, presets and recents, in the Electron app's shapes.
+    pub(super) fn json(&self) -> Value {
         let flow = self.flow.as_ref().map(|f| {
             let coflow = self.coflow.as_ref().map(|(c, h)| json!({ "code": c, "host": h }));
             json!({ "doc": f.doc.to_json(), "fileName": f.name, "handle": f.path, "dirty": f.dirty, "autosave": f.autosave, "foreign": f.foreign, "coflow": coflow })
         });
         let presets: Vec<Value> = self.presets.iter().map(|p| json!({ "id": p.id, "name": p.name, "doc": p.doc.to_json() })).collect();
         let recents: Vec<Value> = self.recents.iter().map(|r| json!({ "path": r.path, "name": r.name, "at": r.at })).collect();
+        json!({ "flow": flow, "presets": presets, "recents": recents })
+    }
+
+    pub(super) fn store(&mut self) {
+        self.store_at = None;
+        let Some(p) = store_path() else { return };
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = crate::persist::write_atomic(&p, json!({ "flow": flow, "presets": presets, "recents": recents }).to_string().as_bytes());
+        let _ = crate::persist::write_atomic(&p, self.json().to_string().as_bytes());
     }
 
     fn view(&mut self, win: u64) -> &mut View {

@@ -57,6 +57,8 @@ rust/crates/app    egui/eframe desktop app
   app/sectiondrag.rs dragging headings and cards; app/docdrag.rs documents
   app/switching.rs switching from and to the Electron app; app/electron_settings.rs
                    its settings (a new Electron setting must be added there)
+  app/carry.rs     the lists, flow and windows a switch takes along, merged; its
+                   other half is main's src/editor/native-carry.ts, same rules
   app/rename.rs    renaming a file; app/notices.rs the status bar's notices
   dlg.rs           the larger dialogs' shared look and parts
   app/quickcards.rs Manage Quick Cards; app/inbox.rs the Inbox

@@ -32,6 +32,7 @@ mod settings_page;
 mod external;
 mod electron_settings;
 mod switching;
+mod carry;
 mod accountui;
 mod home;
 mod linked;
@@ -72,6 +73,8 @@ pub struct Tab {
     /// Stable id (indices shift when tabs close).
     pub uid: u64,
     pub autosave: bool,
+    /// The reading speed (lay or flow) last remembered for its file.
+    lay_noted: bool,
     seen_changes: u64,
     last_change: f64,
     saving: bool,
@@ -96,7 +99,7 @@ pub struct Tab {
 
 impl Tab {
     fn new(editor: Editor, path: Option<PathBuf>, format: Format, title: String, uid: u64, autosave: bool) -> Self {
-        Tab { editor, path, format, title, uid, autosave, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None, link: None, link_seen: (0, false, None), follower: false, leases: Default::default() }
+        Tab { editor, path, format, title, uid, autosave, lay_noted: false, seen_changes: 0, last_change: 0.0, saving: false, recovery_changes: 0, collab: None, collab_last_send: 0.0, disk_base: None, disk: Default::default(), last_poll: 0.0, learn_key: None, link: None, link_seen: (0, false, None), follower: false, leases: Default::default() }
     }
 }
 
@@ -302,6 +305,10 @@ pub struct Settings {
     pub hide_comments: bool,
     /// Autosave starts on for newly opened documents.
     pub autosave_default: bool,
+    /// Files whose autosave was turned on or off by hand.
+    pub autosave_paths: std::collections::BTreeMap<String, bool>,
+    /// Files switched to lay (true) or flow reading speed by hand.
+    pub lay_paths: std::collections::BTreeMap<String, bool>,
     /// Shrink leaves omission notes and integrity markers full size.
     pub shrink_protects: bool,
     /// Your own text Shrink leaves full size: (pattern, is a regex)
@@ -703,7 +710,7 @@ pub struct App {
     ribbon_menu_w: f32,
     /// Reload From Disk over unsaved edits: waiting for the go-ahead (tab uid).
     confirm_reload: Option<u64>,
-    damaged: Option<crate::damaged::DamagedOffer>,
+    damaged: Vec<crate::damaged::DamagedOffer>,
     compare: crate::compare::CompareUi,
     snapshots: crate::history::Snapshotter,
     versions: crate::history::VersionUi,
@@ -1165,7 +1172,7 @@ impl App {
             settings_query: String::new(),
             ribbon_menu_w: 0.0,
             confirm_reload: None,
-            damaged: None,
+            damaged: Vec::new(),
             compare: Default::default(),
             snapshots: Default::default(),
             versions: Default::default(),
@@ -1276,10 +1283,15 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             quit::mac::install(&cc.egui_ctx);
-            app.menu_bar = crate::menu::MenuBar::install(&cc.egui_ctx, &app.settings.key_overrides, &app.settings.recent);
         }
         // The previous session's record becomes the last workspace.
         app.load_home();
+        // Coming from the Electron app: its lists, its flow and its windows.
+        let came = app.switched_in(came, &cc.egui_ctx);
+        #[cfg(target_os = "macos")]
+        {
+            app.menu_bar = crate::menu::MenuBar::install(&cc.egui_ctx, &app.settings.key_overrides, &app.settings.recent);
+        }
         crate::launch::listen(&cc.egui_ctx);
         for f in came.into_iter().chain(files).chain(crate::launch::take().0) {
             if is_flow_file(&f) {
@@ -1480,8 +1492,8 @@ impl App {
                 Ok(f) => {
                     // Content the reader couldn't place would be lost by saving
                     // onto this file: offer a repaired copy instead.
-                    if !f.report.dropped.is_empty() {
-                        self.damaged = Some(crate::damaged::DamagedOffer::new(title, f.doc, f.report.dropped));
+                    if !f.report.whole() {
+                        self.damaged.push(crate::damaged::DamagedOffer::new(title, f.doc, f.report));
                         return;
                     }
                     (f.doc, String::new())
@@ -1521,7 +1533,7 @@ impl App {
         let id = self.fresh_id();
         let uid = self.next_id;
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut tab = Tab::new(Editor::new(doc, id), Some(path.to_path_buf()), format, title, uid, self.settings.autosave_default);
+        let mut tab = Tab::new(Editor::new(doc, id), Some(path.to_path_buf()), format, title, uid, self.autosave_for(path));
         tab.disk_base = std::fs::read(path).ok().and_then(|b| crate::disk::baseline_of(path, &b));
         if reuse {
             self.tabs[0] = tab;
@@ -1543,6 +1555,19 @@ impl App {
         } else {
             Some((format!("Opened with notes: {notice}"), f64::MAX))
         };
+    }
+
+    /// Whether a file opens with autosave on: as last set for it, else the setting.
+    fn autosave_for(&self, path: &Path) -> bool {
+        self.settings.autosave_paths.get(&*path.to_string_lossy()).copied().unwrap_or(self.settings.autosave_default)
+    }
+
+    /// Autosave turned on or off by hand; remembered for the file.
+    fn set_autosave(&mut self, i: usize, on: bool) {
+        self.tabs[i].autosave = on;
+        if let Some(p) = &self.tabs[i].path {
+            self.settings.autosave_paths.insert(p.to_string_lossy().into_owned(), on);
+        }
     }
 
     /// `into`: the pane whose Open was used, which is not asked about.
@@ -1902,6 +1927,9 @@ impl App {
                 let f = parse_native(&bytes).map_err(|e| e.to_string())?;
                 if !f.report.dropped.is_empty() {
                     return Err("it can't be read in full; open it again to repair it".into());
+                }
+                if !f.report.whole() {
+                    return Err("it has formatting this version of CardMirror Native doesn't know".into());
                 }
                 f.doc
             }
@@ -4599,9 +4627,8 @@ impl App {
                 say = Some(if n == 0 { "Put the cursor in a card (or select some) first".to_string() } else { format!("Converted {n} card{} to read mode", if n == 1 { "" } else { "s" }) });
             }
             "toggleAutosave" => {
-                let t = &mut self.tabs[a];
-                t.autosave = !t.autosave;
-                say = Some(if t.autosave { "Autosave on" } else { "Autosave off" }.into());
+                self.set_autosave(a, !self.tabs[a].autosave);
+                say = Some(if self.tabs[a].autosave { "Autosave on" } else { "Autosave off" }.into());
             }
             "toggleParagraphIntegrity" => {
                 self.settings.integrity_off = !self.settings.integrity_off;
@@ -5078,8 +5105,7 @@ impl App {
                     });
                 });
                 if toggle_auto {
-                    let tab = &mut self.tabs[self.active];
-                    tab.autosave = !tab.autosave;
+                    self.set_autosave(self.active, !self.tabs[self.active].autosave);
                 }
             }
             "speech" => {
@@ -6656,7 +6682,7 @@ impl App {
         }
         match run {
             Some("save") => self.exec("save", &ctx),
-            Some("autosave") => self.tabs[i].autosave = !auto,
+            Some("autosave") => self.set_autosave(i, !auto),
             Some("expand") => self.toggle_slot_expand(),
             Some("hide") => self.hide_focused_slot(&ctx),
             Some("nav") => match slot {
@@ -8352,8 +8378,9 @@ impl eframe::App for App {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let frame_start = std::time::Instant::now();
+        self.keep_carried(frame);
         self.apply_prefs(ctx);
         #[cfg(target_os = "macos")]
         self.menu_actions(ctx);
@@ -8406,6 +8433,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         crate::launch::release();
+        self.flows.finish_edits();
         self.home_on_exit();
         self.round_on_exit();
         self.external.close();
@@ -8514,9 +8542,16 @@ impl App {
         let marker = self.settings.reading.timer.marker_elapsed(now);
         let target = self.active;
         for (k, t) in self.tabs.iter_mut().enumerate() {
+            let path = t.path.as_ref().map(|p| p.to_string_lossy());
             if !t.editor.lay_initialized {
-                t.editor.lay = self.settings.reading.default_lay && self.settings.reading.has_lay();
+                let chosen = path.as_ref().and_then(|p| self.settings.lay_paths.get(&**p)).copied();
+                t.editor.lay = chosen.unwrap_or(self.settings.reading.default_lay) && self.settings.reading.has_lay();
                 t.editor.lay_initialized = true;
+                t.lay_noted = t.editor.lay;
+            } else if let Some(p) = path.filter(|_| t.lay_noted != t.editor.lay) {
+                // Switched by hand: remembered for the file.
+                self.settings.lay_paths.insert(p.into_owned(), t.editor.lay);
+                t.lay_noted = t.editor.lay;
             }
             t.editor.marker_label = marker.clone();
             t.editor.pace = if k == target { self.settings.reading.pace_for(&t.editor, now) } else { None };
@@ -9185,12 +9220,12 @@ impl App {
                 }
             }
         }
-        if let Some(d) = &mut self.damaged {
+        if let Some(d) = self.damaged.first_mut() {
             match damaged_ui(ctx, d) {
                 DamagedAction::None => {}
-                DamagedAction::Cancel => self.damaged = None,
+                DamagedAction::Cancel => drop(self.damaged.remove(0)),
                 DamagedAction::OpenRepaired => {
-                    let d = self.damaged.take().unwrap();
+                    let d = self.damaged.remove(0);
                     let title = d.repaired_name();
                     let id = self.fresh_id();
                     let uid = self.next_id;

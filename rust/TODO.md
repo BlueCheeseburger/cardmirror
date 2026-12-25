@@ -1,7 +1,9 @@
 # CardMirror Native: what's left
 
 Every known bug and unfinished job for **CardMirror Native** (the Rust edition),
-as of 2026-12-24. Native matches the Electron app at **1.22.0-bcb.1**.
+as of 2026-12-25. Native matches the Electron app at **1.22.0-bcb.1**. The Electron
+app is at 1.22.2-bcb.1: upstream 1.22.1 and 1.22.2 (hover select, hat mode and
+precision key changes, menus that fade in) are not in Native yet.
 Delete an entry when it is done. Bug details are also in [KNOWN_BUGS.md](./KNOWN_BUGS.md); how the code is
 laid out is in [HANDOFF.md](./HANDOFF.md).
 
