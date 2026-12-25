@@ -33,15 +33,23 @@ const WIN_EXE = 'cardmirror-native.exe';
 const LINUX_APPIMAGE = 'CardMirror-Native.AppImage';
 const LINUX_DESKTOP = 'cardmirror-native-appimage.desktop';
 
-/** The oldest Native that reads the hand-off file. An older copy that is
- *  already installed is updated on the way over. */
-export const MIN_NATIVE_VERSION = '1.22.0-bcb.1';
+/** The oldest Native that takes everything the hand-off file holds (the flow
+ *  and the lists, not only settings and files). An older copy that is already
+ *  installed is updated on the way over. */
+export const MIN_NATIVE_VERSION = '1.22.0-bcb.1.1';
 
 /** About how big the download is, said before it starts. */
 export const DOWNLOAD_MB: Record<NativePlatform, number> = { darwin: 60, win32: 20, linux: 35 };
 
-/** Read by Native as it starts (`handoff.rs`). */
+/** Read by Native as it starts (`switching.rs`). */
 export const HANDOFF_FILE = 'switch-from-electron.json';
+/** Left by Native for this app as it goes back. */
+export const RETURN_FILE = 'switch-from-native.json';
+/** Both apps' lists as they were after the last switch (`native-carry.ts`),
+ *  written by whichever app received it. */
+export const BASE_FILE = 'last-switch.json';
+/** Documents left behind longer ago than this don't reopen by themselves. */
+const FRESH_MS = 10 * 60 * 1000;
 
 // ─── Versions and releases ─────────────────────────────────────────
 
@@ -458,14 +466,57 @@ export interface Handoff {
   settings: Record<string, unknown> | null;
   /** The saved documents that were open. */
   files: string[];
+  /** The flow, recents and the like (`native-carry.ts`). */
+  carry?: unknown;
 }
 
-/** Leave `h` for Native to read as it starts. */
-export function writeHandoff(dataDir: string, h: Handoff, now = Date.now()): void {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const file = path.join(dataDir, HANDOFF_FILE);
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, at: now, ...h }), { mode: 0o600 });
+function writeWhole(file: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(data), { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
+}
+
+function readObject(file: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Leave `h` for Native to read as it starts. `returns`: this app reads a
+ *  note back, so Native can send more than file names. */
+export function writeHandoff(dataDir: string, h: Handoff, now = Date.now()): void {
+  writeWhole(path.join(dataDir, HANDOFF_FILE), { version: 1, returns: 1, at: now, ...h });
+}
+
+export interface ReturnNote {
+  carry: Record<string, unknown>;
+  base: Record<string, unknown>;
+  fresh: boolean;
+}
+
+/** What Native left for this app, if anything. It stays until `finishReturn`. */
+export function readReturnNote(dataDir: string, now = Date.now()): ReturnNote | null {
+  const file = path.join(dataDir, RETURN_FILE);
+  if (!fs.existsSync(file)) return null;
+  const note = readObject(file);
+  const carry = note?.['carry'];
+  if (!carry || typeof carry !== 'object') {
+    fs.rmSync(file, { force: true });
+    return null;
+  }
+  const at = typeof note?.['at'] === 'number' ? note['at'] : 0;
+  return { carry: carry as Record<string, unknown>, base: readObject(path.join(dataDir, BASE_FILE)) ?? {}, fresh: Math.abs(now - at) < FRESH_MS };
+}
+
+/** The note has been dealt with. `base` is null when it couldn't be used. */
+export function finishReturn(dataDir: string, base: unknown): void {
+  if (base && typeof base === 'object') writeWhole(path.join(dataDir, BASE_FILE), base);
+  fs.rmSync(path.join(dataDir, RETURN_FILE), { force: true });
+  // An older one going the other way would undo what this one brought.
+  fs.rmSync(path.join(dataDir, HANDOFF_FILE), { force: true });
 }
 
 const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;

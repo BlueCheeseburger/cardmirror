@@ -7,6 +7,8 @@
  * multi-pane / mobile shells install to take over per-pane state.
  */
 
+// First: it brings lists that the modules below read as they load.
+import { takeFlowClashMessage, takeReturnedLayout } from './native-return.js';
 import { IS_DOWNFILE_WINDOW, refuseInDownfile } from './downfile/downfile-flag.js';
 import { downfileToPlugin } from './downfile/downfile-plugin.js';
 import { loadRoundMode } from './round-mode/round-mode.js';
@@ -191,6 +193,7 @@ import {
  *  during module evaluation and reads it before the mode-switch
  *  helpers further down would have been reached. */
 const MODE_SWITCH_MARKER_KEY = 'cardmirror:mode-switch-recovery';
+import { nativeLuggage } from './native-switch-ui.js';
 import { isAutosaveOnForPath, setAutosaveForPath } from './autosave-prefs-store.js';
 import { isLaySpeakingForPath, setLaySpeakingForPath } from './lay-speaking-store.js';
 import {
@@ -211,6 +214,7 @@ import {
   CHROME_SCALE_MAX_PCT,
   migrateAutoUpdateOptOut, migrateDistinguishShadingDefault, migrateExtraFormattingDefault,
   migrateWorkspaceDefaults, effectiveDocTypeFormat } from './settings.js';
+import { sectionAnchor } from './settings-categories.js';
 import { customTitleBarAvailable, initTitleBar, titleBarOverlayColors } from './title-bar.js';
 import {
   APP_THEME_DOC_TOKEN_NAMES,
@@ -419,6 +423,7 @@ import {
   buildRibbonKeymap,
   commandLabelFor,
   getRibbonCommand,
+  highlightAcronym,
   formatKeyForDisplay,
   primaryKeyFor,
   ribbonKeyStringFor,
@@ -3129,6 +3134,17 @@ function loadSettingsUi(): Promise<typeof import('./settings-ui.js')> {
 settingsBtn.addEventListener('click', () => {
   void loadSettingsUi().then((m) => m.openSettings());
 });
+// The Settings code is fetched ahead of its first use, once start-up
+// has settled and the app is idle. Not for the load time, which is
+// small. A dialog whose code arrives after the frame its command ran
+// in is built inside a later frame, and by then anything animating on
+// it has lost the build time off its clock, so its entrance stutters
+// that first time. Loaded ahead, a first open is built in the
+// command's own task, like every later one. The phone layout has its
+// own settings screen.
+if (!isMobileLayout()) {
+  setTimeout(() => scheduleIdle(() => void loadSettingsUi(), Infinity), 3000);
+}
 /**
  * Tiny adapter to invoke a `RibbonCommandId` against the active view
  * with the live context. Used by every menu item and ribbon button so
@@ -4357,6 +4373,15 @@ function applyReduceMotion(pref: 'auto' | 'on' | 'off'): void {
   }
 }
 
+/** Apply the `instantEntrances` setting onto the document root as
+ *  `data-entrances="off"`, which the entrance rules in `style.css`
+ *  stand down for. Narrower than `data-motion`: nothing else that
+ *  animates is touched. */
+function applyInstantEntrances(on: boolean): void {
+  if (on) document.documentElement.setAttribute('data-entrances', 'off');
+  else document.documentElement.removeAttribute('data-entrances');
+}
+
 /** Color-vision preset: `data-cvd="friendly"` gates the Okabe-Ito
  *  token blocks in style.css. Orthogonal to `data-theme` (composes
  *  with dark); hand-set Color overrides land as inline styles on
@@ -4708,6 +4733,7 @@ settings.subscribe((s) => {
   applyTheme(s.theme, s.docTheme);
   applyIconSet(s.iconSet);
   applyReduceMotion(s.reduceMotion);
+  applyInstantEntrances(s.instantEntrances);
   applyColorVision(s.colorVisionFriendly);
   applyAnnotationShapes(s.annotationShapes);
   applyDistinguishShading(s.distinguishShading);
@@ -5142,6 +5168,7 @@ syncSystemTitleBar(settings.get('systemTitleBar'));
 applyTheme(settings.get('theme'), settings.get('docTheme'));
 applyIconSet(settings.get('iconSet'));
 applyReduceMotion(settings.get('reduceMotion'));
+applyInstantEntrances(settings.get('instantEntrances'));
 applyColorVision(settings.get('colorVisionFriendly'));
 applyAnnotationShapes(settings.get('annotationShapes'));
 applyDistinguishShading(settings.get('distinguishShading'));
@@ -6695,12 +6722,16 @@ function makeNewDocBody(): PMNode {
 
 configureHoverSelect({
   buildCommand: (id) => getRibbonCommand(id, ribbonContext),
+  buildAcronymCommand: (format) =>
+    format === 'highlight'
+      ? highlightAcronym(ribbonContext.highlightColor, { underlinedOnly: true })
+      : getRibbonCommand(format === 'underline' ? 'underlineAcronym' : 'emphasizeAcronym', ribbonContext),
   highlightCss: () => {
     const name = settings.get('lastHighlightColor');
     if (name === null) return null;
     return '#' + (highlightRgbFor(name) ?? 'ffff00');
   },
-  openSettings: () => ribbonContext.openSettings(),
+  openSettings: openDragFreeSettings,
 });
 if (settings.get('hoverSelectArmOnOpen')) setHoverSelectArmed(true);
 configureHatMode({
@@ -6712,8 +6743,16 @@ configureHatMode({
     if (name === null) return null;
     return '#' + (highlightRgbFor(name) ?? 'ffff00');
   },
-  openSettings: () => ribbonContext.openSettings(),
+  openSettings: openDragFreeSettings,
 });
+
+/** Settings, opened where the settings of hover select and hat mode
+ *  are: the gear on their key bar is asking about them. */
+function openDragFreeSettings(): void {
+  void loadSettingsUi().then((m) =>
+    m.openSettings({ category: 'accessibility', anchor: sectionAnchor('Selecting without dragging') }),
+  );
+}
 
 /**
  * Build the editor's plugin list. Extracted so that `mountView` and
@@ -9412,7 +9451,25 @@ let lastWorkspaceEnabledSeen = settings.get('lastWorkspaceEnabled');
 // cannot await). Desktop only: the web edition records nothing.
 {
   const closingHost = getElectronHost();
-  if (closingHost) installWindowCloseForget(() => closingHost.isAppQuitting());
+  if (closingHost) {
+    installWindowCloseForget(() => closingHost.isAppQuitting());
+    // Closing to open CardMirror Native: it gets everything as it is now.
+    window.addEventListener('pagehide', () => {
+      try {
+        closingHost.sendNativeCarry(nativeLuggage);
+      } catch (err) {
+        console.warn('Could not send the latest to CardMirror Native:', err);
+      }
+    });
+  }
+}
+
+/** Back from CardMirror Native: open the windows it had. */
+async function reopenFromNative(): Promise<void> {
+  const layout = takeReturnedLayout();
+  if (layout && (await restoreWorkspace(layout)) === 0) homeScreen.show();
+  const clash = takeFlowClashMessage();
+  if (clash) void alertDialog(clash, { title: 'Two unsaved flows' });
 }
 
 /** Publish this single-doc window's open doc to the workspace store.
@@ -13004,6 +13061,7 @@ if (BOOT_MULTI_DOC_WORKSPACE) {
         // the recovery sidebar overlays it, and a mode-switch reload's
         // auto-reopened docs hide it via the slot-populated hook.
         homeScreen.show();
+        await reopenFromNative();
         await runStartupRecovery();
       }
     }
@@ -13143,6 +13201,7 @@ async function initSingleDocBoot(): Promise<void> {
     // runStartupRecovery's mount path. We show home first so a
     // no-recovery launch lands on the hub rather than a blank doc.
     homeScreen.show();
+    await reopenFromNative();
     await runStartupRecovery();
   }
   if (isFirst) {

@@ -5,15 +5,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  BASE_FILE,
   HANDOFF_FILE,
   MIN_NATIVE_VERSION,
   NATIVE_BUNDLE_ID,
+  RETURN_FILE,
   SwitchError,
   canHandOver,
   compareVersions,
   downloadNative,
   expectedSha256,
   findNative,
+  finishReturn,
   hasWaitingCards,
   installNative,
   launchCommand,
@@ -21,6 +24,7 @@ import {
   nativeDataDir,
   nativeSupported,
   pickNativeRelease,
+  readReturnNote,
   regValue,
   uninstallNative,
   writeHandoff,
@@ -225,6 +229,7 @@ describe('handing over', () => {
     const file = path.join(dir, HANDOFF_FILE);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({
       version: 1,
+      returns: 1,
       at: 5,
       app: '/Applications/CardMirror.app',
       settings: { theme: 'dark' },
@@ -232,6 +237,26 @@ describe('handing over', () => {
     });
     if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(dir)).toEqual([HANDOFF_FILE]);
+  });
+
+  it('reads the note Native leaves, and puts it away only when told', () => {
+    const file = path.join(dir, RETURN_FILE);
+    expect(readReturnNote(dir)).toBeNull();
+    fs.writeFileSync(file, JSON.stringify({ version: 1, at: 1000, carry: { pins: ['/a'] } }));
+    fs.writeFileSync(path.join(dir, BASE_FILE), JSON.stringify({ native: { pins: [] } }));
+    expect(readReturnNote(dir, 2000)).toEqual({ carry: { pins: ['/a'] }, base: { native: { pins: [] } }, fresh: true });
+    expect(readReturnNote(dir, 1000 + 11 * 60_000)?.fresh).toBe(false);
+    // One going the other way is older than this one.
+    writeHandoff(dir, { app: '/x', settings: null, files: [] });
+    finishReturn(dir, { native: { pins: ['/a'] } });
+    expect(fs.readdirSync(dir)).toEqual([BASE_FILE]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'))).toEqual({ native: { pins: ['/a'] } });
+    // Half a note doesn't stay, and one that couldn't be used leaves the base.
+    fs.writeFileSync(file, '{ half');
+    expect(readReturnNote(dir)).toBeNull();
+    expect(fs.existsSync(file)).toBe(false);
+    finishReturn(dir, null);
+    expect(fs.readdirSync(dir)).toEqual([BASE_FILE]);
   });
 
   it('waits for this app on Windows, and quotes both paths', () => {

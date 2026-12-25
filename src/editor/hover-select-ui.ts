@@ -4,9 +4,10 @@
  * key starts a span at the word under the pointer, the pointer glides
  * (or the wheel rolls) to the last word, and a second format key
  * applies that format from one to the other. Around that: a held
- * chunk key moves the far end a phrase at a time, a rest of the pointer
- * can stand in for the second press, and a wheel notch straight after
- * a format moves the end of the span that was just formatted.
+ * chunk key moves the far end a phrase at a time, a held acronym key
+ * puts the format on the first letter of each word only, a rest of the
+ * pointer can stand in for the second press, and a wheel notch straight
+ * after a format moves the end of the span that was just formatted.
  *
  * This module is the mode's one controller for the whole window. It
  * tracks the pointer, reads the four slot keys and the wheel, draws
@@ -44,35 +45,48 @@ import {
   headOnAnchor,
   isTypingKey,
   movedBeyond,
+  releaseApplies,
+  slowAimX,
   spanFor,
   typingLocked,
   restsOnBoundary,
   wheelStep,
+  AIM_GAIN,
+  type AimOrigin,
   type ChunkModel,
   type FormatSlot,
+  type KeyLike,
+  type SlotKey,
   type StepUnit,
 } from './hover-select-core.js';
-import { currentSlots, keyLike, releasesSlot } from './hover-select-keys.js';
+import { currentSlots, keyCapLabel, keyLike, releasesSlot } from './hover-select-keys.js';
 import { slotOf } from './hover-select-core.js';
 import { hoverStateOf, setHoverViewHooks, withHoverMeta, type HoverSelectState } from './hover-select-plugin.js';
-import { formatDirection, refusalText, reportFormat } from './format-report.js';
+import { formatDirection, refusalText, reportAcronymFormat, reportFormat } from './format-report.js';
 import { blocksAround, changedRanges, markDiff, restoreMarks } from './mark-diff.js';
 import { ModeKeyDisplay, type KeyCapModel } from './mode-key-display.js';
 import { tallyKey, tallyNotches, tallyNudge, tallyRows, tallySpan } from './mode-stats.js';
+import { PrecisionLoupe } from './precision-loupe.js';
 import {
   SpanPainter,
+  charRectAfter,
   dropOverlay,
   geometryChanged,
   inkRange,
   lineRects,
   motionReduced,
+  onContentReflow,
   overlayFor,
   placeBox,
+  type Box,
   popIn,
   posAtPointIn,
   type OverlayLayer,
 } from './mode-overlay.js';
 import {
+  acronymHeld,
+  acronymKeyDown,
+  acronymKeyUp,
   chunkHeld,
   chunkKeyDown,
   chunkKeyUp,
@@ -81,6 +95,7 @@ import {
   precisionKeyDown,
   precisionKeyUp,
   releasePrecision,
+  resetAcronymLatch,
   resetPrecisionLatch,
 } from './precision-key.js';
 import {
@@ -96,7 +111,7 @@ import {
   type Unit,
 } from './text-units.js';
 import { setTextEntry } from './typing-surface.js';
-import { formatKeyForDisplay } from './ribbon-commands.js';
+import { acronymRangesFor } from './ribbon-commands.js';
 import { edgeAutoscrollDelta, startDragSelection } from './word-selection-plugin.js';
 import { getSimilarSelectionState } from './similar-selection-plugin.js';
 
@@ -105,6 +120,9 @@ export type HoverFormatCommand = 'applyUnderline' | 'applyEmphasis' | 'applyHigh
 export interface HoverSelectDeps {
   /** The ribbon command for a format, bound to the app's context. */
   buildCommand(id: HoverFormatCommand): Command;
+  /** The command that puts a format on the acronym letters of the
+   *  selection. Highlight's obeys "Highlight underlined text only". */
+  buildAcronymCommand(format: 'underline' | 'emphasis' | 'highlight'): Command;
   /** The active highlight color as CSS, for the key cap's swatch. */
   highlightCss?: () => string | null;
   /** Open Settings, for the bar's settings button. */
@@ -120,10 +138,45 @@ const FORMAT: Record<
   3: { id: 'applyHighlight', name: 'Highlight', past: 'Highlighted', tone: 'highlight', bit: FMT_HIGHLIGHT },
 };
 
+/** One format applied to a span: which, and whether to the whole of it
+ *  or to its acronym letters. */
+interface Applied {
+  slot: FormatSlot;
+  acronym: boolean;
+}
+
+const appliedKey = (a: Applied): string => `${a.slot}${a.acronym ? 'a' : ''}`;
+
+function commandFor(a: Applied): Command | undefined {
+  return a.acronym ? deps?.buildAcronymCommand(FORMAT[a.slot].tone) : deps?.buildCommand(FORMAT[a.slot].id);
+}
+
+/** Whether a key or chord, in the ribbon's key-string form, types a
+ *  character when nothing takes it first. */
+function chordTypes(chord: string): boolean {
+  const parts = chord.split('-');
+  if (parts.includes('Mod') || parts.includes('Alt')) return false;
+  const main = parts[parts.length - 1] ?? '';
+  return main.length === 1 || main === 'Space' || main === 'Enter';
+}
+
 /** How long the lens takes to settle on a new word. Short enough that
  *  it never trails the pointer by a visible distance; long enough to
  *  read as motion, not a jump. */
 const LENS_MS = 85;
+/** A lens shown again within this long of being taken away glides on
+ *  from where it was. About the length of its wait and fade-out
+ *  (style.css), so one that has gone from sight arrives in place
+ *  instead. */
+const LENS_BACK_MS = 150;
+/** The share of the time since the lens last changed word that its
+ *  next glide may take. */
+const LENS_PACE = 0.6;
+/** A glide shorter than this is not worth a frame: the lens is put on
+ *  the word at once. */
+const LENS_MIN_MS = 14;
+/** The fade-in of a lens arriving from nothing. */
+const LENS_IN_MS = 60;
 /** The pointer counts as over a word this far outside its box, so the
  *  gaps between words and lines are not dead zones. */
 const SLOP_X = 14;
@@ -162,6 +215,26 @@ const views = new Set<EditorView>();
 const ptr = { x: 0, y: 0, has: false, target: null as EventTarget | null, lastY: 0, towardBottomAt: -Infinity, towardTopAt: -Infinity };
 let rafId = 0;
 let scrollStamp = 0;
+
+// ─── Slower aim ───────────────────────────────────────────────────
+
+const loupe = new PrecisionLoupe();
+/** Where slower aim began or was last re-centred; null while it is off. */
+let aimOrigin: AimOrigin | null = null;
+
+function slowAim(): boolean {
+  return precisionHeld() && settings.get('precisionMagnifier') === 'slow';
+}
+
+/** The x the pointer stands for when looking for a letter edge. With
+ *  the precision key on and slower aim chosen it moves a third as far
+ *  as the pointer; otherwise it is the pointer's own. Up and down is
+ *  always the pointer's own, so the next line is no further away. */
+function aimX(): number {
+  if (!slowAim()) return ptr.x;
+  aimOrigin ??= { docX: ptr.x, ptrX: ptr.x };
+  return slowAimX(aimOrigin, ptr.x);
+}
 
 /** The view holding a pending or just-committed span. */
 let spanView: EditorView | null = null;
@@ -222,6 +295,7 @@ export function setHoverSelectArmed(on: boolean): void {
     }
     releasePrecision();
     resetPrecisionLatch();
+    resetAcronymLatch();
     display?.announce('Hover select off');
     display?.show(false);
   }
@@ -267,8 +341,18 @@ setHoverViewHooks({
 
 onPrecisionChange(() => {
   if (!armed) return;
+  if (slowAim()) {
+    aimOrigin = { docX: ptr.x, ptrX: ptr.x };
+  } else {
+    // The pointer is now somewhere the far end is not: the far end
+    // stays where slower aim left it until the pointer moves again.
+    if (aimOrigin && spanIsPending() && Math.abs(ptr.x - slowAimX(aimOrigin, ptr.x)) > 1) wheelHold = { x: ptr.x, y: ptr.y };
+    aimOrigin = null;
+    if (!precisionHeld()) loupe.hide();
+  }
   for (const v of views) v.dom.classList.toggle('pmd-hover-precise', precisionHeld());
   hit = null;
+  syncLetters();
   // The far end is placed again under the new unit without waiting for
   // the pointer to move.
   schedule();
@@ -279,6 +363,9 @@ settings.subscribe(() => {
   display?.setCapsVisible(settings.get('hoverSelectKeyDisplay'));
   display?.setTallyVisible(settings.get('dragFreeTally'));
   if (!settings.get('hoverSelectDwell')) cancelDwell();
+  if (!settings.get('hoverSelectHoldToApply')) holding = null;
+  if (settings.get('precisionMagnifier') !== 'slow') aimOrigin = null;
+  schedule();
   signature = '';
   syncTextEntry();
   syncDisplay();
@@ -297,7 +384,10 @@ function addListeners(): void {
   window.addEventListener('mousedown', onMouseDown, true);
   window.addEventListener('mouseup', onMouseUp, true);
   window.addEventListener('click', onClick, true);
+  stopReflowWatch = onContentReflow(textMoved);
 }
+
+let stopReflowWatch: (() => void) | null = null;
 
 function removeListeners(): void {
   window.removeEventListener('pointermove', onPointerMove, { capture: true });
@@ -310,6 +400,11 @@ function removeListeners(): void {
   window.removeEventListener('mousedown', onMouseDown, true);
   window.removeEventListener('mouseup', onMouseUp, true);
   window.removeEventListener('click', onClick, true);
+  stopReflowWatch?.();
+  stopReflowWatch = null;
+  holding = null;
+  aimOrigin = null;
+  loupe.destroy();
   setWheelListening(false);
   if (rafId) cancelAnimationFrame(rafId);
   rafId = 0;
@@ -354,6 +449,8 @@ function onPointerGone(e: PointerEvent): void {
 
 function onBlur(): void {
   flushHead();
+  // Nor does the key-up of a held format key: its span stays open.
+  holding = null;
   // The key-up of a key held across a focus change never arrives.
   releasePrecision();
 }
@@ -367,12 +464,24 @@ function onScroll(): void {
 }
 
 function onResize(): void {
-  layoutStamp++;
   geometryChanged();
+  textMoved();
+}
+
+/** Text has moved on screen with no scroll and perhaps no edit (the
+ *  window or a pane resized, a zoom, text above changing height): what
+ *  is remembered about the pointed word is void, and a span on screen
+ *  is measured again. */
+function textMoved(): void {
+  layoutStamp++;
   hit = null;
   dockedTo = null;
   flushHead();
   if (spanView && hoverStateOf(spanView.state).phase === 'pending') drawSelectionSpan(spanView, false);
+  if (windowRing) {
+    const box = windowRingBox(windowRing.view);
+    if (box) placeBox(windowRing.el, box);
+  }
   schedule();
 }
 
@@ -406,7 +515,7 @@ interface Hit {
 }
 let hit: Hit | null = null;
 /** Bumped when text may have moved without a scroll or an edit: a
- *  resize, a zoom, a pane rearranged. */
+ *  resize, a zoom, a pane rearranged (`textMoved`). */
 let layoutStamp = 0;
 
 function unitRect(view: EditorView, from: number, to: number): Rect | null {
@@ -521,15 +630,23 @@ function blockUnderPointer(view: EditorView, doc: EditorState['doc']): { from: n
 function posUnderPointer(view: EditorView, doc: EditorState['doc']): number | null {
   const block = blockUnderPointer(view, doc);
   if (block) {
-    const fast = posAtPointIn(view, block.from, block.to, ptr.x, ptr.y);
+    const fast = posAtPointIn(view, block.from, block.to, aimX(), ptr.y);
     if (fast !== null) return fast;
   }
-  return view.posAtCoords({ left: ptr.x, top: ptr.y })?.pos ?? null;
+  return view.posAtCoords({ left: aimX(), top: ptr.y })?.pos ?? null;
 }
 
 function hitTest(view: EditorView, doc: EditorState['doc'], precise: boolean): Hit | null {
-  const pos = posUnderPointer(view, doc);
-  if (pos === null || besideAtom(doc, pos)) return null;
+  let pos = posUnderPointer(view, doc);
+  if (pos === null) return null;
+  if (precise) {
+    // The search answers with the letter under the point, which is the
+    // edge on its left; the edge wanted is the nearer of its two.
+    const r = charRectAfter(view, pos);
+    const x = aimX();
+    if (r && x > (r.left + r.right) / 2 && x <= r.right + 1 && ptr.y >= r.top && ptr.y <= r.bottom && pos < doc.content.size) pos += 1;
+  }
+  if (besideAtom(doc, pos)) return null;
   const at = { pos };
   const stamp = { view, doc, scroll: scrollStamp, layout: layoutStamp, precise, beyond: false };
   if (precise) {
@@ -540,7 +657,7 @@ function hitTest(view: EditorView, doc: EditorState['doc'], precise: boolean): H
     } catch {
       return null;
     }
-    if (ptr.y < c.top - SLOP_Y || ptr.y > c.bottom + SLOP_Y || Math.abs(ptr.x - c.left) > SLOP_X * 2) return null;
+    if (ptr.y < c.top - SLOP_Y || ptr.y > c.bottom + SLOP_Y || Math.abs(aimX() - c.left) > SLOP_X * 2) return null;
     return { ...stamp, from: at.pos, to: at.pos, rect: { left: c.left - 1, top: c.top, right: c.left + 1, bottom: c.bottom } };
   }
   const unit = pointedUnit(doc, at.pos);
@@ -598,10 +715,45 @@ function frame(now: number): void {
     if (target && !target.beyond) showLens(target);
     else hideLens(false);
   }
+  syncLoupe(under, sv, st);
   // With the pointer outside every pane and none focused, the bar still
   // needs a pane to sit in.
   dockDisplay(under ?? sv ?? focusedView() ?? views.values().next().value ?? null);
   syncDisplay();
+}
+
+/** The pointer keeps this far inside the magnifier under slower aim;
+ *  nearer its edge, the enlarged line is re-centred on the pointer. */
+const LOUPE_EDGE = 40;
+
+/** Show the precision key's magnifier on the line being aimed at, or
+ *  take it away. */
+function syncLoupe(under: EditorView | null, sv: EditorView | null, st: HoverSelectState | null): void {
+  const mode = settings.get('precisionMagnifier');
+  if (mode === 'off' || !precisionHeld() || !ptr.has || !under) {
+    loupe.hide();
+    return;
+  }
+  let pos: number | null = null;
+  if (sv && st && st.phase === 'pending') pos = under === sv ? currentHead(sv, st) : null;
+  else if (hit && hit.precise && hit.view === under) pos = hit.from;
+  if (pos === null) {
+    loupe.hide();
+    return;
+  }
+  if (mode === 'slow' && aimOrigin && Math.abs(ptr.x - aimOrigin.ptrX) > loupe.halfWidth() - LOUPE_EDGE) {
+    aimOrigin = { docX: slowAimX(aimOrigin, ptr.x), ptrX: ptr.x };
+  }
+  loupe.show(under, pos, {
+    ptrX: ptr.x,
+    aimX: aimX(),
+    centerX: mode === 'slow' && aimOrigin ? aimOrigin.ptrX : ptr.x,
+    gain: AIM_GAIN,
+    scale: overlayFor(under).frame().scale,
+    stamp: `${scrollStamp}|${layoutStamp}`,
+    minTop: scrollerOf(under)?.getBoundingClientRect().top ?? 0,
+    span: spanShown && spanShown.view === under ? { from: spanShown.from, to: spanShown.to } : null,
+  });
 }
 
 /**
@@ -659,7 +811,7 @@ function followPointer(view: EditorView, st: HoverSelectState, under: EditorView
       const r = scroller.getBoundingClientRect();
       y = Math.max(r.top + 1, Math.min(r.bottom - 1, y));
     }
-    const at = view.posAtCoords({ left: ptr.x, top: y });
+    const at = view.posAtCoords({ left: aimX(), top: y });
     if (!at) return;
     head = headForPointer(view.state.doc, a, at.pos, precise);
   }
@@ -740,13 +892,27 @@ function focusedView(): EditorView | null {
 
 // ─── The lens ─────────────────────────────────────────────────────
 
-let lens: { layer: OverlayLayer; el: HTMLDivElement; shown: boolean } | null = null;
+let lens: {
+  layer: OverlayLayer;
+  el: HTMLDivElement;
+  shown: boolean;
+  hiddenAt: number;
+  /** The word it was last put on, when it moved there, and its box. */
+  from: number;
+  to: number;
+  movedAt: number;
+  box: Box | null;
+} | null = null;
+
+function sameBox(a: Box, b: Box): boolean {
+  return Math.abs(a.left - b.left) < 0.25 && Math.abs(a.top - b.top) < 0.25 && Math.abs(a.width - b.width) < 0.25 && Math.abs(a.height - b.height) < 0.25;
+}
 
 function showLens(h: Hit): void {
   const layer = overlayFor(h.view);
   if (!lens || lens.layer !== layer || !lens.el.isConnected) {
     lens?.el.remove();
-    lens = { layer, el: layer.make('pmd-hover-lens'), shown: false };
+    lens = { layer, el: layer.make('pmd-hover-lens'), shown: false, hiddenAt: 0, from: -1, to: -1, movedAt: 0, box: null };
   }
   const f = layer.frame();
   const pad = h.precise ? { x: 0, y: 1 } : { x: 3, y: 1 };
@@ -758,11 +924,38 @@ function showLens(h: Hit): void {
   });
   lens.el.classList.toggle('is-caret', h.precise);
   const wasShown = lens.shown;
-  placeBox(lens.el, box, wasShown ? LENS_MS : 0);
+  const now = performance.now();
+  // Taken away a moment ago, it is still fading where it was: the
+  // pointer crossed a strip that belongs to no line (between two
+  // paragraphs, above small text on a tall line). It carries on from
+  // there, where a lens that started again from nothing would blink on
+  // every line the pointer changes.
+  const back = !wasShown && lens.hiddenAt > 0 && now - lens.hiddenAt < LENS_BACK_MS;
+  // A glide is as long as the pointer's pace allows: a share of the
+  // time since the lens last changed word, up to the full glide for a
+  // lens at rest. It has then arrived before the next word is due, so
+  // it is never sent on again from part-way there, which is what left
+  // it between words for the whole of a fast sweep. At that speed the
+  // share comes to less than a frame and the lens is simply put on
+  // each word.
+  const moved = h.from !== lens.from || h.to !== lens.to;
+  const same = !moved && !!lens.box && sameBox(lens.box, box);
+  const pace = Math.min(LENS_MS, (now - lens.movedAt) * LENS_PACE);
+  if (moved) {
+    lens.from = h.from;
+    lens.to = h.to;
+    lens.movedAt = now;
+  }
+  lens.box = box;
+  // On the word it is already on (or heading for), it is left alone: a
+  // glide under way runs out instead of being started again each frame.
+  if (!same || !wasShown) {
+    placeBox(lens.el, box, (wasShown || back) && moved && pace >= LENS_MIN_MS ? pace : 0);
+  }
   if (!wasShown) {
     lens.shown = true;
     lens.el.classList.add('is-on');
-    popIn(lens.el, 90);
+    if (!back) popIn(lens.el, LENS_IN_MS);
   }
 }
 
@@ -775,6 +968,7 @@ function hideLens(remove: boolean): void {
   }
   if (!lens.shown) return;
   lens.shown = false;
+  lens.hiddenAt = performance.now();
   lens.el.classList.remove('is-on');
 }
 
@@ -784,18 +978,79 @@ const spanPainter = new SpanPainter();
 /** The layout stamp the span was last drawn at. */
 let spanLayout = -1;
 
+/** The span as it is on screen, which may be ahead of the selection. */
+let spanShown: { view: EditorView; from: number; to: number } | null = null;
+
 function clearSpanBoxes(): void {
   spanPainter.clear();
+  spanShown = null;
+  clearLetters();
 }
 
 function drawSpan(view: EditorView, from: number, to: number, forward: boolean, animate: boolean): void {
   spanPainter.draw(view, from, to, forward, animate);
   spanLayout = layoutStamp;
+  spanShown = { view, from, to };
+  syncLetters();
 }
 
 function extendSpanOnLine(view: EditorView, from: number, to: number, forward: boolean, wordRect: Rect): boolean {
   if (spanLayout !== layoutStamp) return false;
-  return spanPainter.extendOnLine(view, from, to, forward, wordRect);
+  if (!spanPainter.extendOnLine(view, from, to, forward, wordRect)) return false;
+  spanShown = { view, from, to };
+  syncLetters();
+  return true;
+}
+
+// ─── The letters an acronym format would mark ─────────────────────
+
+/** With the acronym key down, each letter the format would land on is
+ *  shaded darker inside the span: one box per letter, keyed by its
+ *  position, so a far end moving along the span measures only the
+ *  letters it adds. The boxes hold for one document and one layout. */
+const letterBoxes = new Map<number, HTMLDivElement>();
+let lettersOn: { layer: OverlayLayer; doc: PMNode; layout: number } | null = null;
+
+function clearLetters(): void {
+  for (const el of letterBoxes.values()) el.remove();
+  letterBoxes.clear();
+  lettersOn = null;
+}
+
+function syncLetters(): void {
+  const s = spanShown;
+  // Which letters depends on the format (highlight may be held to
+  // underlined text); the key that started the span is the likeliest
+  // one to end it, and is the one a rest applies.
+  if (!s || startSlot === null || !acronymHeld()) {
+    if (letterBoxes.size > 0) clearLetters();
+    return;
+  }
+  const layer = overlayFor(s.view);
+  const doc = s.view.state.doc;
+  if (!lettersOn || lettersOn.layer !== layer || lettersOn.doc !== doc || lettersOn.layout !== layoutStamp) {
+    clearLetters();
+    lettersOn = { layer, doc, layout: layoutStamp };
+  }
+  const want = new Set<number>();
+  let f: ReturnType<OverlayLayer['frame']> | null = null;
+  for (const r of acronymRangesFor(doc, s.from, s.to, FORMAT[startSlot].tone)) {
+    for (let pos = r.from; pos < r.to; pos++) {
+      want.add(pos);
+      if (letterBoxes.has(pos)) continue;
+      const rect = charRectAfter(s.view, pos);
+      if (!rect) continue;
+      f ??= layer.frame();
+      const el = layer.make('pmd-mode-span-letter');
+      placeBox(el, layer.toLocal(f, { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }));
+      letterBoxes.set(pos, el);
+    }
+  }
+  for (const [pos, el] of letterBoxes) {
+    if (want.has(pos)) continue;
+    el.remove();
+    letterBoxes.delete(pos);
+  }
 }
 
 /** Draw the span the selection holds. */
@@ -833,9 +1088,11 @@ function onViewUpdate(view: EditorView, prev: EditorState): void {
     live = null;
     wheelHold = null;
     press = null;
+    holding = null;
     headSticky = false;
     cancelDwell();
     resetPrecisionLatch();
+    if (st.phase === 'idle') resetAcronymLatch();
     reader.reset();
     if (st.phase === 'idle' && spanView === view) spanView = null;
     if (st.lostAnchor) announce('Span dropped: its text was deleted');
@@ -844,6 +1101,7 @@ function onViewUpdate(view: EditorView, prev: EditorState): void {
     if (spanView === view) spanView = null;
     endStackTimer();
     stack = null;
+    resetAcronymLatch();
   }
   syncWheelListening();
   syncDisplay();
@@ -871,6 +1129,21 @@ function syncTextEntry(): void {
 let startSlot: FormatSlot | null = null;
 let dwell: { view: EditorView; head: number; x: number; y: number; timer: number; el: HTMLDivElement } | null = null;
 
+/** Where a ring at an end of a span goes, in its layer's own pixels:
+ *  just past the end, level with the top of the line. */
+function endRingBox(view: EditorView, pos: number, forward: boolean): Box | null {
+  let c: { left: number; top: number };
+  try {
+    c = view.coordsAtPos(pos, forward ? -1 : 1);
+  } catch {
+    return null;
+  }
+  const f = overlayFor(view).frame();
+  const x = c.left + (forward ? 3 : -3 - END_RING_PX);
+  return { left: (x - f.left) / f.scale, top: (c.top - 6 - f.top) / f.scale, width: END_RING_PX / f.scale, height: END_RING_PX / f.scale };
+}
+const END_RING_PX = 12;
+
 function cancelDwell(): void {
   if (!dwell) return;
   window.clearTimeout(dwell.timer);
@@ -895,22 +1168,12 @@ function updateDwell(view: EditorView, st: HoverSelectState): void {
   cancelDwell();
   const ms = Math.max(300, settings.get('hoverSelectDwellSeconds') * 1000);
   const layer = overlayFor(view);
-  const f = layer.frame();
   const forward = head > st.anchor.to;
   const el = layer.make('pmd-hover-dwell');
   const fill = document.createElement('i');
   el.appendChild(fill);
-  let c: { left: number; top: number } | null = null;
-  try {
-    c = view.coordsAtPos(head, forward ? -1 : 1);
-  } catch {
-    c = null;
-  }
-  if (c) {
-    const size = 12;
-    const x = c.left + (forward ? 3 : -3 - size);
-    placeBox(el, { left: (x - f.left) / f.scale, top: (c.top - 6 - f.top) / f.scale, width: size / f.scale, height: size / f.scale });
-  }
+  const box = endRingBox(view, head, forward);
+  if (box) placeBox(el, box);
   if (!motionReduced()) {
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90, delay: DWELL_GRACE_MS, fill: 'backwards' });
     fill.animate([{ transform: 'scale(0)' }, { transform: 'scale(1)' }], {
@@ -956,8 +1219,15 @@ function onKeyDown(e: KeyboardEvent): void {
   flushHead();
   if (e.isComposing || keysBelongElsewhere()) return;
   const slots = currentSlots();
-  const k = keyLike(e);
-  const slot = slotOf(slots, k);
+  const acronymKey = settings.get('hoverSelectAcronymKey');
+  const shiftIsAcronym = acronymKey === 'Shift';
+  const pressed = keyLike(e);
+  let slot = slotOf(slots, pressed);
+  // With Shift as the acronym key, a key pressed with Shift down is
+  // still the key it is without: Shift-S is the underline key. A slot
+  // that is itself a Shift chord has matched already.
+  const k = slot < 0 && shiftIsAcronym && e.shiftKey ? withoutShift(pressed) : pressed;
+  if (k !== pressed) slot = slotOf(slots, k);
   if (slot === SLOT_PRECISION) {
     consume(e);
     // Auto-repeat of a held key is not a second press.
@@ -972,7 +1242,15 @@ function onKeyDown(e: KeyboardEvent): void {
     if (e.repeat) return;
     tallyKey('hover');
     display?.press(slot);
+    const wasPending = spanIsPending();
     onFormatKey(slot as FormatSlot);
+    // Only the press that started the span is held for its release; any
+    // other format key ends a hold.
+    holding =
+      !wasPending && spanIsPending() && spanView && settings.get('hoverSelectHoldToApply')
+        ? { slot: slot as FormatSlot, view: spanView, since: e.timeStamp }
+        : null;
+    schedule();
     return;
   }
   const sv = spanView;
@@ -988,6 +1266,34 @@ function onKeyDown(e: KeyboardEvent): void {
     tallyKey('hover');
     chunkKeyDown();
     display?.press(4);
+    return;
+  }
+  if (shiftIsAcronym) {
+    if (e.key === 'Shift') {
+      // Never consumed: Shift is still Shift to everything else.
+      if (e.repeat) return;
+      const live = acronymKeyLive(phase, slots, acronymKey);
+      // Held, Shift counts from before a span starts, so it can be
+      // down for the whole of one. As a latch it is a tap, and a tap
+      // means something only while there are words to apply it to.
+      if (settings.get('precisionKeyLatches') && !live) return;
+      acronymKeyIsDown = true;
+      if (live) tallyKey('hover');
+      acronymKeyDown();
+      display?.press(acronymCap);
+      if (phase === 'stacking') beginStackTimer();
+      return;
+    }
+  } else if (acronymKey !== '' && k.chord === acronymKey && (acronymKeyLive(phase, slots, acronymKey) || (e.repeat && acronymKeyIsDown))) {
+    consume(e);
+    if (e.repeat) return;
+    acronymKeyIsDown = true;
+    tallyKey('hover');
+    acronymKeyDown();
+    display?.press(acronymCap);
+    // Pressed after a format, it is for a second one: the time to add
+    // it starts again.
+    if (phase === 'stacking') beginStackTimer();
     return;
   }
   if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && phase !== 'idle') {
@@ -1011,10 +1317,34 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 }
 
+/** A key event as it would be with Shift up. */
+function withoutShift(k: KeyLike): KeyLike {
+  return { ...k, shiftKey: false, chord: k.chord.replace(/(^|-)Shift-/, '$1') };
+}
+
 let chunkKeyIsDown = false;
+let acronymKeyIsDown = false;
+/** Where the acronym key's cap sits on the bar. */
+let acronymCap = -1;
+
+/** The acronym key is listened for while a span is open, and after a
+ *  format for as long as a second one can be added. In that second
+ *  stretch typing may be on, and a key that types is then left to
+ *  type. */
+function acronymKeyLive(phase: HoverSelectState['phase'], slots: readonly SlotKey[], key: string): boolean {
+  if (phase === 'pending') return true;
+  return phase === 'stacking' && (typingLocked(slots, false) || !chordTypes(key));
+}
 
 function onKeyUp(e: KeyboardEvent): void {
   if (!armed) return;
+  const h = holding;
+  const heldKey = h ? currentSlots()[h.slot] : undefined;
+  if (h && heldKey && releasesSlot(e, heldKey)) {
+    holding = null;
+    letGo(h, e.timeStamp);
+    schedule();
+  }
   const latches = settings.get('precisionKeyLatches');
   const slot = currentSlots()[SLOT_PRECISION];
   if (slot && releasesSlot(e, slot) && !latches) precisionKeyUp();
@@ -1023,6 +1353,29 @@ function onKeyUp(e: KeyboardEvent): void {
     chunkKeyIsDown = false;
     if (!latches) chunkKeyUp();
   }
+  const acronymKey = settings.get('hoverSelectAcronymKey');
+  if (acronymKeyIsDown && releasesSlot(e, { by: 'chord', value: acronymKey, label: '', printing: false })) {
+    acronymKeyIsDown = false;
+    if (!latches) acronymKeyUp();
+  }
+}
+
+/** With "Hold a format key, let go to apply" on: the key whose press
+ *  started the pending span, for as long as it stays down. */
+let holding: { slot: FormatSlot; view: EditorView; since: number } | null = null;
+
+function spanIsPending(): boolean {
+  return !!spanView && hoverStateOf(spanView.state).phase === 'pending';
+}
+
+/** The key that started the span has come up: apply its format, unless
+ *  that was a tap on the first word. */
+function letGo(h: { slot: FormatSlot; view: EditorView; since: number }, now: number): void {
+  flushHead();
+  const st = hoverStateOf(h.view.state);
+  if (spanView !== h.view || st.phase !== 'pending' || !st.anchor || st.head === null) return;
+  if (!releaseApplies(!headOnAnchor(st.anchor, st.head), now - h.since)) return;
+  commit(h.view, h.slot);
 }
 
 function isModifierKey(e: KeyboardEvent): boolean {
@@ -1043,7 +1396,7 @@ function onFormatKey(slot: FormatSlot): void {
   // A selection made any other way takes one press, as it always has.
   const focused = focusedView();
   if (focused && focused.editable && hasSelection(focused)) {
-    deps?.buildCommand(FORMAT[slot].id)(focused.state, focused.dispatch, focused);
+    commandFor({ slot, acronym: acronymHeld() })?.(focused.state, focused.dispatch, focused);
     return;
   }
   const under = viewAtPointer();
@@ -1095,27 +1448,38 @@ function start(view: EditorView, pos: number, slot: FormatSlot): void {
  *  still move the end. */
 function runAndCollapse(
   view: EditorView,
-  slot: FormatSlot,
+  what: Applied,
   span: { from: number; to: number },
   ends?: { anchor: NonNullable<HoverSelectState['anchor']>; head: number },
-): boolean {
+): 'done' | 'refused' | 'same' {
   let captured: Transaction | null = null;
-  const ok = deps?.buildCommand(FORMAT[slot].id)(view.state, (t) => {
+  const ok = commandFor(what)?.(view.state, (t) => {
     captured = t;
   }, view);
   const tr = captured as Transaction | null;
-  if (!ok || !tr) return false;
+  if (!ok || !tr) return 'refused';
+  // An acronym format only adds: on letters that all carry it already
+  // it runs and changes nothing.
+  if (what.acronym && !tr.docChanged) return 'same';
   const end = Math.min(tr.doc.content.size, tr.mapping.map(span.to, -1));
   tr.setSelection(TextSelection.near(tr.doc.resolve(end), -1));
   view.dispatch(withHoverMeta(tr, { type: 'commit', span, ends }));
-  return true;
+  return 'done';
+}
+
+function whyNot(what: Applied, outcome: 'refused' | 'same'): string {
+  return outcome === 'same' ? `Those letters already have ${FORMAT[what.slot].name.toLowerCase()}.` : refusalText(FORMAT[what.slot]);
 }
 
 /** A format key that did nothing to the span: say why, and leave the
  *  span open so another format can still be applied to it. */
-function explainRefusal(slot: FormatSlot): void {
+function explainRefusal(what: Applied, outcome: 'refused' | 'same'): void {
   display?.refuse();
-  display?.flash(`${refusalText(FORMAT[slot])} The span is still open.`);
+  display?.flash(`${whyNot(what, outcome)} The span is still open.`);
+}
+
+function report(view: EditorView, before: PMNode, span: { from: number; to: number }, what: Applied, stacked: boolean): ReturnType<typeof reportFormat> {
+  return what.acronym ? reportAcronymFormat(view, before, span, FORMAT[what.slot]) : reportFormat(view, before, span, FORMAT[what.slot], stacked);
 }
 
 function commit(view: EditorView, slot: FormatSlot): void {
@@ -1130,15 +1494,17 @@ function commit(view: EditorView, slot: FormatSlot): void {
   const st = hoverStateOf(view.state);
   const ends = st.anchor && st.head !== null ? { anchor: st.anchor, head: st.head } : undefined;
   const before = view.state.doc;
-  if (!runAndCollapse(view, slot, span, ends)) {
-    explainRefusal(slot);
+  const what: Applied = { slot, acronym: acronymHeld() };
+  const outcome = runAndCollapse(view, what, span, ends);
+  if (outcome !== 'done') {
+    explainRefusal(what, outcome);
     return;
   }
-  const report = reportFormat(view, before, span, FORMAT[slot], false);
-  announce(report.text);
-  stack = { view, before, after: view.state.doc, slots: [slot], dirs: new Map([[slot, report.dir]]) };
+  const said = report(view, before, span, what, false);
+  announce(said.text);
+  stack = { view, before, after: view.state.doc, steps: [what], dirs: new Map([[appliedKey(what), said.dir]]) };
   stackApplied = new Set([slot]);
-  tallySpan('hover', report.words, Date.now());
+  tallySpan('hover', said.words, Date.now());
   beginStackTimer();
   syncWheelListening();
 }
@@ -1149,18 +1515,26 @@ function restack(view: EditorView, span: { from: number; to: number }, slot: For
   // Selection-only, so it adds no undo step of its own; tagged, so the
   // plugin does not read it as the user selecting something else.
   view.dispatch(withHoverMeta(view.state.tr.setSelection(sel), { type: 'commit', span }));
-  if (!runAndCollapse(view, slot, span)) {
+  const what: Applied = { slot, acronym: acronymHeld() };
+  const outcome = runAndCollapse(view, what, span);
+  if (outcome !== 'done') {
+    // The span was selected for the command; it goes back to a caret at
+    // its end, as a format leaves it.
+    const end = Math.min(view.state.doc.content.size, span.to);
+    const caret = TextSelection.near(view.state.doc.resolve(end), -1);
+    view.dispatch(withHoverMeta(view.state.tr.setSelection(caret), { type: 'commit', span }));
     display?.refuse();
-    display?.flash(refusalText(FORMAT[slot]));
+    display?.flash(whyNot(what, outcome));
     beginStackTimer();
     return;
   }
-  const report = reportFormat(view, doc, span, FORMAT[slot], true);
-  announce(report.text);
+  const said = report(view, doc, span, what, true);
+  announce(said.text);
   if (stack && stack.view === view && stack.after === doc) {
     stack.after = view.state.doc;
-    if (!stack.slots.includes(slot)) stack.slots.push(slot);
-    stack.dirs.set(slot, report.dir);
+    const key = appliedKey(what);
+    if (!stack.steps.some((x) => appliedKey(x) === key)) stack.steps.push(what);
+    stack.dirs.set(key, said.dir);
   } else {
     stack = null;
   }
@@ -1170,20 +1544,119 @@ function restack(view: EditorView, span: { from: number; to: number }, slot: For
 }
 
 function beginStackTimer(): void {
+  // A window that starts again keeps its ring.
+  const ring = windowRing;
+  windowRing = null;
   endStackTimer();
+  windowRing = ring;
   const ms = Math.max(0, settings.get('hoverSelectStackSeconds')) * 1000;
   if (ms === 0) {
     endStacking();
     return;
   }
   stackOrigin = { x: ptr.x, y: ptr.y };
-  stackTimer = window.setTimeout(endStacking, ms);
+  stackTimer = window.setTimeout(() => {
+    // Run out: the ring has drained, and its empty outline goes with a
+    // smaller pop than a window cut short.
+    closeWindowRing('spent');
+    endStacking();
+  }, ms);
+  showWindowRing(ms);
 }
 
+/** Stop the window's clock. A ring still on screen bursts: the window
+ *  was cut short (the pointer moved, Esc, a click, an edit). */
 function endStackTimer(): void {
   window.clearTimeout(stackTimer);
   stackTimer = 0;
   stackOrigin = null;
+  closeWindowRing('burst');
+}
+
+// ─── The ring that shows the window for another format ────────────
+
+/** A full ring at the end of the words just formatted, draining for as
+ *  long as another format key would go on the same words. Gone means
+ *  the next press starts a new span. */
+let windowRing: { view: EditorView; el: HTMLDivElement; ring: HTMLElement; fill: HTMLElement; drain: Animation | null } | null = null;
+const RING_POP_MS = 130;
+const RING_BURST_MS = 160;
+const RING_SPENT_MS = 140;
+
+/** The end of the formatted words the ring sits at: where the span was
+ *  ended, which is its start when it was made backwards. */
+function windowRingBox(view: EditorView): Box | null {
+  const st = hoverStateOf(view.state);
+  const span = st.lastSpan;
+  if (st.phase !== 'stacking' || !span) return null;
+  const backward = !!st.anchor && st.head !== null && st.head < st.anchor.from;
+  return backward ? endRingBox(view, span.from, false) : endRingBox(view, span.to, true);
+}
+
+function showWindowRing(ms: number): void {
+  const view = spanView;
+  const box = view ? windowRingBox(view) : null;
+  if (!view || !box) {
+    closeWindowRing('drop');
+    return;
+  }
+  const layer = overlayFor(view);
+  let w = windowRing;
+  const fresh = !w || w.view !== view || w.el.parentElement !== layer.el;
+  if (!w || fresh) {
+    closeWindowRing('drop');
+    const el = layer.make('pmd-hover-window');
+    const ring = document.createElement('b');
+    const fill = document.createElement('i');
+    ring.appendChild(fill);
+    el.appendChild(ring);
+    w = windowRing = { view, el, ring, fill, drain: null };
+  }
+  placeBox(w.el, box);
+  w.drain?.cancel();
+  w.drain = null;
+  if (motionReduced()) return;
+  // The pop is for a ring arriving, full; a window that starts again
+  // (a second format, a wheel notch) only refills it.
+  const pop = fresh ? RING_POP_MS : 0;
+  if (fresh) {
+    w.ring.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)', offset: 0.45 }, { transform: 'scale(1)' }], {
+      duration: RING_POP_MS,
+      easing: 'ease-out',
+    });
+  }
+  w.drain = w.fill.animate([{ transform: 'scale(1)' }, { transform: 'scale(0)' }], {
+    duration: Math.max(1, ms - pop),
+    delay: pop,
+    fill: 'both',
+    easing: 'linear',
+  });
+}
+
+/** Take the ring away. `drop` removes it and nothing more. `burst` is a
+ *  window cut short, and goes as a bubble does: the fill vanishes and
+ *  the outline swells and fades. `spent` is a window run out: the
+ *  outline, empty by then, swells a little and fades. Both run on the
+ *  compositor and nothing waits on them. */
+function closeWindowRing(how: 'drop' | 'burst' | 'spent'): void {
+  const w = windowRing;
+  if (!w) return;
+  windowRing = null;
+  if (how === 'drop' || motionReduced() || !w.el.isConnected) {
+    w.el.remove();
+    return;
+  }
+  w.drain?.cancel();
+  w.ring.classList.add('is-burst');
+  const spent = how === 'spent';
+  const a = w.ring.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: `scale(${spent ? 1.7 : 2.2})`, opacity: 0 }], {
+    duration: spent ? RING_SPENT_MS : RING_BURST_MS,
+    easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)',
+    fill: 'forwards',
+  });
+  const done = (): void => w.el.remove();
+  a.onfinish = done;
+  a.oncancel = done;
 }
 
 function endStacking(): void {
@@ -1327,9 +1800,10 @@ let stack: {
   view: EditorView;
   before: PMNode;
   after: PMNode;
-  slots: FormatSlot[];
-  /** Whether each format added its mark (1) or took it off (-1). */
-  dirs: Map<FormatSlot, number>;
+  steps: Applied[];
+  /** Whether each format added its mark (1) or took it off (-1), by
+   *  `appliedKey`. */
+  dirs: Map<string, number>;
 } | null = null;
 
 function nudge(e: WheelEvent, view: EditorView, st: HoverSelectState): void {
@@ -1366,15 +1840,17 @@ function nudge(e: WheelEvent, view: EditorView, st: HoverSelectState): void {
   // the moved span is not the same request, and nothing is changed.
   let trial = view.state.apply(undo);
   trial = trial.apply(trial.tr.setSelection(TextSelection.between(trial.doc.resolve(span.from), trial.doc.resolve(span.to))));
-  const todo: FormatSlot[] = [];
-  for (const slot of s.slots) {
+  const todo: Applied[] = [];
+  for (const step of s.steps) {
     let made: Transaction | null = null;
-    const ok = deps?.buildCommand(FORMAT[slot].id)(trial, (t) => {
+    const ok = commandFor(step)?.(trial, (t) => {
       made = t;
     }, view);
     const tr = made as Transaction | null;
     if (!ok || !tr) continue;
-    const was = s.dirs.get(slot) ?? 0;
+    if (step.acronym && !tr.docChanged) continue;
+    const slot = step.slot;
+    const was = s.dirs.get(appliedKey(step)) ?? 0;
     const now = formatDirection(trial.doc, tr.doc, span, FORMAT[slot].bit);
     if (was !== 0 && now !== 0 && was !== now) {
       display?.refuse();
@@ -1382,7 +1858,7 @@ function nudge(e: WheelEvent, view: EditorView, st: HoverSelectState): void {
       return;
     }
     trial = trial.apply(tr);
-    todo.push(slot);
+    todo.push(step);
   }
   if (todo.length === 0) {
     display?.refuse();
@@ -1391,16 +1867,16 @@ function nudge(e: WheelEvent, view: EditorView, st: HoverSelectState): void {
   const ends = { anchor: st.anchor, head };
   const previous = s.after;
   view.dispatch(withHoverMeta(undo, { type: 'commit', span, ends }));
-  for (const slot of todo) {
+  for (const step of todo) {
     // Each format collapses the selection when it is done; the next one
     // needs the span selected again.
     const sel = TextSelection.between(view.state.doc.resolve(span.from), view.state.doc.resolve(span.to));
     view.dispatch(withHoverMeta(view.state.tr.setSelection(sel), { type: 'commit', span }));
-    runAndCollapse(view, slot, span);
+    runAndCollapse(view, step, span);
   }
   s.after = view.state.doc;
   const changed = changedRanges(markDiff(previous, s.after, reach.from, reach.to) ?? []);
-  const tone = FORMAT[todo[todo.length - 1]!].tone;
+  const tone = FORMAT[todo[todo.length - 1]!.slot].tone;
   for (const r of changed) inkRange(view, r.from, r.to, tone);
   const words = countWords(view.state.doc, span.from, span.to);
   announce(`The span is now ${words} ${words === 1 ? 'word' : 'words'}`);
@@ -1527,10 +2003,19 @@ function syncDisplay(): void {
   const selected = phase === 'idle' && !!focused && hasSelection(focused);
   const byChunk = chunkHeld();
   const chunkKey = settings.get('hoverSelectChunkKey');
+  const initials = acronymHeld();
+  const acronymKey = settings.get('hoverSelectAcronymKey');
+  // Shown while a format key would heed it: for as long as it is
+  // listened for, and while it is on over words or a selection. Shift
+  // held to type a capital is not that.
+  const acronymLive =
+    acronymKey !== '' && (acronymKeyLive(phase, slots, acronymKey) || (initials && (phase !== 'idle' || selected)));
   const latches = settings.get('precisionKeyLatches');
   const nudges = phase === 'stacking' && !!stack && settings.get('hoverSelectNudge');
   const dwells = settings.get('hoverSelectDwell');
-  const sig = `${phase}|${precise}|${byChunk}|${overText}|${selected}|${[...stackApplied].join('')}|${slots.map((s) => s.label).join(',')}|${settings.get('hoverSelectWheel')}|${latches}|${chunkKey}|${nudges}|${dwells}`;
+  const holds = settings.get('hoverSelectHoldToApply');
+  const held = !!holding;
+  const sig = `${phase}|${precise}|${byChunk}|${overText}|${selected}|${[...stackApplied].join('')}|${slots.map((s) => s.label).join(',')}|${settings.get('hoverSelectWheel')}|${latches}|${chunkKey}|${nudges}|${dwells}|${initials}|${acronymKey}|${acronymLive}|${holds}|${held}`;
   if (sig === signature) return;
   signature = sig;
 
@@ -1561,9 +2046,20 @@ function syncDisplay(): void {
   // The chunk key is the fifth cap, and only while it means something.
   if (phase === 'pending' && chunkKey !== '') {
     caps.push({
-      key: formatKeyForDisplay(chunkKey),
+      key: keyCapLabel(chunkKey),
       action: latches ? (byChunk ? 'Phrases: on' : 'Phrases') : 'Hold: phrases',
       state: byChunk ? 'lit' : 'normal',
+      tone: 'precision',
+    });
+  }
+  // The acronym key follows it, for as long as a format key would heed it.
+  acronymCap = -1;
+  if (acronymLive) {
+    acronymCap = caps.length;
+    caps.push({
+      key: keyCapLabel(acronymKey),
+      action: latches ? (initials ? 'Acronym: on' : 'Acronym') : 'Hold: acronym',
+      state: initials ? 'lit' : 'normal',
       tone: 'precision',
     });
   }
@@ -1577,8 +2073,16 @@ function syncDisplay(): void {
     caps,
     chip,
     hint:
-      phase === 'pending'
-        ? dwells
+      initials && acronymLive
+        ? phase === 'pending'
+          ? 'Acronym: a format now goes on the first letter of each word. Q or Esc drops the span.'
+          : phase === 'stacking'
+            ? 'Acronym: another format now goes on the first letter of each of these words.'
+            : 'Acronym: a format now goes on the first letter of each selected word.'
+        : phase === 'pending'
+        ? held
+          ? 'Glide or roll to the last word, then let go of the key. Q or Esc drops the span.'
+          : dwells
           ? 'Glide or roll to the last word, then press a format or rest there. Q or Esc drops the span.'
           : 'Glide or roll to the last word, then press a format. Q or Esc drops the span.'
         : phase === 'stacking'
@@ -1588,7 +2092,9 @@ function syncDisplay(): void {
           : selected
             ? 'A format key applies to the selection.'
             : overText
-              ? 'Press a key to start a span on this word.'
+              ? holds
+                ? 'Hold a key and glide, or tap it to start a span on this word.'
+                : 'Press a key to start a span on this word.'
               : 'Point at text.',
   });
 }

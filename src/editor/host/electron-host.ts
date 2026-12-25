@@ -694,7 +694,11 @@ interface ElectronAPI {
   /** Settings → General → CardMirror Native (native-switch-ui.ts). Optional:
    *  an older packaged shell has none of it. */
   nativeState?(): Promise<NativeStateIpc>;
-  nativeSwitch?(settings: Record<string, unknown> | null): Promise<NativeSwitchResultIpc>;
+  nativeSwitch?(settings: Record<string, unknown> | null, carry: unknown): Promise<NativeSwitchResultIpc>;
+  /** Is this app closing to open Native? And what it takes along, sent by
+   *  each window as it goes. Synchronous. */
+  nativeLeaving?(): boolean;
+  nativeCarry?(settings: Record<string, unknown>, carry: unknown): void;
   nativeSwitchCancel?(): Promise<void>;
   nativeUninstall?(): Promise<NativeUninstallResultIpc>;
   onNativeProgress?(handler: (payload: NativeProgressIpc) => void): () => void;
@@ -1961,8 +1965,15 @@ export class ElectronHost implements Host {
     return (await api().nativeState?.()) ?? { supported: false };
   }
 
-  async nativeSwitch(settings: Record<string, unknown> | null): Promise<NativeSwitchResultIpc> {
-    return (await api().nativeSwitch?.(settings)) ?? { status: 'cancelled' };
+  async nativeSwitch(settings: Record<string, unknown> | null, carry: unknown): Promise<NativeSwitchResultIpc> {
+    return (await api().nativeSwitch?.(settings, carry)) ?? { status: 'cancelled' };
+  }
+
+  /** From `pagehide`: hand over the latest, if this app is closing for Native. */
+  sendNativeCarry(collect: () => { settings: Record<string, unknown>; carry: unknown }): void {
+    if (!api().nativeLeaving?.()) return;
+    const { settings, carry } = collect();
+    api().nativeCarry?.(settings, carry);
   }
 
   async nativeSwitchCancel(): Promise<void> {

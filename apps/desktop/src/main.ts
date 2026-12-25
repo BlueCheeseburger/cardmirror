@@ -54,7 +54,7 @@ import {
 } from 'electron';
 import { decideNavigation, decideWindowOpen } from './navigation-guard.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { autoUpdater } from 'electron-updater';
+import type { AppUpdater } from 'electron-updater';
 import { bundlePathFromExe, launchSwapHelper, macBundleSelfUpdatable } from './mac-swap-update.js';
 import * as nativeSwitch from './native-switch.js';
 import {
@@ -190,6 +190,19 @@ import { hardenStdio } from './stdio-harden.js';
 // internal error logging — can raise an uncaught EPIPE and pop the
 // main-process crash dialog. Nothing may log before this line.
 hardenStdio();
+
+let updaterInstance: AppUpdater | null = null;
+
+/** The updater, loaded the first time something asks for it and not
+ *  at module scope. Loading it costs tens of milliseconds, which at
+ *  module scope would be paid before the first window is created;
+ *  here it is paid while that window is already starting up. */
+function updater(): AppUpdater {
+  if (!updaterInstance) {
+    updaterInstance = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
+  }
+  return updaterInstance;
+}
 
 const DEV_SERVER_URL = 'http://localhost:5173';
 
@@ -1341,9 +1354,9 @@ ipcMain.handle('host:check-for-updates', async () => {
   if (!app.isPackaged) return { status: 'dev' };
   return new Promise<{ status: 'latest' | 'updating' | 'error'; message?: string }>((resolve) => {
     const offNotAvailable = (): void => {
-      autoUpdater.removeListener('update-not-available', notAvailable);
-      autoUpdater.removeListener('update-available', available);
-      autoUpdater.removeListener('error', errored);
+      updater().removeListener('update-not-available', notAvailable);
+      updater().removeListener('update-available', available);
+      updater().removeListener('error', errored);
     };
     const notAvailable = (): void => { offNotAvailable(); resolve({ status: 'latest' }); };
     const available = (): void => { offNotAvailable(); resolve({ status: 'updating' }); };
@@ -1351,10 +1364,10 @@ ipcMain.handle('host:check-for-updates', async () => {
       offNotAvailable();
       resolve({ status: 'error', message: err.message });
     };
-    autoUpdater.once('update-not-available', notAvailable);
-    autoUpdater.once('update-available', available);
-    autoUpdater.once('error', errored);
-    autoUpdater.checkForUpdates().catch((err: unknown) => {
+    updater().once('update-not-available', notAvailable);
+    updater().once('update-available', available);
+    updater().once('error', errored);
+    updater().checkForUpdates().catch((err: unknown) => {
       offNotAvailable();
       resolve({ status: 'error', message: err instanceof Error ? err.message : String(err) });
     });
@@ -4688,9 +4701,9 @@ function runUpdateCheck(opts: UpdateCheckOpts): boolean {
   // doesn't fire stale handlers on a *later* check.
   const cleanup = (): void => {
     updateCheckInFlight = false;
-    autoUpdater.off('update-not-available', onNotAvailable);
-    autoUpdater.off('update-available', onAvailable);
-    autoUpdater.off('error', onError);
+    updater().off('update-not-available', onNotAvailable);
+    updater().off('update-available', onAvailable);
+    updater().off('error', onError);
   };
 
   const onNotAvailable = (): void => {
@@ -4729,11 +4742,11 @@ function runUpdateCheck(opts: UpdateCheckOpts): boolean {
     });
   };
 
-  autoUpdater.once('update-not-available', onNotAvailable);
-  autoUpdater.once('update-available', onAvailable);
-  autoUpdater.once('error', onError);
+  updater().once('update-not-available', onNotAvailable);
+  updater().once('update-available', onAvailable);
+  updater().once('error', onError);
 
-  autoUpdater.checkForUpdates().catch((err: unknown) => {
+  updater().checkForUpdates().catch((err: unknown) => {
     onError(err instanceof Error ? err : new Error(String(err)));
   });
   return true;
@@ -5247,7 +5260,7 @@ ipcMain.handle('host:update-chip-action', async () => {
     // relaunches the app when done — the chip promised "restart to
     // install", not "watch an installer wizard". Matches ebb's passive
     // install feel.
-    autoUpdater.quitAndInstall(true, true);
+    updater().quitAndInstall(true, true);
   } else {
     void shell.openExternal(`${RELEASES_URL}/tag/v${updateChip.version}`);
   }
@@ -5258,6 +5271,8 @@ ipcMain.handle('host:update-chip-action', async () => {
 interface NativeAfterQuit {
   target: string;
   settings: Record<string, unknown> | null;
+  /** The flow, recents and the like (`native-carry.ts`). */
+  carry: unknown;
   files: Set<string>;
 }
 /** Set once Native is installed and this app is closing for it. Cleared if
@@ -5280,6 +5295,7 @@ function handOverToNative(next: NativeAfterQuit): void {
       app: ownAppPath(),
       settings: next.settings,
       files: [...next.files],
+      carry: next.carry,
     });
   } catch (err) {
     // Native still opens, with its own settings and no documents.
@@ -5302,7 +5318,47 @@ ipcMain.handle('host:native-state', async () => {
   };
 });
 
-ipcMain.handle('host:native-switch', async (event, settings: unknown): Promise<{ status: 'closing' | 'cancelled' | 'error'; message?: string }> => {
+// Asked by each window as it goes away, when nothing can be awaited. The
+// last one's answer is what Native gets: work done since the switch was
+// asked for, and in the save questions, is in it.
+ipcMain.on('host:native-leaving', (event) => {
+  event.returnValue = nativeAfterQuit !== null;
+});
+ipcMain.on('host:native-carry', (event, settings: unknown, carry: unknown) => {
+  if (nativeAfterQuit && carry && typeof carry === 'object') {
+    nativeAfterQuit.carry = carry;
+    if (nativeAfterQuit.settings && settings && typeof settings === 'object') {
+      nativeAfterQuit.settings = settings as Record<string, unknown>;
+    }
+  }
+  event.returnValue = true;
+});
+
+/** Native's note goes to the first window that asks, once a session. */
+let returnNoteGiven = false;
+ipcMain.on('host:native-return-note', (event) => {
+  let note: nativeSwitch.ReturnNote | null = null;
+  try {
+    if (!returnNoteGiven) note = nativeSwitch.readReturnNote(nativeSwitch.nativeDataDir(app.getPath('userData')));
+  } catch (err) {
+    console.warn('Could not read the note from CardMirror Native:', err);
+  }
+  returnNoteGiven = true;
+  // Setting this sends the answer: once only.
+  event.returnValue = note;
+});
+ipcMain.on('host:native-return-done', (event, base: unknown) => {
+  try {
+    // What the window just stored goes to disk before the record of it.
+    event.sender.session.flushStorageData();
+    nativeSwitch.finishReturn(nativeSwitch.nativeDataDir(app.getPath('userData')), base);
+  } catch (err) {
+    console.warn('Could not put away the note from CardMirror Native:', err);
+  }
+  event.returnValue = true;
+});
+
+ipcMain.handle('host:native-switch', async (event, settings: unknown, carry: unknown): Promise<{ status: 'closing' | 'cancelled' | 'error'; message?: string }> => {
   const platform = process.platform;
   if (!nativeSwitch.nativeSupported(platform, process.arch)) {
     return { status: 'error', message: 'CardMirror Native isn’t made for this computer.' };
@@ -5342,6 +5398,7 @@ ipcMain.handle('host:native-switch', async (event, settings: unknown): Promise<{
     nativeAfterQuit = {
       target: native.path,
       settings: settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : null,
+      carry: carry ?? null,
       files: new Set(openPathOwners.keys()),
     };
     // Every window asks about unsaved work, as for any quit.
@@ -5406,15 +5463,15 @@ function startAutoUpdate(): void {
   // mac (we trigger the download ourselves after the writability
   // check); install-on-quit is Windows/Linux-only.
   const isMac = process.platform === 'darwin';
-  autoUpdater.autoDownload = !isMac;
-  autoUpdater.autoInstallOnAppQuit = !isMac;
-  autoUpdater.on('error', (err) => {
+  updater().autoDownload = !isMac;
+  updater().autoInstallOnAppQuit = !isMac;
+  updater().on('error', (err) => {
     console.warn('Auto-update error:', err);
     // A download that dies mid-way must not leave a "downloading" chip
     // up forever; the next check starts the sequence over.
     if (updateChip?.state === 'downloading') setUpdateChip(null);
   });
-  autoUpdater.on('update-available', (info) => {
+  updater().on('update-available', (info) => {
     console.log(`Auto-update: ${info.version} available, downloading…`);
     if (!isMac) {
       // autoDownload handles Windows/Linux staging; show the chip
@@ -5425,7 +5482,7 @@ function startAutoUpdate(): void {
     }
     if (macBundleSelfUpdatable(app.getPath('exe'))) {
       setUpdateChip({ state: 'downloading', version: info.version, pct: 0 });
-      autoUpdater.downloadUpdate().catch((err: unknown) => {
+      updater().downloadUpdate().catch((err: unknown) => {
         // Staging failed (offline blip, or a pre-universal release with
         // no zip artifact) — fall back to an 'available' chip that opens
         // the release page, the pre-swap-updater behavior.
@@ -5440,7 +5497,7 @@ function startAutoUpdate(): void {
   // percents, so forward a change of at least one point (each push is an
   // IPC to every window).
   let lastPercent = -1;
-  autoUpdater.on('download-progress', (progress) => {
+  updater().on('download-progress', (progress) => {
     // Only advance an already-'downloading' chip — guards against a
     // stray late progress tick landing after 'update-downloaded' (or
     // the mac staging-failed fallback) already moved the chip on.
@@ -5454,7 +5511,7 @@ function startAutoUpdate(): void {
       pct,
     });
   });
-  autoUpdater.on('update-downloaded', (info) => {
+  updater().on('update-downloaded', (info) => {
     lastPercent = -1;
     if (isMac) {
       const file = (info as { downloadedFile?: string }).downloadedFile;

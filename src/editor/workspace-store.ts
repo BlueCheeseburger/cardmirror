@@ -474,6 +474,12 @@ export function saveLayoutNow(): WorkspaceSnapshot | null {
   return saved;
 }
 
+/** Every window open right now, for CardMirror Native to open the same. */
+export function openLayout(): WorkspaceSnapshot | null {
+  if (!settings.get('lastWorkspaceEnabled')) return null;
+  return foldLive(readLive(), false);
+}
+
 export function clearSavedLayout(): void {
   writeJson(SAVED_LAYOUT_KEY, null);
   publish(lastWorkspace());

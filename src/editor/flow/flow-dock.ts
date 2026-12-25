@@ -3055,6 +3055,8 @@ export function installFlowDock(d: FlowDockDeps): void {
     }
   });
   window.addEventListener('beforeunload', () => {
+    // What is being typed in a cell counts too.
+    if (editing) commitEdit();
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer);
       persistNow();

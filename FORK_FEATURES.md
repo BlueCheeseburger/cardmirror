@@ -405,7 +405,7 @@ you'll see "Close this dialog first."
 
 - **Try CardMirror Native.** **Settings → General → CardMirror Native → Switch to
   CardMirror Native…** installs the Rust edition next to this app and opens it with
-  your settings and open documents. It starts faster and uses less memory, but it's a
+  your settings, open documents, flow and recent files. It starts faster and uses less memory, but it's a
   preview, so expect some rough edges. Go back from the same place in Native's
   settings. **Uninstall CardMirror Native…** removes it again.
 - **Follow a partner while co-editing.** Click someone's colored dot (status bar

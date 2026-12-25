@@ -19,6 +19,32 @@ has [its own changelog](https://github.com/BlueCheeseburger/cardmirror/blob/card
 upstream X.Y.Z. What a release took from upstream is under its **From upstream**
 heading.*
 
+## 1.22.2-bcb.1 — 2026-12-25
+
+### From upstream
+
+This release takes in upstream CardMirror 1.22.1 and 1.22.2. The details are in [1.22.2](#1222--2026-12-24) and [1.22.1](#1221--2026-12-24) under **Upstream Releases**.
+
+- **Hover select: hold a key and let go to apply.** Hold a format key on the first word, move to the last, and let go. Off by default, in **Settings → Accessibility → Selecting without dragging**.
+- **Hover select: a magnifier for the precision key** makes a letter's edge easier to aim at. Off by default, in the same place.
+- **Hover select: format first letters only.** Hold **Shift** as you press a format key, as for the U and S of United States.
+- **Hover select: a ring shows how long a second format still goes on the same words.**
+- **The gear on the key bar opens hover select and hat mode's own settings**, and resting the pointer to apply now takes half a second by default.
+- **Menus and dialogs fade in.** **Settings → Accessibility → Menus and dialogs appear instantly** turns that off. Replace All is much faster in large files.
+- **Fixed:** the boxes in hover select and hat mode sat off their words when zoomed, trailed behind a fast pointer, and could run away on text of mixed sizes.
+
+### Added
+
+- **More comes with you to CardMirror Native, and back.** Switching now also takes your recent files and workspaces, pins, dictionary, save folders, flow presets, saved layout, and which files have autosave off or use lay reading speed. Your windows and panes reopen as they were, if Panes is on or off in both. What you add or remove in one app shows up in the other the next time you switch.
+
+### Changed
+
+- **Opening Native after it needs an update no longer copies your settings over Native's own.** Tick **Copy my settings to Native again, over its own** if you want that.
+
+### Fixed
+
+- **Your flow comes along when you switch to CardMirror Native.** A flow you hadn't saved stayed behind, and a saved one opened without its latest changes. Now the open flow moves with everything in it, both ways. If both apps have a flow with unsaved changes, one opens and the other is kept, and a message says where.
+
 ## 1.22.0-bcb.1 — 2026-12-24
 
 ### From upstream
@@ -1594,6 +1620,115 @@ user report, but each was a real race with a real bad outcome if hit:
 
 *The sections below are upstream CardMirror's own release notes, synced into
 this fork. This fork's own changes are the release sections above.*
+
+## 1.22.2 — 2026-12-24
+
+### Added
+
+- **Hover select: hold a key, let go to apply.** A new setting for
+  anyone who is comfortable holding a key down but not pressing and
+  dragging: hold a format key on the first word, glide or roll to the
+  last, and let go, and that format is applied. A quick tap still
+  starts a span the two-press way, and holding the key for about a
+  third of a second applies to one word. Off by default, under
+  Settings → Accessibility → Selecting without dragging.
+- **Hover select: a magnifier for the precision key.** A new setting,
+  Precision key magnifier, for aiming at a letter edge. Magnified view
+  draws the line you are aiming at three times its size, just above
+  the pointer, with a caret at the edge a press would take and any
+  span you have open shown on it. Magnified
+  view, slower aim also moves the end a third as far as the pointer,
+  so each letter is three times as wide to your hand. Off by default,
+  under Settings → Accessibility → Selecting without dragging.
+- **Hover select: a ring shows how long a second format still goes on
+  the same words.** After a format is applied, a small full ring sits
+  at the end of the words and drains over the time set by Seconds to
+  add a second format. While any of it is left, a format key adds to
+  the same words; once it is gone, a format key starts a new span.
+  Moving the pointer or pressing Esc ends the time early, and the ring
+  bursts. With Reduce motion it is a still dot that disappears.
+
+### Changed
+
+- **Hover select: the box keeps up with a fast pointer.** Swept quickly
+  across or down the page, the box around the pointed word used to
+  trail behind, part-way between words and sitting on none of them.
+  Its glide is now as long as the pointer's pace allows: a full glide
+  from a word it has rested on, a shorter one at a steady run of
+  words, and none in a fast sweep, where it is put straight on each
+  word. Moving from one line to the next, it no longer vanishes and
+  fades back in.
+- **Hover select: the precision key takes the nearer letter edge.**
+  Starting a span with the precision key held used to take the edge to
+  the left of the letter under the pointer; it now takes whichever
+  edge of that letter is nearer, as the far end already did.
+- **Hover select: resting applies after half a second.** The default
+  for Seconds of rest before it applies is now 0.5, down from 0.7. A
+  time you have set yourself is kept.
+
+### Fixed
+
+- **Hover select and hat mode: the gear on the key bar opens their own
+  settings.** It opened Settings wherever you last were; it now opens
+  Accessibility at Selecting without dragging.
+- **Hover select and hat mode: the whole span shows as selected.** On
+  lines that mix small text with larger underlined or boxed text,
+  stretches in the middle of a span were left without its shading and
+  others were shaded twice, though all of it was selected and a format
+  went on all of it. Every line of a span is now shaded from end to
+  end, once.
+- **Hover select: a span no longer runs away on text of mixed sizes.**
+  Starting a span on a large word among smaller text, with the pointer
+  near the top or bottom of the letters, could send the span back to
+  the start of the paragraph or on past the end of the line, and the
+  second press then formatted all of it. Most likely on a short word
+  tapped twice. The span now stays on the word.
+- **Hover select and hat mode: boxes drawn off their words when zoomed.**
+  With the document zoomed to anything but 100%, the box around the
+  pointed word, the span, and hat mode's marks could sit above or below
+  the text they belonged to, by more the further down a long document
+  you were. The words acted on were always the right ones; only the
+  drawing was off. The boxes now sit on their words at every zoom and
+  depth.
+- **Hover select: the box follows text that moves under a resting
+  pointer.** When text shifted without a scroll or an edit (a zoom at
+  the top of a document, text above changing height), the box and an
+  open span stayed where the words had been until the pointer moved to
+  another line. They are now redrawn at once.
+
+## 1.22.1 — 2026-12-24
+
+### Added
+
+- **Hover select: first letters only.** Hold Shift when you press a
+  format key, and the format goes on the first letter of each word
+  instead of the whole span: the U and S of United States. While Shift
+  is down, the letters that will be marked are shaded darker inside the
+  span. It marks the same letters as the acronym commands, including
+  phrases you have taught under Custom acronym letters, and it works on
+  a second format too: underline a phrase, then hold Shift and press
+  emphasis. Highlight follows "Highlight underlined text only". The key
+  can be changed or removed under Settings → Accessibility → Selecting
+  without dragging.
+- **Menus and dialogs fade in.** Menus, popups, dialogs and toasts now
+  arrive over a few frames instead of switching on. They still leave
+  at once, and nothing waits on the fade: you can type the moment a
+  dialog opens. Reduce motion turns it off, and so does a setting of
+  its own, Menus and dialogs appear instantly (Settings →
+  Accessibility), which leaves every other animation alone.
+
+### Changed
+
+- **Faster in a few places.** Replace All no longer slows down with
+  the square of the number of matches: 3,500 replacements in a large
+  file took about a third of a second and now take a twentieth. A
+  document with linked copies no longer walks all of its text on every
+  keystroke while a "source changed" badge is showing, or at every
+  pause in typing. Deleting a selection that runs across lines, and
+  switching panes with the comments column open, do less work in large
+  documents. Dragging cards and headings does half the work per
+  pointer move. The app begins opening its first window slightly
+  sooner.
 
 ## 1.22.0 — 2026-12-23
 
