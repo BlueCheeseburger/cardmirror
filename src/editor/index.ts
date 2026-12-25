@@ -7,6 +7,8 @@
  * multi-pane / mobile shells install to take over per-pane state.
  */
 
+// First: it brings lists that the modules below read as they load.
+import { takeFlowClashMessage, takeReturnedLayout } from './native-return.js';
 import { IS_DOWNFILE_WINDOW, refuseInDownfile } from './downfile/downfile-flag.js';
 import { downfileToPlugin } from './downfile/downfile-plugin.js';
 import { loadRoundMode } from './round-mode/round-mode.js';
@@ -191,6 +193,7 @@ import {
  *  during module evaluation and reads it before the mode-switch
  *  helpers further down would have been reached. */
 const MODE_SWITCH_MARKER_KEY = 'cardmirror:mode-switch-recovery';
+import { nativeLuggage } from './native-switch-ui.js';
 import { isAutosaveOnForPath, setAutosaveForPath } from './autosave-prefs-store.js';
 import { isLaySpeakingForPath, setLaySpeakingForPath } from './lay-speaking-store.js';
 import {
@@ -9448,7 +9451,25 @@ let lastWorkspaceEnabledSeen = settings.get('lastWorkspaceEnabled');
 // cannot await). Desktop only: the web edition records nothing.
 {
   const closingHost = getElectronHost();
-  if (closingHost) installWindowCloseForget(() => closingHost.isAppQuitting());
+  if (closingHost) {
+    installWindowCloseForget(() => closingHost.isAppQuitting());
+    // Closing to open CardMirror Native: it gets everything as it is now.
+    window.addEventListener('pagehide', () => {
+      try {
+        closingHost.sendNativeCarry(nativeLuggage);
+      } catch (err) {
+        console.warn('Could not send the latest to CardMirror Native:', err);
+      }
+    });
+  }
+}
+
+/** Back from CardMirror Native: open the windows it had. */
+async function reopenFromNative(): Promise<void> {
+  const layout = takeReturnedLayout();
+  if (layout && (await restoreWorkspace(layout)) === 0) homeScreen.show();
+  const clash = takeFlowClashMessage();
+  if (clash) void alertDialog(clash, { title: 'Two unsaved flows' });
 }
 
 /** Publish this single-doc window's open doc to the workspace store.
@@ -13040,6 +13061,7 @@ if (BOOT_MULTI_DOC_WORKSPACE) {
         // the recovery sidebar overlays it, and a mode-switch reload's
         // auto-reopened docs hide it via the slot-populated hook.
         homeScreen.show();
+        await reopenFromNative();
         await runStartupRecovery();
       }
     }
@@ -13179,6 +13201,7 @@ async function initSingleDocBoot(): Promise<void> {
     // runStartupRecovery's mount path. We show home first so a
     // no-recovery launch lands on the hub rather than a blank doc.
     homeScreen.show();
+    await reopenFromNative();
     await runStartupRecovery();
   }
   if (isFirst) {

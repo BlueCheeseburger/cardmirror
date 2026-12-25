@@ -6,10 +6,12 @@
  */
 
 import type { ElectronHost, NativeProgressIpc, NativeStateIpc } from './host/electron-host.js';
+import { collectCarry } from './native-carry.js';
 import { enabledPluginIds } from './plugins-store.js';
 import { settings } from './settings.js';
 import { alertDialog, promptForRouteChoice } from './text-prompt.js';
 import { showToast } from './toast.js';
+import { openLayout } from './workspace-store.js';
 
 type Available = Extract<NativeStateIpc, { supported: true }>;
 
@@ -18,6 +20,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = '
   e.className = cls;
   if (text) e.textContent = text;
   return e;
+}
+
+/** What goes to Native, as things stand. */
+export function nativeLuggage(): { settings: Record<string, unknown>; carry: unknown } {
+  return { settings: { ...settings.exportObject(), enabledPlugins: enabledPluginIds() }, carry: collectCarry(openLayout()) };
 }
 
 /** The section. Empty, and hidden, until main says Native is made for this
@@ -74,6 +81,8 @@ export function buildNativeSection(host: ElectronHost, closeSettings: () => void
 
 async function askToSwitch(host: ElectronHost, state: Available, closeSettings: () => void): Promise<void> {
   const download = !state.installed || state.needsUpdate;
+  // Native has settings of its own once it has been used; an update leaves them.
+  const first = !state.installed;
   const list = el('ul', 'pmd-native-list');
   const item = (lead: string, rest: string): void => {
     const li = el('li', '');
@@ -81,15 +90,17 @@ async function askToSwitch(host: ElectronHost, state: Available, closeSettings: 
     list.appendChild(li);
   };
   // Opening a copy that has settings of its own leaves them be, unless ticked.
-  item('Comes with you:', `${download ? 'your settings, ' : ''}open documents, quick cards, flashcards and plugins.`);
+  item(
+    'Comes with you:',
+    `${first ? 'your settings, ' : ''}open documents and your flow (unsaved flow changes too), recent files, pins, dictionary, flow presets, quick cards, flashcards and plugins.`,
+  );
   item('Set up again:', 'API keys, and pairing for shared documents.');
   item('This app stays installed.', 'Go back from Native’s settings.');
   const label = el('label', 'pmd-install-info-launch-toggle pmd-native-copy');
   const copy = el('input', '');
   copy.type = 'checkbox';
-  // Native has settings of its own once it has been used.
-  copy.checked = download;
-  label.append(copy, el('span', '', download ? 'Copy my settings to Native' : 'Copy my settings to Native again, over its own'));
+  copy.checked = first;
+  label.append(copy, el('span', '', first ? 'Copy my settings to Native' : 'Copy my settings to Native again, over its own'));
   const box = el('div', 'pmd-native-dialog');
   box.append(el('p', 'pmd-native-text', 'It’s a preview, so expect some rough edges.'), list, label);
 
@@ -143,7 +154,8 @@ async function runSwitch(host: ElectronHost, copySettings: boolean): Promise<voi
   });
   let result: Awaited<ReturnType<ElectronHost['nativeSwitch']>>;
   try {
-    result = await host.nativeSwitch(copySettings ? { ...settings.exportObject(), enabledPlugins: enabledPluginIds() } : null);
+    const { settings: mine, carry } = nativeLuggage();
+    result = await host.nativeSwitch(copySettings ? mine : null, carry);
   } catch {
     result = { status: 'error' };
   } finally {
@@ -183,7 +195,7 @@ async function askToUninstall(host: ElectronHost, state: Available, closeSetting
     });
     if (open === 'open') {
       closeSettings();
-      await runSwitch(host, state.needsUpdate);
+      await runSwitch(host, false);
     }
     return;
   }

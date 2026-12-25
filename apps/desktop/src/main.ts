@@ -5271,6 +5271,8 @@ ipcMain.handle('host:update-chip-action', async () => {
 interface NativeAfterQuit {
   target: string;
   settings: Record<string, unknown> | null;
+  /** The flow, recents and the like (`native-carry.ts`). */
+  carry: unknown;
   files: Set<string>;
 }
 /** Set once Native is installed and this app is closing for it. Cleared if
@@ -5293,6 +5295,7 @@ function handOverToNative(next: NativeAfterQuit): void {
       app: ownAppPath(),
       settings: next.settings,
       files: [...next.files],
+      carry: next.carry,
     });
   } catch (err) {
     // Native still opens, with its own settings and no documents.
@@ -5315,7 +5318,44 @@ ipcMain.handle('host:native-state', async () => {
   };
 });
 
-ipcMain.handle('host:native-switch', async (event, settings: unknown): Promise<{ status: 'closing' | 'cancelled' | 'error'; message?: string }> => {
+// Asked by each window as it goes away, when nothing can be awaited. The
+// last one's answer is what Native gets: work done since the switch was
+// asked for, and in the save questions, is in it.
+ipcMain.on('host:native-leaving', (event) => {
+  event.returnValue = nativeAfterQuit !== null;
+});
+ipcMain.on('host:native-carry', (event, settings: unknown, carry: unknown) => {
+  if (nativeAfterQuit && carry && typeof carry === 'object') {
+    nativeAfterQuit.carry = carry;
+    if (nativeAfterQuit.settings && settings && typeof settings === 'object') {
+      nativeAfterQuit.settings = settings as Record<string, unknown>;
+    }
+  }
+  event.returnValue = true;
+});
+
+/** Native's note goes to the first window that asks, once a session. */
+let returnNoteGiven = false;
+ipcMain.on('host:native-return-note', (event) => {
+  event.returnValue = null;
+  if (returnNoteGiven) return;
+  returnNoteGiven = true;
+  try {
+    event.returnValue = nativeSwitch.readReturnNote(nativeSwitch.nativeDataDir(app.getPath('userData')));
+  } catch (err) {
+    console.warn('Could not read the note from CardMirror Native:', err);
+  }
+});
+ipcMain.on('host:native-return-done', (event, base: unknown) => {
+  try {
+    nativeSwitch.finishReturn(nativeSwitch.nativeDataDir(app.getPath('userData')), base);
+  } catch (err) {
+    console.warn('Could not put away the note from CardMirror Native:', err);
+  }
+  event.returnValue = true;
+});
+
+ipcMain.handle('host:native-switch', async (event, settings: unknown, carry: unknown): Promise<{ status: 'closing' | 'cancelled' | 'error'; message?: string }> => {
   const platform = process.platform;
   if (!nativeSwitch.nativeSupported(platform, process.arch)) {
     return { status: 'error', message: 'CardMirror Native isn’t made for this computer.' };
@@ -5355,6 +5395,7 @@ ipcMain.handle('host:native-switch', async (event, settings: unknown): Promise<{
     nativeAfterQuit = {
       target: native.path,
       settings: settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : null,
+      carry: carry ?? null,
       files: new Set(openPathOwners.keys()),
     };
     // Every window asks about unsaved work, as for any quit.

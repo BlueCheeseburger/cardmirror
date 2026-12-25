@@ -177,7 +177,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** CardMirror Native (native-switch.ts): what is installed, switching to
    *  it, stopping its download, and removing it. */
   nativeState: () => ipcRenderer.invoke('host:native-state'),
-  nativeSwitch: (settings: Record<string, unknown> | null) => ipcRenderer.invoke('host:native-switch', settings),
+  nativeSwitch: (settings: Record<string, unknown> | null, carry: unknown) => ipcRenderer.invoke('host:native-switch', settings, carry),
+  /** Synchronous, for a window that is going away (nothing can be awaited)
+   *  and for one starting up (its lists are read as its modules load). */
+  nativeLeaving: () => ipcRenderer.sendSync('host:native-leaving') as boolean,
+  nativeCarry: (settings: Record<string, unknown>, carry: unknown) => void ipcRenderer.sendSync('host:native-carry', settings, carry),
+  nativeReturnNote: () => ipcRenderer.sendSync('host:native-return-note') as unknown,
+  nativeReturnDone: (base: unknown) => void ipcRenderer.sendSync('host:native-return-done', base),
   nativeSwitchCancel: () => ipcRenderer.invoke('host:native-switch-cancel') as Promise<void>,
   nativeUninstall: () => ipcRenderer.invoke('host:native-uninstall'),
   onNativeProgress(handler: (payload: unknown) => void): () => void {
