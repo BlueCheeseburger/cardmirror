@@ -35,7 +35,7 @@ This release takes in upstream CardMirror 1.22.1 and 1.22.2. The details are in 
 
 ### Added
 
-- **More comes with you to CardMirror Native, and back.** Switching now also takes your recent files and workspaces, pins, dictionary, save folders, flow presets, saved layout, and which files have autosave off or use lay reading speed. Your windows and panes reopen as they were. What you add or remove in one app shows up in the other the next time you switch.
+- **More comes with you to CardMirror Native, and back.** Switching now also takes your recent files and workspaces, pins, dictionary, save folders, flow presets, saved layout, and which files have autosave off or use lay reading speed. Your windows and panes reopen as they were, if Panes is on or off in both. What you add or remove in one app shows up in the other the next time you switch.
 
 ### Changed
 

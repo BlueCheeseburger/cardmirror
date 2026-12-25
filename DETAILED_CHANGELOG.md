@@ -44,7 +44,7 @@ Doesn't move: version history, the received-cards inbox, plugins' own data, API 
 
 Rejected: letting both apps read one shared file. This app's lists are in localStorage, and moving them out would touch every store for a preview's sake.
 
-Verified on a Mac with packaged builds in a scratch home folder, there and back: two windows, three panes (slots kept), an unsaved flow with no file, a saved flow with unsaved edits, a cell still being typed in, a word added after the question was open, autosave off, and Cancel at the save question. Unit tests cover the merging. Not verified by hand: Windows and Linux, a co-flowed flow, and the two-unsaved-flows message on screen.
+Verified on a Mac with packaged builds in a scratch home folder, there and back: two windows, three panes (slots kept), panes on in one app and off in the other, different unsaved flows in each, a dictionary word from each, an unsaved flow with no file, a saved flow with unsaved edits, a cell still being typed in, a word added after the question was open, autosave off, and Cancel at the save question. Unit tests cover the merging. Not verified by hand: Windows and Linux, and a co-flowed flow.
 
 ## 1.22.0-bcb.1 — 2026-12-24
 
